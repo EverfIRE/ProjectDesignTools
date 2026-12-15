@@ -15,7 +15,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const bearer = value => text(value, 16384) && /^[\x21-\x7e]+$/.test(value);
 const duration = value => Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
 function configuration(appId, appSecret) {
-  if (!text(appId, 128) || !/^[A-Za-z0-9_-]+$/.test(appId) || !text(appSecret, 2048)) fail('WPS_CONFIG_INVALID', 'WPS 应用配置无效');
+  if (!text(appId, 128) || !/^[A-Za-z0-9_-]+$/.test(appId) || !text(appSecret, 2048) || appSecret.trim() !== appSecret) fail('WPS_CONFIG_INVALID', 'WPS 应用配置无效');
 }
 function httpUrl(value, maximum = 4096) {
   if (!text(value, maximum) || value.trim() !== value) return false;

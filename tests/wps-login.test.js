@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readWpsStatus, openWpsLogin, openWpsCloudWiki, bindWpsSubmitGate } from '../public/wps-login.js';
+import { readWpsStatus, openWpsLogin, openWpsCloudWiki, bindWpsSubmitGate, bindWpsIdentity, logoutWps } from '../public/wps-login.js';
 
 const identity={appId:'app',companyId:'company',userId:'user',name:'测试账号'};
 const response=body=>({ok:true,json:async()=>body});
@@ -57,4 +57,51 @@ test('WPS avatar is optional and only an unsigned HTTPS WPS-owned URL survives s
 test('a submit gate rechecks its workspace after asynchronous identity confirmation',async()=>{
  const form=new EventTarget();form.isConnected=true;let submitted=0,finish;form.requestSubmit=()=>submitted++;const session={workspace:{workspaceId:'original'}};
  const binding=bindWpsSubmitGate(form,{session,enabled:()=>true,ensureAuthenticated:()=>new Promise(resolve=>{finish=resolve;})});form.dispatchEvent(new Event('submit',{cancelable:true}));await new Promise(resolve=>setImmediate(resolve));session.workspace.workspaceId='replacement';finish();await new Promise(resolve=>setImmediate(resolve));assert.equal(submitted,0);binding.dispose();
+});
+
+test('late status cannot replace popup identity and a different account requires a second confirmation',async()=>{
+ const windowImpl=windowFixture();
+ const button=new EventTarget(),form={isConnected:true},container={querySelector:selector=>selector==="[data-wps-login]"?button:null};
+ let finish,current=identity;
+ const delayed=new Promise(resolve=>{finish=resolve;});
+ let first=true;
+ const fetchImpl=async()=>{
+  if(first){first=false;return delayed;}
+  return response({available:true,authenticated:true,identity:current});
+ };
+ const binding=bindWpsIdentity(form,{container,windowImpl,fetchImpl});
+ const old=binding.refresh();
+ button.dispatchEvent(new Event('click'));
+ windowImpl.message({type:'wenshu-wps-auth-complete',ok:true});
+ await new Promise(resolve=>setImmediate(resolve));
+ finish(response({available:true,authenticated:false}));
+ await old;
+ assert.deepEqual(binding.status.identity,identity);
+ current={...identity,userId:'different'};
+ await assert.rejects(binding.ensureAuthenticated(),{code:'WPS_ACCOUNT_CHANGED'});
+ assert.deepEqual(binding.status.identity,current);
+ assert.deepEqual((await binding.ensureAuthenticated()).identity,current);
+ binding.dispose();
+});
+
+test('a cancelled native resubmission does not bypass the next identity check',async()=>{
+ const form=new EventTarget();form.isConnected=true;
+ let checks=0;
+ form.requestSubmit=()=>{}; // native form validation failed
+ const binding=bindWpsSubmitGate(form,{enabled:()=>true,ensureAuthenticated:async()=>{checks++;return {identity};}});
+ for(let i=0;i<2;i++){
+  assert.equal(form.dispatchEvent(new Event('submit',{cancelable:true})),false);
+  await new Promise(resolve=>setImmediate(resolve));
+ }
+ assert.equal(checks,2);binding.dispose();
+});
+
+test('logout binds to the exact verified account and reports cookie replacement',async()=>{
+ const fetchImpl=async(path,options)=>{
+  assert.equal(path,'/api/auth/wps/logout');
+  assert.equal(options.method,'POST');
+  assert.deepEqual(JSON.parse(decodeURIComponent(options.headers['X-WPS-Expected-Principal'])),['app','company','user']);
+  return {status:409};
+ };
+ await assert.rejects(logoutWps(identity,{fetchImpl}),{code:'WPS_ACCOUNT_CHANGED'});
 });

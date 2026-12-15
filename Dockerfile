@@ -9,6 +9,7 @@ ENV NODE_ENV=production \
 # The release already contains these runtime assets; no npm install in the image.
 COPY --chown=node:node package.json package-lock.json ./
 COPY --chown=node:node server ./server
+COPY --chown=node:node scripts/wps-preflight.mjs ./scripts/
 COPY --chown=node:node public ./public
 COPY --chown=node:node node_modules/ws ./node_modules/ws
 COPY --chown=node:node LICENSE THIRD_PARTY_NOTICES.md README.md ./

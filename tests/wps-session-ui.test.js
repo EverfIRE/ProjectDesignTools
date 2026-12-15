@@ -15,3 +15,78 @@ test('session creation forwards scoped WPS members and keeps only public room me
 test('private access settings use the current project capability and nonowners cannot update WPS policy',async t=>{
  const {session}=sessionFixture(t);session.enter(result);let options;globalValue(t,'fetch',async(_url,value)=>{options=value;return Response.json({access});});const settings=await session.getAccess();assert.equal(options.headers.Authorization,'Bearer capability');assert.deepEqual(settings.wpsMembers,access.wpsMembers);session.room.access.canManageAccess=false;session.request=async()=>{assert.fail('nonowner must not send policy mutation');};await assert.rejects(session.updateAccess({accessMode:'open'}),/管理|所有者|创建者/);
 });
+
+test('private project links only auto-join after verification and never submit the device login or a requested role',async t=>{
+ const {createProjectManager}=await import('../public/project-manager.js');
+ globalValue(t,'location',{search:'?project=PTEST'});
+ let authenticated=false;
+ globalValue(t,'fetch',async path=>{
+  assert.equal(path,'/api/auth/wps/status');
+  return Response.json({available:true,authenticated,...(authenticated?{identity}:{})});
+ });
+ const calls=[];
+ const session={
+  ordinaryNickname:'普通设备名',
+  async initializeLocalProjects(){},
+  async openDemo(){},
+  async getAccess(){return access;},
+  async join(...args){calls.push(args);}
+ };
+ const manager=createProjectManager({session});
+ assert.deepEqual(await manager.start(),{restored:false,join:'PTEST'});
+ assert.equal(calls.length,0);
+ authenticated=true;
+ assert.deepEqual(await manager.start(),{restored:true});
+ assert.deepEqual(calls,[[{projectId:'PTEST'},{expectedWps:identity}]]);
+});
+
+test('the WPS profile never supplies a default name to a normal project',t=>{
+ const {session}=sessionFixture(t);session.enter(result);
+ assert.equal(session.nickname,identity.name);
+ assert.equal(session.ordinaryNickname,'本机用户');
+ session.temporaryNickname='张三';
+ assert.equal(session.ordinaryNickname,'张三');
+});
+
+test('reconnection accepts updated profile details but blocks a different WPS account before replay',t=>{
+ const {session}=sessionFixture(t);
+ const sent=[];
+ globalValue(t,'location',{protocol:'https:',host:'test.invalid'});
+ globalValue(t,'WebSocket',class {
+  static OPEN=1;
+  readyState=1;
+  send(data){sent.push(JSON.parse(data));}
+  close(){this.readyState=3;}
+ });
+ session.enter(result);
+ ProjectSession.prototype.openSocket.call(session);
+ const snapshot=profile=>session.socket.onmessage({data:JSON.stringify({...result,type:'snapshot',wpsIdentity:profile,nickname:profile.name})});
+ snapshot({...identity,name:'新姓名'});
+ assert.equal(session.room.wpsIdentity.name,'新姓名');
+ assert.equal(session.status,'synced');
+ session.pending=[{opId:'original-pending',ops:[]}];
+ snapshot({...identity,userId:'another'});
+ assert.equal(session.status,'expired');
+ assert.equal(session.room.wpsIdentity.userId,identity.userId);
+ assert.equal(session.pending[0].opId,'original-pending');
+ assert.equal(session.socket.readyState,3);
+ assert.equal(sent.length,0);
+});
+
+test('a WPS reconnect cannot replay queued changes on a snapshot missing the account',t=>{
+ const {session}=sessionFixture(t);
+ globalValue(t,'location',{protocol:'https:',host:'test.invalid'});
+ globalValue(t,'WebSocket',class {
+  static OPEN=1;
+  readyState=1;
+  send(){assert.fail('unverified snapshot must not send operations');}
+  close(){this.readyState=3;}
+ });
+ session.enter(result);
+ ProjectSession.prototype.openSocket.call(session);
+ session.pending=[{opId:'unconfirmed',ops:[]}];
+ session.socket.onmessage({data:JSON.stringify({type:'snapshot',project:result.project,role:'editor',clientId:result.clientId})});
+ assert.equal(session.status,'expired');
+ assert.equal(session.pending[0].opId,'unconfirmed');
+ assert.equal(session.socket.readyState,3);
+});

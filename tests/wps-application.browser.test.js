@@ -1458,7 +1458,7 @@ test('a WPS owner can notify a project reader by saving a checked smart-table re
  await h.evaluate('document.querySelector("[data-contact-directory-open]").click()');
  await h.evaluate('document.querySelector("[data-contact-enterprise-open]").click()');
  const enterpriseMore = 'document.querySelector("[data-contact-enterprise-more]")';
- const enterpriseOwner = `document.querySelector('[data-contact-person="${enterpriseContactId('owner')}"]')`;
+ const enterpriseOwner = `document.querySelector('[data-contact-directory-dialog] [data-contact-person="${enterpriseContactId('owner')}"]')`;
  await h.until('document.querySelector("[data-contact-directory-dialog] [data-contact-status]").textContent.includes("无法读取企业成员")');
  assert.equal(await h.evaluate(`${enterpriseMore}.hidden`), false);
  await h.evaluate(`${enterpriseMore}.click()`);
@@ -1717,4 +1717,33 @@ test('a WPS smart table projects checked personnel information after saving, cha
   await reader.until(updated);
   assert.equal(await reader.evaluate('WenShu.state().writable'), false);
   assert.ok(calls.some(call => call.viewer === 'reader'));
+});
+
+test('WPS account logout ends the local project session and requires a new login on a private link', {skip:!executable,timeout:90000},async t=>{
+ const h=await setup(t),owner=await seed(h),id=owner.project.id;
+ const path='/?project='+id+'#/page/private_page';
+ const bound=[];
+ await h.send('Network.enable');
+ h.on('Network.requestWillBeSent',({request})=>{
+  const pathname=new URL(request.url).pathname;
+  if(request.method==='POST' && [`/api/projects/${id}/join`,'/api/auth/wps/logout'].includes(pathname)){
+   const header=Object.entries(request.headers).find(([key])=>key.toLowerCase()==='x-wps-expected-principal');
+   bound.push(header?.[1]);
+  }
+ });
+ await h.navigate(path);
+ await h.until('document.querySelector("[data-wps-login]")');
+ await h.signIn();
+ await h.until('WenShu.state().projectId==='+JSON.stringify(id)+' && WenShu.state().status==="synced"');
+ await h.evaluate('document.querySelector("[data-action=profile]").click()');
+ await h.until('document.querySelector("[data-wps-logout]")');
+ await h.evaluate('document.querySelector("[data-wps-logout]").click()');
+ await new Promise(resolve=>setTimeout(resolve,300));
+ await h.until('window.WenShu?.state().projectId && WenShu.state().projectId!=='+JSON.stringify(id));
+ const expected=encodeURIComponent(JSON.stringify(['browser_fixture_app','company','owner']));
+ assert.deepEqual(bound.filter(Boolean),[expected,expected]);
+ assert.equal(await h.evaluate('fetch("/api/auth/wps/status").then(r=>r.json()).then(s=>s.authenticated)'),false);
+ await h.navigate(path);
+ await h.until('document.querySelector("[data-wps-status]")?.textContent.includes("尚未登录")');
+ assert.doesNotMatch(await h.evaluate('document.body.textContent'),/V118_PRIVATE_RECORD/);
 });

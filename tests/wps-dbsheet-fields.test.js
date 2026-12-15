@@ -325,3 +325,23 @@ test('a JSON-encoded field map cannot overwrite source values through duplicate 
     f_A: 2, f_B: 'https://example.test/?q={x:y}',
   });
 });
+
+test('contact and actor snapshots accept known profile spellings while rejecting ambiguous fields', () => {
+  const fields = [source('A','创建人','CreatedBy'), source('B','负责人','Contact'), source('C','修改人','LastModifiedBy')];
+  const actors = {}, avatar = 'https://example.test/avatar.png';
+  const record = { id:'r1', fields: {
+    A:{ id:'001', nickname:'张三', avatar_url:avatar },
+    B:[{ id:'001', nickName:'张三', avatar }, { id:'002', nick_name:'张三' }],
+    C:{ id:'002', nick_name:'张三', nickname:'张三' },
+  } };
+  const a = { id:'001', name:'张三', avatarUrl:avatar }, b = { id:'002', name:'张三' };
+  assert.deepEqual(convertWpsRecordValues(record, fields, { ...mapping(), actors }), { f_B:[a,b] });
+  assert.deepEqual(actors, { createdBy:a, updatedBy:b });
+  for (const conflict of [{ nickname:'张三', nick_name:'李四' }, { avatar, avatar_url:'https://example.test/other' },
+    { company_id:'unverified' }, { avatar:'javascript:bad' }]) {
+    const issues = [];
+    const result = convertWpsRecordValues({id:'r2',fields:{ B:[{ id:'001', ...conflict }] }},fields,mapping(issue=>issues.push(issue)));
+    assert.deepEqual(result, {});
+    assert.equal(issues.length,1);
+  }
+});

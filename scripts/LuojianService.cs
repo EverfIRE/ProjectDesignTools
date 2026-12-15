@@ -3,6 +3,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.ServiceProcess;
+using System.Security.Cryptography;
+using System.Collections.Generic;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -63,6 +65,31 @@ public sealed class LuojianService : ServiceBase {
         }
     }
 
+    // LocalMachine DPAPI crosses the installer/service account boundary. Access
+    // to the encrypted file is restricted to the service SID, admins and SYSTEM.
+    private void ConfigureWps(ProcessStartInfo info) {
+        string file = Path.Combine(home, "wps-login.dpapi");
+        byte[] plain = null;
+        try {
+            byte[] ciphertext;
+            try { ciphertext = File.ReadAllBytes(file); }
+            catch (FileNotFoundException) { return; } // Preserve existing environment-based deployments.
+            plain = ProtectedData.Unprotect(ciphertext, null, DataProtectionScope.LocalMachine);
+            var values = new JavaScriptSerializer().Deserialize<Dictionary<string,string>>(Encoding.UTF8.GetString(plain));
+            string[] required = { "APP_ID", "APP_SECRET", "REDIRECT_URI" };
+            foreach (string key in required) {
+                if (String.IsNullOrWhiteSpace(values[key])) throw new InvalidDataException();
+                info.EnvironmentVariables["WENSHU_WPS_" + key] = values[key];
+            }
+            foreach (string key in new string[] { "DIRECTORY_COMPANY_ID", "DIRECTORY_ROOT_ID", "ENTERPRISE_CONTACTS", "DIRECTORY_MAILBOX" })
+                if (values.ContainsKey(key)) info.EnvironmentVariables["WENSHU_WPS_" + key] = values[key];
+        } catch (Exception) {
+            // Do not log parser exceptions or fall back to a different app.
+            info.EnvironmentVariables.Remove("WENSHU_WPS_APP_SECRET");
+            Log("WPS disabled: cannot read the protected WPS settings. Run configure-wps.ps1 again.");
+        } finally { if (plain != null) Array.Clear(plain, 0, plain.Length); }
+    }
+
     private void Launch() {
         Settings s = new JavaScriptSerializer().Deserialize<Settings>(
             File.ReadAllText(Path.Combine(home, "service.json"), Encoding.UTF8));
@@ -84,6 +111,7 @@ public sealed class LuojianService : ServiceBase {
         info.EnvironmentVariables["WENSHU_PROJECT_CLIENTS"] = s.ProjectClients.ToString();
         if (String.IsNullOrEmpty(info.EnvironmentVariables["UV_THREADPOOL_SIZE"]))
             info.EnvironmentVariables["UV_THREADPOOL_SIZE"] = "16";
+        ConfigureWps(info);
         child = new Process { StartInfo = info, EnableRaisingEvents = true };
         child.OutputDataReceived += (sender, e) => {
             if (e.Data == "LUOJIAN_READY") { ready = true; started.Set(); }

@@ -8,6 +8,7 @@ import { packagedMcp } from './install-mcp.mjs';
 import { createZipWriter } from '../server/zip.js';
 import { publicHttpsOrigin } from '../server/local-tls.js';
 import { withLanDomain, validateLanDomain, isLanIPv4 } from '../server/lan-domain.js';
+import { deviceLaunchers } from './device-launcher.mjs';
 import { checkPublicCA, checkServer } from './lan-client.mjs';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
@@ -39,6 +40,9 @@ export async function buildClientKit({url,address:ip,directory,servicePort,httpU
   const paired=publicHttpsOrigin(endpoint.origin,leaf)+'/#sha256='+fingerprint;
   const notes = [
     '络简客户端接入', '', `服务器地址  ${url}`,
+    '首次访问请用当前桌面用户打开本包中的 open-luojian.cmd（Windows），或在本目录执行 sh open-luojian.sh（macOS、Linux）。',
+    '启动器向上述 HTTPS 工作空间提交当前电脑的署名，优先使用中文姓名，再用默认浏览器打开。须先确保该地址的证书已受信任。',
+    '浏览器保存后可直接打开同地址的工程链接。已有手动昵称和 WPS 账号署名不变。',
     ...(ip ? [`局域网 DNS 记录  ${domain} → ${ip}`, '',
       '正常访问请直接打开上方链接。如打不开，Windows 可运行 diagnose-lan.cmd 生成只读诊断报告。',
       '无统一配置时，可选用 setup-browser.cmd。无需 Node.js。先与管理员单独提供的 SHA-256 核对一致。',
@@ -80,6 +84,9 @@ async function clientArchive({notes,ip,url,servicePort,httpUrl,paired,ca}) {
   await add('package.json','{"private":true,"type":"module"}\n');
   await add('连接说明.txt','\uFEFF'+notes+'\r\n');
   if (paired) {
+    const {windows,unix}=deviceLaunchers(url);
+    await add('open-luojian.cmd',windows);
+    await add('open-luojian.sh',unix);
     await add('lan-client-url.txt',url+'\n');
     await add('lan-mcp-url.txt',paired+'\n');
     // Only the optional browser helper needs a public certificate file.

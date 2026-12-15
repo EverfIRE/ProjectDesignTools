@@ -89,7 +89,8 @@
 </div>
 <div class="card group" id="lan-enroll" hidden>
   <h2>客户端接入包</h2>
-  <p>接入包已填好 MCP 地址。解压后用 Node.js 24 运行 <code>setup-lan-client.bat</code>。<span data-domain-only>浏览器 IP 直连无需下载，配置浏览器 HTTPS 时才需要 <code>setup-browser.cmd</code>。</span></p>
+  <p>解压后，Windows 双击 <code>open-luojian.cmd</code>，macOS 和 Linux 运行 <code>sh open-luojian.sh</code>，用当前电脑的登录名打开工作空间。<span data-domain-only>首次配置 HTTPS 可运行 <code>setup-browser.cmd</code>。</span></p>
+  <p>安装 MCP 时，请使用 Node.js 24 运行 <code>setup-lan-client.bat</code>，服务器地址已填好。</p>
   <dl data-domain-only><dt>浏览器安装前需单独核对的根证书 SHA-256</dt><dd id="lan-pin"></dd></dl>
   <div class="buttons"><button type="button" class="primary" id="lan-download">验证并下载接入包</button></div>
   <p role="status" id="lan-message"></p>

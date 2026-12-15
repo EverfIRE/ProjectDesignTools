@@ -41,8 +41,12 @@ function decodeName(value) {
 // A copied link cannot choose another browser's signature.
 export function takeLoginFragment(win) {
   const hash = win.location.hash;
-  if (!hash.startsWith('#luojian-login=')) return null;
+  if (!/^#luojian-(?:login|device)=/.test(hash)) return null;
   win.history.replaceState(win.history.state,'',win.location.pathname + win.location.search);
+  if (hash.startsWith('#luojian-device=')) {
+    const ticket = /^#luojian-device=([a-f0-9]{48})$/.exec(hash)?.[1];
+    return ticket ? {ticket} : null;
+  }
   const parts = /^#luojian-login=([a-f0-9]{32})\.([a-zA-Z0-9+/=]{1,512})\.([a-zA-Z0-9+/=]{0,1024})$/.exec(hash);
   if (!parts) return null;
   try {
@@ -55,6 +59,15 @@ export async function localComputerName() {
   try {
     const response = await fetch('/api/local-profile',{method:'POST',cache:'no-store',
       headers:{'X-Luojian-Local-Profile':'1'},signal:AbortSignal.timeout(2200)});
+    return response.ok ? cleanLoginName((await response.json()).nickname) : '';
+  } catch { return ''; }
+}
+
+export async function claimDeviceName(ticket) {
+  try {
+    const response = await fetch('/api/device-profile/claim',{method:'POST',cache:'no-store',redirect:'error',
+      headers:{'Content-Type':'application/json','X-Luojian-Device':'claim'},
+      body:JSON.stringify({ticket}),signal:AbortSignal.timeout(3000)});
     return response.ok ? cleanLoginName((await response.json()).nickname) : '';
   } catch { return ''; }
 }

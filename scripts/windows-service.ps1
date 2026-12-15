@@ -137,7 +137,7 @@ try {
     if ($Action -eq 'Install' -or !$service -or $existing.HostSourceHash -ne $hostHash -or ![IO.File]::Exists($exe)) {
         $compiler = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
         $staged = Join-Path $base ('build-'+[guid]::NewGuid().ToString('N')+'.exe')
-        & $compiler /nologo /target:exe /optimize+ /reference:System.ServiceProcess.dll /reference:System.Web.Extensions.dll "/out:$staged" "$PSScriptRoot\LuojianService.cs"
+        & $compiler /nologo /target:exe /optimize+ /reference:System.Security.dll /reference:System.ServiceProcess.dll /reference:System.Web.Extensions.dll "/out:$staged" "$PSScriptRoot\LuojianService.cs"
         if ($LASTEXITCODE) { throw 'Service host compilation failed.' }
         Move-Item -LiteralPath $staged -Destination $exe -Force
     }

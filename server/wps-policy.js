@@ -37,6 +37,6 @@ export function normalizeWpsParticipantNames(value, policy) {
 
 export function withWpsParticipantName(names, identity) {
   const id = smartAutomationContactId(identity);
-  const name = identity.name === identity.userId ? '' : identity.name.slice(0, 128);
+  const name = identity.name === identity.userId ? '' : identity.name.slice(0, 128).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
   return names?.[id] === name ? names : { ...names, [id]:name };
 }

@@ -160,19 +160,32 @@ function readChoices(source, field, notify) {
   if (colors.length) field.optionColors = colors;
 }
 
+// Contact cells, actor cells and creator defaults use different spellings for
+// the same profile. Keep snapshot IDs intact and reject conflicting aliases.
+const profileNames = ['nickname', 'nickName', 'nick_name'];
+const profileAvatars = ['avatar_url', 'avatar'];
+const profileKeys = new Set(['id', ...profileNames, ...profileAvatars]);
+function readWpsProfile(profile, creatorDefault = false) {
+  if (!isObject(profile) || Object.keys(profile).some(key => !profileKeys.has(key) && !(creatorDefault && key === 'company_id'))) {
+    reject('人员资料结构无法完整保留');
+  }
+  if (creatorDefault && profile.company_id !== undefined && !isText(profile.company_id, SMART_DOCUMENT_LIMITS.title)) {
+    reject('company_id 须为有效文本');
+  }
+  function readAlias(keys) {
+    const values = new Set(keys.map(key => profile[key]).filter(value => !isBlank(value)));
+    if (values.size > 1) reject('人员资料不一致');
+    return values.values().next().value;
+  }
+  const name = readAlias(profileNames), avatarUrl = readAlias(profileAvatars);
+  return { id: profile.id, ...(name === undefined ? {} : { name }), ...(avatarUrl === undefined ? {} : { avatarUrl }) };
+}
+
 function validateRecordCreatorProfiles(values) {
   if (!Array.isArray(values) || values.length > SMART_DOCUMENT_LIMITS.options) {
     reject('联系人资料须为数量受限的对象数组');
   }
-  const people = values.map(profile => {
-    if (!isObject(profile) || Object.keys(profile).some(key => !['id', 'nick_name', 'avatar', 'company_id'].includes(key))) {
-      reject('联系人资料结构无法识别');
-    }
-    const { id, nick_name: name, avatar: avatarUrl, company_id: companyId } = profile;
-    if (companyId !== undefined && !isText(companyId, SMART_DOCUMENT_LIMITS.title)) reject('company_id 须为有效文本');
-    return { id, ...(isBlank(name) ? {} : { name }), ...(isBlank(avatarUrl) ? {} : { avatarUrl }) };
-  });
-  coerceSmartValue({ type: 'contact' }, people);
+  coerceSmartValue({ type: 'contact' }, values.map(profile => readWpsProfile(profile, true)));
 }
 
 function contactSettings(data, field, notify) {
@@ -437,13 +450,7 @@ function urlValue(value) {
 function contacts(source, value) {
   const list = Array.isArray(value) ? value : [value];
   if (list.length > SMART_DOCUMENT_LIMITS.options) return reject('联系人数量超出字段设置');
-  const people = list.map(person => {
-    if (!isObject(person) || Object.keys(person).some(key => !['id', 'nickname', 'avatar_url'].includes(key))) return reject('联系人结构无法保留');
-    const result = { id: person.id };
-    if (person.nickname !== undefined) result.name = person.nickname;
-    if (!isBlank(person.avatar_url)) result.avatarUrl = person.avatar_url;
-    return result;
-  });
+  const people = list.map(person => readWpsProfile(person));
   const multipleContacts = source.data?.multiple_contacts ?? source.data?.support_multi;
   return coerceSmartValue({ type: 'contact', multipleContacts }, people);
 }
@@ -548,13 +555,7 @@ export function readWpsRecordActors(record, issue) {
 
 function readActorCell(value) {
   if (typeof value === 'string' && isText(value, SMART_DOCUMENT_LIMITS.title) && value.trim()) return value;
-  if (!isObject(value) || Object.keys(value).some(key => !['id', 'nickName', 'avatar'].includes(key))) {
-    return reject('人员资料结构无法完整保留');
-  }
-  const person = { id: value.id };
-  if (!isBlank(value.nickName)) person.name = value.nickName;
-  if (!isBlank(value.avatar)) person.avatarUrl = value.avatar;
-  return normalizeSmartPerson(person);
+  return normalizeSmartPerson(readWpsProfile(value));
 }
 
 function mergeActor(current, incoming) {

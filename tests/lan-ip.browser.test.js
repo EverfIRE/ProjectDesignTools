@@ -12,7 +12,7 @@ const ip=lanAddresses('0.0.0.0').find(o=>isLanIPv4(o.address))?.address;
 test('a clean browser enters a shared project on an IP, syncs and shares that IP without certificate setup',
  {skip:!executable||!ip,timeout:55000}, async t=>{
   const dataDir=await mkdtemp(path.join(tmpdir(),'luojian-ip-browser-'));
-  const app=await createApp({host:ip,port:0,dataDir,automationTickMs:0,tls:{names:'sdc.project.docment'},
+  const app=await createApp({desktopNickname:()=>'服务器用户',host:ip,port:0,dataDir,automationTickMs:0,tls:{names:'sdc.project.docment'},
     publicUrl:'https://sdc.project.docment',httpAddress:ip,httpPort:0});
   t.after(async()=>{await app.close();await rm(dataDir,{recursive:true,force:true});});
   const url=app.lanHttp.url;
@@ -34,10 +34,10 @@ test('a clean browser enters a shared project on an IP, syncs and shares that IP
   const wait=condition=>evaluate(`new Promise((resolve,reject)=>{const start=Date.now();function poll(){if(${condition})return resolve(true);if(Date.now()-start>12000)return reject(Error(document.body.innerText.slice(-210)));setTimeout(poll,45)}poll()})`);
   await send('Page.enable');await send('Runtime.enable');
   await send('Page.navigate',{url:url+'/?project='+id});
-  await wait("document.querySelector('#first-nickname input')");
-  assert.equal(await evaluate('isSecureContext'),false);
-  await evaluate("{const form=document.querySelector('#first-nickname');form.elements.nickname.value='同事';form.requestSubmit()}");
   await wait(`window.WenShu?.state().projectId==='${id}'&&WenShu.state().status==='synced'`);
+  assert.equal(await evaluate('isSecureContext'),false);
+  assert.equal(await evaluate("!!document.querySelector('#first-nickname')"),false);
+  assert.match(await evaluate("document.querySelector('[data-action=profile]').innerText.trim()"),/^访客-[0-9A-F]{8}$/);
   const share=await evaluate(`(async()=>{
     const {initializeWorkspace}=await import('/workspace-context.js');
     const {projectShareURL}=await import('/project-navigation.js');

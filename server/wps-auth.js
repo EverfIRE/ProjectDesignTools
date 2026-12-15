@@ -5,7 +5,7 @@ import {normalizeWpsAvatarUrl} from '../public/core/wps-identity.js';
 const DAY=86400000,STATE_TTL=600000,COMPLETE='/wps-auth-complete.html';
 const LOGIN_STATE='lw_wps_state';
 const stateTokenPattern=/^[A-Za-z0-9_-]{43}$/u;
-const callbackErrors=new Set(['WPS_UNAVAILABLE','WPS_STATE_INVALID','WPS_AUTH_DENIED','WPS_CODE_INVALID','WPS_RESPONSE_INVALID',
+const callbackErrors=new Set(['WPS_CONFIG_INVALID','WPS_TIMEOUT','WPS_NETWORK_ERROR','WPS_HTTP_ERROR','WPS_OAUTH_REJECTED','WPS_USER_REJECTED','WPS_UNAVAILABLE','WPS_STATE_INVALID','WPS_AUTH_DENIED','WPS_CODE_INVALID','WPS_RESPONSE_INVALID',
  'WPS_IDENTITY_INVALID','WPS_SESSION_EXPIRED','SERVER_BUSY','WPS_CLOUD_FILES_UNAVAILABLE','WPS_CLOUD_WIKI_UNAVAILABLE','WPS_CLOUD_SESSION_INVALID','WPS_CLOUD_IDENTITY_MISMATCH']);
 const token=()=>randomBytes(32).toString('base64url');
 function fail(status,code,message){throw Object.assign(new Error(message),{status,code});}
@@ -17,14 +17,36 @@ const validString=(value,max=256)=>typeof value==='string'&&value.trim()===value
 /** Opaque browser login sessions. Provider codes/tokens are never persisted or returned. */
 export function createWpsAuthentication({client,env=process.env,onLogout=async()=>{},onCloudRelationsAuthorized,now=Date.now,maxIdentities=10000,cloudFilesEnabled=false,cloudRelationsEnabled=false,wikiEnabled=false}={}){
  if(typeof now!=='function'||!Number.isSafeInteger(maxIdentities)||maxIdentities<1||maxIdentities>10000)throw new Error('WPS 身份会话配置无效');
- let configured=client,message='WPS 登录未配置。';
+ let configured=client,callbackOrigin='',message='WPS 登录未配置。';
  if(client===undefined){
   const appId=env.WENSHU_WPS_APP_ID,appSecret=env.WENSHU_WPS_APP_SECRET,redirectUri=env.WENSHU_WPS_REDIRECT_URI;
-  if(appId||appSecret||redirectUri)try{configured=createWpsOAuthClient({appId,appSecret,redirectUri});}catch{configured=null;message='WPS 应用配置无效，请联系管理员。';}
+  if(appId||appSecret||redirectUri)try{
+   configured=createWpsOAuthClient({appId,appSecret,redirectUri});
+   const url=new URL(redirectUri);
+   if(url.pathname!=='/api/auth/wps/callback'||['code','state','error'].some(key=>url.searchParams.has(key))){
+    configured=null;message='WPS 回调地址应使用 /api/auth/wps/callback，不能预设授权参数。';
+   }else callbackOrigin=url.origin;
+  }catch{configured=null;message='请检查服务器的 WPS 应用 ID、密钥和回调地址配置。';}
  }
  let available=false;
  try{const url=new URL(configured?.redirectUri);available=!!configured&&validString(configured.appId,128)&&/^[A-Za-z0-9_-]+$/.test(configured.appId)&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.hash&&['authorizationUrl','exchangeCode','fetchUser'].every(method=>typeof configured[method]==='function');}catch{}
- const states=new Map(),identities=new Map();
+ const states=new Map(),identities=new Map(),loginAttempts=new Map();
+ function originError(request){
+  if(!callbackOrigin)return '';
+  const scheme=request.socket.encrypted||request.headers['x-forwarded-proto']==='https'?'https':'http';
+  try{if(new URL(scheme+'://'+request.headers.host).origin===callbackOrigin)return '';}catch{}
+  return '请从 '+callbackOrigin+' 打开络简再登录 WPS，或联系管理员检查回调地址和反向代理配置。';
+ }
+ // Consume each OAuth state once, but retain its browser binding through provider I/O.
+ function cancelLogins(request){
+  const binding=cookie(request,LOGIN_STATE),id=cookie(request,'lw_wps_identity');
+  for(const pending of loginAttempts.values()){
+   if(pending.binding===binding||(id&&pending.previousId===id)){
+    states.delete(pending.state);
+    loginAttempts.delete(pending.binding);
+   }
+  }
+ }
  const appId=available?configured.appId:'';
  const makeCloudFlow=(id,prefix,stateCookie,setting,method)=>({id,prefix,stateCookie,method,
   available:available&&setting===true&&typeof configured[method]==='function',states:new Map(),grants:new Map(),attempts:new Map()});
@@ -39,7 +61,19 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
   fail(503,'WPS_CLOUD_FILES_UNAVAILABLE','当前 WPS 云文件授权未配置。');
  }
  function get(id){const value=identities.get(id);return value&&value.expiresAt>now()&&value.identity.appId===appId?value:null;}
- function current(request,required=true){enabled();const value=get(cookie(request,'lw_wps_identity'));if(!value&&required)fail(401,'WPS_LOGIN_REQUIRED','请先登录 WPS 账号。');return value;}
+ function checkExpectedAccount(request,active){
+  const expected=request.headers['x-wps-expected-principal'];
+  if(expected!==undefined&&active&&encodeURIComponent(JSON.stringify([active.appId,active.companyId,active.userId]))!==expected){
+   fail(409,'WPS_IDENTITY_CHANGED','WPS 登录账号已改变，请刷新后再操作。');
+  }
+ }
+ function current(request,required=true){
+  enabled();
+  const value=get(cookie(request,'lw_wps_identity'));
+  if(!value&&required)fail(401,'WPS_LOGIN_REQUIRED','请先登录 WPS 账号。');
+  checkExpectedAccount(request,value?.identity);
+  return value;
+ }
  function removeIdentity(id){
   identities.delete(id);
   for(const flow of cloudFlows){
@@ -54,7 +88,7 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
   const time=now();
   const expired=[...identities].filter(([,value])=>value.expiresAt<=time);
   for(const [id]of expired)removeIdentity(id);
-  for(const pending of [states,...cloudFlows.flatMap(flow=>[flow.states,flow.grants,flow.attempts])]){
+  for(const pending of [states,loginAttempts,...cloudFlows.flatMap(flow=>[flow.states,flow.grants,flow.attempts])]){
    for(const [key,value]of pending)if(value.expiresAt<=time)pending.delete(key);
   }
   await Promise.allSettled(expired.map(([id])=>onLogout(id)));
@@ -72,9 +106,9 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
   else enabled();
   const principal=flow?current(request):null;
   const returnTo=url.searchParams.get('returnTo')||COMPLETE;
-  if(returnTo!==COMPLETE)fail(400,'WPS_RETURN_INVALID','WPS 登录返回地址无效。');
+  if(url.searchParams.getAll('returnTo').length>1||returnTo!==COMPLETE)fail(400,'WPS_RETURN_INVALID','WPS 登录返回地址无效。');
   const flowStates=flow?.states??states;
-  if(flowStates.size>=1000)fail(429,'RATE_LIMITED','WPS 登录请求较多，请稍后重试。');
+  if((flow?flowStates:loginAttempts).size>=1000)fail(429,'RATE_LIMITED','WPS 登录请求较多，请稍后重试。');
   const state=(flow?.prefix??'')+token(),binding=token(),redirectUri=configured.redirectUri;
   let target;
   try { target=new URL(flow?configured[flow.method](state):configured.authorizationUrl(state)); }
@@ -85,6 +119,10 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
    const previous=flow.attempts.get(principal.id);
    if(previous)flow.states.delete(previous.state);
    flow.attempts.set(principal.id,pending);
+  }else{
+   cancelLogins(request);
+   pending.previousId=current(request,false)?.id;
+   loginAttempts.set(binding,pending);
   }
   flowStates.set(state,pending);
   setCookie(request,response,flow?.stateCookie??LOGIN_STATE,binding,600);
@@ -97,7 +135,19 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
   const flowStates=flow?.states??states,stateCookie=flow?.stateCookie??LOGIN_STATE;
   const pending=flowStates.get(state);
   let returnTo=COMPLETE,stateVerified=false;
+  function checkLogin(){
+   if(loginAttempts.get(pending.binding)!==pending||pending.expiresAt<=now()){
+    fail(400,'WPS_STATE_INVALID','WPS 登录已取消或被替换。');
+   }
+  }
+  function finishLogin(){
+   if(!flow&&stateVerified&&loginAttempts.get(pending.binding)===pending){
+    loginAttempts.delete(pending.binding);
+    setCookie(request,response,stateCookie,'',0);
+   }
+  }
   function complete(code){
+   finishLogin();
    if(flow&&stateVerified&&flow.attempts.get(pending.wpsSessionId)===pending){
     flow.attempts.delete(pending.wpsSessionId);
     setCookie(request,response,stateCookie,'',0);
@@ -119,31 +169,34 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
    if(flow)cloudEnabled(flow);
    else enabled();
    const binding=cookie(request,stateCookie),expected=pending&&Buffer.from(pending.binding),received=Buffer.from(binding);
-   if(!pending||pending.expiresAt<=now()||pending.redirectUri!==configured.redirectUri
+   if(url.searchParams.getAll('state').length!==1||!pending||pending.expiresAt<=now()||pending.redirectUri!==configured.redirectUri
       ||received.length!==expected.length||!timingSafeEqual(received,expected)){
     fail(400,'WPS_STATE_INVALID','WPS 登录状态已失效，请重新登录。');
    }
    flowStates.delete(state);
    stateVerified=true;
    returnTo=pending.returnTo;
-   if(!flow)setCookie(request,response,stateCookie,'',0);
    if(flow)cloudPrincipal();
+   else{
+    checkLogin();
+    if(current(request,false)?.id!==pending.previousId)fail(400,'WPS_STATE_INVALID','WPS 身份已改变。');
+   }
    if(url.searchParams.has('error'))fail(401,'WPS_AUTH_DENIED','WPS 授权已取消。');
    const code=url.searchParams.get('code');
-   if(!validString(code,8192))fail(400,'WPS_CODE_INVALID','WPS 授权码无效。');
+   if(url.searchParams.getAll('code').length!==1||!validString(code,8192))fail(400,'WPS_CODE_INVALID','WPS 授权码无效。');
    const startedAt=now(),credential=await configured.exchangeCode(code);
    if(!Number.isSafeInteger(credential?.expiresIn)||credential.expiresIn<1)fail(502,'WPS_RESPONSE_INVALID','WPS 凭证有效期无效。');
-   if(flow){
-    cloudPrincipal();
-    if(!validString(credential.accessToken,16384)||!/^[\x21-\x7e]+$/u.test(credential.accessToken))fail(502,'WPS_RESPONSE_INVALID','WPS 授权凭证无效。');
-   }
+   if(flow)cloudPrincipal();else checkLogin();
+   if(!validString(credential.accessToken,16384)||!/^[\x21-\x7e]+$/u.test(credential.accessToken))fail(502,'WPS_RESPONSE_INVALID','WPS 授权凭证无效。');
    const user=await configured.fetchUser(credential.accessToken);
+   if(!flow)checkLogin();
    const avatarUrl=normalizeWpsAvatarUrl(user?.avatar);
    const identity={appId,companyId:user?.companyId,userId:user?.id,name:user?.name,...(avatarUrl?{avatarUrl}:{})};
    if(!validString(identity.companyId)||!validString(identity.userId)||typeof identity.name!=='string'
       ||identity.name.length>256||/[\u0000-\u001f\u007f]/.test(identity.name)){
     fail(502,'WPS_IDENTITY_INVALID','WPS 返回的账号信息不完整。');
    }
+   identity.name=identity.name.trim();
    const principal=flow?cloudPrincipal():null;
    const expiresAt=Math.min(startedAt+DAY,startedAt+credential.expiresIn*1000,principal?.expiresAt??Infinity);
    if(expiresAt<=now())fail(401,'WPS_SESSION_EXPIRED','WPS 身份已过期，请重新登录。');
@@ -153,8 +206,13 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
     }
     flow.grants.set(principal.id,Object.freeze({accessToken:credential.accessToken,expiresAt}));
    }else{
-    await remove(cookie(request,'lw_wps_identity'));
+    if(pending.previousId){
+     await remove(pending.previousId);
+     checkLogin();
+     if(expiresAt<=now())fail(401,'WPS_SESSION_EXPIRED','WPS 身份已过期，请重新登录。');
+    }
     if(identities.size>=maxIdentities)fail(503,'SERVER_BUSY','WPS 身份会话已满，请稍后重试。');
+    finishLogin();
     const id=token();
     identities.set(id,{id,identity,expiresAt});
     setCookie(request,response,'lw_wps_identity',id,Math.max(1,Math.floor((expiresAt-now())/1000)));
@@ -168,7 +226,7 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
   }
  }
 
- return {available,appId,get,current,prune,
+ return {available,configurationError:available?'':message,appId,get,current,prune,
   cloudFilesAvailable:cloudFiles.available,cloudFileGrant:id=>cloudGrant(cloudFiles,id),clearCloudFileGrant:(id,grant)=>clearCloudGrant(cloudFiles,id,grant),
   cloudRelationsAvailable:cloudRelations.available,cloudRelationGrant:id=>cloudGrant(cloudRelations,id),clearCloudRelationGrant:(id,grant)=>clearCloudGrant(cloudRelations,id,grant),
   cloudWikiAvailable:cloudWiki.available,cloudWikiGrant:id=>cloudGrant(cloudWiki,id),clearCloudWikiGrant:(id,grant)=>clearCloudGrant(cloudWiki,id,grant),
@@ -177,18 +235,27 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
    if(!url.pathname.startsWith('/api/auth/wps/'))return false;
    await prune();
    const endpoint=url.pathname.slice('/api/auth/wps/'.length);
-   if(endpoint==='status'&&request.method==='GET'){const value=available?current(request,false):null;json(response,200,{available,authenticated:!!value,...(value?{identity:{...value.identity}}:{}),...(!available?{message}:{})});return true;}
+   const problem=available?originError(request):message;
+   if(endpoint==='status'&&request.method==='GET'){
+    const value=problem?null:current(request,false);
+    json(response,200,{available:!problem,authenticated:!!value,...(value?{identity:{...value.identity}}:{}),...(problem?{message:problem}:{})});
+    return true;
+   }
+   if(available&&problem)fail(400,'WPS_CONFIG_INVALID',problem);
    const flow=cloudFlows.find(item=>endpoint===item.id+'/start');
    if((endpoint==='start'||flow)&&request.method==='GET'){begin(request,response,url,flow);return true;}
    if(endpoint==='callback'&&request.method==='GET'){await callback(request,response,url);return true;}
    if(endpoint==='logout'&&request.method==='POST'){
     request.resume();
-    await remove(cookie(request,'lw_wps_identity'));
+    const active=get(cookie(request,'lw_wps_identity'))?.identity;
+    checkExpectedAccount(request,active);
+    cancelLogins(request);
+    if(active)await remove(cookie(request,'lw_wps_identity'));
     for(const name of ['lw_wps_identity',LOGIN_STATE,...cloudFlows.map(item=>item.stateCookie)])setCookie(request,response,name,'',0);
     json(response,200,{ok:true});return true;
    }
    fail(405,'METHOD_NOT_ALLOWED','此 WPS 登录请求方法不受支持。');
   },
-  close(){for(const store of [states,identities,...cloudFlows.flatMap(flow=>[flow.states,flow.grants,flow.attempts])])store.clear();},
+  close(){for(const store of [states,loginAttempts,identities,...cloudFlows.flatMap(flow=>[flow.states,flow.grants,flow.attempts])])store.clear();},
  };
 }

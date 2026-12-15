@@ -57,6 +57,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   let app;
   try {
     const args = argumentsFor(process.argv.slice(2));
+    // Keep the application secret out of renderer, plugin and utility subprocesses.
+    const wpsEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('WENSHU_WPS_')));
+    delete process.env.WENSHU_WPS_APP_SECRET;
     const options = args && await withLanDomain(args);
     if (!options) console.log('--lan 启用局域网域名，管理员可设置 lan.config.json 或 WENSHU_LAN_DOMAIN。--no-lan 临时停用。');
     if (!options) console.log('用法：node server/index.js [--port 3210] [--host 0.0.0.0] [--data-dir 路径] [--choose-data-dir] [--http] [--trust-local-https] [--local-https-setup|--no-local-https-setup] [--no-material-plugin]\n--choose-data-dir 在启动前输入服务器的数据目录，回车保留启动配置中的目录。\n默认 HTTPS。环境变量：PORT、HOST、DATA_DIR、WENSHU_HTTP、WENSHU_TLS_CERT、WENSHU_TLS_KEY、WENSHU_TLS_NAMES、WENSHU_PUBLIC_URL、WENSHU_MATERIAL_PLUGIN（off 停用材质插件）');
@@ -75,7 +78,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         if (directory) options.dataDir = directory;
       }
       if (interactive && !options.service) options.desktopNickname = desktopNickname;
-      app = await createApp(options);
+      app = await createApp({...options,wpsEnv});
       let stopping = false;
       const stop = async () => {
         if (stopping) return;

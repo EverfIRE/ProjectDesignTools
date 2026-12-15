@@ -446,3 +446,65 @@ test('WPS logout during a durable write prevents a later authenticated snapshot 
  }
  finally{release();fs.rename=original;syncBuiltinESMExports();}
 });
+
+test('WPS logout checks the selected account and promptly removes it from other editors’ presence',async t=>{
+ const f=await fixture(t),owner=await f.login('owner'),editor=await f.login('editor');
+ const headers={'X-WPS-Expected-Principal':encodeURIComponent(JSON.stringify(['fixture_app','company','editor']))};
+ const wrong=await f.request('/api/projects',{cookie:owner.cookie,headers,body:{name:'身份已切换',accessMode:'wps'}});
+ assert.equal(wrong.status,409);
+ assert.equal(wrong.data.code,'WPS_IDENTITY_CHANGED');
+ const created=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'协作状态',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'editor',role:'editor'}]}});
+ const projectId=created.data.project.id;
+ const projectUrl='/api/projects/'+projectId;
+ assert.equal((await f.request(projectUrl+'/join',{cookie:owner.cookie,headers,body:{}})).status,409);
+ assert.equal((await f.request(projectUrl+'/access',{cookie:owner.cookie,token:created.data.token,method:'PUT',headers,body:{expectedRevision:0,accessMode:'wps',wpsMembers:[]}})).status,409);
+ const joined=await f.request('/api/projects/'+projectId+'/join',{cookie:editor.cookie,body:{}});
+ async function connect({token,clientId}){
+  const socket=new WebSocket('ws://127.0.0.1:'+f.app.port+'/ws');
+  t.after(()=>socket.terminate());
+  await once(socket,'open');
+  socket.send(JSON.stringify({type:'hello',projectId,token,clientId}));
+  await once(socket,'message');
+  return socket;
+ }
+ const observer=await connect(created.data);
+ const peers=async expected=>{
+  const signal=AbortSignal.timeout(3000);
+  while(true){
+   const message=JSON.parse(String((await once(observer,'message',{signal}))[0]));
+   if(message.type==='peers'&&message.peers.length===expected)return message.peers;
+  }
+ };
+ const both=peers(2);
+ await connect(joined.data);
+ await both;
+ const logout=id=>f.request('/api/auth/wps/logout',{cookie:editor.cookie,body:{},headers:{
+  'X-WPS-Expected-Principal':encodeURIComponent(JSON.stringify(['fixture_app','company',id])),
+ }});
+ assert.equal((await logout('owner')).status,409);
+ assert.equal((await f.request('/api/auth/wps/status',{cookie:editor.cookie})).data.authenticated,true);
+ const remaining=peers(1);
+ assert.equal((await logout('editor')).status,200);
+ assert.equal((await remaining)[0].clientId,created.data.clientId);
+});
+
+test('WPS names retain full Chinese characters at session and directory limits',async t=>{
+ const name='周'.repeat(47)+'𠮷'+'吴'.repeat(78)+'𠮷';
+ const f=await fixture(t,{wpsOAuthClient:{...provider(),async fetchUser(id){return {id,companyId:'company',name:'  '+name+'  '};}}});
+ const owner=await f.login('owner');
+ const result=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'姓名验证',accessMode:'wps'}});
+ assert.equal(result.status,201);
+ assert.equal(result.data.wpsIdentity.name,name);
+ assert.equal(result.data.nickname,'周'.repeat(47));
+ const record=JSON.parse(await readFile(projectRecordPath(f.dataDir,result.data.project.id),'utf8'));
+ assert.deepEqual(Object.values(record.wpsParticipantNames),[name.slice(0,127)]);
+});
+
+test('WPS server accepts isolated service configuration without changing the parent environment',async t=>{
+ const env={WENSHU_WPS_APP_ID:'fixture',WENSHU_WPS_APP_SECRET:'private-test-value',WENSHU_WPS_REDIRECT_URI:'https://login.example/api/auth/wps/callback'};
+ const f=await fixture(t,{wpsOAuthClient:undefined,wpsEnv:env});
+ const status=await f.request('/api/auth/wps/status');
+ assert.equal(status.data.available,false);
+ assert.match(status.data.message,/https:\/\/login\.example/);
+ assert.doesNotMatch(JSON.stringify(status.data),/private-test-value/);
+});

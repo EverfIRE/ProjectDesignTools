@@ -29,7 +29,7 @@ test('Windows service uses its verified Node copy, reports the failing path and 
   const data=path.join(base,'test data');
   await mkdir(logs);await mkdir(data);
   execFileSync(path.join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),
-    ['/nologo','/target:exe','/reference:System.ServiceProcess.dll','/reference:System.Web.Extensions.dll','/out:'+exe,path.resolve('scripts/LuojianService.cs')],{windowsHide:true});
+    ['/nologo','/target:exe','/reference:System.Security.dll','/reference:System.ServiceProcess.dll','/reference:System.Web.Extensions.dll','/out:'+exe,path.resolve('scripts/LuojianService.cs')],{windowsHide:true});
   await writeFile(runtime,'outdated');
   const vars={LJ_FILE:runtime,LJ_NODE:process.execPath,LJ_LOG:log};
   ps(String.raw`$source=Find-LuojianNode $env:LJ_NODE
@@ -85,4 +85,24 @@ test('Windows service repair grants only service SID access to a restricted depl
     'verified'`,env);
   assert.equal(result,'verified');
   assert.equal(await readFile(path.join(data,'projects','keep.txt'),'utf8'),'keep');
+});
+
+test('Windows WPS service configuration keeps the key out of administrator settings, output and child utilities',async()=>{
+  const [script,service,installer,main,packaging]=await Promise.all([
+    'scripts/configure-wps.ps1','scripts/LuojianService.cs','scripts/windows-service.ps1','server/index.js','scripts/package.mjs'
+  ].map(file=>readFile(file,'utf8')));
+  assert.match(script,/#Requires -RunAsAdministrator/);
+  assert.match(script,/Read-Host 'WPS APPKEY' -AsSecureString/);
+  assert.match(script,/SetAccessRuleProtection\(\$true,\$false\)/);
+  assert.match(script,/FileSystemAccessRule\]::new\(\$sid,'Read','Allow'\)/);
+  assert.match(script,/ProtectedData\]::Protect\(/);
+  assert.match(script,/\[IO.File\]::Create\(\$stage,4096,\[IO.FileOptions\]::WriteThrough,\$acl\)/);
+  assert.match(script,/\[IO.File\]::Replace\(\$stage,\$file,/);
+  assert.doesNotMatch(script,/\$env:WENSHU_WPS|Start-Process|Write-(?:Output|Host).*\$(?:values|secret|plain)/i);
+  assert.doesNotMatch(installer,/APP_SECRET|APPKEY/);
+  assert.match(installer,/reference:System.Security.dll/);
+  assert.match(service,/ProtectedData.Unprotect\(ciphertext, null, DataProtectionScope.LocalMachine\)/);
+  assert.doesNotMatch(service,/Arguments = .*WPS|Log\(.*(?:values|ciphertext|plain)/);
+  assert.match(main,/delete process.env.WENSHU_WPS_APP_SECRET;[\s\S]*await withLanDomain\(args\)/);
+  assert.match(packaging,/runtimeScripts = new Set\(\[[^\]]*'scripts\/configure-wps.ps1'/);
 });

@@ -1,9 +1,8 @@
 import { SMART_DOCUMENT_LIMITS } from './core/smart-document.js';
-import { loadSmartActorAvatars, readSmartContacts, setSmartContactSelection, smartActorMarkup } from './smart-document-render.js';
+import { contactNameHints, smartContactLabel as nameOf, loadSmartActorAvatars, readSmartContacts, setSmartContactSelection, smartActorMarkup } from './smart-document-render.js';
 import { wpsContactId } from './smart-document-contact-actor.js';
 import { normalizeWpsAvatarUrl } from './wps-login.js';
 
-const nameOf = person => person.name || person.id;
 const wpsPartnerMemberId = /^wps-partner:[a-f0-9]{64}$/u;
 const partnerHandle = /^p_[a-f0-9]{32}$/u;
 const partnerCursor = /^d_[a-f0-9]{32}$/u;
@@ -45,7 +44,7 @@ export function smartContactDirectory(document) {
 
 export function bindSmartContactPicker(editor, directory, canEdit, {
   listDirectory, listProjectParticipants, listEnterpriseDirectory, enterpriseDirectoryAvailable, listPartnerDirectory,
-  reminderAddress, queueReminder, onDismiss,
+  reminderAddress, queueReminder, onDismiss, currentContact,
 } = {}) {
   const owner = editor.ownerDocument, win = owner.defaultView;
   const lifetime = new win.AbortController();
@@ -103,6 +102,14 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
     const initiallySelected = address ? new Set(selected.keys()) : undefined;
     let tablePeople = new Map([...directory(), ...selected]);
     for (const [id, person] of recentPeople) if (!tablePeople.has(id)) tablePeople.set(id, person);
+    const account = currentContact?.();
+    const self = account && wpsContactId.test(account.id) ? account : undefined;
+    const origins = new Map();
+    if (self) {
+      origins.set(self.id, '项目成员');
+      tablePeople.delete(self.id);
+      tablePeople = new Map([[self.id, self], ...tablePeople]);
+    }
     const participantAvatars = new Map();
     const directoryMembers = new Map(), loadedCursors = new Set();
     const directoryAvatars = new Map();
@@ -192,7 +199,18 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
       popup.style.maxHeight = `${Math.max(80, Math.min(380, flip ? above : below))}px`;
       popup.style.top = `${Math.max(8, flip ? rect.top - popup.offsetHeight - 4 : rect.bottom + 4)}px`;
     }
+    function describePerson(option, person, hints) {
+      const hint = hints.get(person.id);
+      const me = person.id === self?.id;
+      if (!me && !hint) return;
+      const origin = me ? '我' : origins.get(person.id) ?? '表格联系人';
+      const info = hint ? origin + ' · ' + hint : origin;
+      option.querySelector('.sd-contact-person').dataset.contactHint = info;
+      option.setAttribute('aria-description', info);
+      option.title = nameOf(person) + ' · ' + info;
+    }
     function paintDirectorySelection() {
+      const hints = contactNameHints([...directoryDraft.values()]);
       directorySelectionLabel.textContent = directoryDraft.size ? `已选择 ${directoryDraft.size}` : '暂未选择数据';
       directorySelected.replaceChildren(...[...directoryDraft.values()].map(person => {
         const option = owner.createElement('button');
@@ -200,6 +218,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
         option.dataset.contactDirectoryRemove = person.id;
         option.setAttribute('aria-label', `移除${nameOf(person)}`);
         option.innerHTML = `${directoryActorMarkup(person)}<span aria-hidden="true">×</span>`;
+        describePerson(option, person, hints);
         return option;
       }));
       loadSmartActorAvatars(directorySelected);
@@ -224,7 +243,11 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
       const scrollTop = focused || paged && owner.activeElement === more ? list.scrollTop : 0;
       const query = search.value.trim().toLocaleLowerCase('zh-CN');
       const people = currentPeople();
-      const matches = [...people.values()].filter(person => nameOf(person).toLocaleLowerCase('zh-CN').includes(query));
+      const all = [...people.values()];
+      const hints = browse ? new Map() : contactNameHints(all);
+      const myself = self && people.has(self.id) && ['我', '本人'].includes(query);
+      const matches = !query ? all : all.filter(person => nameOf(person).toLocaleLowerCase('zh-CN').includes(query)
+        || !browse && (person.id.toLocaleLowerCase('zh-CN').includes(query) || myself && person.id === self.id));
       const recent = source === 'recent' ? matches
         : source === 'table' && !query ? [...recentPeople.keys()].map(id => people.get(id)) : [];
       const recentMatches = new Set(recent.map(person => person.id));
@@ -240,6 +263,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
         option.dataset.contactPerson = person.id;
         option.toggleAttribute('data-contact-recent', recentMatches.has(person.id));
         option.innerHTML = `${directoryActorMarkup(person)}<span data-contact-check aria-hidden="true"></span>`;
+        describePerson(option, person, hints);
         option.setAttribute('aria-pressed', String((directoryDraft ?? selected).has(person.id)));
         return option;
       });
@@ -264,7 +288,8 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
         remaining.textContent = '请继续搜索以缩小联系人范围';
         list.append(remaining);
       }
-      add.hidden = source !== 'table' || !query || [...people.values()].some(person => nameOf(person).toLocaleLowerCase('zh-CN') === query);
+      add.hidden = source !== 'table' || participantsPending || !query || myself || matches.some(person =>
+        nameOf(person).toLocaleLowerCase('zh-CN') === query || hints.get(person.id)?.toLocaleLowerCase('zh-CN') === query);
       if (more) {
         const restoreSearch = owner.activeElement === more;
         more.hidden = !paged || !(nextCursor || retryDirectory);
@@ -315,14 +340,20 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
         const result = await listProjectParticipants({ signal });
         if (!isCurrent()) return;
         if (!Array.isArray(result?.contacts)) throw Error('项目成员数据无效');
-        const participants = new Map();
+        let participants = new Map();
         for (const person of result.contacts) {
           if (!validDirectoryPerson(person, wpsContactId)) continue;
+          origins.set(person.id, '项目成员');
           participants.set(person.id, { id:person.id, name:person.name });
           const avatarUrl = normalizeWpsAvatarUrl(person.avatarUrl);
           if (avatarUrl) participantAvatars.set(person.id, avatarUrl);
         }
         for (const [id, person] of tablePeople) if (!participants.has(id)) participants.set(id, person);
+        if (self) {
+          const current = self.name ? self : participants.get(self.id);
+          participants.delete(self.id);
+          participants = new Map([[self.id, current], ...participants]);
+        }
         tablePeople = participants;
         participantsMessage = '';
       } catch {
@@ -390,6 +421,9 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
           if (!validDirectoryPerson(member, validId)) continue;
           if (paged && directoryMembers.size >= maxDirectoryItems && !directoryMembers.has(member.id)) { reachedLimit = true; break; }
           directoryMembers.set(member.id, { id: member.id, name: member.name });
+          if (requestedSource === 'project') origins.set(member.id, '项目成员');
+          else if (enterprise && !origins.has(member.id)) origins.set(member.id, '企业成员');
+          else if (partner && partnerKind === 'contacts') origins.set(member.id, '关联组织');
           if (requestedSource === 'project' || enterprise) {
             const avatarUrl = normalizeWpsAvatarUrl(member.avatarUrl);
             if (avatarUrl) directoryAvatars.set(member.id, avatarUrl);

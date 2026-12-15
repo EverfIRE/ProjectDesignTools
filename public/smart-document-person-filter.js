@@ -1,6 +1,6 @@
 import { formatSmartPerson, isSmartPersonMetadataField, smartRecordMetadataValue } from './core/smart-document-query.js';
 import { isSmartContactViewerOperand, supportsSmartContactViewerFilter } from './core/smart-document.js';
-import { esc } from './smart-document-render.js';
+import { esc, contactNameHints, personDisplayLabel } from './smart-document-render.js';
 
 const many = operator => operator === 'in' || operator === 'notIn';
 const exact = operator => operator === 'eq' || operator === 'ne' || many(operator);
@@ -17,7 +17,7 @@ export function smartPersonFilterInputAttrs(table, fieldId, value) {
 
 export function smartPersonFilterValueAttrs(field, value) {
   const preserve = field?.type === 'contact' && (isSmartContactViewerOperand(value) || Array.isArray(value))
-    || (Array.isArray(value) || personId(value)) && isSmartPersonMetadataField(field);
+    || (Array.isArray(value) || personId(value) || typeof value === 'string' && value) && isSmartPersonMetadataField(field);
   return preserve ? `value="${esc(shownValue(value))}" data-person-filter-value="${esc(JSON.stringify(value))}"` : `value="${esc(value)}"`;
 }
 
@@ -35,22 +35,21 @@ export function readSmartFilterInput(input, operator) {
 }
 
 function peopleFor(table, field) {
-  const people = new Map(), scope = field.trackedFieldIds && new Set(field.trackedFieldIds);
+  const people = new Map(), signatures = new Set(), scope = field.trackedFieldIds && new Set(field.trackedFieldIds);
   for (const record of table.records) {
     const contacts = field.type === 'contact' ? record.values[field.id] ?? [] : [smartRecordMetadataValue(record, field.type, scope)];
     for (const person of contacts) {
+      if (typeof person === 'string' && person.trim()) signatures.add(person);
       if (person?.id && (!people.has(person.id) || !people.get(person.id).name && person.name)) people.set(person.id, person);
     }
   }
-  const names = new Map();
-  for (const person of people.values()) {
-    const name = lower(formatSmartPerson(person));
-    names.set(name, (names.get(name) ?? 0) + 1);
-  }
-  return [...people.values()].map(person => {
-    const name = formatSmartPerson(person);
-    return { id: person.id, name, label: names.get(lower(name)) > 1 && name !== person.id ? `${name} · ${person.id}` : name };
-  }).sort((left, right) => left.name.localeCompare(right.name, 'zh-CN') || left.id.localeCompare(right.id));
+  const entries = [...people.values(), ...signatures];
+  const hints = contactNameHints(entries);
+  return entries.map(person => ({
+    id: person.id ?? person, signature: typeof person === 'string',
+    name: formatSmartPerson(person), label: personDisplayLabel(person, hints),
+  })).sort((left, right) => left.name.localeCompare(right.name, 'zh-CN') || left.id.localeCompare(right.id));
+
 }
 
 export function bindSmartPersonFilters(root, getTable, { buttonCondition = false } = {}) {
@@ -93,14 +92,17 @@ export function bindSmartPersonFilters(root, getTable, { buttonCondition = false
     const { people, search, results, input, operator, field } = active;
     const query = lower(search.value.trim()), current = readSmartFilterInput(input, operator);
     const viewing = isSmartContactViewerOperand(current);
-    const selected = new Set((Array.isArray(current) ? current : [current]).map(item => personId(item) ?? item));
+    const operands = Array.isArray(current) ? current : [current];
+    const selected = new Set(operands.map(item => field.type === 'contact' ? item : personId(item)));
+    const signatures = new Set(operands.filter(item => typeof item === 'string'));
     const matches = people.filter(person => lower(person.name).includes(query) || lower(person.id).includes(query));
     const options = matches.slice(0, 120).map(person => {
       const option = owner.createElement('button');
       option.type = 'button';
-      option.dataset.personFilterChoice = person.id;
+      if (person.signature) option.dataset.personFilterSignature = person.id;
+      else option.dataset.personFilterChoice = person.id;
       option.textContent = person.label;
-      option.setAttribute('aria-pressed', String(selected.has(person.id)));
+      option.setAttribute('aria-pressed', String((person.signature ? signatures : selected).has(person.id)));
       return option;
     });
     results.replaceChildren(...options);
@@ -169,26 +171,27 @@ export function bindSmartPersonFilters(root, getTable, { buttonCondition = false
       search.focus();
       return;
     }
-    const choice = event.target.closest('[data-person-filter-choice], [data-person-filter-viewer]');
+    const choice = event.target.closest('[data-person-filter-choice], [data-person-filter-signature], [data-person-filter-viewer]');
     if (!active || !active.results.contains(choice)) return;
-    const { input, operator, results, search, field } = active, id = choice.dataset.personFilterChoice;
+    const { input, operator, results, search, field } = active;
+    const key = choice.hasAttribute('data-person-filter-signature') ? 'personFilterSignature' : 'personFilterChoice';
+    const id = choice.dataset[key];
     const viewing = choice.hasAttribute('data-person-filter-viewer');
-    const selected = viewing ? { currentViewer:true } : field.type === 'contact' ? id : { personId:id };
+    const plain = field.type === 'contact' || key === 'personFilterSignature';
+    const selected = viewing ? { currentViewer:true } : plain ? id : { personId:id };
     let value = selected;
     if (many(operator) && !viewing) {
       const previous = readSmartFilterInput(input, operator);
       value = Array.isArray(previous) ? [...previous] : [];
-      const index = value.findIndex(item => personId(item) === id || field.type === 'contact' && item === id);
-      const legacyIndex = value.indexOf(id);
+      const index = value.findIndex(item => plain ? item === id : personId(item) === id);
       if (index >= 0) value.splice(index, 1);
-      else if (legacyIndex >= 0) value[legacyIndex] = selected;
       else value.push(selected);
     }
     input.value = shownValue(value);
     selections.set(input, { text: input.value, value });
     if (many(operator) && !viewing) {
       paint();
-      ([...results.children].find(option => option.dataset.personFilterChoice === id) ?? search).focus();
+      ([...results.children].find(option => option.dataset[key] === id) ?? search).focus();
     } else {
       close(true);
     }

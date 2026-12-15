@@ -1,16 +1,18 @@
-// Complete the same required first-visit form a new browser user sees.
-// Existing workspace profiles are intentionally left untouched.
+// Seed a browser's existing nickname only in the isolated test workspace.
+// Read the actual ID so a directory switch never inherits another user's name.
 export async function useTestNickname(send,name='测试') {
   await send('Page.enable');
   return send('Page.addScriptToEvaluateOnNewDocument',{source:`(()=>{
-    const watcher=new MutationObserver(()=>{
-      const form=document.querySelector('#first-nickname');
-      if(!form)return;
-      watcher.disconnect();
-      form.elements.nickname.value=${JSON.stringify(name)};
-      form.requestSubmit();
-    });
-    watcher.observe(document,{childList:true,subtree:true});
-    window.addEventListener('pagehide',()=>watcher.disconnect(),{once:true});
+    const request=window.fetch;
+    window.fetch=async function(resource,...args) {
+      const response=await request.call(this,resource,...args);
+      if(resource==='/api/v1/workspace' && response.ok) {
+        const {workspaceId}=await response.clone().json();
+        const prefix='linkweave:workspace:'+workspaceId+':linkweave:';
+        if(!localStorage.getItem(prefix+'wiki-nickname')&&!localStorage.getItem(prefix+'nickname'))
+          localStorage.setItem(prefix+'nickname',${JSON.stringify(name)});
+      }
+      return response;
+    };
   })()`});
 }

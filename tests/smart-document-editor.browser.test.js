@@ -9685,3 +9685,62 @@ test('smart document themes update open editors, previews, forms and views witho
   await evaluate("await editor.selectView('grid')");
   assert.equal(await evaluate('JSON.stringify(editor.getDocument())===original'),true);
 });
+
+test('contact picker distinguishes verified self, other members and local namesakes and clears stale requests', { skip: !executable, timeout: 60000 }, async t => {
+  const { evaluate } = await setup(t);
+  const me = 'wps:' + 'a'.repeat(64), other = 'wps:' + 'b'.repeat(64);
+  await evaluate(`(async () => {
+    const table = sample.tables[0];
+    table.fields.push({ id:'owner', title:'负责人', type:'contact' });
+    table.records[1].values.owner = [{ id:'local_contact', name:'张三' }];
+    window.viewerId = '${me}';
+    window.participantRequests = [];
+    await reopen(true, {
+      actorContact:{ id:viewerId, name:'张三' }, readViewerContactId:()=>viewerId,
+      listProjectParticipants: ({signal}) => new Promise(resolve => participantRequests.push({signal,resolve})),
+    });
+    window.searchUser = value => {
+      const input = document.querySelector('[data-contact-search]');
+      input.value = value;
+      input.dispatchEvent(new Event('input',{ bubbles:true }));
+    };
+    window.openPicker = () => document.querySelector('[data-record-row=a] [data-contact-open]').click();
+    window.namesakes = () => [...document.querySelectorAll('[data-contact-person]')].map(button =>
+      [button.dataset.contactPerson,button.getAttribute('aria-description')]);
+    openPicker();
+  })()`);
+  assert.equal(await evaluate("searchUser('其他人'), document.querySelector('[data-contact-add]').hidden"), true);
+  await evaluate(`participantRequests[0].resolve({contacts:[{id:'${other}',name:'张三'},{id:'${me}',name:'旧名'}]})`);
+  assert.deepEqual(await evaluate("searchUser('张三'), namesakes()"), [
+    [me,'我 · aaaaaa'], [other,'项目成员 · bbbbbb'], ['local_contact','表格联系人 · ontact'],
+  ]);
+  assert.deepEqual(await evaluate("searchUser('bbbbbb'), namesakes()"), [[other,'项目成员 · bbbbbb']]);
+  assert.deepEqual(await evaluate("searchUser('本人'), namesakes()"), [[me,'我 · aaaaaa']]);
+  assert.deepEqual(await evaluate(`document.querySelector('[data-contact-person]').click(),
+    JSON.parse(document.querySelector('[data-record-row=a] [data-cell-field=owner]').value)`), [{id:me,name:'张三'}]);
+  await evaluate("openPicker(), openPicker(), window.viewerId=undefined, editor.refreshViewer()");
+  assert.equal(await evaluate("participantRequests[1].signal.aborted"), true);
+  assert.deepEqual(await evaluate("openPicker(), searchUser('本人'), namesakes()"), []);
+});
+
+test('contact autosave waits for a second directory selection and then persists both cells', { skip: !executable, timeout: 60000 }, async t => {
+  const { evaluate } = await setup(t);
+  const id = 'wps:' + 'd'.repeat(64);
+  await evaluate(`(async () => {
+    const table = sample.tables[0];
+    table.fields.push({ id:'owner', title:'负责人', type:'contact', multipleContacts:false });
+    table.records[1].values.owner = [{id:'local', name:'同事'}];
+    await reopen(true,{autosave:true,listNotificationRecipients:()=>new Promise(resolve=>window.finishLookup=resolve)});
+    document.querySelector('[data-record-row=a] [data-contact-open]').click();
+    document.querySelector('[data-contact-person=local]').click();
+    document.querySelector('[data-record-row=b] [data-contact-open]').click();
+    document.querySelector('[data-contact-directory-open]').click();
+  })()`);
+  await new Promise(resolve=>setTimeout(resolve,300));
+  assert.equal(await evaluate('persisted.length'),0);
+  await evaluate(`finishLookup({contacts:[{id:'${id}',name:'新同事'}]})`);
+  await evaluate(`(document.querySelector('[data-contact-person="${id}"]').click(),
+    document.querySelector('[data-contact-directory-confirm]').click())`);
+  for (let i=0; i<40 && !await evaluate('persisted.length'); i++) await new Promise(resolve=>setTimeout(resolve,30));
+  assert.deepEqual(await evaluate('persisted.map(doc=>doc.tables[0].records.slice(0,2).map(record=>record.values.owner[0].id))'),[['local',id]]);
+});

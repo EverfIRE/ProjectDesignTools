@@ -1,3 +1,4 @@
+import {useTestNickname} from './helpers/test-nickname.js';
 import {createResource} from '../public/core/resources.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -34,9 +35,8 @@ async function browser(t,url,nickname){
  }poll()})`);
  const click=selector=>run(`document.querySelector(${JSON.stringify(selector)}).click()`);
  const shot=async name=>{if(process.env.LUOJIAN_COLLAB_IMAGES)await writeFile(path.join(process.env.LUOJIAN_COLLAB_IMAGES,name+'.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));};
+ await useTestNickname(send,nickname);
  await send('Page.navigate',{url});
- await wait('document.querySelector("#first-nickname input")',18000);
- await run(`{const f=document.querySelector('#first-nickname');f.elements.nickname.value='${nickname}';f.requestSubmit()}`);
  await wait("window.WenShu?.state().ready&&WenShu.state().status==='synced'");
  return {run,wait,click,send,shot};
 }

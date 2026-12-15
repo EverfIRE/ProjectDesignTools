@@ -83,3 +83,6 @@ if (!$resolved) {
     Write-Warning "域名尚未就绪。可先尝试 $direct，请联系管理员配置内网 DNS。"
 }
 else {Write-Host "浏览器访问地址  $Url"}
+if (!$Server -and $trusted -and $resolved -and (Test-Path -LiteralPath (Join-Path $root 'open-luojian.cmd'))) {
+    Write-Host '使用当前电脑的登录名进入工作空间，请双击接入包中的 open-luojian.cmd。'
+}

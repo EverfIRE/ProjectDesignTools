@@ -1,3 +1,4 @@
+import {wpsPrincipal} from './wps-login.js';
 import { ACCESS_MODES } from './project-access.js';
 import {projectAccessValues} from './project-access-fields.js';
 import {homeDraftDirty} from './wiki-home-drafts.js';
@@ -14,8 +15,8 @@ function httpError(body,status){return Object.assign(new Error(body?.message||bo
 /** File bodies are streamed by the browser; never materialize an archive in JavaScript. */
 export function createProjectImportTransport({fetchImpl=globalThis.fetch,XMLHttpRequestImpl=globalThis.XMLHttpRequest}={}){
  const endpoint=job=>`/api/project-imports/${encodeURIComponent(job.importId)}`;
- async function request(url,job,{method='GET',body,timeout=30000}={}){
-  const response=await fetchImpl(url,{method,headers:{Authorization:`Bearer ${job.token}`,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(timeout)});
+ async function request(url,job,{method='GET',body,expectedWps,timeout=30000}={}){
+  const response=await fetchImpl(url,{method,headers:{Authorization:`Bearer ${job.token}`,...(expectedWps?{'X-WPS-Expected-Principal':encodeURIComponent(wpsPrincipal(expectedWps))}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(timeout)});
   const data=await response.json().catch(()=>({message:response.ok?'服务器响应不完整，请查询导入结果。':'服务器请求失败。'}));
   if(!response.ok)throw httpError(data,response.status);
   return data;
@@ -36,7 +37,7 @@ export function createProjectImportTransport({fetchImpl=globalThis.fetch,XMLHttp
     signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted){abort();return;}xhr.send(file);
    });
   },
-  commit:(job,fields)=>request(`${endpoint(job)}/commit`,job,{method:'POST',body:fields,timeout:projectTransferTimeout(job.summary?.mediaBytes,15*60*1000)}),
+  commit:(job,fields,expectedWps)=>request(`${endpoint(job)}/commit`,job,{method:'POST',body:fields,expectedWps,timeout:projectTransferTimeout(job.summary?.mediaBytes,15*60*1000)}),
   status:job=>request(endpoint(job),job),
   remove:job=>request(endpoint(job),job,{method:'DELETE',timeout:15000})
  };
@@ -95,15 +96,16 @@ export function createProjectImportController({transport=createProjectImportTran
    update({phase:'idle',fileName:'',summary:null,error:'',loaded:0,total:0,projectName:'',projectId:''});
    await remove(previous);return true;
   },
-  commit(fields){
+  commit(fields,expectedWps){
    if(flight)return flight;
    if(view.phase!=='ready'||!job)return Promise.resolve(false);
    let payload;try{payload=validateImportFields(fields);}catch(error){update({error:errorText(error)});return Promise.resolve(false);}
    const own=job;update({phase:'committing',error:''});
    flight=(async()=>{
-    try{complete(await transport.commit(own,payload));return true;}
+    try{complete(await transport.commit(own,payload,expectedWps));return true;}
     catch(error){
-     if(terminal.has(error.status))failExpired(error);
+     if(['WPS_IDENTITY_CHANGED','WPS_LOGIN_REQUIRED'].includes(error.code))update({phase:'ready',error:errorText(error)});
+     else if(terminal.has(error.status))failExpired(error);
      else if(definitelyRejected.has(error.status))update({phase:'ready',error:errorText(error)});
      else update({phase:'uncertain',error:'尚未收到恢复结果。请查询结果，确认服务器是否已完成导入。'});
      return false;

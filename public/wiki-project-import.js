@@ -1,3 +1,4 @@
+import {confirmedWpsIdentity} from './wps-login.js';
 import {projectAccessFields,bindProjectAccessFields} from './project-access-fields.js';
 import {$,esc,icon,modal,closeModal} from './wiki-ui.js';
 
@@ -53,7 +54,7 @@ export function createProjectImportWizard({controller,getNickname=()=>'',onOpen=
   const container=root();
   container.addEventListener('input',capture);
   container.addEventListener('change',event=>{if(event.target.id==='project-zip-file'&&event.target.files[0]){clearPasswords();controller.upload(event.target.files[0]);}});
-  container.addEventListener('submit',event=>{if(event.target.id!=='project-import-form')return;event.preventDefault();capture();localError='';controller.commit(fields);});
+  container.addEventListener('submit',event=>{if(event.target.id!=='project-import-form')return;event.preventDefault();capture();localError='';controller.commit(fields,confirmedWpsIdentity(event.target));});
   container.addEventListener('click',async event=>{
    const el=event.target.closest('button');if(!el)return;
    if(el.hasAttribute('data-import-cancel')){fields={};localError='';await controller.cancel();}

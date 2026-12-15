@@ -522,7 +522,7 @@
 .sd-person-filter [data-person-filter-menu][hidden] { display: none; }
 .sd-person-filter [data-person-filter-search] { width: 100%; }
 .sd-person-filter [data-person-filter-results] { max-height: 165px; overflow: auto; }
-.sd-person-filter [data-person-filter-choice] { overflow-wrap: anywhere; white-space: normal; }
+.sd-person-filter :is([data-person-filter-choice], [data-person-filter-signature]) { overflow-wrap: anywhere; white-space: normal; }
 .sd-rule > [data-smart-relative-date], .sd-reader-rule > [data-smart-relative-date] { flex: none; }
 [data-smart-relative-date] + input[hidden] { display: none; }
 .sd-rule:has(> input[data-smart-fixed-date-field]:not([hidden])) { flex-wrap: wrap; }

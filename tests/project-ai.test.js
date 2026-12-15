@@ -502,8 +502,6 @@ test('AI creates a signed review checklist, browser edits one item and AI reads 
     const target = new URL(link);
     target.searchParams.delete('view');
     await send('Page.navigate',{url:`https://127.0.0.1:${app.port}${target.pathname}${target.search}${target.hash}`});
-    await wait(`location.hash===${JSON.stringify(target.hash)}&&(document.querySelector("#first-nickname")||window.WenShu?.state().status==="synced")`);
-    await evaluate(`{const form=document.querySelector('#first-nickname');if(form){form.elements.nickname.value='评审员';form.requestSubmit()}}`);
     await wait(`location.hash===${JSON.stringify(target.hash)}&&window.WenShu?.state().status==="synced"&&document.querySelector("[data-open-resource-editor]")`);
     await evaluate('document.querySelector("[data-open-resource-editor]").click()');
   }

@@ -1,3 +1,4 @@
+import {confirmedWpsIdentity,readWpsStatus} from './wps-login.js';
 import {createProjectImportTransport} from './project-import.js';
 import {createLocalProject} from './wiki-demo.js';
 import {activateLocalMedia,clearLocalMedia} from './local-media.js';
@@ -68,10 +69,10 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
  const assertForm=form=>{if(!form.isConnected||!getDialog().open||$('[data-project-form]')!==form)throw operationError('DIALOG_CLOSED','操作表单已关闭，请重新打开。');};
  function submit(form,task,{guarded=true}={}){
   form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('[type="submit"]');try{return await run(async()=>{
-   assertForm(form);button.disabled=true;const data=new FormData(form);if(guarded)await guard();assertForm(form);return await task(data);
+   assertForm(form);button.disabled=true;const data=new FormData(form),expectedWps=confirmedWpsIdentity(form);if(guarded)await guard();assertForm(form);return await task(data,expectedWps);
   },{guarded:false});}catch(error){formError(error,form);}finally{if(button.isConnected&&!busy)button.disabled=false;}};
  }
- function fields({name='',server=true,storageChoice=false}={}){return `${storageChoice?'<label class="field"><span>保存位置</span><select name="storage"><option value="local">本地工程</option><option value="server">服务器工程</option></select></label>':''}<label class="field"><span>工程名称</span><input name="name" required maxlength="120" value="${esc(name)}" autofocus></label><label class="field"><span>昵称</span><input name="nickname" required maxlength="48" value="${esc(session.preferredNickname||session.nickname||'本机用户')}" autocomplete="nickname"></label><div data-server-fields ${server?'':'hidden'}>${storageChoice?'<p class="modal-note">服务端会为工程分配独立目录。</p>':''}${projectAccessFields()}</div><div data-local-fields ${server?'hidden':''}><button type="button" class="button outline small" data-choose-folder>选择本地文件夹</button><span class="folder-state" data-folder-state>请选择可写的空文件夹</span></div>`;}
+ function fields({name='',server=true,storageChoice=false}={}){return `${storageChoice?'<label class="field"><span>保存位置</span><select name="storage"><option value="local">本地工程</option><option value="server">服务器工程</option></select></label>':''}<label class="field"><span>工程名称</span><input name="name" required maxlength="120" value="${esc(name)}" autofocus></label><label class="field"><span>昵称</span><input name="nickname" required maxlength="48" value="${esc(session.ordinaryNickname||'本机用户')}" autocomplete="nickname"></label><div data-server-fields ${server?'':'hidden'}>${storageChoice?'<p class="modal-note">服务端会为工程分配独立目录。</p>':''}${projectAccessFields()}</div><div data-local-fields ${server?'hidden':''}><button type="button" class="button outline small" data-choose-folder>选择本地文件夹</button><span class="folder-state" data-folder-state>请选择可写的空文件夹</span></div>`;}
  function folderButton(){const button=$('[data-choose-folder]'),form=$('[data-project-form]');if(!button)return;button.onclick=async()=>{try{await run(async()=>{
   assertForm(form);const handle=await pickWritableFolder();assertForm(form);folderHandle=handle;$('[data-folder-state]').textContent='文件夹：'+handle.name;
  },{guarded:false});}catch(error){if(error.name!=='AbortError')formError(error,form);}};}
@@ -239,7 +240,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
  async function importServerFile(file){
    show('导入服务器工程','', '<p data-project-error role="status">正在上传并校验备份…</p>');const loading=$('[data-project-error]'),transport=createProjectImportTransport();let job;
    try{job=await transport.upload(file,{onProgress:p=>{if(loading.isConnected)loading.textContent=p.stage==='checking'?'上传完成，正在校验备份…':`正在上传 ${Math.round(p.loaded/Math.max(1,p.total)*100)}%`;}});if(!loading.isConnected||!getDialog().open){await transport.remove(job);return;}
-    show('恢复为服务器工程','',`<form data-project-form>${fields({name:job.summary?.name||'导入工程',server:true})}<p data-project-error class="form-error" role="status"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button class="button primary" type="submit">导入工程</button></div></form>`);bindClose();const form=$('[data-project-form]');bindAccess(form);submit(form,async values=>{const data=Object.fromEntries(values);let result;try{result=await transport.commit(job,{name:data.name,nickname:data.nickname,...projectAccessValues(values)});}catch(error){const status=await transport.status(job);if(status.state!=='complete')throw error;result=status.result;}session.enter(result);await opened();});
+    show('恢复为服务器工程','',`<form data-project-form>${fields({name:job.summary?.name||'导入工程',server:true})}<p data-project-error class="form-error" role="status"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button class="button primary" type="submit">导入工程</button></div></form>`);bindClose();const form=$('[data-project-form]');bindAccess(form);submit(form,async (values,expectedWps)=>{const data=Object.fromEntries(values);let result;try{result=await transport.commit(job,{name:data.name,nickname:data.nickname,...projectAccessValues(values)},expectedWps);}catch(error){const status=await transport.status(job);if(status.state!=='complete')throw error;result=status.result;}session.enter(result);await opened();});
    }catch(error){formError(error);}
  }
 
@@ -286,8 +287,8 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
    if(!canShow())return;folderHandle=null;show('新建工程','',`<form data-project-form>${fields({server:false,storageChoice:true})}<p data-project-error class="form-error" role="alert"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button class="button primary" type="submit">创建</button></div></form>`);bindClose();folderButton();
    const form=$('[data-project-form]'),select=form.elements.storage,binding=bindAccess(form,{isServer:()=>select.value==='server'});
    select.onchange=()=>{const server=select.value==='server';$('[data-server-fields]').hidden=!server;$('[data-local-fields]').hidden=server;binding.refresh();};
-   submit(form,async data=>{const name=String(data.get('name')||'').trim(),nickname=String(data.get('nickname')||'').trim(),wps=data.get('storage')==='server'&&data.get('accessMode')==='wps',handle=folderHandle;if(!name||!wps&&!nickname)throw new Error('请输入工程名称和昵称');const blank=createLocalProject();blank.name=name;
-    if(data.get('storage')==='server')await session.create({name,...(!wps?{nickname}:{}),...projectAccessValues(data),documents:blank.documents,pages:[],home:blank.home});
+   submit(form,async (data,expectedWps)=>{const name=String(data.get('name')||'').trim(),nickname=String(data.get('nickname')||'').trim(),wps=data.get('storage')==='server'&&data.get('accessMode')==='wps',handle=folderHandle;if(!name||!wps&&!nickname)throw new Error('请输入工程名称和昵称');const blank=createLocalProject();blank.name=name;
+    if(data.get('storage')==='server')await session.create({name,...(!wps?{nickname}:{}),...projectAccessValues(data),documents:blank.documents,pages:[],home:blank.home},{expectedWps});
     else{
      const record=await session.createLocalProject({name,project:blank,kind:'local',folder:handle});
      if(record.folderSyncError)toast('工程已保存到浏览器，文件夹同步失败：'+record.folderSyncError,'error');
@@ -298,16 +299,20 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
   },
   async join(id='',{role,nickname,auto=false}={}){
    if(!canShow())return;
-   const initialRole=role==='reader'?'reader':'editor',initialNickname=nickname||session.preferredNickname||session.nickname||'访客';
+   const initialRole=role==='reader'?'reader':'editor',initialNickname=nickname||session.ordinaryNickname||'访客';
    show('加入服务器工程','',`<form data-project-form><label class="field"><span>工程编号</span><input name="projectId" required maxlength="64" value="${esc(id)}"></label><label class="field"><span>访问身份</span><select name="role"><option value="editor" ${initialRole==='editor'?'selected':''}>编辑者</option><option value="reader" ${initialRole==='reader'?'selected':''}>阅读者</option></select></label><label class="field" data-password-field><span>密码</span><input name="password" type="password" required maxlength="128" autocomplete="current-password"></label><p data-access-status role="status"></p><p data-project-error class="form-error" role="alert"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button class="button primary" type="submit">加入</button></div></form>`);
    bindClose();const form=$('[data-project-form]'),binding=bindLifetime(bindJoinAccess(form,{session,autoStart:false}),form);
    let roleChosen=!!role;form.elements.role.addEventListener('change',()=>{roleChosen=true;});
-   submit(form,async data=>{await session.join({...Object.fromEntries(data),...(binding.access?.mode==='wps'?{}:{nickname:initialNickname})},{assertCurrent:()=>assertForm(form)});assertForm(form);await opened();});
+   submit(form,async (data,expectedWps)=>{await session.join({...Object.fromEntries(data),...(expectedWps?{}:{nickname:initialNickname})},{expectedWps,assertCurrent:()=>assertForm(form)});assertForm(form);await opened();});
    try{
     const access=await binding.refresh();assertForm(form);
     if(!access||form.elements.projectId.value.trim().toUpperCase()!==String(id).trim().toUpperCase())return;
-    if(!roleChosen){form.elements.role.value=access.mode==='public-read'?'reader':'editor';form.elements.role.dispatchEvent(new Event('change',{bubbles:true}));}
-    if(auto&&!passwordRequired(access,form.elements.role.value))await run(async()=>{assertForm(form);await session.join({...Object.fromEntries(new FormData(form)),...(access.mode==='wps'?{}:{nickname:initialNickname})},{assertCurrent:()=>assertForm(form)});assertForm(form);await opened();});
+    if(!roleChosen&&access.mode!=='wps'){form.elements.role.value=access.mode==='public-read'?'reader':'editor';form.elements.role.dispatchEvent(new Event('change',{bubbles:true}));}
+    if(auto&&access.mode==='wps'){
+     if(binding.authenticated)form.requestSubmit();
+     return;
+    }
+    if(auto&&!passwordRequired(access,form.elements.role.value))await run(async()=>{assertForm(form);await session.join({...Object.fromEntries(new FormData(form)),nickname:initialNickname},{assertCurrent:()=>assertForm(form)});assertForm(form);await opened();});
    }catch(error){formError(error,form);}
   },
   async access(){
@@ -321,7 +326,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
     const access=await session.getAccess(source.projectId);if(!loading.isConnected||!getDialog().open)return;assertSource();if(access.mode==='wps'&&access.canManageAccess!==true)throw new Error('只有 WPS 项目所有者可以管理访问设置。');
     show('访问设置','',`<form data-project-form><p>${esc(source.project.name)} · ${esc(source.projectId)}</p>${projectAccessFields({existingAccess:access})}<p class="hint-note">保存后，其他成员需按新设置重新加入；你的当前页面会保留。</p><p data-project-error class="form-error" role="alert"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button type="submit" class="button primary">保存访问设置</button></div></form><section class="project-manager" data-project-ai-access hidden></section><section class="project-manager" data-project-plugin-rules hidden></section>`);
     bindClose();const form=$('[data-project-form]');bindAccess(form,{existingAccess:access});
-    submit(form,async data=>{assertSource();await session.updateAccess(projectAccessValues(data,{existingAccess:access}));if(form.isConnected&&getDialog().open&&$('[data-project-form]')===form)close();toast('访问设置已保存，其他成员需按新设置重新加入。');});
+    submit(form,async (data,expectedWps)=>{assertSource();await session.updateAccess(projectAccessValues(data,{existingAccess:access}),{expectedWps});if(form.isConnected&&getDialog().open&&$('[data-project-form]')===form)close();toast('访问设置已保存，其他成员需按新设置重新加入。');});
     const panels={
      projectId:source.projectId,
      isCurrent:()=>{try{assertForm(form);assertSource();return true;}catch{return false;}},
@@ -354,7 +359,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
     assertForm(form);assertProjectSource(session,source,{allowRevisionChange:staysOpen});
     if(kind==='local')await session.deleteLocalProject(record.id,{expectedVersion:record.version,...(recordOnly?{recordOnly:true,bindingId:record.bindingId,confirmName:record.name,storageWorkspaceId:record.storageWorkspaceId,linkedBindings:record.linkedBindings}:{})});else{let room=source.room,project=source.project;
      if(current&&!session.writable)throw operationError('READ_ONLY','当前工程不可编辑');
-     if(!current){const joined=await session.request(`/api/projects/${encodeURIComponent(record.id)}/join`,{password:data.get('password'),nickname:session.nickname||'本机用户',role:'editor'});assertForm(form);assertProjectSource(session,source);if(joined.access?.mode==='wps'&&joined.access.canManageAccess!==true)throw new Error('只有 WPS 项目所有者可以永久删除工程。');if(joined.project.id!==record.id||joined.project.name!==record.name||(record.revision!==undefined&&joined.project.revision!==record.revision))throw operationError('STALE_REVISION','工程已更新，请重新打开删除操作。');room={projectId:joined.project.id,token:joined.token};project=joined.project;}
+     if(!current){const joined=await session.request(`/api/projects/${encodeURIComponent(record.id)}/join`,{password:data.get('password'),nickname:session.ordinaryNickname||'本机用户',role:'editor'});assertForm(form);assertProjectSource(session,source);if(joined.access?.mode==='wps'&&joined.access.canManageAccess!==true)throw new Error('只有 WPS 项目所有者可以永久删除工程。');if(joined.project.id!==record.id||joined.project.name!==record.name||(record.revision!==undefined&&joined.project.revision!==record.revision))throw operationError('STALE_REVISION','工程已更新，请重新打开删除操作。');room={projectId:joined.project.id,token:joined.token};project=joined.project;}
      await deleteServerProject(room,project);if(wasActive)session.leave();
     }
     try{localStorage.removeItem(aliasKey(kind,record));}catch{}
@@ -365,10 +370,10 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
    if(!canShow()||!session.project||!session.writable||copy&&!session.activeLocalProjectId)return;if(session.isShared&&!canManageCurrent()){toast('迁移会删除服务器源工程，只有 WPS 项目所有者可以执行。','error');return;}folderHandle=null;const toLocal=session.isShared,source=captureProjectSource(session);
    const title=copy?'复制到服务器':toLocal?'迁移到本地':'迁移到服务器';
    const description=copy?'页面、资料和媒体将复制为独立的服务器工程。校验通过后会打开服务器副本，本地工程会保留。':'目标工程和媒体保存、校验完成后，再移除源工程。';
-   show(title,'',`<form data-project-form>${fields({name:session.project.name,server:!toLocal})}<p class="modal-note">${description}</p><p data-project-error class="form-error" role="status"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button class="button primary" type="submit">${copy?'复制工程':'开始迁移'}</button></div></form>`);bindClose();folderButton();const form=$('[data-project-form]');bindAccess(form,{isServer:()=>!toLocal});submit(form,async values=>{
+   show(title,'',`<form data-project-form>${fields({name:session.project.name,server:!toLocal})}<p class="modal-note">${description}</p><p data-project-error class="form-error" role="status"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button class="button primary" type="submit">${copy?'复制工程':'开始迁移'}</button></div></form>`);bindClose();folderButton();const form=$('[data-project-form]');bindAccess(form,{isServer:()=>!toLocal});submit(form,async (values,expectedWps)=>{
     assertProjectSource(session,source);const data=Object.fromEntries(values),handle=folderHandle,onProgress=message=>{assertProjectSource(session,source);assertForm(form);if(!session.writable)throw operationError('READ_ONLY','当前工程不可编辑');form.querySelector('[data-project-error]').textContent=message;};
     if(toLocal)await migrateServerToLocal({session,name:data.name,folderHandle:handle,onProgress});
-    else await (copy?copyLocalToServer:migrateLocalToServer)({session,fields:{name:data.name,nickname:data.nickname,...projectAccessValues(values)},onProgress});
+    else await (copy?copyLocalToServer:migrateLocalToServer)({session,expectedWps,fields:{name:data.name,nickname:data.nickname,...projectAccessValues(values)},onProgress});
     await opened();toast(copy?'已打开服务器副本':'工程迁移完成');
    });
   },
@@ -481,7 +486,13 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
    if(shared){
     const saved=session.currentSavedRoom?.();if(saved?.projectId===shared&&session.restore())return {restored:true};
     try{const access=await session.getAccess(shared),role=query.get('view')==='read'||access.mode==='public-read'?'reader':'editor';
-     if(!passwordRequired(access,role)){const nickname=session.preferredNickname||(session.nickname!=='本机用户'&&session.nickname)||'访客';await session.join({projectId:shared,nickname,role});clearLocalMedia();return {restored:true};}
+     if(access.mode==='wps'){
+      const status=await readWpsStatus();
+      if(status.authenticated){
+       await session.join({projectId:shared},{expectedWps:status.identity});
+       clearLocalMedia();return {restored:true};
+      }
+     }else if(!passwordRequired(access,role)){const nickname=(session.ordinaryNickname!=='本机用户'&&session.ordinaryNickname)||'访客';await session.join({projectId:shared,nickname,role});clearLocalMedia();return {restored:true};}
     }catch{ /* Unknown policy and failed joins use the guarded join form. */ }
     await session.openDemo();return {restored:false,join:shared};
    }

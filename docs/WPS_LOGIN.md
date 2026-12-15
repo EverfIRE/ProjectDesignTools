@@ -4,10 +4,10 @@
 
 ## 1. 开放平台准备
 
-使用可以实际开通用户授权的 WPS 开放平台应用，取得 APPID、APPKEY，并申请最小权限 `kso.user_base.read`。在开发者后台的安全配置中登记文枢授权回调地址，例如：
+使用可以实际开通用户授权的 WPS 开放平台应用，取得 APPID、APPKEY，并申请最小权限 `kso.user_base.read`。在开发者后台的安全配置中登记络简授权回调地址，例如：
 
 ```
-https://wenshu.example.com/api/auth/wps/callback
+https://luojian.example.com/api/auth/wps/callback
 ```
 
 应使用实际部署、用户可以访问的地址，并按控制台要求完成应用发布/可用范围配置。WPS 对个人应用的公开说明存在差异，本版不保证任意个人账号都能自行申请；以你的开发者后台可开通的应用类型和权限为准。
@@ -24,11 +24,42 @@ https://wenshu.example.com/api/auth/wps/callback
 | `WENSHU_WPS_APP_SECRET` | 应用 APPKEY，仅保存在服务端受保护环境 |
 | `WENSHU_WPS_REDIRECT_URI` | 后台登记的完整授权回调地址 |
 
-在配置了这些变量的同一环境中启动文枢。APPKEY 不要放入项目、浏览器代码、工程 ZIP、聊天或截图。生产环境建议使用 HTTPS 反向代理；服务器须能访问 `https://openapi.wps.cn`。反向代理应正确传递 Host 和 HTTPS 协议信息，并转发 WebSocket。
+在配置了这些变量的同一环境中启动络简。APPKEY 不要放入项目、浏览器代码、工程 ZIP、聊天或截图。生产环境建议使用 HTTPS 反向代理。服务器须能访问 `https://openapi.wps.cn`。反向代理应保留对外的 Host（含非默认端口），由代理覆盖设置 `X-Forwarded-Proto: https`，并转发 WebSocket。代理访问日志应屏蔽回调查询串中的授权码和 state。
 
-用户应通过回调地址对应的同一服务来源访问文枢。若从另一个局域网 IP/域名开始登录，浏览器无法把绑定在原来源的登录事务 Cookie 带到不同来源的回调中；请统一入口域名和登记回调。公开文档未明确所有私网地址/localhost 的注册支持范围，实际以开放平台控制台校验为准。
+用户应通过回调地址对应的同一服务来源访问络简。若从另一个局域网 IP/域名开始登录，浏览器无法把绑定在原来源的登录事务 Cookie 带到不同来源的回调中；请统一入口域名和登记回调。公开文档未明确所有私网地址/localhost 的注册支持范围，实际以开放平台控制台校验为准。
 
 配置缺失或无效、WPS 不可达、用户取消授权、返回身份无效时均拒绝签发 WPS 项目会话。不会改用项目密码或开放访问作为回退。配置状态可由 `GET /api/auth/wps/status` 检查，该接口不会返回 APPKEY 或 OAuth token。
+
+### Windows 服务安装与配置
+
+使用 `start.bat` 的服务器由 Windows 的 LocalService 账号运行，交互式终端中的临时变量不会自动传入服务。请先从新版部署目录运行一次 `start.bat` 完成安装，然后从同一目录打开**管理员权限的 64 位 Windows PowerShell 5.1**，依次执行下列命令。升级已有服务时，先确认服务配置指向本次更新的部署目录。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\configure-wps.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\windows-service.ps1 -Action Restart
+node .\scripts\wps-preflight.mjs https://luojian.example.com
+```
+
+1. 第一条命令依次询问 APPID、完整回调 URL 和 APPKEY。请使用不含查询参数的回调地址。密钥在隐藏提示中输入，勿粘进命令行。重新配置时需再次输入密钥，同一应用默认沿用原目录设置。
+2. 需要启用第 6 节的企业目录与联系人时，在第一条命令末尾加 `-Directory`，按提示提供企业 ID、根部门 ID，只有取得企业邮箱授权时才选 `y`。加 `-DisableDirectory` 可关闭目录。重启会中断在线编辑，请提前通知用户。
+3. 第三条命令将域名替换为用户实际访问的协议、主机和端口。若使用内置证书且 Node 未信任其签发机构，可在已信任该证书的浏览器访问下一节的状态地址。无参数预检读取当前终端，无法检查 Windows 服务的专用配置。
+
+服务专用配置存放在 `%ProgramFiles%\LuojianWorkspaceService\wps-login.dpapi`，覆盖同名的服务环境变量。使用 Windows [DPAPI 本机保护](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope?view=netframework-4.8.1)，文件只允许管理员、SYSTEM 和[络简服务 SID](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_sid_info) 读取。请勿分享、复制该文件，或把密钥写入 `service.json`。迁移到新机器时重新配置。卸载服务会保留设置，停用前可运行第一条命令并加 `-Remove`，确认后重启服务，原有服务环境变量仍会生效。
+
+### 接入前自查
+
+在部署目录运行下列命令。第一条检查当前进程环境中的登录配置，设置了联系人或部门目录时还会校验企业 ID、根部门 ID 和功能开关。第二条请换成实际访问地址，它只读取运行中服务的匿名状态，不发送本机密钥，也不跟随跳转。两条命令都不会发起 WPS 授权，失败时退出码为 1。
+
+```sh
+node scripts/wps-preflight.mjs
+node scripts/wps-preflight.mjs https://luojian.example.com
+```
+
+Windows 服务与交互式终端可能使用不同的环境变量，重点核对运行中服务的结果。两份 Compose 配置已支持传入第 2、6、7 节的登录与目录设置。修改环境变量后需要重新创建容器。可在容器里运行 `docker compose exec linkweave node scripts/wps-preflight.mjs` 检查实际环境。使用独立 HTTPS 配置时需加上 `-f compose.https.yaml`。不要将含密钥的 .env 或完整 Compose 配置输出分享给他人。
+
+1. 将三个变量设置在实际启动服务器的账号与进程环境里，重启服务。密钥首尾不要带空格。回调路径必须是 `/api/auth/wps/callback`，不能预填 `state`、`code` 或 `error`。
+2. 从用户将要使用的浏览器打开 `https://luojian.example.com/api/auth/wps/status`，先把域名换成实际地址。未登录时应看到 `available: true` 和 `authenticated: false`。若 `available: false`，根据 `message` 检查应用配置，或改用与回调完全相同的协议、主机和端口。这个检查只验证本地配置和访问来源，无法验证密钥是否正确、外网是否可达或租户是否已允许授权。
+3. 用实际测试账号发起一次授权。成功后再次访问状态接口，确认 `authenticated: true` 及 `identity` 中的应用、企业和用户 ID。网络失败或超时先检查服务器到 WPS 的网络。若授权失败，核对密钥、已登记回调、应用发布范围、权限和服务器时钟。取消或超时后重新发起，避免重复使用回调链接。
 
 ## 3. 创建项目与添加成员
 
@@ -47,19 +78,27 @@ https://wenshu.example.com/api/auth/wps/callback
 
 待授权成员可以先从项目链接完成 WPS 登录，查看登录面板中自己的企业 ID/用户 ID，再由创建者添加。未列入成员时仍无法进入项目。应用本身的 WPS 可用范围也须允许该账号授权。
 
+如果弹窗无法通知原窗口，授权完成并关闭弹窗后，可在原表单点击“重新检查登录”，确认账号后再提交。项目与图表左侧账号菜单均可退出本浏览器中的络简 WPS 会话。共用登录状态的其他标签页访问 WPS 项目时也需要重新登录。
+
 ## 4. 访问与管理
 
 成员打开项目链接并登录后，服务器决定其实际角色。创建者从“分享项目 → 访问设置”维护名单；修改后旧会话撤销，当前创建者取得新会话。移除成员后，其已有 HTTP、WebSocket、媒体 Cookie、导出链接和 API 权限均失效。
 
 客户端角色、昵称和访问设置缓存只用于展示，不能作为授权凭据。WPS 模式不接受项目密码提高权限；编辑者不能更改名单、切换访问模式或永久删除整个工程。创建者可以按访问设置明确切换回其他模式，届时所有旧会话也会重新认证。
 
-登录凭证只保存在服务器内存和 HttpOnly Cookie/已有文枢会话中，服务重启后需要重新登录；有效期不超过 WPS 返回的有效期和一天。更换 APPID 会改变账号作用域，原项目会拒绝错误应用的身份；变更应用前请先备份并规划成员迁移。
+登录时浏览器只取得不透明的 HttpOnly 会话 Cookie，服务端验证用户信息后不保留普通登录的访问令牌或刷新令牌。单独授权的云功能在服务器内存中保留短期访问令牌。服务重启后需要重新登录，有效期上限为 WPS 返回的凭证有效期与一天中的较短者。
+
+普通登录窗口的状态有效期为 10 分钟，只能使用一次。重新发起登录或退出时，之前绑定到当前浏览器的未完成登录作废。创建、加入、修改 WPS 访问设置或退出时，客户端可用 `X-WPS-Expected-Principal` 传递 `encodeURIComponent(JSON.stringify([appId, companyId, userId]))`。若实际登录账号已变化，服务端返回 `409 WPS_IDENTITY_CHANGED`，用户应先核对新账号再提交。该请求头只检查账号是否一致，权限始终由服务端会话和项目成员名单决定。
+
+更换 APPID 会改变账号作用域，原项目会拒绝错误应用的身份；变更应用前请先备份并规划成员迁移。
 
 ## 5. 备份和实际验收
 
 工程内容导出不包含 APPKEY、OAuth token 或登录会话。复制完整服务器数据目录可保留项目 WPS 成员设置；恢复到另一服务时应配置原应用，再重新登录。将工程 ZIP 导入为新项目时由创建者明确选择新的访问方式和成员配置，不从内容中的伪字段授予权限。
 
 本轮自动化使用独立本机 OAuth 测试服务，验证了浏览器弹窗、绑定 Cookie、回调、项目创建/成员管理、阅读者和未授权账号、旧权限失效及失败保护，没有借用现有浏览器的 WPS 会话。真实部署仍需用已注册应用分别验证创建者、阅读者、编辑者和名单外账号，并核对实际回调域名、应用可用范围和网络连通性。
+
+建议使用独立浏览器配置文件同时测试，不同标签页通常共用同一登录 Cookie。创建者和编辑者进入同一测试项目，确认阅读者不能写入、名单外账号不能加入，随后让编辑者退出，确认创建者看到的协作者列表同步移除该账号。再用两个共用 Cookie 的标签页测试切换账号，确认旧表单不会以新账号误提交。
 
 ## 6. 智能表格部门目录
 

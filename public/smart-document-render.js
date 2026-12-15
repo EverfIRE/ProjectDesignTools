@@ -1,4 +1,4 @@
-import { projectSmartRecords, projectSmartTable, formatSmartValue, formatSmartPerson, hasSmartDisplayFormat, isSmartPersonMetadataField, matchesSmartCondition, matchesSmartViewCondition, smartFormulaIssueLabel, smartKanbanGroupField, smartUnavailableRelationLabel } from './core/smart-document-query.js';
+import { projectSmartRecords, projectSmartTable, formatSmartValue, smartRecordMetadataValue, formatSmartPerson, hasSmartDisplayFormat, isSmartPersonMetadataField, matchesSmartCondition, matchesSmartViewCondition, smartFormulaIssueLabel, smartKanbanGroupField, smartUnavailableRelationLabel } from './core/smart-document-query.js';
 import { isAutomaticRecordLink, isRetiredSmartField, normalizeSmartPerson, recordLinkTableId, SMART_DOCUMENT_LIMITS, SMART_RATING_MAXIMUM, SMART_PHONE_LENGTH } from './core/smart-document.js';
 import { resolveSmartRelationTarget } from './core/smart-document-relation-sources.js';
 import { smartDateParts, smartDateTimeInShanghai } from './core/smart-document.js';
@@ -20,7 +20,7 @@ import { smartDepartmentLabel } from './core/smart-document-department.js';
 import { isSmartLookupField } from './core/smart-document-lookup.js';
 import { smartAutomationScheduledDate } from './core/smart-document-automation.js';
 import { smartAutomationUnavailableFields } from './core/smart-document-automation-events.js';
-import { readSmartContacts } from './smart-document-contact-actor.js';
+import { readSmartContacts, wpsContactId } from './smart-document-contact-actor.js';
 import { resolveSmartButtonLink, smartButtonEnabled } from './core/smart-document-button.js';
 import { SMART_ID_CARD_LENGTH } from './core/smart-document-id-card.js';
 import { parseSmartProgressValue, SMART_PROGRESS_DEFAULT_RANGE, smartProgressFill } from './core/smart-document-progress.js';
@@ -76,14 +76,81 @@ function fieldDescriptionMarkup(field) {
   return field.description ? `<span class="sd-field-description" data-field-description role="img" tabindex="0" aria-label="${esc(field.description)}" title="${esc(field.description)}">ⓘ</span>` : '';
 }
 export { readSmartContacts };
-const contactTags = people => people.map(person => `<span class="sd-tag sd-option-0">${esc(formatSmartPerson(person))}</span>`).join('');
+export function smartContactLabel(person) {
+  if (wpsContactId.test(person?.id) && !person.name?.trim()) return 'WPS 成员 · ' + person.id.slice(-6);
+  return formatSmartPerson(person);
+}
 
-function contactSelectionTags(people) {
+// Keep disambiguation local to the UI. Never append it to stored names or formula values.
+export function contactNameHints(people) {
+  const groups = new Map(), hints = new Map();
+  for (const person of people) {
+    if (!person) continue;
+    const label = smartContactLabel(person).trim().toLowerCase();
+    if (!groups.has(label)) groups.set(label, new Set());
+    groups.get(label).add(person.id ?? null);
+  }
+  for (const group of groups.values()) {
+    if (group.size < 2) continue;
+    group.delete(null); // Text signatures never own an account ID.
+    const used = new Set();
+    for (const id of [...group].sort((a,b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))) {
+      let hint = id.length <= 10 ? id : id.slice(-6);
+      for (let n = hint.length + 1; used.has(hint) && n <= id.length; n++) hint = id.slice(-n);
+      used.add(hint);
+      hints.set(id, hint);
+    }
+  }
+  return hints;
+}
+
+export function personDisplayLabel(person, hints) {
+  const name = smartContactLabel(person);
+  const hint = typeof person === 'string' && name ? '文字署名' : hints?.get(person?.id);
+  return hint ? name + ' · ' + hint : name;
+}
+
+// Scan each source column once, including filtered-out records. Share the same
+// labels across grouped rows, cards and editors without changing the projection.
+export function tablePersonHints(table, { includeAuthors = false } = {}) {
+  const fields = table.fields.filter(field => field.type === 'contact' || isSmartPersonMetadataField(field));
+  function* people() {
+    if (includeAuthors) {
+      for (const record of table.records) {
+        yield record.createdBy;
+        yield record.updatedBy;
+      }
+    }
+    for (const field of fields) {
+      const scope = field.trackedFieldIds && new Set(field.trackedFieldIds);
+      for (const record of table.records) {
+        if (field.type === 'contact') yield* record.values[field.id] ?? [];
+        else yield smartRecordMetadataValue(record, field.type, scope);
+      }
+    }
+  }
+  return fields.length || includeAuthors ? contactNameHints(people()) : undefined;
+}
+
+function groupTitle(group, context) {
+  const field = context.fieldsById.get(group.fieldId);
+  if (!group.value) return group.label;
+  if (isSmartPersonMetadataField(field)) return personDisplayLabel(group.value, context.personHints);
+  if (field?.type !== 'contact') return group.label;
+  if (Array.isArray(group.value)) return group.value.map(person => personDisplayLabel(person, context.personHints)).join('、') || group.label;
+  return personDisplayLabel({ id:group.value, name:group.label === group.value ? undefined : group.label }, context.personHints);
+}
+
+function contactTags(people, removable = false, hints = contactNameHints(people)) {
   return people.map(person => {
-    const label = esc(formatSmartPerson(person));
-    return `<span class="sd-tag sd-option-0 sd-contact-selection-tag"><span class="sd-contact-name" title="${label}">${label}</span><button type="button" data-contact-remove="${esc(person.id)}" aria-label="移除${label}">×</button></span>`;
+    const label = esc(smartContactLabel(person));
+    const hint = hints.get(person.id);
+    const title = hint ? label + ' · ' + esc(hint) : label;
+    if (!removable) return `<span class="sd-tag sd-option-0">${title}</span>`;
+    return `<span class="sd-tag sd-option-0 sd-contact-selection-tag"><span class="sd-contact-name" title="${title}">${title}</span><button type="button" data-contact-remove="${esc(person.id)}" aria-label="移除${label}"${hint ? ` aria-description="${esc(hint)}"` : ''}>×</button></span>`;
   }).join('');
 }
+const contactSelectionTags = (people, hints) => contactTags(people, true, hints);
 
 export function setSmartContactSelection(control, people) {
   const container = control.parentElement;
@@ -94,8 +161,8 @@ export function setSmartContactSelection(control, people) {
   container.querySelector('[data-contact-placeholder]').hidden = !!people.length;
 }
 
-export function smartActorMarkup(value) {
-  const label = formatSmartPerson(value);
+export function smartActorMarkup(value, hints) {
+  const label = personDisplayLabel(value, hints);
   if (!label) return '';
   const initial = String.fromCodePoint(label.trim().codePointAt(0) ?? 63);
   let url;
@@ -232,13 +299,13 @@ function nativeChoices(field, value, attrs, picker = false) {
 function choiceCellMarkup(field, value, attrs) {
   return `<div class="sd-choice-cell"><span class="sd-choice-paint" aria-hidden="true">${choiceTags(field, value)}</span>${nativeChoices(field, value, `class="sd-choice-control" ${attrs}`, true)}</div>`;
 }
-function gridInputMarkup(field, value, attrs, pending) {
+function gridInputMarkup(field, value, attrs, pending, personHints) {
   if (['select', 'multiSelect'].includes(field.type)) return choiceCellMarkup(field, value, attrs);
   if (field.type === 'progress') return progressInputMarkup(field, value, attrs);
   const paint = field.type === 'rating' || pending || !hasSmartDisplayFormat(field) || value == null || value === ''
     ? '' : `<span class="sd-formatted-paint" aria-hidden="true">${displayValue(field, value)}</span>`;
   if (field.type === 'date') return dateInputMarkup(field, value, attrs, paint);
-  const input = inputMarkup(field, value, attrs);
+  const input = inputMarkup(field, value, attrs, { personHints });
   return paint ? `<div class="sd-formatted-cell">${paint}${input}</div>` : input;
 }
 
@@ -249,10 +316,10 @@ function dateInputMarkup(field, value, attrs, paint = '') {
   return `<span data-smart-date${paint ? ' class="sd-formatted-cell"' : ''}${field.dateFormat?.markRestDays ? ' data-mark-rest-days' : ''}>${paint}<input type="${showTime ? 'datetime-local' : 'date'}" ${attrs} value="${esc(visible)}"${stored} aria-label="${esc(field.title)}"><button type="button" data-date-picker-open aria-label="选择${esc(field.title)}" aria-haspopup="dialog" aria-expanded="false">▦</button></span>`;
 }
 
-export function inputMarkup(field, value, attrs = '', { recordCell = false } = {}) {
+export function inputMarkup(field, value, attrs = '', { recordCell = false, personHints } = {}) {
   if (field.type === 'cascade') return cascadeCellMarkup(field, value, attrs, true);
   if (field.type === 'address') return addressCellMarkup(field, value, attrs, true);
-  if (smartReadOnlyTypes.has(field.type)) return `<output>${displayValue(field, value)}</output>`;
+  if (smartReadOnlyTypes.has(field.type)) return `<output>${displayValue(field, value, undefined, undefined, personHints)}</output>`;
   if (field.type === 'department') return departmentControlMarkup(field, value, attrs);
   if (field.type === 'richText') return richTextCellMarkup(field, value, attrs, true);
   if (field.type === 'attachment') return attachmentCellMarkup(field, value, attrs, true);
@@ -269,7 +336,7 @@ export function inputMarkup(field, value, attrs = '', { recordCell = false } = {
     const contacts = readSmartContacts(value);
     return `<span class="sd-contact-control" data-multiple-contacts="${field.multipleContacts !== false}"${field.noticeNewContact === true ? ' data-contact-notice' : ''}>
       <input type="hidden" data-contact-value ${attrs} value="${esc(typeof value === 'string' ? value : contacts.length ? JSON.stringify(contacts) : '')}">
-      <span data-contact-labels${contacts.length ? '' : ' hidden'}>${contactSelectionTags(contacts)}</span>
+      <span data-contact-labels${contacts.length ? '' : ' hidden'}>${contactSelectionTags(contacts, personHints)}</span>
       <button type="button" data-contact-open aria-label="${esc(field.title)}，选择联系人" aria-haspopup="dialog" aria-expanded="false"><span data-contact-placeholder${contacts.length ? ' hidden' : ''}>选择联系人</span><span aria-hidden="true">⌄</span></button>
     </span>`;
   }
@@ -513,7 +580,7 @@ export function formulaErrorMarkup(field, record) {
   return field.type === 'formula' ? formulaIssueMarkup(record.issues?.find(issue => issue.fieldId === field.id && issue.code === 'formula')) : '';
 }
 
-export function displayValue(field, value, link, owner) {
+export function displayValue(field, value, link, owner, personHints) {
   if (smartFieldSourceDeleted(field)) return '';
   if (field.type === 'duplicateMark') return value ? '<span class="sd-duplicate-mark" data-duplicate-mark><span aria-hidden="true">!</span>重复</span>' : '';
   const equal = field.type === 'fieldComparison' && value === '相同';
@@ -549,9 +616,9 @@ export function displayValue(field, value, link, owner) {
   }
   if (field.type === 'rating') return ratingDisplay(field, value);
   if (field.type === 'checkbox') return value === true ? '☑' : '☐';
-  if (field.type === 'contact') return contactTags(Array.isArray(value) ? value : []);
+  if (field.type === 'contact') return contactTags(Array.isArray(value) ? value : [], false, personHints);
   if (field.type === 'department') return departmentLabelsMarkup(value, field.departmentSettings?.fullPath);
-  if (isSmartPersonMetadataField(field)) return smartActorMarkup(value);
+  if (isSmartPersonMetadataField(field)) return smartActorMarkup(value, personHints);
   if (['select', 'multiSelect'].includes(field.type === 'ocrResult' ? smartOcrOutputType(field)
     : field.type === 'documentExtractionResult' ? smartExtractionOutputType(field) : field.type)) return choiceTags(field, value);
   return esc(formatSmartValue(field, value));
@@ -766,7 +833,7 @@ function gridFieldSections(fields, fieldGroups = []) {
 
 function groupRecordButton(group, context) {
   return context.editable && !context.preview ? button('add-group-record', '＋ 添加记录',
-    `data-write data-group-key="${esc(group.key)}" aria-label="在${esc(group.label)}添加记录"`) : '';
+    `data-write data-group-key="${esc(group.key)}" aria-label="在${esc(groupTitle(group, context))}添加记录"`) : '';
 }
 
 function renderGrid(projection, context) {
@@ -845,9 +912,9 @@ function renderGrid(projection, context) {
       } else if (field.type === 'button') {
         content = smartButtonMarkup(field, record, context.editable, context.fieldsById, context.printButtons);
       } else if (context.editable && !smartReadOnlyTypes.has(field.type)) {
-        content = gridInputMarkup(field, value, attrs, pending);
+        content = gridInputMarkup(field, value, attrs, pending, context.personHints);
       } else {
-        const display = formulaError || displayValue(field, value);
+        const display = formulaError || displayValue(field, value, undefined, undefined, context.personHints);
         const hint = generated ? ` aria-description="${generatedCellNotice}"${display ? '' : ` aria-label="${esc(field.title)}"`}`
           : isSmartPersonMetadataField(field) ? ' title="系统自动记录，不能手动编辑" aria-description="系统自动记录，不能手动编辑"' : '';
         const numericResult = field.type === 'averageScore' || field.type === 'periodGrowth';
@@ -865,7 +932,7 @@ function renderGrid(projection, context) {
   const renderGroups = items => items.map(group => {
     if (!group.records.some(record => hierarchy.visible.has(record.id))) return '';
     const collapsed = context.collapsed?.has(group.key);
-    const heading = `<tr class="sd-group-row"><th colspan="${columnSpan}"><button type="button" data-group-toggle="${esc(group.key)}" aria-expanded="${!collapsed}">${collapsed ? '▸' : '▾'} ${esc(group.label)} <span>${group.count}</span></button></th></tr>`;
+    const heading = `<tr class="sd-group-row"><th colspan="${columnSpan}"><button type="button" data-group-toggle="${esc(group.key)}" aria-expanded="${!collapsed}">${collapsed ? '▸' : '▾'} ${esc(groupTitle(group, context))} <span>${group.count}</span></button></th></tr>`;
     if (collapsed) return heading;
     const rows = group.children?.length ? renderGroups(group.children) : hierarchy.rows(group.records).map(record => renderRow(record, group.key)).join('');
     const control = groupRecordButton(group, context);
@@ -945,14 +1012,14 @@ function card(record, projection, context, draggable = false) {
   const safeCover = attachmentCover || typeof rawCover === 'string' && /^(https?:\/\/|data:image\/(png|jpeg|webp|gif);base64,)/i.test(rawCover) && !/[\u0000-\u001f]/.test(rawCover);
   const value = field && record.values[field.id];
   const title = field && (['select', 'multiSelect'].includes(field.type) ? choiceTags(field, value)
-    : recordTitleMarkup(field, record, context.linkPresentations.get(field.id)));
+    : recordTitleMarkup(field, record, context.linkPresentations.get(field.id), context.personHints));
   const fields = projection.fields.filter(f => f.id !== field?.id && f.id !== cover?.id).map(f => {
     const value = record.values[f.id];
     const display = formulaErrorMarkup(f, record) || (f.type === 'automation' ? automationStatusMarkup(f, record, context.automationNow, context.fieldsById, context.notificationsAvailable, context.unavailableAutomationFields.get(f.id), context.notificationsProjectInbox)
       : f.type === 'parentRecord' ? parentRecordMarkup(record, value, projection.table.id)
       : f.type === 'button' ? smartButtonMarkup(f, record, context.editable, context.fieldsById, context.printButtons)
       : f.type === 'attachment' || isSmartLookupField(f) && isSmartAttachmentList(value) ? attachmentCellMarkup(f, value)
-      : displayValue(f, value, context.linkPresentations.get(f.id), { tableId: projection.table.id, recordId: record.id })) || '—';
+      : displayValue(f, value, context.linkPresentations.get(f.id), { tableId: projection.table.id, recordId: record.id }, context.personHints)) || '—';
     return `<div class="sd-card-field">${context.options.showFieldNames !== false ? `<span>${esc(f.title)}${fieldDescriptionMarkup(f)}</span>` : ''}<div>${display}</div></div>`;
   }).join('');
   const coverImage = safeCover ? attachmentImageMarkup(attachmentCover || {}, rawCover, { cover: true }) : '';
@@ -967,7 +1034,7 @@ function renderKanban(projection, context) {
   const columns = select ? [...options, ''].map(value => ({
     value, label: value || '未分组', records: projection.records.filter(record => (record.values[field.id] ?? '') === value),
     key:projection.groups.find(group => (group.value ?? '') === value)?.key,
-  })) : projection.groups;
+  })) : projection.groups.map(group => ({ ...group, label:groupTitle(group, context) }));
   return `<div class="sd-kanban" data-smart-kanban>${columns.map(({ value, label, records, key }) => {
     const attributes = selectable ? `data-drop-field="${esc(field.id)}" data-drop-value="${esc(value)}"` : `data-kanban-member="${esc(value)}"`;
     const add = !context.editable || context.preview ? '' : selectable ? button('add-record', '＋ 添加记录', `data-write data-default-field="${esc(field.id)}" data-default-value="${esc(value)}"`) :
@@ -977,9 +1044,10 @@ function renderKanban(projection, context) {
   }).join('')}</div>`;
 }
 function dateOnly(value) { return smartDateParts(value)?.day ?? ''; }
-function recordTitleMarkup(field, record, presentation) {
+function recordTitleMarkup(field, record, presentation, personHints) {
   const value = record.values[field.id];
-  if (isSmartPersonMetadataField(field)) return smartActorMarkup(value);
+  if (isSmartPersonMetadataField(field)) return smartActorMarkup(value, personHints);
+  if (field.type === 'contact') return esc((value ?? []).map(person => personDisplayLabel(person, personHints)).join('、'));
   if (presentation?.resourceId && Array.isArray(value)) return esc(value.map(id => recordLinkLabel(presentation, id)).join('、'));
   return formulaErrorMarkup(field, record) || esc(formatSmartValue(field, value));
 }
@@ -1029,7 +1097,7 @@ function renderCalendar(projection, context) {
     return { iso: date.toISOString().slice(0, 10), day: date.getUTCDate() };
   });
   function recordButton(record, attributes = '') {
-    const label = recordTitleMarkup(title, record, context.linkPresentations.get(title.id)) || '未命名记录';
+    const label = recordTitleMarkup(title, record, context.linkPresentations.get(title.id), context.personHints) || '未命名记录';
     return `<button type="button"${attributes} data-action="record-detail" data-record-id="${esc(record.id)}">${label}</button>`;
   }
   function dateCell({ iso, day }, records, attributes = '') {
@@ -1071,7 +1139,7 @@ function renderGantt(projection, context) {
     const startDate = dateOnly(record.values[startId]), endDate = dateOnly(record.values[endId]) || startDate;
     const start = Date.parse(startDate), end = Date.parse(endDate);
     const left = (start - origin) / dayMilliseconds, width = Math.max(1, (end - start) / dayMilliseconds + 1);
-    const recordId = esc(record.id), label = recordTitleMarkup(title, record, context.linkPresentations.get(title.id));
+    const recordId = esc(record.id), label = recordTitleMarkup(title, record, context.linkPresentations.get(title.id), context.personHints);
     let track = '';
     if (end < start) track = '<span class="sd-error">结束早于开始</span>';
     else if (Number.isFinite(start) && left < days && left + width > 0) {
@@ -1084,7 +1152,7 @@ function renderGantt(projection, context) {
       if (field.type === 'parentRecord') return `<div>${parentRecordMarkup(record, value, projection.table.id) || '—'}</div>`;
       if (field.id === title.id) return `<button type="button" data-action="record-detail" data-record-id="${recordId}">${label || '未命名记录'}</button>`;
       const link = context.linkPresentations.get(field.id);
-      const display = formulaErrorMarkup(field, record) || displayValue(field, value, link, { tableId: projection.table.id, recordId: record.id }) || '—';
+      const display = formulaErrorMarkup(field, record) || displayValue(field, value, link, { tableId: projection.table.id, recordId: record.id }, context.personHints) || '—';
       const formatted = link ? '' : esc(formatSmartValue(field, value));
       if (index === 0 && !titleVisible && !link && !['url', 'email', 'signature', 'button'].includes(field.type)) return `<button type="button" data-action="record-detail" data-record-id="${recordId}" title="${formatted}">${display}</button>`;
       return `<div title="${formatted}">${display}</div>`;
@@ -1100,7 +1168,7 @@ function renderGantt(projection, context) {
     return groups.map((group, i) => {
       if (!group.records.some(record => hierarchy.visible.has(record.id))) return '';
       const id = `${path}/${i}:${group.key}`, collapsed = context.collapsed?.has(id);
-      const heading = `<div class="sd-gantt-row sd-gantt-group" data-gantt-group-depth="${depth}" style="--sd-gantt-depth:${depth}"><div class="sd-gantt-lead"><button type="button" data-group-toggle="${esc(id)}" aria-expanded="${!collapsed}">${collapsed ? '▸' : '▾'} <span>${esc(group.label)}</span> <small>${group.count}</small></button></div><div class="sd-gantt-track"></div></div>`;
+      const heading = `<div class="sd-gantt-row sd-gantt-group" data-gantt-group-depth="${depth}" style="--sd-gantt-depth:${depth}"><div class="sd-gantt-lead"><button type="button" data-group-toggle="${esc(id)}" aria-expanded="${!collapsed}">${collapsed ? '▸' : '▾'} <span>${esc(groupTitle(group, context))}</span> <small>${group.count}</small></button></div><div class="sd-gantt-track"></div></div>`;
       if (collapsed) return heading;
       const rows = group.children.length ? renderGroups(group.children, depth + 1, id) : hierarchy.rows(group.records).map(record => renderRow(record, depth + 1)).join('');
       const control = groupRecordButton(group, context);
@@ -1201,7 +1269,7 @@ function renderGallery(projection, context) {
   const cards = records => records.map(record => card(record, projection, context)).join('');
   const groups = items => items.map(group => {
     const collapsed = context.collapsed?.has(group.key);
-    const toggle = `<button type="button" data-group-toggle="${esc(group.key)}" aria-expanded="${!collapsed}">${collapsed ? '▸' : '▾'} ${esc(group.label)} <small>${group.count}</small></button>`;
+    const toggle = `<button type="button" data-group-toggle="${esc(group.key)}" aria-expanded="${!collapsed}">${collapsed ? '▸' : '▾'} ${esc(groupTitle(group, context))} <small>${group.count}</small></button>`;
     return `<section class="sd-gallery-group">${toggle}${collapsed ? '' : `<div class="sd-gallery-group-cards">${group.children.length ? groups(group.children) : cards(group.records)}</div>${groupRecordButton(group, context)}`}</section>`;
   }).join('');
   const content = projection.groups.length ? groups(projection.groups) : cards(projection.records);
@@ -1212,6 +1280,7 @@ export function renderSmartBody(document, { tableId, viewId, search = '', option
   const projection = projectSmartTable(document, { tableId, viewId, search, options, viewerContactId });
   context.options = { ...projection.view.options, ...options };
   context.fieldsById = new Map(projection.table.fields.map(field => [field.id, field]));
+  context.personHints = tablePersonHints(projection.table);
   context.unavailableAutomationFields = smartAutomationUnavailableFields(document, projection.table);
   if (projection.fields.some(field => field.automationSettings?.trigger === 'dueDate')) context.automationNow = smartDateTimeInShanghai();
   context.linkPresentations = recordLinkPresentations(projection.table, document, projection.table.fields);

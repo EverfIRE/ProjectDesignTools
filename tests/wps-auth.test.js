@@ -4,7 +4,7 @@ import {createWpsAuthentication} from '../server/wps-auth.js';
 const client={appId:'fixture',redirectUri:'http://localhost/api/auth/wps/callback',authorizationUrl:state=>'https://fixture.example/?state='+state,exchangeCode:async code=>({accessToken:code,expiresIn:1}),fetchUser:async id=>({id,companyId:'company',name:id})};
 function harness(options={}){
  const auth=createWpsAuthentication({client,...options});
- const request=async(path,cookie='',method='GET')=>{const headers=new Map(),response={getHeader:key=>headers.get(key.toLowerCase()),setHeader:(key,value)=>headers.set(key.toLowerCase(),value),writeHead(status,values){this.status=status;for(const [key,value]of Object.entries(values||{}))this.setHeader(key,value);},end(){}};await auth.handle({method,headers:{cookie},socket:{},resume(){}},response,new URL(path,'http://localhost'),(_res,status,data)=>{response.status=status;response.data=data;});return {response,headers};};
+ const request=async(path,cookie='',method='GET',extra={})=>{const headers=new Map(),response={getHeader:key=>headers.get(key.toLowerCase()),setHeader:(key,value)=>headers.set(key.toLowerCase(),value),writeHead(status,values){this.status=status;for(const [key,value]of Object.entries(values||{}))this.setHeader(key,value);},end(){}};await auth.handle({method,headers:{cookie,...extra},socket:{},resume(){}},response,new URL(path,'http://localhost'),(_res,status,data)=>{response.status=status;response.data=data;});return {response,headers};};
  const login=async user=>{const start=await request('/api/auth/wps/start'),state=new URL(start.headers.get('location')).searchParams.get('state'),binding=start.headers.get('set-cookie')[0].split(';')[0];return request('/api/auth/wps/callback?state='+state+'&code='+user,binding);};
  return {auth,request,login};
 }
@@ -209,3 +209,69 @@ test('a superseded cloud callback cannot overwrite or expire a newer authorizati
   assert.strictEqual(h.auth.cloudFileGrant(id), newer);
 });
 
+
+test('a late WPS login cannot resurrect an expired, cancelled or superseded browser session', async t => {
+ for(const cause of ['logout','replace','expire','close']){
+  await t.test(cause,async()=>{
+   let now=100000;
+   const waiting=deferred(),release=deferred();
+   const h=harness({now:()=>now,client:{...client,async fetchUser(id){
+    if(id==='late'){waiting.resolve();await release.promise;}
+    return client.fetchUser(id);
+   }}});
+   const attempt=await begin(h,loginStart);
+   const late=h.request(attempt.callback('late'),attempt.binding);
+   await waiting.promise;
+   if(cause==='logout')await h.request('/api/auth/wps/logout',attempt.binding,'POST');
+   if(cause==='replace'){
+    const fresh=await begin(h,loginStart,attempt.binding);
+    const login=await h.request(fresh.callback('current'),fresh.binding);
+    assert.equal(h.auth.get(sessionId(identityCookie(login))).identity.userId,'current');
+   }
+   if(cause==='expire'){now+=600001;await h.auth.prune();}
+   if(cause==='close')h.auth.close();
+   release.resolve();
+   const result=await late;
+   assert.match(result.headers.get('location'),/error=WPS_STATE_INVALID/);
+   assert.deepEqual(cookieNames(result),[]);
+  });
+ }
+});
+
+test('WPS login filters ambiguous parameters and exposes only a safe provider error code',async()=>{
+ let calls=0;
+ const h=harness({client:{...client,exchangeCode:async()=>{
+  calls++;throw Object.assign(Error('secret'),{code:'WPS_TIMEOUT'});
+ }}});
+ await assert.rejects(h.request(loginStart+'?returnTo=/wps-auth-complete.html&returnTo=other'),{code:'WPS_RETURN_INVALID'});
+ const login=await begin(h,loginStart);
+ const request=extra=>h.request(login.callback('code')+extra,login.binding);
+ assert.match((await request('&state=second')).headers.get('location'),/WPS_STATE_INVALID/);
+ assert.match((await request('&code=second')).headers.get('location'),/WPS_CODE_INVALID/);
+ assert.equal(calls,0);
+ const response=await h.login('retry');
+ assert.equal(response.headers.get('location'),'/wps-auth-complete.html?error=WPS_TIMEOUT');
+ assert.doesNotMatch(JSON.stringify([...response.headers]),/secret/);
+});
+
+test('deployed WPS login checks the actual callback path, protocol and public host before contact',async()=>{
+ const env={WENSHU_WPS_APP_ID:'fixture',WENSHU_WPS_APP_SECRET:'synthetic',WENSHU_WPS_REDIRECT_URI:'https://host.example/api/auth/wps/callback'};
+ const h=harness({client:undefined,env});
+ const status=(app,headers)=>app.request('/api/auth/wps/status','','GET',headers).then(r=>r.response.data);
+ const proxy={host:'host.example','x-forwarded-proto':'https'};
+ for(const headers of [{host:'host.example'},{...proxy,host:'192.168.1.1:8000'}]){
+  const value=await status(h,headers);
+  assert.equal(value.available,false);
+  assert.match(value.message,/https:\/\/host\.example/);
+  await assert.rejects(h.request(loginStart,'','GET',headers),{code:'WPS_CONFIG_INVALID'});
+ }
+ assert.deepEqual(await status(h,proxy),{available:true,authenticated:false});
+ const start=await h.request(loginStart,'','GET',proxy);
+ assert.equal(new URL(start.headers.get('location')).searchParams.get('redirect_uri'),env.WENSHU_WPS_REDIRECT_URI);
+ assert.match(start.headers.get('set-cookie')[0],/; Secure/);
+ for(const values of [{WENSHU_WPS_APP_SECRET:'   '},{WENSHU_WPS_REDIRECT_URI:'https://host.example/wrong'}]){
+  const value=await status(harness({client:undefined,env:{...env,...values}}),proxy);
+  assert.equal(value.available,false);
+  assert.doesNotMatch(JSON.stringify(value),/synthetic/);
+ }
+});

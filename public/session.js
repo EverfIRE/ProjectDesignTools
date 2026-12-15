@@ -7,7 +7,7 @@ import { createLocalProjectRepository } from './local-projects.js';
 import { hasLocalRecoveries, readLocalRecoveries, saveLocalRecovery, localRecoveryExists, removeLocalRecovery } from './local-project-recovery.js';
 import { normalizeProjectAccess } from './project-access.js';
 import { readProjectAccess, passwordRequired } from './project-access-ui.js';
-import { normalizeWpsIdentity } from './wps-login.js';
+import { normalizeWpsIdentity, wpsPrincipal } from './wps-login.js';
 import { smartProjectActorContact } from './smart-document-contact-actor.js';
 import { hasSmartAutomationDue } from './core/smart-document-automation-events.js';
 
@@ -139,6 +139,9 @@ export class ProjectSession {
     if(this.room)return this.room.nickname || '';
     return this.preferredNickname || '本机用户';
   }
+  get ordinaryNickname() {
+    return this.preferredNickname || (this.room?.authProvider === 'wps' ? '' : this.room?.nickname) || '本机用户';
+  }
   get preferredNickname() {
     if (this.temporaryNickname) return this.temporaryNickname;
     let wikiNickname='';
@@ -154,9 +157,11 @@ export class ProjectSession {
     try { return globalThis.localStorage?.getItem(this.storageKey('linkweave:computer-nickname')) || ''; }
     catch { return ''; }
   }
-  async setNickname(value, {computer=false}={}) {
-    const nickname = typeof value === 'string' ? value.trim() : '';
-    if (!nickname || nickname.length > 48 || /[\x00-\x1f\x7f]/.test(nickname)) throw Error('请输入 1–48 个字符的昵称。');
+  get guestNickname() {
+    try { return globalThis.localStorage?.getItem(this.storageKey('linkweave:guest-nickname')) || ''; }
+    catch { return ''; }
+  }
+  async updateRoomNickname(nickname) {
     this.assertWorkspaceCurrent();
     const room = this.room;
     if (room?.authProvider === 'wps') throw Error('当前昵称由 WPS 账号提供。');
@@ -173,14 +178,21 @@ export class ProjectSession {
       this.peers = this.peers.map(peer=>peer.clientId===room.clientId ? {...peer,nickname} : peer);
       this.emitPeers();
     }
+  }
+  async setNickname(value, {computer=false,guest=false}={}) {
+    const nickname = typeof value === 'string' ? value.trim() : '';
+    if (!nickname || nickname.length > 48 || /[\x00-\x1f\x7f]/.test(nickname)) throw Error('请输入 1–48 个字符的昵称。');
+    await this.updateRoomNickname(nickname);
     let saved=false;
     try {
       saved=write(globalThis.localStorage,this.storageKey('linkweave:wiki-nickname'),nickname);
       globalThis.localStorage.setItem(this.storageKey('linkweave:nickname'),nickname);
+      if (guest) globalThis.localStorage.setItem(this.storageKey('linkweave:guest-nickname'),nickname);
+      else globalThis.localStorage.removeItem(this.storageKey('linkweave:guest-nickname'));
       if (computer) globalThis.localStorage.setItem(this.storageKey('linkweave:computer-nickname'),nickname);
       else {
         globalThis.localStorage.removeItem(this.storageKey('linkweave:computer-nickname'));
-        globalThis.localStorage.removeItem(this.storageKey('linkweave:launcher'));
+        if (!guest) globalThis.localStorage.removeItem(this.storageKey('linkweave:launcher'));
       }
     } catch { /* Keep a tab-local identity even when persistence is blocked. */ }
     this.temporaryNickname=saved ? '' : nickname;
@@ -410,7 +422,7 @@ export class ProjectSession {
         if (!write(globalThis.localStorage,storageKey,key)) throw new Error('当前浏览器无法记住所用示例工程，请允许保存站点设置。');
       }
       try {
-        const result = await this.request('/api/workspace/demo',{key,nickname:this.preferredNickname||this.nickname||'本机用户'});
+        const result = await this.request('/api/workspace/demo',{key,nickname:this.ordinaryNickname});
         this.demoRemoved=false;
         this.enter(result);
         return this.project;
@@ -716,21 +728,25 @@ export class ProjectSession {
   }
   currentSavedRoom(fallback = null) {
     const room = savedRoom(this.storageKey('linkweave:session'), fallback);
+    if (room?.authProvider === 'wps') {
+      try { room.wpsIdentity = normalizeWpsIdentity(room.wpsIdentity); }
+      catch { return null; }
+    }
     return room && (!this.workspace || room.access?.discoverable===false || this.workspace.projects.some(project => project.id === room.projectId)) ? room : null;
   }
-  async request(path,body,{method='POST',token,signal,timeout=15000}={}) {
+  async request(path,body,{method='POST',token,signal,expectedWps,timeout=15000}={}) {
     this.assertWorkspaceCurrent();
     const timeoutSignal=AbortSignal.timeout(timeout);
-    const res = await fetch(path,{method,headers:{'Content-Type':'application/json','X-WenShu-Project-Encoding':'compact','X-WenShu-Resume':'1',...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:signal?AbortSignal.any([signal,timeoutSignal]):timeoutSignal});
+    const res = await fetch(path,{method,headers:{'Content-Type':'application/json','X-WenShu-Project-Encoding':'compact','X-WenShu-Resume':'1',...(expectedWps?{'X-WPS-Expected-Principal':encodeURIComponent(wpsPrincipal(expectedWps))}:{}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:signal?AbortSignal.any([signal,timeoutSignal]):timeoutSignal});
     const result = await res.json().catch(()=>({error:'服务返回了无效响应'}));
     if (!res.ok) throw Object.assign(new Error(typeof result.error==='string'?result.error:result.message || '请求失败，请检查服务是否启动'), { code: result.code, status: res.status, revision: result.revision });
     if (result.project && res.headers?.get('x-wenshu-project-encoding') === 'compact') result.project = validateProject(result.project);
     return result;
   }
-  async create({name,password,nickname,documents,pages,home,resources,readerPassword,accessMode,wpsMembers,discoverable}) {
+  async create({name,password,nickname,documents,pages,home,resources,readerPassword,accessMode,wpsMembers,discoverable},{expectedWps}={}) {
     if (this.localRepository) await this.flushLocalWrites();
     if(accessMode!=='wps') nickname ??= this.preferredNickname || undefined;
-    const result = await this.request('/api/projects',{name,password,nickname,documents,pages,home,resources,readerPassword,accessMode,...(discoverable!==undefined?{discoverable}:{}),...(accessMode==='wps'?{wpsMembers:wpsMembers||[]}: {})});
+    const result = await this.request('/api/projects',{name,password,nickname,documents,pages,home,resources,readerPassword,accessMode,...(discoverable!==undefined?{discoverable}:{}),...(accessMode==='wps'?{wpsMembers:wpsMembers||[]}: {})},{expectedWps});
     if (this.workspace) {
       try { await this.refreshWorkspace(); }
       catch (error) {
@@ -741,7 +757,7 @@ export class ProjectSession {
     this.enter(result);
     return result;
   }
-  async join({projectId,password,nickname,role},{assertCurrent=()=>{}}={}) {
+  async join({projectId,password,nickname,role},{assertCurrent=()=>{},expectedWps}={}) {
     const source = { projectId:this.project?.id, localId:this.activeLocalProjectId, room:this.room,
       token:this.room?.token, clientId:this.room?.clientId, workspaceId:this.workspace?.workspaceId };
     const checkCurrent = () => {
@@ -754,7 +770,7 @@ export class ProjectSession {
     checkCurrent();
     if (this.localRepository) await this.flushLocalWrites();
     checkCurrent();
-    const result = await this.request(`/api/projects/${encodeURIComponent(projectId.trim().toUpperCase())}/join`,{password,nickname,role});
+    const result = await this.request(`/api/projects/${encodeURIComponent(projectId.trim().toUpperCase())}/join`,{password,nickname,role},{expectedWps});
     checkCurrent();
     if (this.workspace) {
       try { await this.refreshWorkspace(); }
@@ -772,7 +788,7 @@ export class ProjectSession {
     this.assertWorkspaceCurrent();
     return readProjectAccess(projectId,{token:this.room?.projectId===String(projectId||'').trim().toUpperCase()?this.room.token:undefined});
   }
-  async updateAccess(fields) {
+  async updateAccess(fields,{expectedWps}={}) {
     this.assertWorkspaceCurrent();
     if (!this.room || this.role !== 'editor' || !this.ready || this.blocked) throw new Error('请以编辑身份连接工程后修改访问设置。');
     if (this.room.access?.mode==='wps'&&this.room.access.canManageAccess!==true) throw new Error('只有 WPS 项目所有者可以管理访问设置。');
@@ -783,7 +799,7 @@ export class ProjectSession {
     this.emit('access-updating');
     try {
       const result = await this.request(`/api/projects/${encodeURIComponent(room.projectId)}/access`,
-        {...fields,expectedRevision:this.authoritative.revision},{method:'PUT',token:room.token});
+        {...fields,expectedRevision:this.authoritative.revision},{method:'PUT',token:room.token,expectedWps:expectedWps||room.wpsIdentity});
       this.assertWorkspaceCurrent();
       if (this.room !== room || this.workspace?.workspaceId !== workspaceId)
         throw Object.assign(new Error('当前工程或会话已改变，访问设置的结果不会替换当前工程；请重新打开原工程核对。'),{code:'STALE_PROJECT'});
@@ -1027,6 +1043,17 @@ export class ProjectSession {
       let message;
       try {
         message = JSON.parse(event.data);
+        if (message.type === 'snapshot' && (message.authProvider === 'wps' || this.room.authProvider === 'wps' || message.access?.mode === 'wps')) {
+          let identity;
+          try { if (message.authProvider === 'wps') identity = normalizeWpsIdentity(message.wpsIdentity); }
+          catch { /* Reject an incomplete identity before replaying queued edits. */ }
+          if (!identity || !this.room.wpsIdentity || wpsPrincipal(identity) !== wpsPrincipal(this.room.wpsIdentity)) {
+            this.expireSession('WPS 登录身份已改变，请核对账号后重新加入。', {offerLogin:true});
+            ws.close(4000, 'WPS identity changed');
+            return;
+          }
+          this.room.wpsIdentity = identity;
+        }
         if (message.projectEncoding === 'compact' || (message.type==='error' && message.project)) message.project = validateProject(message.project);
         if(message.changes){
           const next=applyProjectChanges(this.authoritative,message.changes);

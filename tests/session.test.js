@@ -201,7 +201,8 @@ function sharedSession(t,role='editor') {
  session.loadLocal(personal);
  session.enter({project:wikiProject(),token:'t'.repeat(43),clientId:'c_test',nickname:'Tester',role});
  session.socket.connect();
- const snapshot=(target,value,recentOpIds=[])=>target.socket.receive({type:'snapshot',project:value,clientId:'c_test',role,peers:[],recentOpIds});
+ const snapshot=(target,value,recentOpIds=[])=>target.socket.receive({type:'snapshot',project:value,clientId:'c_test',role,peers:[],recentOpIds,
+  authProvider:target.room.authProvider,wpsIdentity:target.room.wpsIdentity});
  snapshot(session,session.project);
  t.after(()=>session.disconnect());
  return {session,local,tab,outcomes,snapshot};
@@ -260,7 +261,7 @@ for(const {scope,allowed} of [
  if(scope==='changed WPS account')session.room.wpsIdentity.userId='second';
  session.openSocket();session.socket.connect();
  const receipt={batchId:'contact_batch',count:1,cancelUntil:Date.now()+5000};
- const snapshot={type:'snapshot',project:saved,clientId:scope==='different client snapshot'?'other-client':session.room.clientId,
+ const snapshot={type:'snapshot',project:saved,authProvider:'wps',wpsIdentity:session.room.wpsIdentity,clientId:scope==='different client snapshot'?'other-client':session.room.clientId,
   role:'editor',recentOpIds:[opId],contactReminderReceipts:[{opId:'other-op',...receipt,batchId:'other-batch'},{opId,...receipt}]};
  session.socket.receive(snapshot);
  assert.equal(session.pending.length,0);

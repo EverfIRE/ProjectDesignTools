@@ -21,7 +21,7 @@ import { bindDateReminder, dateReminderPanel } from './smart-document-date-remin
 import { icon } from './icons.js';
 import { writeClipboardFormats } from './clipboard.js';
 import { serializeTsv } from './core/spreadsheet-edit.js';
-import { clearRecordFormDefault, refreshRecordFormContactDefaults, updateSmartPhoneProgress, smartActorMarkup, loadSmartActorAvatars, automationStatusMarkup, bindSmartAutomationStatusTooltips, generatedCellNotice } from './smart-document-render.js';
+import { displayValue, tablePersonHints, clearRecordFormDefault, refreshRecordFormContactDefaults, updateSmartPhoneProgress, smartActorMarkup, loadSmartActorAvatars, automationStatusMarkup, bindSmartAutomationStatusTooltips, generatedCellNotice } from './smart-document-render.js';
 import { readRecordLinkLookupFields, reducesManualRecordLinkToSingle, SMART_BIDIRECTIONAL_PICKER_TYPE } from './smart-document-record-link-settings.js';
 import { bindSmartChoiceCells } from './smart-document-choice-cells.js';
 import { confirmSmartChoiceDeletion, readSmartChoiceChanges } from './smart-document-choice-settings.js';
@@ -251,6 +251,10 @@ export function mountSmartDocumentEditor(container, options = {}) {
   const personFilters = bindSmartPersonFilters(element, () => panel?.kind === 'filters' ? current().table : null);
   const dateValueFilters = bindSmartDateValueFilters(element, () => panel?.kind === 'filters' ? current().table : null);
   const contactPicker = bindSmartContactPicker(element, () => smartContactDirectory(state.getDocument()), () => editable && !state.isBusy(), {
+    currentContact() {
+      const actor = state.getActorContact();
+      return actor && actor.id === readViewerContactId() ? actor : undefined;
+    },
     listDirectory: options.listNotificationRecipients,
     listProjectParticipants: options.listProjectParticipants,
     listEnterpriseDirectory: options.listEnterpriseDirectory,
@@ -265,7 +269,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
       },
       queueReminder: state.queueContactReminder,
     } : {}),
-    onDismiss: finishCell,
+    onDismiss(control) { finishCell(control); requestAutosave(); },
   });
   const departmentControls = bindSmartDepartmentControls(element, {
     canEdit: () => editable && !disposed && !state.isBusy(),
@@ -985,6 +989,9 @@ export function mountSmartDocumentEditor(container, options = {}) {
     autosaveTimer = undefined;
     if (autosaveInFlight) return autosaveInFlight;
     if (!autosave || disposed || !editable || !state.hasCompletedChanges()) return true;
+    // A busy save would discard outstanding directory replies and staged choices.
+    // Closing the picker calls finishCell and requests the save again.
+    if (contactPicker.isOpen()) return false;
     if (panel?.dirty || hasOpenRichText() || addressControls.isOpen() || isUploadingAttachments() || state.isBusy()) {
       requestAutosave();
       return false;
@@ -1475,6 +1482,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const linkPresentations = recordLinkPresentations(table, document.tables, table.fields);
     const fieldsById = new Map(projection.table.fields.map(field => [field.id, field]));
     const unavailableAutomationFields = smartAutomationUnavailableFields(document, projection.table);
+    const personHints = tablePersonHints(projection.table, { includeAuthors:true });
     const fields = projection.table.fields.map(field => {
       const pending = state.input(table.id, record.id, field.id);
       const value = pending ? pending.raw : computed.values[field.id];
@@ -1515,8 +1523,8 @@ export function mountSmartDocumentEditor(container, options = {}) {
       if (field.type === 'url' && !editable) return `<div class="sd-detail-hyperlink">${title}${hyperlinkCellMarkup(field, value)}</div>`;
       const formulaError = formulaErrorMarkup(field, computed);
       if (formulaError) return `<label>${title}<output>${formulaError}</output></label>`;
-      const control = editable || smartReadOnlyTypes.has(field.type) ? inputMarkup(field, value, `data-cell-record="${esc(record.id)}" data-cell-field="${esc(field.id)}"`, { recordCell: true }) : '';
-      if (field.type === 'contact' && editable) return `<div class="sd-contact-entry">${title}${control}</div>`;
+      const control = editable || smartReadOnlyTypes.has(field.type) ? inputMarkup(field, value, `data-cell-record="${esc(record.id)}" data-cell-field="${esc(field.id)}"`, { recordCell: true, personHints }) : '';
+      if (field.type === 'contact') return `<div class="sd-contact-entry">${title}${control || displayValue(field, value, undefined, undefined, personHints)}</div>`;
       return `<label>${title}${control || `<output>${field.type === 'rating' ? ratingDisplay(field, value) : esc(formatSmartValue(field,value))}</output>`}</label>`;
     }).join('');
     const children = detailChildrenMarkup(projection, record.id, canAddDetailChild(table, record.id));
@@ -1526,7 +1534,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const title = esc(source ? linkedRecordDetailTitle(projection.table, computed) : '记录详情');
     host.innerHTML = `<aside class="sd-record-detail" aria-label="记录详情" data-detail-table="${esc(table.id)}" data-detail-view="${esc(view.id)}" data-detail-record="${esc(record.id)}">
       <header><h3 class="sd-detail-title" title="${title}">${title}</h3>${button('detail-prev','↑','aria-label="上一条记录"')}${button('detail-next','↓','aria-label="下一条记录"')}${detailFullscreenButton()}${button('detail-close',relatedDetail?.backLabel ? '‹' : '×',`aria-label="${closeLabel}"`)}</header>
-      <div class="sd-detail-fields">${from}${computed.issues?.length?`<p class="sd-error" data-smart-issue>${esc(computed.issues.map(i=>i.message).join('；'))}</p>`:''}${fields}${children}<dl><dt>记录 ID</dt><dd>${esc(record.id)}</dd><dt>创建时间</dt><dd>${formatDate(record.createdAt)}</dd><dt>最后修改</dt><dd>${formatDate(record.updatedAt)}</dd><dt>创建人 / 修改人</dt><dd>${smartActorMarkup(record.createdBy) || '未记录'} / ${smartActorMarkup(record.updatedBy) || '未记录'}</dd></dl></div>
+      <div class="sd-detail-fields">${from}${computed.issues?.length?`<p class="sd-error" data-smart-issue>${esc(computed.issues.map(i=>i.message).join('；'))}</p>`:''}${fields}${children}<dl><dt>记录 ID</dt><dd>${esc(record.id)}</dd><dt>创建时间</dt><dd>${formatDate(record.createdAt)}</dd><dt>最后修改</dt><dd>${formatDate(record.updatedAt)}</dd><dt>创建人 / 修改人</dt><dd>${smartActorMarkup(record.createdBy, personHints) || '未记录'} / ${smartActorMarkup(record.updatedBy, personHints) || '未记录'}</dd></dl></div>
       <footer>${editable ? button('detail-apply','应用输入','class="sd-primary" data-write') : ''}${button('record-menu','记录操作',`data-record-id="${esc(record.id)}"`)}</footer>
     </aside>`;
     presence?.schedule();
@@ -4454,6 +4462,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     },
     refreshViewer() {
       if (renderedViewerContactId === readViewerContactId()) return;
+      contactPicker.reset();
       recordLinkClipboard = undefined;
       attachmentBatch.close();
       if (['bulk-record-link-field', 'bulk-record-link'].includes(panel?.kind)) closePanel();

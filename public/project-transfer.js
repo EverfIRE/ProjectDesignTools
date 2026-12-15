@@ -149,7 +149,7 @@ export async function migrateServerToLocal({session,name,folderHandle,onProgress
  await session.openLocalProject(record.id);return record;
 }
 
-async function transferLocalToServer({session,fields,onProgress=()=>{},transport=createProjectImportTransport(),fetchImpl=fetch},removeSource){
+async function transferLocalToServer({session,fields,expectedWps,onProgress=()=>{},transport=createProjectImportTransport(),fetchImpl=fetch},removeSource){
  const repo=session.localRepository,id=session.activeLocalProjectId;
  const assertSource=()=>{
   if(session.isShared||session.activeLocalProjectId!==id||session.localRepository!==repo)bad('当前工程已改变，请重新操作');
@@ -161,7 +161,7 @@ async function transferLocalToServer({session,fields,onProgress=()=>{},transport
  if(!source||(await repo.read(id))?.version!==source.version)bad('工程正在被修改，请重试');
  const {blob}=await prepareLocalBackup(bundle,{onProgress,fetchImpl});const file=new File([blob],'project.zip',{type:'application/zip'});onProgress('正在上传并校验工程');
  const job=await transport.upload(file,{onProgress:p=>onProgress(p.stage==='checking'?'上传完成，正在校验备份':`正在上传 ${Math.round(p.loaded/Math.max(1,p.total)*100)}%`)});let result;
- try{result=await transport.commit(job,fields);}catch(error){try{const status=await transport.status(job);if(status.state==='complete')result=status.result;}catch{}if(!result)throw error;}
+ try{result=await transport.commit(job,fields,expectedWps);}catch(error){try{const status=await transport.status(job);if(status.state==='complete')result=status.result;}catch{}if(!result)throw error;}
  if(!result?.project?.id||!result.token)bad('服务器保存结果尚未确认，原本地工程仍保留');
  try{onProgress('正在回读并校验服务器工程和媒体');const sourceCopy=await readProjectBackup(blob),targetCopy=await readProjectBackup(await fetchServerBackup({projectId:result.project.id,token:result.token},{fetchImpl,onProgress}));if(await bundleContent(sourceCopy)!==await bundleContent(targetCopy))bad('目标工程或媒体校验失败');
   assertSource();

@@ -190,3 +190,13 @@
 [data-department-labels] > .sd-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 [data-department-status] { color: var(--sd-muted, #64748b); }
 .sd-field-settings [data-department-source] { display: grid; gap: 5px; }
+.sd-contact-person[data-contact-hint]::after {
+  content: attr(data-contact-hint);
+  flex: none;
+  max-width: 58%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sd-muted, #52616c);
+  font-size: 11px;
+}

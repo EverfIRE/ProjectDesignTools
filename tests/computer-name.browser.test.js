@@ -37,7 +37,7 @@ async function fixture(t,desktopNickname){
     };
     return {read,wait};
   };
-  return {open,project};
+  return {open,project,base};
 }
 const actor=name=>"document.querySelector('[data-action=profile]')?.innerText.trim()==='"+name+"'";
 test('desktop login populates actual project authors and manual signatures take precedence',{skip:!executable},async t=>{
@@ -60,9 +60,11 @@ test('paired browser launcher uses the client name, clears its fragment and resu
   const {open,project}=await fixture(t);
   const hint=nonce=>'#luojian-login='+nonce+'.'+Buffer.from('li').toString('base64')+'.'+Buffer.from('李夏').toString('base64');
   const {read,wait}=await open('/?project='+project.id+hint('0'.repeat(32)));
-  await wait("!!document.querySelector('#first-nickname .computer-profile:not([hidden])')");
-  assert.equal(await read("location.hash"),'');
-  assert.equal(await read("document.querySelector('#first-nickname input').value"),'');
+  await wait("window.WenShu?.state().status==='synced'");
+  assert.equal(await read("location.hash.includes('luojian-login')"),false);
+  await read("document.querySelector('[data-action=profile]').click()");
+  await wait("!!document.querySelector('#profile-form .computer-profile:not([hidden])')");
+  assert.match(await read("document.querySelector('#profile-form input').value"),/^访客-[0-9A-F]{8}$/);
   const nonce=await read(`(()=>{
     const click=HTMLAnchorElement.prototype.click;
     try {HTMLAnchorElement.prototype.click=()=>{}; document.querySelector('.computer-profile').click();}
@@ -74,4 +76,46 @@ test('paired browser launcher uses the client name, clears its fragment and resu
   await second.wait(actor('李夏'));
   await wait(actor('李夏')+" && window.WenShu?.state().projectId==='"+project.id+"'");
   assert.equal(await second.read("location.href.includes('luojian-login')"),false);
+});
+
+test('client launcher skips nickname entry, persists to later invitations and leaves manual profiles intact',{skip:!executable},async t=>{
+  const {open,project,base}=await fixture(t);
+  const invite='/?project='+project.id;
+  const launch=async name=>{
+    const response=await fetch(base+'/api/device-profile/offer',{method:'POST',headers:{'Content-Type':'application/json','X-Luojian-Device':'1'},
+      body:JSON.stringify({name:Buffer.from(name).toString('base64')})});
+    assert.equal(response.status,200);
+    return '#luojian-device='+(await response.json()).ticket;
+  };
+  const entry=await open('/'+await launch('陈小雪'));
+  await entry.wait(actor('陈小雪'));
+  assert.equal(await entry.read("location.href.includes('luojian-device')"),false);
+  const browser=await open(invite);
+  await browser.wait(actor('陈小雪')+" && window.WenShu?.state().status==='synced'");
+  await browser.read("document.querySelector('[data-action=profile]').click()");
+  await browser.wait("!!document.querySelector('#profile-form')");
+  await browser.read("{const f=document.querySelector('#profile-form');f.elements.nickname.value='小雪';f.requestSubmit()}");
+  await browser.wait(actor('小雪'));
+  const next=await open(invite+await launch('另一账号'));
+  await next.wait(actor('小雪')+" && window.WenShu?.state().status==='synced'");
+  assert.equal(await next.read("!!document.querySelector('#first-nickname')||location.href.includes('luojian-device')"),false);
+});
+
+test('starting the kit after opening an invitation updates the guest in place and on reload',{skip:!executable},async t=>{
+  const {open,project,base}=await fixture(t);
+  const {read,wait}=await open('/?project='+project.id);
+  await wait("window.WenShu?.state().status==='synced'");
+  const room="JSON.parse(sessionStorage[Object.keys(sessionStorage).find(k=>k.endsWith(':linkweave:session'))])";
+  const guest=await read(room);
+  assert.match(guest.nickname,/^访客-/);
+  const {ticket}=await (await fetch(base+'/api/device-profile/offer',{method:'POST',headers:{'Content-Type':'application/json','X-Luojian-Device':'1'},
+    body:JSON.stringify({name:Buffer.from('林默').toString('base64')})})).json();
+  const entry=await open('/#luojian-device='+ticket);
+  await entry.wait(actor('林默'));
+  await wait(actor('林默'));
+  assert.equal((await read(room)).clientId,guest.clientId);
+  assert.notEqual((await read(room)).resumeTicket,guest.resumeTicket);
+  await read("window.oldPage=true;location.reload()");
+  await wait("!window.oldPage && window.WenShu?.state().status==='synced' && "+actor('林默'));
+  assert.equal((await read(room)).clientId,guest.clientId);
 });

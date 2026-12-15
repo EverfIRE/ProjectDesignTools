@@ -24,11 +24,11 @@ const skippedDirectories = new Set(['.git', '.svn', '.hg', '.cache', '.venv', '.
 const rootFiles = new Set(['.dockerignore', '.gitattributes', '.gitignore', 'AGENTS.md', 'compose.https.yaml', 'compose.yaml',
   'Dockerfile', 'LICENSE', 'package-lock.json', 'package.json', 'README.md', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd','start.bat', 'stop.bat', 'start-lan.bat', 'setup-lan-client.bat', 'start.sh', 'THIRD_PARTY_NOTICES.md']);
 const sourceDirectories = new Set(['docs', 'examples', 'public', 'scripts', 'server', 'tests', 'third-party']);
-const runtimeScripts = new Set(['scripts/server-admin.mjs','scripts/configure-service.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
+const runtimeScripts = new Set(['scripts/server-admin.mjs','scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
   'scripts/lan-access.mjs','scripts/repair-lan.mjs','scripts/LanCertificateProbe.cs','scripts/connect-browser.ps1','scripts/allow-lan.ps1',
   'scripts/lan-ip.mjs','scripts/diagnose-lan.ps1','scripts/lan-target.ps1',
-  'scripts/admin/index.html','scripts/admin/admin.css','scripts/admin/admin.js','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','scripts/restore-backup.mjs', 'scripts/wps-dbsheet-snapshot.mjs',
-  'scripts/lan-client.mjs', 'scripts/export-lan-client.mjs', 'scripts/set-lan-host.ps1','scripts/lan-load-check.mjs','scripts/benchmark-live.mjs','scripts/benchmark-collaboration.mjs']);
+  'scripts/admin/index.html','scripts/admin/admin.css','scripts/admin/admin.js','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','scripts/restore-backup.mjs', 'scripts/wps-dbsheet-snapshot.mjs','scripts/wps-preflight.mjs',
+  'scripts/lan-client.mjs', 'scripts/export-lan-client.mjs','scripts/device-launcher.mjs', 'scripts/set-lan-host.ps1','scripts/lan-load-check.mjs','scripts/benchmark-live.mjs','scripts/benchmark-collaboration.mjs']);
 const deploymentCertificates = /\.(?:pem|key|crt|cer|pfx|p12|p7b|jks|keystore)$/i;
 const configuredCertificateFiles = new Set([process.env.WENSHU_TLS_CERT, process.env.WENSHU_TLS_KEY].filter(Boolean).map(file => resolve(file)));
 const dataReadme = '# 项目数据\n\n首次创建共享项目后，服务端在此保存项目 JSON、备份与 assets 媒体文件。\n发行包不含任何现有项目、密码散列、登录令牌或用户数据。\n备份前停止服务并复制整个 data 目录；不要让两个服务实例同时写同一目录。\n也可使用 DATA_DIR 环境变量指定其他位置。\n';
@@ -98,13 +98,13 @@ async function validateGpuToolchains() {
 async function validateRelease() {
   const required = [
     'server/browser-sessions.js',
-    'public/computer-name.js','server/local-profile.js','public/core/board-automation.js',
+    'public/computer-name.js','server/local-profile.js','server/device-profile.js','public/core/board-automation.js',
     'public/core/markdown-transfer.js','public/core/external-markdown.js','docs/MARKDOWN.md',
     'examples/smart-tasks.wenshu-smart-table.json','examples/views-demo.wenshu-sheet.json','docs/V1.20_GUIDE.md','docs/WPS_DBSHEET_SNAPSHOT.md','docs/V1.19_GUIDE.md','docs/V1.18_GUIDE.md','docs/V1.17_GUIDE.md','docs/V1.16_GUIDE.md',
     'public/wps-login.js','public/wps-login.css','public/wps-members.js','public/wps-auth-complete.html','public/wps-auth-complete.js',
     'server/wps-auth.js','server/wps-policy.js','server/wps-oauth-client.js','server/wps-department-directory.js','server/wps-cloud-files.js','server/wps-cloud-dbsheet.js',
     'server/wps-collaboration-messages.js','server/smart-button-messages.js','server/smart-button-airscripts.js','server/smart-button-delays.js','docs/WPS_LOGIN.md',
-    'public/core/wps-dbsheet-import.js','public/core/wps-dbsheet-fields.js','public/core/wps-dbsheet-views.js','public/core/wps-dbsheet-relations.js','public/core/wps-dbsheet-auto-number.js','scripts/wps-dbsheet-snapshot.mjs',
+    'public/core/wps-dbsheet-import.js','public/core/wps-dbsheet-fields.js','public/core/wps-dbsheet-views.js','public/core/wps-dbsheet-relations.js','public/core/wps-dbsheet-auto-number.js','scripts/wps-dbsheet-snapshot.mjs','scripts/wps-preflight.mjs',
     'public/core/smart-document.js','public/core/smart-document-query.js','public/core/smart-document-relation-sources.js','public/core/smart-document-wps-source.js','public/core/smart-document-import-links.js','public/core/smart-document-formula.js','public/core/smart-document-tenure.js','public/core/smart-document-duplicate-mark.js','public/core/smart-document-accumulation.js',
     'public/core/smart-document-workdays.js',
     'public/core/smart-document-address.js','public/core/smart-document-address-directory.js','scripts/vendor-address-regions.mjs',
@@ -200,7 +200,7 @@ async function validateRelease() {
     'stop.bat','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','public/profile.js','public/profile.css','docs/AI-INSTALL.md',...mcpFiles,
     'start.bat', 'start.sh', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd', ...runtimeScripts, 'server/windows-local-https.js', 'Dockerfile', 'compose.yaml', 'compose.https.yaml', '.dockerignore',
     'start-lan.bat', 'setup-lan-client.bat', 'server/lan-domain.js', 'server/lan-listeners.js', 'scripts/lan-client.mjs',
-    'scripts/set-lan-host.ps1', 'scripts/export-lan-client.mjs', 'examples/lan.config.json', 'docs/LAN_DOMAIN.md',
+    'scripts/set-lan-host.ps1', 'scripts/export-lan-client.mjs','scripts/device-launcher.mjs', 'examples/lan.config.json', 'docs/LAN_DOMAIN.md',
     'server/index.js', 'server/backup.js', 'server/project-imports.js', 'server/zip-reader.js', 'public/project-import.js', 'public/wiki-project-import.js', 'public/core/bounded-cache.js', 'scripts/restore-backup.mjs', 'public/index.html', 'public/graph.html', 'public/wiki.js', 'public/wiki-preview.js', 'public/wiki-home.js', 'public/wiki-home.css', 'public/wiki-home-drafts.js', 'public/wiki-copy.js', 'public/core/home.js', 'public/wiki-access.js', 'public/wiki-render.js', 'public/wiki-import.js', 'public/wiki.css', 'public/core/wiki.js', 'public/app.js', 'public/core/graph.js',
     'public/vendor/markdown/marked.esm.js', 'public/vendor/markdown/LICENSE',
     'public/core/operations.js', 'scripts/vendor.mjs', 'scripts/package.mjs',

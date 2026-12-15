@@ -50,7 +50,7 @@ export function bindJoinAccess(form,{session,autoStart=true,isCurrent,fetchImpl=
   if(passwordField)passwordField.hidden=!required;
   for(const [input,original]of originals){const wps=access?.mode==='wps';input.disabled=wps||original.disabled;input.required=wps?false:original.required;const wrapper=input.closest?.('label');if(wrapper)wrapper.hidden=wps;}
   if(status){status.textContent=message||accessSummary(access);if(status.dataset)status.dataset.kind=kind;}
-  void identity.refresh();
+  return identity.refresh();
  }
  function resetForProject(){
   const id=projectId();
@@ -70,7 +70,7 @@ export function bindJoinAccess(form,{session,autoStart=true,isCurrent,fetchImpl=
    const next=await readProjectAccess(id,{fetchImpl,signal:controller.signal});
    if(!valid())return null;
    access=next;
-   apply();return {...access};
+   await apply();return valid()?{...access}:null;
   }catch(error){
    if(!valid())return null;
    access=null;apply(`${error.message||'读取访问设置失败'} 请重试，或按原密码方式加入。`,'error');return null;
@@ -84,6 +84,7 @@ export function bindJoinAccess(form,{session,autoStart=true,isCurrent,fetchImpl=
  return {
   refresh,
   ensureAuthenticated:()=>identity.ensureAuthenticated(),
+  get authenticated(){return identity.status?.authenticated===true;},
   get access(){return access?{...access}:null;},
   dispose(){if(disposed)return;disposed=true;serial++;clearTimeout(timer);controller?.abort();gate.dispose();identity.dispose();projectInput.removeEventListener('input',onInput);projectInput.removeEventListener('change',onChange);roleInput?.removeEventListener('change',onRole);},
  };

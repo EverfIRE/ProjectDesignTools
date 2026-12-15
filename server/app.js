@@ -2,6 +2,7 @@ import {expandTextEdit,expandBoardMove} from '../public/core/collaboration-updat
 import {createLiveEdits,liveEditSize} from './live-edits.js';
 import {peerPatch,projectUpdates} from './collaboration-updates.js';
 import {resourcePresence} from './resource-presence.js';
+import {createDeviceProfiles} from './device-profile.js';
 import {isLocalProfileRequest} from './local-profile.js';
 import {shaderToyMediaPath,shaderToyMedia} from './gpu-shadertoy-media.js';
 import { ACCESS_MODES, accessMode, projectAccess, passwordRequired } from './project-access.js';
@@ -254,13 +255,13 @@ function configuredWpsCloudDbsheet(env = process.env) {
 /** Start the real LAN application. Tokens remain in memory; all acknowledged edits are on disk. */
 export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '127.0.0.1', publicDir = fileURLToPath(new URL('../public/', import.meta.url)),
   renderer: suppliedRenderer, renderOptions = {}, tls, publicUrl, standardPorts=false, httpAddress, httpPort, wpsOAuthClient, desktopNickname,
-  wpsDepartmentDirectory = configuredWpsDepartmentDirectory(),
-  wpsEnterpriseContacts = process.env.WENSHU_WPS_ENTERPRISE_CONTACTS === '1',
-  wpsPartnerContacts = process.env.WENSHU_WPS_PARTNER_CONTACTS === '1',
-  wpsCloudFiles = configuredWpsCloudFiles(),
-  wpsCloudDbsheet = configuredWpsCloudDbsheet(), wpsCloudRelationFiles = wpsCloudFiles ?? configuredWpsCloudFiles(undefined, true),
-  wpsCloudWiki = process.env.WENSHU_WPS_CLOUD_WIKI === '1',
-  wpsMessageProvider = configuredWpsMessageProvider(), wpsMessageGroups = configuredWpsMessageGroups(),
+  wpsEnv = process.env, wpsDepartmentDirectory = configuredWpsDepartmentDirectory(wpsEnv),
+  wpsEnterpriseContacts = wpsEnv.WENSHU_WPS_ENTERPRISE_CONTACTS === '1',
+  wpsPartnerContacts = wpsEnv.WENSHU_WPS_PARTNER_CONTACTS === '1',
+  wpsCloudFiles = configuredWpsCloudFiles(wpsEnv),
+  wpsCloudDbsheet = configuredWpsCloudDbsheet(wpsEnv), wpsCloudRelationFiles = wpsCloudFiles ?? configuredWpsCloudFiles(wpsEnv, true),
+  wpsCloudWiki = wpsEnv.WENSHU_WPS_CLOUD_WIKI === '1',
+  wpsMessageProvider = configuredWpsMessageProvider(wpsEnv), wpsMessageGroups = configuredWpsMessageGroups(),
   wpsAirScripts = configuredSmartButtonAirScripts(), wpsAirScriptFetch = globalThis.fetch,
   wpsNotificationProjectIds = configuredWpsNotificationProjects(),
   wpsCardCallback = configuredWpsCardCallback(),
@@ -352,6 +353,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   const exportTickets = new Map();
   const deletionReceipts = new Map();
   let desktopName;
+  const deviceProfile = createDeviceProfiles({json, bodyJSON, rate});
   const rates = limiter();
   const requests = new Set();
   const receivingLargeBodies = new Set();
@@ -383,7 +385,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   let pendingWpsDeliveryTick;
   const runningWpsSourceReads = new Map();
   let contactReminderTimer;
-  const wps=createWpsAuthentication({client:wpsOAuthClient,onLogout:revokeWpsIdentity,
+  const wps=createWpsAuthentication({client:wpsOAuthClient,env:wpsEnv,onLogout:revokeWpsIdentity,
     onCloudRelationsAuthorized:restoreWpsSourceWatches,cloudFilesEnabled:!!wpsCloudFiles,
     cloudRelationsEnabled:!!wpsCloudDbsheet&&!!wpsCloudRelationFiles,
     wikiEnabled:!!(wpsCloudWiki && wpsCloudDbsheet && wpsCloudRelationFiles?.listWiki && wpsCloudRelationFiles?.resolveWikiFile)});
@@ -486,7 +488,16 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     const revoked=new Set([...sessions].filter(([,session])=>session.wpsSessionId===identitySessionId).map(([token])=>token));
     for(const token of revoked)sessions.delete(token);
     const tickets=[...exportTickets].filter(([,value])=>revoked.has(value.sessionToken));for(const [ticket]of tickets)exportTickets.delete(ticket);
-    for(const room of rooms.values())for(const [clientId,socket]of [...room.clients])if(revoked.has(socket.session?.token)){room.clients.delete(clientId);errorMessage(socket,new RequestError(401,'AUTH_REQUIRED','WPS 身份已失效，请重新登录。'));socket.close(4001,'WPS identity changed');}
+    for(const room of rooms.values()){
+      let changed=false;
+      for(const [clientId,socket]of room.clients)if(revoked.has(socket.session?.token)){
+        room.clients.delete(clientId);
+        changed=true;
+        errorMessage(socket,new RequestError(401,'AUTH_REQUIRED','WPS 身份已失效，请重新登录。'));
+        socket.close(4001,'WPS identity changed');
+      }
+      if(changed)publishPeers(room);
+    }
     await Promise.allSettled(tickets.map(([,value])=>value.backup.cleanup()));
   }
   function requirePolicyManager(session){requireEditor(session);const record=getRoom(session.projectId).record;if(accessMode(record)==='wps'&&!wpsOwner(record.wpsAccess,session.wpsIdentity))throw new RequestError(403,'WPS_OWNER_REQUIRED','只有项目所有者可以管理访问设置或删除此工程。');}
@@ -574,7 +585,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const member = verifiedWpsProjectMember(room.record, request);
       principal = member.principal;
       role = member.role;
-      nickname = principal.identity.name.slice(0, 48) || 'WPS 用户';
+      nickname = principal.identity.name.slice(0, 48).replace(/[\uD800-\uDBFF]$/, '').trimEnd() || 'WPS 用户';
     }
     const session = { token, clientId, nickname, projectId, role, color, accessRevision: room.record.accessRevision ?? 0, expiresAt: Math.min(Date.now() + SESSION_MS,principal?.expiresAt??Infinity),...(principal?{authProvider:'wps',wpsSessionId:principal.id,wpsIdentity:{...principal.identity}}:{}) };
     sessions.set(token, session);
@@ -2709,6 +2720,9 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const cloudRelationMatch = /^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/wps-cloud-relations(?:\/(status|select|read|wiki(?:\/(?:status|select))?))?$/.exec(pathname);
       if (cloudRelationMatch) return wpsCloudFileRoute(request, response, cloudRelationMatch[1], cloudRelationMatch[2], url.searchParams, true);
       if (pathname === '/api/local-runtime' && request.method === 'GET') return localRuntime(request,response);
+      if (pathname === '/api/device-profile/offer' || pathname === '/api/device-profile/claim') {
+        return deviceProfile(request,response,pathname.split('/').at(-1));
+      }
       if (pathname === '/api/local-profile' && request.method === 'POST') {
         response.setHeader('Cache-Control','no-store');
         if (!desktopNickname || !isLocalProfileRequest(request)) return json(response,200,{nickname:''});

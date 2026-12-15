@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {ProjectSession} from '../public/session.js';
 import {createProjectManager} from '../public/project-manager.js';
+import {confirmedWpsIdentity} from '../public/wps-login.js';
 import {bindJoinAccess} from '../public/project-access-ui.js';
 
 // Run the real authentication handler. Only its browser/session dependencies
@@ -28,12 +29,12 @@ function fixture({deferGuard=false}={}){
  const close=()=>{if(!dialog.open)return;result.closed.push(currentName);dialog.open=false;closeEvents.push(()=>{
   for(const item of [...listeners]){item.listener();if(item.once)listeners.splice(listeners.indexOf(item),1);}
  });};
- const session={project:{id:'local_demo'},workspace:{workspaceId:'workspace'},room:null,storageKey:key=>key,assertWorkspaceCurrent(){},flushLocalWrites:async()=>{},refreshWorkspace:async()=>session.workspace,
+ const session={ordinaryNickname:'测试',project:{id:'local_demo'},workspace:{workspaceId:'workspace'},room:null,storageKey:key=>key,assertWorkspaceCurrent(){},flushLocalWrites:async()=>{},refreshWorkspace:async()=>session.workspace,
   request:async(url,values)=>{const projectId=url.match(/\/projects\/([^/]+)\/join$/)[1];result.joins.push({...values,projectId});requested.resolve();await gate.promise;return {project:{id:projectId},token:'authenticated_token',clientId:'authenticated_client',nickname:values.nickname,role:values.role};},
   enter:value=>{result.entered++;session.project=value.project;session.room={projectId:value.project.id,token:value.token,clientId:value.clientId,role:value.role};},
   join:ProjectSession.prototype.join};
  const projectManager=createProjectManager({session,show(){},close,getDialog:()=>dialog,beforeSwitch:async()=>{guardStarted.resolve();await guard.promise;}});
- const scope={session,projectManager,state:{mode:'read'},params:new URLSearchParams(),
+ const scope={session,projectManager,confirmedWpsIdentity,state:{mode:'read'},params:new URLSearchParams(),
   $:selector=>selector==='#join-form'?current:selector==='#join-error'?current.error:dialog,
   FormData:class extends Map{constructor(control){super([...control.fields].filter(([name])=>!control.elements[name].disabled));}},
   bindJoinAccess:(control,options)=>bindJoinAccess(control,{...options,fetchImpl:async()=>({ok:true,json:async()=>({access:{mode:'protected',hasEditorPassword:true,hasReaderPassword:false}})})}),

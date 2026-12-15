@@ -75,6 +75,11 @@ test('authenticated management exports the running LAN kit ahead of DNS and Wind
   assert.equal(direct.domain,null);
   const ipKit=await deploymentKit(noDomain,local,null);
   const archive=await openPortableZip(new Blob([ipKit.bytes]));
+  for (const file of ['open-luojian.cmd','open-luojian.sh']) {
+    const launcher=await (await archive.read('Luojian-LAN-Client/'+file)).text();
+    assert.ok(launcher.includes('https://'+local+':'+app.port+'/'));
+    assert.doesNotMatch(launcher,/sha256=|local-ca.pem|luojian-login=/);
+  }
   const link=await archive.read('Luojian-LAN-Client/lan-mcp-url.txt');
   assert.equal((await link.text()).trim(),'https://'+local+':'+app.port+'/#sha256='+app.caFingerprint);
   assert.equal(archive.entries.has('Luojian-LAN-Client/local-ca.crt'),false);
@@ -86,6 +91,11 @@ test('authenticated management exports the running LAN kit ahead of DNS and Wind
   assert.equal(result.status,200);
   const bytes=Buffer.from(await result.arrayBuffer());
   assert.ok(bytes.includes(Buffer.from('setup-browser.cmd')));
+  const domainArchive=await openPortableZip(new Blob([bytes]));
+  for (const file of ['open-luojian.cmd','open-luojian.sh']) {
+    const launcher=await (await domainArchive.read('Luojian-LAN-Client/'+file)).text();
+    assert.ok(launcher.includes(url+'/'));
+  }
   assert.ok(bytes.includes(Buffer.from('diagnose-lan.cmd')));
   assert.ok(bytes.includes(Buffer.from('scripts/diagnose-lan.ps1')));
   assert.ok(bytes.includes(Buffer.from('luojian-mcp/dist/server.cjs')));

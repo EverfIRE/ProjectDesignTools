@@ -5,11 +5,62 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&
 import { normalizeWpsAvatarUrl, normalizeWpsIdentity } from './core/wps-identity.js';
 export { normalizeWpsAvatarUrl, normalizeWpsIdentity };
 
-export async function readWpsStatus({ fetchImpl = globalThis.fetch?.bind(globalThis), signal } = {}) {
+export const wpsPrincipal = identity => JSON.stringify([identity.appId, identity.companyId, identity.userId]);
+
+export function wpsFailureMessage(code, label = 'WPS 登录') {
+  const reason = new Map([
+    ['WPS_AUTH_DENIED', '授权已取消，请返回原窗口重试。'],
+    ['WPS_CODE_INVALID', '授权码无效，请重新登录。'],
+    ['WPS_UNAVAILABLE', '服务不可用，请管理员检查应用配置。'],
+    ['WPS_IDENTITY_INVALID', '无法验证账号信息，请重新登录。'],
+    ['WPS_SESSION_EXPIRED', '登录已过期，请重新登录。'],
+    ['WPS_CLOUD_SESSION_INVALID', '登录已过期，请重新登录后再授权。'],
+    ['WPS_CLOUD_IDENTITY_MISMATCH', '授权账号与登录账号不一致，请核对后重试。'],
+    ['SERVER_BUSY', '服务器繁忙，请稍后重试。'],
+    ['WPS_TIMEOUT', '连接 WPS 超时，请重试。'],
+    ['WPS_NETWORK_ERROR', '无法连接 WPS，请检查服务器网络。'],
+    ['WPS_HTTP_ERROR', 'WPS 服务请求失败，请稍后重试。'],
+    ['WPS_OAUTH_REJECTED', '授权被拒绝，请检查授权范围和应用配置。'],
+    ['WPS_USER_REJECTED', '无法取得账号资料，请检查应用权限。'],
+    ['WPS_RESPONSE_INVALID', 'WPS 返回的账号或授权信息不完整。'],
+    ['WPS_CONFIG_INVALID', '请管理员核对应用配置与回调地址。'],
+    ['WPS_STATE_INVALID', '授权请求已失效，请在原浏览器重新登录。'],
+  ]).get(code);
+  return label + '未完成，' + (reason || '请返回原窗口重试。');
+}
+
+async function authRequest(action, { fetchImpl = globalThis.fetch?.bind(globalThis), signal, identity } = {}) {
   if (typeof fetchImpl !== 'function') throw failure('WPS_UNAVAILABLE', '当前环境无法检查 WPS 登录。');
-  const response = await fetchImpl('/api/auth/wps/status', { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store', signal });
-  const body = await response.json();
-  if (!response.ok) throw failure(body?.code || 'WPS_STATUS_FAILED', typeof body?.message === 'string' ? body.message : '无法读取 WPS 登录状态。');
+  const headers = { Accept: 'application/json' };
+  if (identity) headers['X-WPS-Expected-Principal'] = encodeURIComponent(wpsPrincipal(normalizeWpsIdentity(identity)));
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal?.addEventListener('abort', cancel, { once:true });
+  if (signal?.aborted) cancel();
+  const timer = setTimeout(cancel, 15000);
+  try {
+    const response = await fetchImpl('/api/auth/wps/' + action, { method: identity ? 'POST' : 'GET', headers, credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+    if (response.status === 409) throw failure('WPS_ACCOUNT_CHANGED', '当前登录的 WPS 账号已改变，请核对后重试。');
+    const body = await response.json();
+    if (!response.ok) throw failure(body?.code || 'WPS_STATUS_FAILED', typeof body?.message === 'string' ? body.message : '无法确认 WPS 登录状态。');
+    return body;
+  } catch (error) {
+    if (typeof error?.code === 'string') throw error;
+    throw failure('WPS_STATUS_FAILED', '无法确认 WPS 登录状态，请检查网络和服务器后重试。');
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
+export async function logoutWps(identity, { fetchImpl } = {}) {
+  if (!identity) throw failure('WPS_INVALID_RESPONSE', '缺少 WPS 账号信息。');
+  const body = await authRequest('logout', { fetchImpl, identity });
+  if (body?.ok !== true) throw failure('WPS_LOGOUT_FAILED', '服务器未确认退出，请重新检查登录状态。');
+}
+
+export async function readWpsStatus({ fetchImpl, signal } = {}) {
+  const body = await authRequest('status', { fetchImpl, signal });
   if (typeof body?.available !== 'boolean' || typeof body?.authenticated !== 'boolean' || body.authenticated && !body.available) throw failure('WPS_INVALID_RESPONSE', '服务返回了无效的 WPS 登录响应。');
   return { available: body.available, authenticated: body.authenticated, ...(body.authenticated ? { identity: normalizeWpsIdentity(body.identity) } : {}), ...(typeof body.message === 'string' ? { message: body.message.slice(0, 1000) } : {}) };
 }
@@ -31,7 +82,7 @@ function openWpsPopup({ windowImpl = globalThis.window, fetchImpl, isCurrent = (
     const message = async event => {
       if (event.origin !== origin || event.source !== popup || event.data?.type !== type || typeof event.data.ok !== 'boolean' || settled || verifying) return;
       if (!valid()) { abort(); return; }
-      if (!event.data.ok) { finish(failure('WPS_LOGIN_FAILED', `${label}未完成，请重试。`)); return; }
+      if (!event.data.ok) { finish(failure('WPS_LOGIN_FAILED', wpsFailureMessage(event.data.error, label))); return; }
       verifying = true;
       try {
         const status = await readStatus({ fetchImpl, signal });
@@ -40,7 +91,7 @@ function openWpsPopup({ windowImpl = globalThis.window, fetchImpl, isCurrent = (
         finish(null, status);
       } catch (error) { finish(error); }
     };
-    const interval = setInterval(() => { if (!valid()) abort(); else if (popup.closed && !verifying) finish(failure('WPS_LOGIN_CANCELLED', `${label}窗口已关闭，表单内容已保留。`)); }, 250);
+    const interval = setInterval(() => { if (!valid()) abort(); else if (popup.closed && !verifying) finish(failure('WPS_LOGIN_CANCELLED', `${label}窗口已关闭或无法通信。请完成授权后返回此处重新检查，表单内容已保留。`)); }, 250);
     const timeout = setTimeout(() => finish(failure('WPS_LOGIN_TIMEOUT', `${label}等待超时，表单内容已保留，请重试。`)), timeoutMs);
     windowImpl.addEventListener('message', message); signal?.addEventListener('abort', abort, { once: true });
   });
@@ -71,7 +122,7 @@ export function openWpsCloudWiki({ readStatus, ...options } = {}) {
 }
 
 export function wpsIdentityFields() {
-  return '<div class="wps-login-panel" data-wps-identity><p data-wps-status role="status">正在检查 WPS 登录状态…</p><button type="button" class="button outline small" data-wps-login>登录 WPS</button></div>';
+  return '<div class="wps-login-panel" data-wps-identity><p data-wps-status role="status">正在检查 WPS 登录状态…</p><button type="button" class="button outline small" data-wps-login>登录 WPS</button> <button type="button" class="button quiet small" data-wps-recheck>重新检查登录</button></div>';
 }
 const sessionScope = session => JSON.stringify([session?.workspace?.workspaceId || session?.workspace?.id || '', session?.project?.id || '', session?.activeLocalProjectId || '', session?.room?.projectId || '', session?.room?.token || '', session?.room?.clientId || '']);
 
@@ -99,6 +150,7 @@ function showProfileAvatar(statusNode, identity) {
 export function bindWpsIdentity(form, { container = form.querySelector?.('[data-wps-identity]'), session, enabled = () => true, isCurrent, getScope = () => '', onAuthenticated, fetchImpl, windowImpl = form.ownerDocument?.defaultView || globalThis.window } = {}) {
   let disposed = false, serial = 0, status = null, flight = null, checking = null;
   const controller = new AbortController(), statusNode = container?.querySelector?.('[data-wps-status]'), button = container?.querySelector?.('[data-wps-login]');
+  const recheck = container?.querySelector?.('[data-wps-recheck]');
   const current = isCurrent || (() => { const dialog = form.closest?.('dialog'); return !!form.isConnected && (!dialog || dialog.open); });
   const valid = () => !disposed && current() && enabled();
   if (form.ownerDocument && !form.ownerDocument.querySelector('link[data-wps-style]')) { const link = form.ownerDocument.createElement('link'); link.rel = 'stylesheet'; link.href = '/wps-login.css'; link.dataset.wpsStyle = ''; form.ownerDocument.head.append(link); }
@@ -108,38 +160,60 @@ export function bindWpsIdentity(form, { container = form.querySelector?.('[data-
       statusNode.textContent = message || (status?.authenticated ? `已登录 WPS：${status.identity.name||'WPS 账号'}\n企业 ID：${status.identity.companyId}\n用户 ID：${status.identity.userId}` : status?.available ? '尚未登录 WPS。登录后由服务器按项目成员名单决定权限。' : status?.message || '服务器尚未配置 WPS 登录，当前不能使用此访问方式。');
       if (!message && status?.authenticated && statusNode.ownerDocument) showProfileAvatar(statusNode, status.identity);
     }
+    if (recheck) recheck.disabled = !!flight;
     if (button) { button.disabled = !!flight || status?.available === false; button.textContent = status?.authenticated ? '重新登录 WPS' : '登录 WPS'; }
   }
   async function refresh() {
     if (container) container.hidden = !enabled();
-    if (!container || !valid()) return null;
+    if (!container || !valid()) { serial++; status = checking = null; return null; }
+    if (flight) return null;
     const request = ++serial, scope = sessionScope(session), target = getScope();
+    const original = () => valid() && request === serial && scope === sessionScope(session) && target === getScope();
     display('正在检查 WPS 登录状态…');
-    const work = readWpsStatus({ fetchImpl, signal: controller.signal }).then(value => { if (valid() && request === serial && scope === sessionScope(session) && target === getScope()) { status = value; display(); return value; } return null; }).catch(error => { if (valid() && request === serial) display(error.message); return null; });
-    checking = work; return work;
+    try {
+      checking = readWpsStatus({ fetchImpl, signal: controller.signal });
+      const value = await checking;
+      if (!original()) return null;
+      status = value; display(); return value;
+    } catch (error) {
+      if (original()) { status = null; display(error.message); }
+      return null;
+    } finally { if (request === serial) checking = null; }
   }
   async function login() {
     if (flight) return flight;
     if (!valid()) throw failure('WPS_LOGIN_STALE', '登录表单已关闭或访问方式已改变。');
     if (status?.available === false) throw failure('WPS_UNAVAILABLE', status.message || '服务器尚未配置 WPS 登录。');
-    const scope = sessionScope(session), target = getScope(), original = () => valid() && scope === sessionScope(session) && target === getScope();
+    const request = ++serial, scope = sessionScope(session), target = getScope();
+    const original = () => valid() && request === serial && scope === sessionScope(session) && target === getScope();
+    checking = null;
     flight = openWpsLogin({ windowImpl, fetchImpl, signal: controller.signal, isCurrent: original }); display('正在等待 WPS 登录，当前表单内容已保留…');
     try { const value = await flight; if (!original()) throw failure('WPS_LOGIN_STALE', '当前工程或表单已改变，请重新操作。'); status = value; return value; }
-    finally { flight = null; display(); }
+    finally { flight = null; if (original()) display(); else if (valid()) void refresh(); }
   }
   async function ensureAuthenticated() {
     if (!enabled()) return null;
     if (!valid()) throw failure('WPS_LOGIN_STALE', '当前工程或表单已改变，请重新操作。');
-    const scope = sessionScope(session), target = getScope();
-    if (!status) await (checking || refresh());
-    if (!valid() || scope !== sessionScope(session) || target !== getScope()) throw failure('WPS_LOGIN_STALE', '当前工程或表单已改变，请重新操作。');
-    if (status?.authenticated) { const value = await refresh(); if (value?.authenticated) return value; if(!value)throw failure('WPS_LOGIN_REQUIRED','WPS 身份尚未确认，请重试。'); }
-    return login();
+    if (flight) return flight;
+    if (status?.available && !status.authenticated && !checking) return login();
+    const previous = status?.identity;
+    const value = await refresh();
+    if (!value) throw failure('WPS_LOGIN_REQUIRED', 'WPS 身份尚未确认，请重试。');
+    if (!value.authenticated) return login();
+    if (previous && wpsPrincipal(previous) !== wpsPrincipal(value.identity)) {
+      throw failure('WPS_ACCOUNT_CHANGED', 'WPS 账号已切换，请核对当前账号后重新提交。');
+    }
+    return value;
   }
   const click = async () => { try { const value = await login(); if (valid()) onAuthenticated?.(value); } catch (error) { if (valid()) display(error.message); } };
   button?.addEventListener('click', click);
-  return { refresh, ensureAuthenticated, get status() { return status; }, dispose() { if (disposed) return; disposed = true; serial++; controller.abort(); button?.removeEventListener('click', click); } };
+  recheck?.addEventListener('click', refresh);
+  return { refresh, ensureAuthenticated, get status() { return status; }, dispose() { if (disposed) return; disposed = true; serial++; controller.abort(); button?.removeEventListener('click', click); recheck?.removeEventListener('click', refresh); } };
 }
+
+// Capture the verified account synchronously in the submit handler, before any draft guard.
+const confirmed = new WeakMap();
+export const confirmedWpsIdentity = form => confirmed.get(form);
 
 /** Resume the original submit only after identity is freshly verified in the same context. */
 export function bindWpsSubmitGate(form, { enabled, ensureAuthenticated, session, getScope = () => '', isCurrent = () => form.isConnected, onError = () => {} }) {
@@ -149,11 +223,51 @@ export function bindWpsSubmitGate(form, { enabled, ensureAuthenticated, session,
     event.preventDefault(); event.stopImmediatePropagation();
     if (pending) return;
     pending = true; const submitter = event.submitter, workspace = sessionScope(session), target = getScope();
-    Promise.resolve().then(ensureAuthenticated).then(() => {
+    Promise.resolve().then(ensureAuthenticated).then(status => {
       if (disposed || !isCurrent() || !enabled() || workspace !== sessionScope(session) || target !== getScope()) return;
-      pass = true; form.requestSubmit(submitter?.isConnected && !submitter.disabled ? submitter : undefined);
+      if (status?.identity) confirmed.set(form, status.identity);
+      pass = true;
+      try { form.requestSubmit(submitter?.isConnected && !submitter.disabled ? submitter : undefined); }
+      finally { pass = false; confirmed.delete(form); }
     }).catch(error => { if (!disposed && isCurrent()) onError(error); }).finally(() => { pending = false; });
   };
   form.addEventListener?.('submit', submit, true);
   return { dispose() { disposed = true; form.removeEventListener?.('submit', submit, true); } };
+}
+
+/** Both document and graph editors must flush their own drafts before signing out. */
+export function showWpsAccount(session, show, projectManager, rejoin) {
+  const room = session.room;
+  const identity = room.wpsIdentity;
+  show('当前 WPS 账号', '', `<div class="project-storage"><div>
+    <strong>${escapeHtml(identity.name || room.nickname || 'WPS 账号')}</strong>
+    <p>${room.role === 'reader' ? '阅读者' : '编辑者'} · ${escapeHtml(session.project?.name)}</p>
+    <p>企业 ID：${escapeHtml(identity.companyId)}<br>用户 ID：${escapeHtml(identity.userId)}<br>应用 ID：${escapeHtml(identity.appId)}</p>
+    </div></div><p class="hint-note">退出后，此浏览器中使用该账号的络简项目都需要重新登录。请先保存其他标签页的修改。</p>
+    <p role="alert" class="form-error" data-wps-logout-error></p>
+    <div class="modal-actions"><button type="button" class="button outline" data-wps-logout>退出 WPS 登录</button>
+    <button type="button" class="button outline" id="profile-rejoin">查看账号与重新加入</button></div>`);
+  const logout = document.querySelector('[data-wps-logout]');
+  const error = document.querySelector('[data-wps-logout-error]');
+  const join = document.querySelector('#profile-rejoin');
+  join.onclick = () => rejoin(room.projectId, room.role);
+  logout.onclick = async () => {
+    if (logout.disabled) return;
+    join.disabled = logout.disabled = true;
+    error.textContent = '';
+    try {
+      const signedOut = await projectManager.perform(async () => {
+        if (!logout.isConnected || !logout.closest('dialog[open]') || session.room !== room) return;
+        await logoutWps(identity);
+        return session.room === room;
+      });
+      // beforeunload also guards an active project switch. Navigate after the guard is released.
+      if (signedOut && session.room === room) {
+        session.leave();
+        location.replace('/');
+      }
+    } catch (cause) {
+      error.textContent = cause.message;
+    } finally { join.disabled = logout.disabled = false; }
+  };
 }

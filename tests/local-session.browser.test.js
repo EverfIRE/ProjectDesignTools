@@ -1,3 +1,4 @@
+import {useTestNickname} from './helpers/test-nickname.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -35,11 +36,8 @@ test('two conflicted tabs stay selectable and exportable after another tab saves
       if(${condition})resolve();else if(Date.now()-start>10000)reject(new Error('Condition timed out: '+document.body.innerText.slice(-500)));else setTimeout(check,25);
     }check();})`);
     const query = projectId ? `?local=${encodeURIComponent(projectId)}` : '';
+    await useTestNickname(send,'恢复测试');
     await send('Page.navigate', { url: `http://127.0.0.1:${app.port}/${query}` });
-    if (!projectId) {
-      await wait("document.querySelector('#first-nickname input')");
-      await evaluate("{const f=document.querySelector('#first-nickname');f.elements.nickname.value='恢复测试';f.requestSubmit()}");
-    }
     await wait('window.WenShu?.state().projectId && !window.WenShu.state().projectOperationBusy');
     return { evaluate, wait };
   }

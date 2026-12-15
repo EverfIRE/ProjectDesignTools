@@ -160,8 +160,8 @@ dialog.theme-screen {
   color: var(--w-code-text);
   background-color: var(--w-code-background);
 }
-:root[data-wenshu-theme] :is(.wiki-modal, .modal, .project-manager, .component-rail, .home-component-rail, .identity-screen) :is(input, textarea, select)::placeholder { color: var(--w-muted-text); }
-:root[data-wenshu-theme] :is(.identity-screen h1, .diagram-viewer h2, .resource-delete-dialog h2, .workspace-heading h1) { color:var(--w-heading-text); }
+:root[data-wenshu-theme] :is(.wiki-modal, .modal, .project-manager, .component-rail, .home-component-rail) :is(input, textarea, select)::placeholder { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.diagram-viewer h2, .resource-delete-dialog h2, .workspace-heading h1) { color:var(--w-heading-text); }
 :root[data-wenshu-theme] :is(.diagram-viewer-stage, .mermaid-output, .wiki-mermaid, #preview-content) { background-color:var(--w-canvas); }
 :root[data-wenshu-theme] .wiki-modal input::file-selector-button {
   color:var(--w-text);

@@ -1,3 +1,4 @@
+import { showWpsAccount } from './wps-login.js';
 import {mermaidTask} from './mermaid-theme.js';
 import {rebaseShared} from './collaboration.js';
 import {liveLabel,graphPresence} from './graph-collaboration.js';
@@ -271,7 +272,7 @@ function renderProjectNavigation(){
 function renderNavigationFooter(){
  const target=$('#sidebar-bottom');if(!target)return;
  const peers=session.peers||[],dots=peers.slice(0,4).map(p=>`<span class="member-dot" title="${esc(p.nickname)}" style="background:${/^#[a-f\d]{3,8}$/i.test(p.color)?p.color:'#6a9474'}">${esc((p.nickname||'?').slice(0,1))}</span>`).join('');
- target.innerHTML=`<div class="workspace-members">${session.isShared?`<div class="small-members">${dots}</div><span>${peers.length} 人在线</span><button class="text-link" data-action="share">分享项目</button>`:`<button class="button outline" data-action="create-project">${icon('plus',14)} 创建项目</button><button class="text-link" data-action="join-project">加入项目</button>`}</div><button class="button quiet small project-import-entry" data-action="import-project">${icon('upload',15)} 导入项目 ZIP</button><div class="sidebar-foot"><a href="/api-docs.html" target="_blank" rel="noopener">API 接口</a><button data-action="help">${icon('help',13)} 使用指南</button><button data-action="profile" title="修改昵称">${icon('users',13)} ${esc(session.nickname||'本机用户')}</button></div>`;
+ target.innerHTML=`<div class="workspace-members">${session.isShared?`<div class="small-members">${dots}</div><span>${peers.length} 人在线</span><button class="text-link" data-action="share">分享项目</button>`:`<button class="button outline" data-action="create-project">${icon('plus',14)} 创建项目</button><button class="text-link" data-action="join-project">加入项目</button>`}</div><button class="button quiet small project-import-entry" data-action="import-project">${icon('upload',15)} 导入项目 ZIP</button><div class="sidebar-foot"><a href="/api-docs.html" target="_blank" rel="noopener">API 接口</a><button data-action="help">${icon('help',13)} 使用指南</button><button data-action="profile" title="${session.room?.authProvider==='wps'?'当前 WPS 账号':'修改昵称'}">${icon('users',13)} ${esc(session.nickname||'本机用户')}</button></div>`;
  const recoveries=document.createElement('button');recoveries.id='source-draft-recoveries';
  recoveries.className='button quiet small project-import-entry';recoveries.textContent='查看源码草稿';
  recoveries.hidden=!sourceDrafts.hasOther(currentProjectId,draftWriter);recoveries.onclick=sourceDraftRecovery;
@@ -1295,6 +1296,7 @@ document.addEventListener('click',event=>{
   if(action==='new-graph')return actions['new-doc']?.(item);
   if(action==='import-project')return leaveGraph({},{import:'zip'});
   if(['home','search-page','search','bookmarks','recent','trash','plots','webgl'].includes(action))return leaveGraph({route:action==='search-page'?'search':action});
+  if(action==='profile'&&session.isShared&&session.room.authProvider==='wps')return showWpsAccount(session,openModal,projectManager,(id,role)=>projectManager.join(id,{role}));
   if(action==='profile')return editNickname(session,openModal,closeModal,renderNavigationFooter);
   if(['new-page','new-spreadsheet-page','new-smart-table-page','new-board-page','new-smartTable','new-plot','new-webgl','import'].includes(action))return leaveGraph({},{action});
   if(item.classList.contains('brand'))return leaveGraph();
@@ -1357,7 +1359,7 @@ resourceAccess=mountResourceAccess({session,
 });
 contextMenus=mountContextMenu({root:document,allowGraphCanvas:true,resolveContext:resolveGraphContextMenu,onError:error=>toast(error.message,'error')});
 mountGraphDragNavigation({getSession:()=>session,onEmbed:async(ops)=>{await commitAutomation({session,ops,commit:commitGraphAutomation});toast('图表已嵌入页面');},onError:error=>toast(error.message,'error')});
-try{await session.initializeWorkspace();await requireNickname(session);try{navigationCollapsed=new Set(JSON.parse(localStorage.getItem(session.storageKey('linkweave:wiki-collapsed')))||[]);}catch{}const {missingLocalProjectId,folderIssue}=await projectManager.start(createDemoProject);if(missingLocalProjectId)location.href=`/?local=${encodeURIComponent(missingLocalProjectId)}#/home`;else if(!folderIssue&&!session.project&&!session.room)location.href='/#/home';else if(session.project)renderProject(session.project);}
+try{await session.initializeWorkspace();await requireNickname(session,renderNavigationFooter);try{navigationCollapsed=new Set(JSON.parse(localStorage.getItem(session.storageKey('linkweave:wiki-collapsed')))||[]);}catch{}const {missingLocalProjectId,folderIssue}=await projectManager.start(createDemoProject);if(missingLocalProjectId)location.href=`/?local=${encodeURIComponent(missingLocalProjectId)}#/home`;else if(!folderIssue&&!session.project&&!session.room)location.href='/#/home';else if(session.project)renderProject(session.project);}
 catch(error){toast(`无法读取当前工作空间：${error.message}`,'error');openModal('无法读取当前工作空间','',`<p>${esc(error.message)}</p><button class="button primary" data-action="retry-workspace">重新连接</button>`);}
 
 window.addEventListener('pagehide',event=>{session.disconnect();if(!event.persisted){contextMenus?.destroy();resourceAccess?.destroy();}});

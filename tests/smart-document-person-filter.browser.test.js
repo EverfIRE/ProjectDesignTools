@@ -103,8 +103,22 @@ test('metadata filter suggests recorded accounts in the editor and limits reader
   await run(`
     q('#reader [data-reader-filter]').click();
     change(q('#reader [data-reader-field]'), 'creator');
-    q('#reader [data-reader-value]').value = 'person,b';
+    q('#reader [data-person-filter-open]').click();
+    const signature = q('#reader [data-person-filter-signature="person,b"]');
+    if (signature.textContent !== 'person,b · 文字署名') throw new Error('文字署名和人员标识需要明确区分');
+    signature.click();
     q('#reader [data-reader-options]').requestSubmit();
   `);
   assert.deepEqual(await run(`return rows('#reader')`), ['alias']);
+  await run(`
+    q('#reader [data-reader-filter]').click();
+    change(q('#reader [data-reader-operator]'), 'in');
+    q('#reader [data-person-filter-open]').click();
+    q('#reader [data-person-filter-choice="person,b"]').click();
+    if (q('#reader [data-person-filter-signature="person,b"]').getAttribute('aria-pressed') !== 'true') {
+      throw new Error('选择账号不能覆盖同名的文字署名');
+    }
+    q('#reader [data-reader-options]').requestSubmit();
+  `);
+  assert.deepEqual(await run(`return rows('#reader')`), ['b','alias']);
 });

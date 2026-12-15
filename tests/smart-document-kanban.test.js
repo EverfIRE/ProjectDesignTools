@@ -70,3 +70,25 @@ test('an imported WPS Kanban can group by a contact field', () => {
   assert.equal(view.options.groupFieldId, 'owner');
   assert.deepEqual(view.options.groups, [{ fieldId: 'owner', direction: 'desc' }]);
 });
+
+test('same names remain distinguishable across cells, groups and kanban lanes without changing the projected names', () => {
+  const doc = fixture(), table = doc.tables[0];
+  const people = ['wps:' + 'a'.repeat(64), 'wps:' + 'b'.repeat(64), 'local_contact_123456', 'imported'].map(id => ({id,name:'同名'}));
+  table.fields.push({id:'creator',type:'createdBy',title:'创建人'}, {id:'editor',type:'updatedBy',title:'修改人'});
+  table.records = people.map((person,index) => ({id:'r' + index,values:{owner:[person]},createdBy:person,updatedBy:'同名'}));
+  table.views.push({id:'grid',title:'表格',type:'grid',options:{groups:[{fieldId:'creator',direction:'asc'}]}});
+  for (const editable of [true,false]) {
+    const { html,projection } = renderSmartBody(doc,{ viewId:'grid',editable });
+    assert.deepEqual(projection.groups.map(group => group.label),Array(4).fill('同名'));
+    assert.deepEqual(projection.records.map(record => record.values.owner[0]), people);
+    for (const code of ['aaaaaa','bbbbbb','123456','imported']) {
+      assert.match(html, new RegExp('data-group-toggle="[^"]+"[^>]*>[^<]*同名 · ' + code));
+      assert.ok(html.split('同名 · ' + code).length >= 4);
+    }
+    assert.match(html,/同名 · 文字署名/);
+  }
+  const {html} = renderSmartBody(doc,{viewId:'board'});
+  for (const code of ['aaaaaa','bbbbbb','123456','imported']) {
+    assert.match(html,new RegExp('sd-color-dot"></span>同名 · ' + code + '<small>'));
+  }
+});

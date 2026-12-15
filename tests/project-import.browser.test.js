@@ -1,3 +1,4 @@
+import {useTestNickname} from './helpers/test-nickname.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -32,9 +33,8 @@ async function browser(t){
   const cleanup=()=>{clearTimeout(timeout);offFrame();offLoad();};
   const timeout=setTimeout(()=>{cleanup();reject(new Error('Expected page navigation did not finish'));},15000);
  });
+ await useTestNickname(send,'导入测试');
  await send('Page.navigate',{url:`http://127.0.0.1:${app.port}/`});
- await wait("document.querySelector('#first-nickname input')");
- await evaluate("{const f=document.querySelector('#first-nickname');f.elements.nickname.value='导入测试';f.requestSubmit()}");
  await wait('window.WenShu?.state().projectId');
  return {app,dataDir,evaluate,wait,errors,send,waitForPageLoad};
 }

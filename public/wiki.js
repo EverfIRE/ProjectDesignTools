@@ -1,3 +1,4 @@
+import { showWpsAccount, confirmedWpsIdentity } from './wps-login.js';
 import { requireNickname, editNickname } from './profile.js';
 import { APP_VERSION } from './core/app-version.js';
 import {mountTypedSpreadsheetPage} from './typed-page-editor.js';
@@ -159,7 +160,7 @@ const projectImporter=createProjectImportController({
  onChange:value=>{importWizard?.update(value);for(const el of document.querySelectorAll('[data-action="import-project"]'))el.innerHTML=icon('upload',15)+' '+esc(importActionLabel(value));},
  onComplete:result=>{session.remember(result.project);if(!importWizard?.isVisible())toast(`项目“${result.project.name}”已导入，可从“打开导入项目”进入。`);}
 });
-importWizard=createProjectImportWizard({controller:projectImporter,session,getNickname:()=>session.nickname,onOpen:async result=>{
+importWizard=createProjectImportWizard({controller:projectImporter,session,getNickname:()=>session.ordinaryNickname,onOpen:async result=>{
  if(!result)return '导入结果暂不可用，请查询结果。';
  if(projectManager.busy)return '工程操作正在进行，请完成后再打开导入工程。';
  flushDrafts();const blocker=projectSwitchBlocker(session,{drafts:state.drafts,homeDraft:state.homeDraft,uploading:pendingPageUploads>0||!!homeUploads?.hasPendingUploads()});
@@ -763,7 +764,7 @@ function renderSidebarFooter(){
  const target=$('#sidebar-bottom');if(!target)return;
  const peers=session.peers;
  const dots=session.isShared?peers.slice(0,4).map(p=>`<span class="member-dot" title="${esc(p.nickname)} · ${p.role==='reader'?'阅读者':'编辑者'}" style="background:${/^#[a-f\d]{6}$/i.test(p.color)?p.color:'#9db28d'}">${esc(p.nickname?.slice(0,1)||'人')}</span>`).join(''):'';
- target.innerHTML=`<div class="workspace-members">${session.isShared?`<div class="small-members">${dots}</div><span>${peers.length} 人在线</span><button class="text-link" data-action="share">分享项目</button>`:`<button class="button outline" data-action="create-project">${icon('plus',14)} 创建项目</button><button class="text-link" data-action="join-project">加入项目</button>`}</div><button class="button quiet small project-import-entry" data-action="import-project">${icon('upload',15)} ${esc(importActionLabel(projectImporter.snapshot()))}</button><div class="sidebar-foot"><a href="/api-docs.html" target="_blank" rel="noopener">API 接口</a><button data-action="help">${icon('help',13)} 使用指南</button><button data-action="profile" title="修改昵称">${icon('users',13)} ${esc(session.nickname)}</button></div>`;
+ target.innerHTML=`<div class="workspace-members">${session.isShared?`<div class="small-members">${dots}</div><span>${peers.length} 人在线</span><button class="text-link" data-action="share">分享项目</button>`:`<button class="button outline" data-action="create-project">${icon('plus',14)} 创建项目</button><button class="text-link" data-action="join-project">加入项目</button>`}</div><button class="button quiet small project-import-entry" data-action="import-project">${icon('upload',15)} ${esc(importActionLabel(projectImporter.snapshot()))}</button><div class="sidebar-foot"><a href="/api-docs.html" target="_blank" rel="noopener">API 接口</a><button data-action="help">${icon('help',13)} 使用指南</button><button data-action="profile" title="${session.room?.authProvider==='wps'?'当前 WPS 账号':'修改昵称'}">${icon('users',13)} ${esc(session.nickname)}</button></div>`;
 }
 function renderTopbar(){
  const page=currentPage(),resource=currentResource();
@@ -2038,7 +2039,7 @@ function readingLink(pageId){
  return projectShareURL(session,target).href;
 }
 function profileModal(){
- if(session.isShared&&session.room.authProvider==='wps'){const identity=session.room.wpsIdentity||{};modal('当前 WPS 账号','',`<div class="project-storage"><div><strong>${esc(identity.name||session.nickname||'WPS 账号')}</strong><p>${session.role==='reader'?'阅读者':'编辑者'} · ${esc(project().name)}</p><p>企业 ID：${esc(identity.companyId)}<br>用户 ID：${esc(identity.userId)}<br>应用 ID：${esc(identity.appId)}</p></div></div><p class="hint-note">昵称来自已验证的 WPS 账号，项目权限由成员名单决定。</p><div class="modal-actions"><button class="button outline" id="profile-rejoin">查看账号与重新加入</button></div>`);$('#profile-rejoin').onclick=()=>joinProjectModal(project().id,session.role);return;}
+ if(session.isShared&&session.room.authProvider==='wps')return showWpsAccount(session,modal,projectManager,joinProjectModal);
  editNickname(session,modal,closeModal,renderSidebarFooter);
 }
 async function workspaceModal(){return projectManager.list();}
@@ -2061,7 +2062,7 @@ function joinProjectModal(id=params.get('project')||'',defaultRole=params.get('v
   if(submit.disabled)return;const isCurrent=()=>form.isConnected&&dialog?.open&&$('#join-form')===form,assertCurrent=()=>{if(!isCurrent())throw Object.assign(new Error('加入表单已关闭，请重新打开。'),{code:'DIALOG_CLOSED'});};
   if(upgrading&&joinAccess.access?.mode!=='wps')f.set('role','editor');submit.disabled=true;errorField.textContent='';
   try{
-   if(joinAccess.access?.mode!=='wps')f.set('nickname',session.preferredNickname||session.nickname);await projectManager.perform(()=>{assertCurrent();return session.join(Object.fromEntries(f),{assertCurrent});});assertCurrent();joined=true;
+   const expectedWps=confirmedWpsIdentity(form);if(joinAccess.access?.mode!=='wps')f.set('nickname',session.ordinaryNickname);await projectManager.perform(()=>{assertCurrent();return session.join(Object.fromEntries(f),{assertCurrent,expectedWps});});assertCurrent();joined=true;
    const canEdit=session.writable;state.mode=editAfterJoin&&canEdit?'edit':session.role==='reader'?'read':state.mode;closeModal();routeFromHash();scheduleInitialAction();if(editHomeAfterJoin&&canEdit)editHome();
    toast(upgrading&&!canEdit?'已加入项目，当前账号只有阅读权限。':editAfterJoin?'已获得编辑权限，可以继续修改此页。':'已加入服务器项目，正在同步最新内容。');
   }catch(error){if(isCurrent()){errorField.textContent=error.message;submit.disabled=false;}}
@@ -2772,7 +2773,7 @@ $('#wiki-modal').addEventListener('close',scheduleInitialAction);
 contextMenus=mountContextMenu({root:document,allowGraphCanvas:true,resolveContext:resolveWikiContextMenu,onError:error=>toast(error.message,'error')});
 resourceAccess=mountResourceAccess({session,getProject:()=>hasProjectSnapshot(session)?project():null,getContext:resourceContext,getPlacementPage:currentPlacementPage,onOpen:openResourceSource,onInsert:insertResource,onCreate:requestResourceCreate,onImport:requestResourceImport,onRemove:deleteLibraryResource,onDragToPage:beginResourceDrag,onError:error=>toast(error.message,'error')});
 try{
-await session.initializeWorkspace();await requireNickname(session);
+await session.initializeWorkspace();await requireNickname(session,renderSidebarFooter);
 state.collapsed=new Set(readStore(session.storageKey('linkweave:wiki-collapsed'),[]));
 const started=await projectManager.start(createDemoProject);
 missingLocalProject=Boolean(started.missingLocalProjectId);
