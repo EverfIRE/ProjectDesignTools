@@ -1,0 +1,14 @@
+start.bat text eol=crlf
+stop.bat text eol=crlf
+start-lan.bat text eol=crlf
+setup-lan-client.bat text eol=crlf
+start.sh text eol=lf
+/docs/api/*.json text eol=lf
+
+# These files are validated by SHA-256. Keep their bytes across checkouts.
+/public/vendor/address-regions/** -text
+/public/vendor/dwg/** -text
+/public/vendor/gpu-toolchains/** -text
+/public/vendor/licenses/real-china-division@0.3.0/** -text
+/third-party/sheetjs-0.20.3/** -text
+/third-party/luojian-mcp/dist/** -text

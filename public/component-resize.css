@@ -1,0 +1,44 @@
+/* Shared dimensions; stored widths collapse to full rows on narrow viewports. */
+[data-component-size]{--component-span:12;grid-column:span var(--component-span);position:relative;min-width:0;align-self:start}
+[data-component-size]>.component-size-content,[data-component-size]>.block-content{min-width:0;box-sizing:border-box}
+[data-component-size][data-component-height]:not([data-component-height="auto"])>.component-size-content,[data-component-size][data-component-height]:not([data-component-height="auto"])>.block-content{height:var(--component-height);min-height:32px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+/* Visual content consumes the requested viewport; toolbars stay reachable. */
+[data-component-size]:not([data-component-height="auto"])>.component-size-content>:is(.media-figure,.diagram-card,.ws-view,.formula-plot,.webgl-view),[data-component-size]:not([data-component-height="auto"])>.block-content>:is(.media-figure,.diagram-card,.ws-view,.formula-plot,.webgl-view){display:flex;flex-direction:column;height:100%;min-height:0;box-sizing:border-box}
+[data-component-size]:not([data-component-height="auto"]) :is(.diagram-header,.ws-view-toolbar,.ws-sheet-tabs,.formula-plot__header,.formula-plot__legend,.formula-plot__sliders,.formula-plot__issues,.formula-plot__notice,.formula-plot__message,.webgl-toolbar,.webgl-status,figcaption){flex-shrink:0}
+[data-component-size]:not([data-component-height="auto"]) .media-figure>:is(img,video){width:100%;height:0;min-height:0;max-height:none;flex:1 0 0;object-fit:contain}
+[data-component-size]:not([data-component-height="auto"]) .diagram-card>:is(.embedded-graph,.mermaid-output){height:0;min-height:0;flex:1 0 0;overflow:auto;display:flex;align-items:center;justify-content:center}
+[data-component-size]:not([data-component-height="auto"]) .diagram-card>:is(.embedded-graph,.mermaid-output)>svg{width:100%;height:100%;max-height:none;object-fit:contain}
+[data-component-size]:not([data-component-height="auto"]) .ws-reader-grid{height:0;max-height:none;min-height:32px;flex:1 0 32px}
+[data-component-size]:not([data-component-height="auto"]) .formula-plot__canvas{height:0!important;min-height:32px;flex:1 0 32px}
+[data-component-size]:not([data-component-height="auto"]) .formula-plot__canvas>svg{height:100%;width:100%;display:block}
+[data-component-size]:not([data-component-height="auto"]) .webgl-stage{height:0;min-height:32px;flex:1 0 32px}
+[data-component-size]:not([data-component-height="auto"]) .webgl-stage:fullscreen{height:100dvh;min-height:100dvh}
+/* Home headings and their nested content share the module's fixed preview height. */
+.home-module[data-component-size]:not([data-component-height="auto"])>.home-module-preview.component-size-content{display:flex;flex-direction:column}
+.home-module[data-component-size]:not([data-component-height="auto"])>.home-module-preview>.home-module-heading{flex-shrink:0}
+.home-module[data-component-size]:not([data-component-height="auto"])>.home-module-preview>.home-module-body{flex:1 0 0;min-height:0}
+.home-module[data-component-size]:not([data-component-height="auto"])>.home-module-preview>.home-module-body>.home-content-block{height:100%;min-height:0;box-sizing:border-box}
+.home-module[data-component-size]:not([data-component-height="auto"])>.home-module-preview>.home-module-body>.home-content-block>:is(.media-figure,.diagram-card,.ws-view,.formula-plot,.webgl-view){display:flex;flex-direction:column;height:100%;min-height:0;box-sizing:border-box}
+/* Tiny requested heights scroll the whole visual rather than clipping its controls. */
+[data-component-size]:not([data-component-height="auto"]) :is(.diagram-card,.ws-view,.formula-plot,.webgl-view){overflow:visible}
+.component-resize-handles{position:absolute;inset:0;pointer-events:none;z-index:4;border-radius:inherit}
+.component-resize-handle{position:absolute;display:block;margin:0;padding:0;border:0;border-radius:4px;background:transparent;opacity:0;pointer-events:none;touch-action:none;user-select:none;-webkit-user-select:none;transition:opacity .12s;box-shadow:none}
+.component-resize-handle::after{content:"";position:absolute;background:var(--accent,#28745b);border:1px solid var(--panel,#fff);border-radius:3px;box-shadow:0 0 0 1px color-mix(in srgb,var(--accent,#28745b) 55%,transparent)}
+[data-component-size]:hover>.component-resize-handles>.component-resize-handle,[data-component-size]:focus-within>.component-resize-handles>.component-resize-handle,[data-component-size].selected>.component-resize-handles>.component-resize-handle,[data-component-size][data-home-selected="true"]>.component-resize-handles>.component-resize-handle,[data-component-size].component-resizing>.component-resize-handles>.component-resize-handle{opacity:1;pointer-events:auto}
+.component-resize-handle:focus-visible{opacity:1;pointer-events:auto;outline:2px solid var(--accent,#28745b);outline-offset:1px;background:var(--panel,#fff)}
+.component-resize-handle--n,.component-resize-handle--s{height:16px;left:18px;right:18px;cursor:ns-resize}
+.component-resize-handle--n{top:-8px}.component-resize-handle--s{bottom:-8px}
+.component-resize-handle--n::after,.component-resize-handle--s::after{width:24px;height:4px;left:calc(50% - 12px);top:5px}
+.component-resize-handle--e,.component-resize-handle--w{width:16px;top:18px;bottom:18px;cursor:ew-resize}
+.component-resize-handle--e{right:-8px}.component-resize-handle--w{left:-8px}
+.component-resize-handle--e::after,.component-resize-handle--w::after{width:4px;height:24px;top:calc(50% - 12px);left:5px}
+.component-resize-handle--ne,.component-resize-handle--se,.component-resize-handle--sw,.component-resize-handle--nw{width:20px;height:20px}
+.component-resize-handle--ne::after,.component-resize-handle--se::after,.component-resize-handle--sw::after,.component-resize-handle--nw::after{width:7px;height:7px;top:6px;left:6px}
+.component-resize-handle--ne{right:-10px;top:-10px;cursor:nesw-resize}.component-resize-handle--se{right:-10px;bottom:-10px;cursor:nwse-resize}
+.component-resize-handle--sw{left:-10px;bottom:-10px;cursor:nesw-resize}.component-resize-handle--nw{left:-10px;top:-10px;cursor:nwse-resize}
+.component-resize-active{user-select:none;-webkit-user-select:none}.component-resizing{z-index:5}.component-resizing::after{content:attr(data-component-span) "/12";position:absolute;right:8px;bottom:8px;pointer-events:none;font-size:11px;line-height:20px;padding:0 5px;border-radius:4px;color:var(--panel,#fff);background:var(--accent,#28745b);z-index:6}
+.component-resize-pending .component-resize-handle{pointer-events:none!important}
+.component-resize-status{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+@media(max-width:740px){[data-component-size]{grid-column:1/-1}.component-resize-handle{min-width:16px;min-height:16px}}
+@media(prefers-reduced-motion:reduce){.component-resize-handle{transition:none}}
+@media print{.component-resize-handles,.component-resizing::after,.component-resize-status{display:none!important}[data-component-size][data-component-height]:not([data-component-height="auto"])>.component-size-content,[data-component-size][data-component-height]:not([data-component-height="auto"])>.block-content{height:auto;overflow:visible}}

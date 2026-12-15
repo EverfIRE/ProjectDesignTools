@@ -1,0 +1,55 @@
+[data-smart-time] {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+[data-smart-time] > input[type=time] { flex: 1; min-width: 0; }
+[data-smart-time] > input[type=time]::-webkit-calendar-picker-indicator { display: none; }
+[data-smart-time] > [data-time-picker-open] { flex: none; }
+
+.sd-time-picker {
+  position: fixed;
+  inset: auto;
+  z-index: 60;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--sd-line, #dbe1e5);
+  border-radius: 8px;
+  background: var(--sd-bg, #fff);
+  color: var(--sd-text, #24282a);
+  box-shadow: 0 8px 24px #17232a26;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.sd-time-picker-columns { display: flex; }
+:is(.sd-time-picker, .sd-date-picker) [data-time-picker-part] {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  height: var(--sd-time-picker-list-height, 164px);
+  padding: 0 3px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  font-variant-numeric: tabular-nums;
+}
+:is(.sd-time-picker, .sd-date-picker) [data-time-picker-part] + [data-time-picker-part] { border-inline-start: 1px solid var(--sd-line, #dbe1e5); }
+:is(.sd-time-picker, .sd-date-picker) [data-time-picker-option] { flex: 0 0 28px; padding: 0 2px; }
+:is(.sd-time-picker, .sd-date-picker) [data-time-picker-option][aria-pressed=true] {
+  background: var(--sd-active, #e8f4ed);
+  color: var(--sd-green, #287f61);
+  font-weight: 600;
+}
+.sd-time-picker > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--sd-line, #dbe1e5);
+}

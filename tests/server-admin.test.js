@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAdmin,validateSettings} from '../scripts/server-admin.mjs';
+import path from 'node:path';
+import {tmpdir} from 'node:os';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {createApp} from '../server/app.js';
+
+const key='b'.repeat(64);
+const settings={host:'0.0.0.0',port:3210,dataDir:'D:\\Server\\Data',enabled:true,domain:'luojian.Project.home',maxClients:1024,projectClients:256,lanHash:'',serviceHash:'c'.repeat(64)};
+test('management requires a local authenticated request, checks revisions and serves only its UI',async t=>{
+  let actual,finish;
+  const server=await createAdmin({port:0,key,status:async()=>({state:'running',settings}),
+    apply:async(action,s)=>{actual={action,s};await new Promise(resolve=>{finish=resolve;});}});
+  t.after(()=>{finish?.();server.close();});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const headers={Authorization:'Bearer '+key,Origin:origin,'Content-Type':'application/json'};
+  const post=(body,extra={})=>fetch(origin+'/control',{method:'POST',headers:{...headers,...extra},body:JSON.stringify(body)});
+  assert.equal((await fetch(origin+'/')).status,200);
+  assert.equal((await fetch(origin+'/status')).status,401);
+  assert.equal((await fetch(origin+'/status',{headers:{...headers,Origin:'https://example.org'}})).status,403);
+  assert.equal((await fetch(origin+'/service.json',{headers})).status,404);
+  assert.equal((await post({action:'Start'},{Origin:''})).status,403);
+  assert.equal((await post({action:'Uninstall'})).status,400);
+  const update={action:'configure',settings};
+  assert.equal((await post({...update,settings:{...settings,serviceHash:'9'.repeat(64)}})).status,400);
+  assert.equal((await post({...update,settings:{...settings,dataDir:settings.dataDir+'\\child'}})).status,400);
+  assert.equal(actual,undefined);
+  const first=post(update);
+  for(let n=0;!finish&&n<100;n++)await new Promise(r=>setTimeout(r,5));
+  assert.deepEqual(actual,{action:'configure',s:settings});
+  assert.equal((await post({action:'Restart'})).status,409);
+  finish();assert.equal((await first).status,200);
+});
+test('admin validates path, domain and service limits before requesting elevation',()=>{
+  for(const bad of [{host:'*'},{port:3211},{port:0},{projectClients:1025},{maxClients:10001},{domain:'host:3210'},
+    {dataDir:'..\\test'},{dataDir:'\\\\host\\folder'},{dataDir:'D:\\'},{dataDir:'D:\\a\\..\\b'},{dataDir:'D:\\folder:file'}]){
+    assert.throws(()=>validateSettings({...settings,...bad},3211));
+  }
+  assert.equal(validateSettings({...settings,dataDir:'E:/资料/络简/'},3211).dataDir,'E:\\资料\\络简');
+});
+test('Windows storage migration copies projects and CA to an isolated directory without overwriting the original',
+  {skip:process.platform!=='win32'},async t=>{
+    const run=(code,env={})=>execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+code],
+      {encoding:'utf8',windowsHide:true,env:{...process.env,...env},timeout:25000}).trim();
+    if(run("if(Get-Service -Name LuojianWorkspace -ErrorAction SilentlyContinue){'installed'}")!=='installed')return t.skip('service SID unavailable');
+    const tmp=await mkdtemp(path.join(tmpdir(),'luojian-migrate-'));
+    const source=path.join(tmp,'source'),dest=path.join(tmp,'存储 test');
+    t.after(()=>rm(tmp,{force:true,recursive:true}));
+    const a=await createApp({dataDir:source});
+    let id;
+    try{
+      const result=await fetch('http://127.0.0.1:'+a.port+'/api/projects',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({name:'存储验证',nickname:'测试',accessMode:'open',discoverable:true})});
+      assert.equal(result.status,201);id=(await result.json()).project.id;
+    }finally{await a.close();}
+    const tls=await createApp({dataDir:source,tls:{}});
+    const ca=await readFile(tls.caPath);
+    await tls.close();
+    const actual=run(String.raw`. .\scripts\service-storage.ps1
+      $path=Copy-LuojianServiceData $env:LJ_SOURCE $env:LJ_TARGET (Get-Location).Path
+      if ($path -isnot [string] -or $path -ne $env:LJ_TARGET -or (Test-Path -LiteralPath "$env:LJ_SOURCE\.linkweave.lock")) {throw 'Migration failed'}
+      foreach($bad in @($env:LJ_TARGET,$env:LJ_SOURCE,"$env:LJ_SOURCE\projects",(Get-Location).Path)){
+        $blocked=$false
+        try {$null=Test-LuojianStoragePath $env:LJ_SOURCE $bad (Get-Location).Path} catch {$blocked=$true}
+        if(!$blocked){throw 'Unsafe destination'}
+      }
+      'OK'`,{LJ_SOURCE:source,LJ_TARGET:dest});
+    assert.equal(actual,'OK');
+    for(const dataDir of [source,dest]){
+      const check=await createApp({dataDir});
+      try{
+        const ws=await (await fetch('http://127.0.0.1:'+check.port+'/api/workspace')).json();
+        assert.deepEqual(ws.projects.map(p=>p.id),[id]);
+        assert.deepEqual(await readFile(path.join(dataDir,'.tls','local-ca.crt')),ca);
+      }finally{await check.close();}
+    }
+  });

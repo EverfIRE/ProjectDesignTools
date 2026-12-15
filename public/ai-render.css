@@ -1,0 +1,11 @@
+/* Keep the reader frame and breakpoints. Expand only its scrolling surface.
+   A stable gutter keeps CDP full-page PNG pixels aligned with DOM rectangles. */
+html:has(body.snapshot-renderer){height:auto;min-height:100%;overflow-y:visible;overflow-x:clip;scrollbar-gutter:stable}
+body.snapshot-renderer{height:auto;min-height:100%;overflow:visible}
+.snapshot-renderer .wiki-shell{height:auto;min-height:100dvh;overflow:visible}
+.snapshot-renderer .wiki-sidebar{height:100dvh;position:sticky;top:0}
+.snapshot-renderer .wiki-workspace{height:auto;min-height:100dvh}
+.snapshot-renderer #main-content{height:auto;min-height:calc(100dvh - 97px);overflow-y:visible;overflow-x:clip}
+.snapshot-renderer *, .snapshot-renderer *::before, .snapshot-renderer *::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}
+.snapshot-renderer .article-toc{position:static}
+@media(max-width:740px){.snapshot-renderer .wiki-sidebar{position:fixed}.snapshot-renderer #main-content{min-height:calc(100dvh - 88px)}}

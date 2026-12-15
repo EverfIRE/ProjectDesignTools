@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme-editor>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f8f9f6">
+  <title>主题色系 · 络简</title>
+  <link rel="stylesheet" href="/theme-editor.css">
+  <script type="module" src="/theme-editor.js"></script>
+</head>
+<body class="theme-studio">
+  <header class="studio-header">
+    <div><h1>主题色系</h1><p>在此页调色与预览，保存后应用到当前浏览器。同一服务地址下已打开的络简页面会同步更新。</p></div>
+    <div class="studio-actions"><button id="theme-revert" type="button">撤销本页预览</button><button id="theme-save" class="studio-primary" type="button">保存到本机</button></div>
+  </header>
+  <main class="studio-main">
+    <div class="studio-feedback"><p id="theme-state" class="state-label"></p><p id="theme-message" role="status" aria-live="polite" aria-atomic="true"></p></div>
+    <div id="theme-external" class="studio-notice" hidden><p>另一个标签页修改了已保存主题。本页调色已保留，可继续保存覆盖本机主题，或载入最新版本。</p><button id="theme-reload" type="button">载入已保存主题</button></div>
+    <div class="studio-layout">
+      <section class="studio-panel studio-controls" aria-labelledby="colors-heading">
+        <h2 id="colors-heading">颜色设置</h2>
+        <p class="studio-help">颜色修改只影响本页预览。图形节点、连线、图像及其他资料的自定义颜色保持原样。</p>
+        <fieldset id="theme-visual-fields" class="visual-fields">
+          <legend class="sr-only">可视主题设置</legend>
+          <div class="studio-form-row"><label for="theme-preset">内置预设</label><select id="theme-preset"><option value="">自定义</option></select></div>
+          <div class="studio-form-row"><label for="theme-name">主题名称</label><input id="theme-name" maxlength="60" autocomplete="off" required></div>
+          <div class="studio-form-row"><label for="theme-scheme">原生控件明暗</label><select id="theme-scheme"><option value="light">浅色</option><option value="dark">深色</option></select></div>
+          <div id="theme-color-fields"></div>
+        </fieldset>
+        <p id="theme-source-lock" class="studio-notice" hidden>JSON 有待应用的修改。先点击“校验并预览”或“放弃 JSON 修改”，再使用颜色设置。</p>
+      </section>
+      <div class="studio-right">
+        <section class="studio-panel preview-panel" aria-labelledby="preview-heading">
+          <h2 id="preview-heading">界面预览</h2><p class="studio-help">包含导航、表单、代码和画布。预览中的保存状态为颜色示例。</p>
+          <div id="theme-preview" class="theme-preview">
+            <aside class="preview-sidebar"><strong>工作空间</strong><span class="preview-nav active">项目首页</span><span class="preview-nav">项目页面</span><span class="preview-muted">导航和辅助文字</span></aside>
+            <div class="preview-main"><div class="preview-toolbar">页面工具栏 <span class="preview-tag">选中状态</span></div>
+              <article class="preview-card"><h3>页面与卡片</h3><p>正文文字与主要信息</p><p class="preview-muted">次要说明、日期与辅助标签</p><div class="preview-buttons"><button type="button" class="preview-primary">主按钮</button><button type="button" class="preview-quiet">次要按钮</button></div><label class="preview-field">输入控件 <input value="检查文字与背景" aria-label="预览输入控件"></label><p class="preview-focus">焦点描边示例</p></article>
+              <div class="preview-statuses"><span class="preview-success">保存成功</span><span class="preview-warning">存在未保存修改</span><span class="preview-danger">保存失败</span></div>
+              <pre class="preview-code"><code>{ "name": "络简", "schemaVersion": 1 }</code></pre>
+              <div class="preview-canvas"><span>画布底色与网点</span></div>
+            </div>
+          </div>
+          <div id="theme-warnings" class="studio-warnings" aria-live="polite"></div>
+        </section>
+        <section class="studio-panel json-panel" aria-labelledby="json-heading">
+          <div class="section-heading"><h2 id="json-heading">主题 JSON</h2><div class="studio-actions"><button id="theme-import" type="button">导入 JSON</button><button id="theme-export" type="button">导出 JSON</button></div></div>
+          <p class="studio-help" id="theme-json-help">可直接编辑 JSON。标题色可省略，颜色使用 #RRGGBB 格式，文件上限为 64 KB。</p>
+          <label class="sr-only" for="theme-source">主题 JSON 源数据</label><textarea id="theme-source" spellcheck="false" wrap="off" aria-describedby="theme-json-help"></textarea>
+          <div class="studio-actions"><button id="theme-apply-source" class="studio-primary" type="button">校验并预览</button><button id="theme-discard-source" type="button">放弃 JSON 修改</button></div>
+          <input id="theme-import-file" type="file" accept=".json,application/json" hidden>
+          <details class="theme-data-help"><summary>主题数据格式</summary><p>可在主题 JSON 中修改名称、控件明暗和颜色。点击「校验并预览」检查效果，再点击「保存到本机」。</p><p><a href="/themes/default.json" download>下载默认主题</a> · <a href="/themes/theme-v1.schema.json" download>下载 JSON Schema</a> · <a href="/themes/THEMES.md" download>下载完整调色说明</a></p><p>主题仅保存在当前浏览器、当前服务地址。换设备或地址时可导出再导入。它不写入项目，也不改变其他协作者的主题；清理浏览器数据会移除本机设置。</p><p>原页面仍在原标签页，直接切回即可继续编辑。关闭此页时，未保存的调色预览会丢失。</p></details>
+        </section>
+        <section class="studio-panel reset-panel"><div><h2>恢复默认</h2><p class="studio-help">清除当前服务地址的本机主题设置，并立即恢复络简绿。可先导出当前主题备份。</p></div><button id="theme-reset" type="button">恢复默认并保存</button></section>
+      </div>
+    </div>
+  </main>
+  <noscript><p>主题编辑需要启用浏览器 JavaScript。你仍可下载默认主题与 JSON Schema 文件。</p></noscript>
+</body>
+</html>

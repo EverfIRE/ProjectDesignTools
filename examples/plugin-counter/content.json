@@ -1,0 +1,36 @@
+{
+  "counter": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      },
+      "required": ["count"],
+      "additionalProperties": false
+    },
+    "defaultData": { "count": 0 }
+  },
+  "review-checklist": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 250,
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "done": { "type": "boolean" }
+            },
+            "required": ["text", "done"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "defaultData": { "items": [] }
+  }
+}

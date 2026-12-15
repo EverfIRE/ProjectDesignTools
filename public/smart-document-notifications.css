@@ -1,0 +1,224 @@
+.sd-automation-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.sd-automation-status > svg { flex: none; color: var(--sd-muted); }
+.sd-automation-status:is([data-automation-availability="active"], [data-automation-status="awaiting-recipient"]) > svg { color: #b37a13; }
+.sd-automation-status > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.sd-editor .sd-automation-status:focus-visible, .sd-reader .sd-automation-status:focus-visible { outline-offset: -1px; }
+
+[data-smart-grid] .sd-automation-status {
+  display: flex;
+  justify-content: center;
+  min-height: 20px;
+}
+[data-smart-grid] .sd-automation-status > span,
+.sd-record-detail .sd-automation-status:is([data-automation-status="active"], [data-automation-status="waiting"], [data-automation-status="awaiting-recipient"]) > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.sd-automation-status-tip {
+  position: fixed;
+  inset: auto;
+  display: none;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--sd-line);
+  border-radius: 5px;
+  background: var(--sd-bg);
+  color: var(--sd-text);
+  box-shadow: 0 3px 12px #24333f26;
+  line-height: 1.5;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  pointer-events: none;
+}
+.sd-automation-status-tip:popover-open { display: block; }
+
+.sd-editor [data-smart-notifications-open] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sd-editor [data-smart-notifications-count] {
+  position: absolute;
+  inset: -2px -3px auto auto;
+  min-width: 15px;
+  padding: 1px 4px;
+  border-radius: 10px;
+  background: var(--sd-danger);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.sd-contact-reminder-feedback {
+  position: absolute;
+  z-index: 100;
+  inset: auto 12px 40px auto;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  max-height: min(220px, 40%);
+  overflow: auto;
+  border: 1px solid var(--sd-line);
+  border-radius: 7px;
+  background: var(--sd-bg);
+  box-shadow: 0 8px 24px #10203927;
+  font-size: 12px;
+}
+
+.sd-contact-reminder-feedback > div > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+}
+
+.sd-contact-reminder-feedback span { overflow-wrap: anywhere; }
+.sd-contact-reminder-feedback button { flex: none; color: var(--sd-green); }
+.sd-contact-reminder-feedback > p { margin: 0; padding: 9px; }
+
+.sd-notifications-layer {
+  position: absolute;
+  z-index: 130;
+  inset: 0;
+  background: #1929381a;
+}
+
+.sd-notifications-pane {
+  position: absolute;
+  inset: 54px 9px auto auto;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100% - 18px));
+  max-height: calc(100% - 63px);
+  border: 1px solid var(--sd-line);
+  border-radius: 8px;
+  background: var(--sd-bg);
+  box-shadow: 0 12px 40px #16263530;
+  overflow: hidden;
+}
+
+.sd-notifications-pane > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 12px;
+  padding: 9px 15px;
+  border-bottom: 1px solid var(--sd-line);
+}
+
+.sd-notifications-pane > header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sd-notifications-pane > header button {
+  color: var(--sd-muted);
+  font-size: 17px;
+}
+
+.sd-notifications-filters {
+  display: flex;
+  flex: none;
+  gap: 7px;
+  padding: 8px 15px;
+  border-bottom: 1px solid var(--sd-line);
+}
+
+.sd-editor .sd-notifications-filters button[aria-pressed=true] {
+  color: var(--sd-green);
+  background: var(--sd-green-soft);
+  font-weight: 600;
+}
+
+.sd-notifications-body {
+  min-height: 90px;
+  overflow: auto;
+  padding: 12px;
+  background: var(--sd-soft);
+}
+
+.sd-notifications-body ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sd-notifications-body li {
+  display: grid;
+  gap: 6px;
+  padding: 11px 12px 8px;
+  border: 1px solid var(--sd-line);
+  border-radius: 6px;
+  background: var(--sd-bg);
+  overflow-wrap: anywhere;
+}
+
+.sd-notifications-body li[data-unread] {
+  border-inline-start: 3px solid var(--sd-green);
+  padding-inline-start: 10px;
+}
+
+.sd-notification-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+}
+
+.sd-notification-heading time {
+  margin-inline-start: auto;
+  color: var(--sd-muted);
+  font-size: 11px;
+}
+
+.sd-notification-unread {
+  color: var(--sd-green);
+  font-size: 11px;
+}
+
+.sd-notifications-body p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.sd-notifications-body [data-smart-notifications-status] {
+  padding: 11px 0;
+  text-align: center;
+}
+
+.sd-notification-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: end;
+}
+
+.sd-editor .sd-notification-actions button {
+  color: var(--sd-green);
+  font-size: 12px;
+}
+
+.sd-footer [data-automation-draft-reminder] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

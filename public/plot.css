@@ -1,0 +1,79 @@
+/* Plot-only scope: no selector here changes page toolbar icons or unrelated SVGs. */
+.formula-plot{--plot-ink:var(--ink,#25372d);--plot-muted:var(--muted,#65786c);--plot-accent:var(--accent,#26785b);--plot-line:var(--line,#dce6df);margin:0;min-width:0;width:100%;box-sizing:border-box;color:var(--plot-ink);font-family:inherit;border:1px solid var(--plot-line);border-radius:10px;background:#fff;overflow:hidden;text-align:left}
+.formula-plot *{box-sizing:border-box}
+.formula-plot [hidden]{display:none!important}
+.formula-plot__header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--plot-line)}
+.formula-plot__header>strong{font-size:14px;min-width:0;overflow-wrap:anywhere}
+.formula-plot__toolbar{display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0}
+.formula-plot button{font:inherit;font-size:12px;line-height:1.4;color:var(--plot-ink);background:#fff;border:1px solid var(--plot-line);border-radius:6px;min-height:32px;padding:6px 10px;cursor:pointer;white-space:nowrap}
+.formula-plot button:hover{background:#f1f6f2;border-color:#a6bdb0}
+.formula-plot button:disabled{opacity:.5;cursor:default}
+.formula-plot button:focus-visible,.formula-plot input:focus-visible,.formula-plot summary:focus-visible{outline:2px solid var(--plot-accent);outline-offset:2px}
+.formula-plot__canvas{display:block;width:100%;min-width:0;overflow:hidden;background:#fff}
+.formula-plot .formula-plot__svg{display:block;width:100%;max-width:none;height:100%;overflow:hidden}
+.formula-plot .formula-plot__plot-area{fill:#fff;stroke:#dce6df;stroke-width:1}
+.formula-plot .formula-plot__grid{stroke:#edf1ee;stroke-width:1}
+.formula-plot .formula-plot__axes{stroke:#879b8d;stroke-width:1}
+.formula-plot .formula-plot__ticks{font:11px ui-monospace,SFMono-Regular,Consolas,monospace;fill:#617369}
+.formula-plot .formula-plot__axis-label{font-size:12px;font-style:italic;fill:#3b5143}
+.formula-plot .formula-plot__curve{stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.formula-plot__legend{display:flex;flex-wrap:wrap;gap:8px 20px;padding:4px 16px 10px}
+.formula-plot__legend-item{display:flex;align-items:center;gap:7px;min-width:0;font-size:12px;line-height:1.5;cursor:pointer}
+.formula-plot__legend-item input,.formula-plot__check input{width:15px;height:15px;flex-shrink:0;margin:0;accent-color:var(--plot-accent)}
+.formula-plot__swatch{display:inline-block;width:18px;height:3px;border-radius:2px;flex-shrink:0}
+.formula-plot__legend-name{font-weight:600;overflow-wrap:anywhere}
+.formula-plot code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;overflow-wrap:anywhere;white-space:normal;color:inherit;background:transparent}
+.formula-plot__playback{display:flex;flex-wrap:wrap;gap:8px 16px;padding:2px 16px 10px;font-size:12px;color:var(--plot-muted)}
+.formula-plot__playback label{display:flex;align-items:center;gap:6px}
+.formula-plot__playback select{font:inherit;color:var(--plot-ink);background:var(--w-surface,#fff);border:1px solid var(--plot-line);border-radius:6px;padding:4px 6px}
+.formula-plot__sliders{padding:0 16px;display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
+.formula-plot__parameter{display:grid;grid-template-columns:minmax(16px,auto) minmax(70px,1fr) 76px;align-items:center;gap:8px 10px;min-width:0;padding:10px 12px;background:#f5f8f5;border-radius:7px}
+.formula-plot__parameter-name{font:600 13px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+.formula-plot__parameter input[type=range]{width:100%;min-width:0;accent-color:var(--plot-accent);cursor:pointer}
+.formula-plot__parameter input[type=number]{width:76px;min-width:0;background:white;border:1px solid var(--plot-line);border-radius:5px;padding:5px 6px;font:inherit;font-size:12px;color:var(--plot-ink)}
+.formula-plot__parameter-range{grid-column:2/4;font-size:11px;color:var(--plot-muted)}
+.formula-plot__issues{padding:0 16px}
+.formula-plot__issue{font-size:12px;line-height:1.6;color:#806526;margin:7px 0;overflow-wrap:anywhere}
+.formula-plot__issue--error,.formula-plot__message--error{color:#a33d35!important}
+.formula-plot__notice{font-size:11px;line-height:1.6;color:var(--plot-muted);padding:10px 16px 0;margin:0}
+.formula-plot__message{min-height:22px;font-size:12px;line-height:1.6;margin:0;padding:2px 16px 8px;color:var(--plot-accent);overflow-wrap:anywhere}
+.formula-plot__debug{border-top:1px solid var(--plot-line);padding:4px 16px 16px;background:#fbfcfa}
+.formula-plot__section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:13px 0 8px}
+.formula-plot__section-heading h4{font-size:13px;font-weight:600;line-height:1.5;margin:0;color:var(--plot-ink)}
+.formula-plot__field{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:11px;line-height:1.4;color:var(--plot-muted)}
+.formula-plot__field input{font:inherit;font-size:13px;line-height:1.5;color:var(--plot-ink);width:100%;min-width:0;min-height:34px;padding:6px 8px;background:#fff;border:1px solid #cddbd0;border-radius:5px}
+.formula-plot__field input::placeholder{color:#8a9b8f}
+.formula-plot__curve-row{display:grid;grid-template-columns:minmax(84px,1fr) minmax(130px,3fr) 48px auto auto;align-items:end;gap:9px;padding:10px 0;border-bottom:1px solid #e7ece6}
+.formula-plot__expression input{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.formula-plot__color input[type=color]{padding:3px;width:42px;cursor:pointer}
+.formula-plot__check{display:flex;align-items:center;gap:6px;min-height:34px;font-size:12px;line-height:1.4;color:var(--plot-ink)}
+.formula-plot__parameter-row{display:grid;grid-template-columns:repeat(5,minmax(60px,1fr)) auto;gap:9px;align-items:end;padding:9px 0;border-bottom:1px solid #e7ece6}
+.formula-plot__hint{font-size:11px;line-height:1.6;color:var(--plot-muted);margin:4px 0}
+.formula-plot__fields{display:grid;grid-template-columns:repeat(4,minmax(80px,1fr));gap:10px 12px}
+.formula-plot__grid-toggle{align-self:end}
+.formula-plot__help{margin:14px 0;font-size:12px;line-height:1.65;color:var(--plot-muted)}
+.formula-plot__help summary{cursor:pointer;color:var(--plot-ink);font-size:12px}
+.formula-plot__help p{margin:8px 0;overflow-wrap:anywhere}
+.formula-plot__actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px}
+.formula-plot button.formula-plot__primary,.formula-plot button.formula-plot__save{background:var(--plot-accent);border-color:var(--plot-accent);color:white}
+.formula-plot button.formula-plot__primary:hover,.formula-plot button.formula-plot__save:hover{filter:brightness(.94)}
+.formula-plot__save{margin-left:auto}
+.formula-plot--invalid{padding:16px;font-size:13px}
+.formula-plot-dialog{border:1px solid #d5e2d8;border-radius:14px;padding:0;width:min(1080px,calc(100vw - 40px));max-width:none;max-height:90vh;color:#25372d;background:#f7faf6;box-shadow:0 20px 60px #14281e2b}
+.formula-plot-dialog::backdrop{background:#15251e55}
+.formula-plot-dialog__header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;position:sticky;top:0;background:#f7faf6;z-index:1;border-bottom:1px solid #dce6df}
+.formula-plot-dialog__header h2{font:600 16px/1.5 system-ui,'Noto Sans SC',sans-serif;margin:0}
+.formula-plot-dialog__header button{font:13px/1.5 system-ui,'Noto Sans SC',sans-serif;border:1px solid #cddbd0;background:white;border-radius:6px;padding:6px 12px;cursor:pointer}
+.formula-plot-dialog__body{padding:20px}
+.formula-plot__field select{font:inherit;font-size:13px;color:var(--plot-ink);width:100%;min-width:0;min-height:34px;padding:6px 8px;background:#fff;border:1px solid #cddbd0;border-radius:5px}
+.formula-plot__setup{display:grid;grid-template-columns:minmax(120px,1fr) minmax(180px,2fr);gap:12px;margin-top:14px}
+.formula-plot__curve-row{grid-template-columns:repeat(4,minmax(0,1fr));align-items:end;background:#fff;border:1px solid var(--plot-line);border-radius:7px;padding:12px;margin:10px 0}
+.formula-plot__curve-row .formula-plot__expression{grid-column:span 2}
+.formula-plot__curve-row .formula-plot__remove{justify-self:end}
+.formula-plot__canvas{touch-action:none;cursor:grab;outline-offset:-3px}
+.formula-plot__canvas:active{cursor:grabbing}
+.formula-plot__canvas:focus-visible{outline:2px solid var(--plot-accent)}
+.formula-plot__parameter-range button{margin-left:8px;padding:2px 8px;min-height:25px;font-size:11px}
+@media(max-width:800px){.formula-plot__curve-row{grid-template-columns:minmax(80px,1fr) minmax(130px,2fr) 44px auto auto;gap:7px}.formula-plot__parameter-row{grid-template-columns:repeat(3,minmax(70px,1fr))}.formula-plot__parameter-row>.formula-plot__remove{justify-self:end}.formula-plot__fields{grid-template-columns:repeat(2,minmax(80px,1fr))}.formula-plot-dialog__body{padding:12px}}
+@media(max-width:520px){.formula-plot__header{align-items:flex-start;flex-direction:column}.formula-plot__curve-row{grid-template-columns:1fr 44px auto auto}.formula-plot__curve-row>.formula-plot__field:first-child{grid-column:1/5}.formula-plot__expression{grid-column:1/2}.formula-plot__legend-item{flex-wrap:wrap}.formula-plot__legend-item code{flex-basis:100%;padding-left:29px}.formula-plot-dialog{width:calc(100vw - 16px)}.formula-plot__parameter-row{grid-template-columns:repeat(2,minmax(60px,1fr))}}
+@media(max-width:800px){.formula-plot__curve-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.formula-plot__curve-row>.formula-plot__field:first-child{grid-column:auto}.formula-plot__curve-row .formula-plot__expression{grid-column:span 2}.formula-plot__setup{grid-template-columns:1fr}}

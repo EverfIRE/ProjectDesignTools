@@ -1,0 +1,74 @@
+.sd-hyperlink-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.sd-hyperlink-cell > [data-hyperlink-preview] {
+  display: flex;
+  min-width: 0;
+}
+.sd-hyperlink,
+.sd-editor .sd-hyperlink,
+.sd-reader .sd-hyperlink {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  color: #285fc5;
+  text-decoration: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.sd-hyperlink:not(.sd-hyperlink-button):hover { text-decoration: underline; }
+.sd-hyperlink.sd-hyperlink-button {
+  background: #edf3ff;
+  border: 1px solid #d9e5fc;
+  border-radius: 4px;
+  padding: 1px 8px;
+}
+.sd-hyperlink.sd-hyperlink-button:hover { background: #deeaff; }
+.sd-editor button.sd-hyperlink-edit {
+  flex: none;
+  padding: 0;
+  min-height: 23px;
+  width: 24px;
+  color: var(--sd-muted);
+}
+@media (hover: hover) {
+  .sd-grid .sd-hyperlink-cell:has(> [data-hyperlink-preview] > .sd-hyperlink-button):not(:hover, :focus-within) > .sd-hyperlink-edit {
+    opacity: 0;
+  }
+}
+.sd-detail-hyperlink {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  margin-bottom: 17px;
+}
+.sd-hyperlink-settings,
+.sd-hyperlink-default {
+  display: grid;
+  gap: 8px;
+}
+.sd-hyperlink-dialog {
+  width: min(400px, calc(100vw - 32px));
+  padding: 18px;
+  border: 1px solid var(--sd-line);
+  border-radius: 10px;
+  background: var(--sd-bg, #fff);
+  color: var(--sd-text);
+  box-shadow: 0 12px 40px #15252d40;
+}
+.sd-hyperlink-dialog::backdrop { background: #16232d40; }
+.sd-hyperlink-dialog form { display: grid; gap: 13px; }
+.sd-hyperlink-dialog h3 { margin: 0; font-size: 15px; }
+.sd-hyperlink-dialog label { display: grid; gap: 6px; }
+.sd-hyperlink-dialog [data-hyperlink-error] { margin: 0; }
+.sd-hyperlink-dialog [data-hyperlink-error]:empty { display: none; }
+.sd-hyperlink-dialog footer { display: flex; justify-content: flex-end; gap: 6px; }

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>评审清单</title>
+<style>
+  body { margin: 16px; color: #263e33; font: 15px system-ui,sans-serif; }
+  ul { display: grid; gap: 8px; padding-inline-start: 0; list-style: none; }
+  label { display: flex; align-items: baseline; gap: 8px; }
+  form { display: flex; gap: 8px; }
+  input, button { font: inherit; }
+</style>
+<ul aria-label="评审事项"></ul>
+<form hidden>
+  <input type="text" name="text" maxlength="160" required aria-label="事项名称">
+  <button>添加</button>
+</form>
+<script>
+  const list = document.querySelector('ul');
+  const form = document.querySelector('form');
+  let parentOrigin = '';
+  let items = [];
+  let data;
+  let editable = false;
+
+  function publish() {
+    parent.postMessage({type:'wenshu:plugin:save',data},parentOrigin);
+  }
+  function render() {
+    list.replaceChildren(...items.map(item => {
+      const row = document.createElement('li');
+      const label = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = item.done;
+      check.disabled = !editable;
+      check.onchange = () => { item.done = check.checked; publish(); };
+      label.append(check, document.createTextNode(item.text));
+      row.append(label);
+      return row;
+    }));
+    form.hidden = !editable || items.length >= 250;
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    const text = form.elements.text.value.trim();
+    if (!editable || !text || items.length >= 250) return;
+    items.push({text,done:false});
+    form.reset();
+    render();
+    publish();
+  };
+  addEventListener('message',event => {
+    const message = event.data;
+    if (event.source !== parent || !/^https?:\/\//.test(event.origin) || parentOrigin && event.origin !== parentOrigin ||
+        message?.type !== 'wenshu:plugin:load' || message.resourceType !== 'review-checklist' || message.dataVersion !== 1) return;
+    parentOrigin = event.origin;
+    data = message.data;
+    const valid = Array.isArray(data?.items) && data.items.every(item=>typeof item?.text === 'string' && typeof item.done === 'boolean');
+    items = valid ? data.items : [];
+    editable = valid && message.mode === 'edit';
+    render();
+  });
+  parent.postMessage({type:'wenshu:plugin:ready'},'*');
+</script>
+</html>

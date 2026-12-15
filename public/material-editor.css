@@ -1,0 +1,221 @@
+.material-editor-dialog {
+  width:min(1500px,96vw);
+  height:92dvh;
+  max-width:none;
+  max-height:none;
+  padding:0;
+  color:var(--w-text,#243630);
+  background:var(--w-surface,#fff);
+  border:1px solid var(--w-border,#d7ded9);
+  border-radius:12px;
+}
+.material-editor-dialog::backdrop { background:#0f191d85; }
+.material-editor-dialog > .material-editor { height:100%; }
+.material-editor {
+  --material-border:var(--w-border,#d7ded9);
+  --material-muted:var(--w-muted-text,#4f635b);
+  --material-signature:var(--w-focus,#337a9e);
+  --material-error:var(--w-danger,#aa3038);
+  box-sizing:border-box;
+  display:grid;
+  grid-template-rows:auto minmax(0,1fr) auto;
+  color:var(--w-text,#243630);
+  min-width:0;
+  min-height:0;
+}
+.material-editor [hidden] { display:none !important; }
+.material-editor-header,.material-editor-footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px 16px;
+  flex-wrap:wrap;
+  padding:10px 15px;
+}
+.material-editor-header { border-bottom:1px solid var(--material-border); }
+.material-editor-footer {
+  border-top:1px solid var(--material-border);
+  font-size:12px;
+  color:var(--material-muted);
+}
+.material-editor-footer > span { min-width:0;overflow-wrap:anywhere; }
+.material-editor-footer > [data-material-state] { margin-right:auto; }
+.material-editor-header h2 { margin:0;font-size:17px; }
+.material-copy-form {
+  display:flex;align-items:flex-end;gap:6px;flex:1 0 100%;
+  padding-top:8px;border-top:1px solid var(--material-border);
+}
+.material-copy-form label { flex:1; }
+.material-editor-actions,.material-graph-tools,.material-preview-controls {
+  display:flex;
+  align-items:center;
+  gap:5px 8px;
+  flex-wrap:wrap;
+  min-width:0;
+}
+.material-graph-tools { padding:8px;border-bottom:1px solid var(--material-border); }
+.material-graph-tools output { font-size:12px;color:var(--material-muted); }
+.material-editor select,.material-editor input:not([type=checkbox],[type=range]),.material-editor textarea {
+  box-sizing:border-box;
+  min-width:0;
+  max-width:100%;
+  border:1px solid var(--material-border);
+  border-radius:5px;
+  padding:5px 7px;
+  color:inherit;
+  background:var(--w-input,#fff);
+  font:inherit;
+}
+.material-editor :is(button,select,input,textarea,summary):focus-visible {
+  outline:2px solid var(--material-signature);
+  outline-offset:1px;
+}
+.material-editor-workspace {
+  display:grid;
+  grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);
+  min-height:0;
+  min-width:0;
+}
+.material-editor-graph {
+  display:grid;
+  grid-template-rows:auto minmax(160px,1fr) auto;
+  min-width:0;
+  min-height:0;
+  border-right:1px solid var(--material-border);
+}
+.material-graph-scroll {
+  overflow:auto;
+  min-height:0;
+  min-width:0;
+  background-color:var(--w-elevated,#eef2f1);
+  background-image:radial-gradient(var(--material-border) 1px,transparent 1px);
+  background-size:18px 18px;
+}
+.material-graph-sheet { position:relative;overflow:hidden; }
+.material-graph-surface { position:absolute;top:0;left:0;transform-origin:top left; }
+.material-graph-wires { position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none; }
+.material-graph-wires path {
+  fill:none;
+  stroke:var(--material-signature);
+  stroke-width:2.5;
+  stroke-linecap:round;
+  vector-effect:non-scaling-stroke;
+}
+.material-graph-wires .is-pending { stroke-dasharray:4 4; }
+.material-node {
+  box-sizing:border-box;
+  position:absolute;
+  width:182px;
+  display:grid;
+  justify-items:stretch;
+  font-size:13px;
+  border:1px solid var(--material-border);
+  border-radius:8px;
+  padding-bottom:4px;
+  color:var(--w-text,#243630);
+  background:var(--w-surface,#fff);
+  box-shadow:0 2px 5px #111a2228;
+}
+.material-node[data-selected=true] { border-color:var(--material-signature);z-index:1; }
+.material-node[data-error=true] { border-color:var(--material-error); }
+.material-node-title,.material-port {
+  position:relative;
+  box-sizing:border-box;
+  min-width:0;
+  color:inherit;
+  background:transparent;
+  border:0;
+  border-radius:4px;
+  font:inherit;
+  line-height:1.35;
+  text-align:left;
+  overflow-wrap:anywhere;
+}
+.material-node-title {
+  font-weight:650;
+  padding:7px 10px;
+  background:var(--w-primary-soft,#dcebec);
+  border-radius:7px 7px 0 0;
+  cursor:grab;
+  user-select:none;
+  touch-action:none;
+}
+.material-node-title:active { cursor:grabbing; }
+.material-port { min-height:26px;padding:3px 9px; }
+.material-port:hover:not(:disabled) { background:var(--w-hover,#e3eef1); }
+.material-port:not(:disabled) { cursor:crosshair;touch-action:none; }
+.material-port::after {
+  position:absolute;
+  top:50%;
+  transform:translateY(-50%);
+  width:8px;
+  height:8px;
+  background:var(--w-surface,#fff);
+  border:2px solid var(--material-signature);
+  border-radius:50%;
+  content:'';
+}
+.material-port-in { padding-left:12px; }
+.material-port-in::after { left:-6px; }
+.material-port-out { text-align:right;padding-right:12px; }
+.material-port-out::after { right:-6px; }
+.material-port[data-connected=true]::after,.material-port[data-armed=true]::after { background:var(--material-signature); }
+.material-inspector {
+  max-height:28dvh;
+  overflow:auto;
+  padding:8px 12px;
+  border-top:1px solid var(--material-border);
+  font-size:12px;
+}
+.material-inspector-heading { display:flex;align-items:center;justify-content:space-between;gap:8px; }
+.material-inspector p { margin:4px 0;color:var(--material-muted); }
+.material-inspector-links { padding:0;margin:7px 0 0;list-style:none; }
+.material-inspector-links li { display:flex;align-items:center;flex-wrap:wrap;gap:6px; }
+.material-inspector-links li > span { margin-right:auto;overflow-wrap:anywhere; }
+.material-preview-pane { overflow:auto;min-width:0;min-height:0;padding:10px;font-size:12px; }
+.material-preview-stage { position:relative;height:clamp(175px,37dvh,460px);background:#15242d;border-radius:8px;overflow:hidden; }
+.material-preview-stage :is(canvas,img) { position:absolute;inset:0;width:100%;height:100%;display:block; }
+.material-preview-stage canvas { cursor:grab;touch-action:none; }
+.material-preview-stage canvas:active { cursor:grabbing; }
+.material-preview-stage img { object-fit:contain;pointer-events:none; }
+.material-preview-controls { margin-top:7px; }
+.material-preview-controls label.field { display:flex;flex:1 1 140px;align-items:center;gap:5px; }
+.material-preview-controls input[type=range] { flex:1;min-width:70px; }
+.material-editor-status { margin:6px 0;color:var(--material-muted); }
+.material-editor [data-error=true]:not(.material-node) { color:var(--material-error); }
+.material-preview-pane details { margin-top:6px;border-top:1px solid var(--material-border);padding-top:5px; }
+.material-preview-pane summary { cursor:pointer;padding-block:3px;font-weight:600; }
+.material-preview-pane ul { padding-left:19px;margin-block:4px 7px;overflow-wrap:anywhere; }
+.material-preview-pane li > small { display:block;color:var(--material-muted); }
+.material-field-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));
+  gap:6px 8px;
+  align-items:start;
+  margin-top:5px;
+}
+.material-editor label.field { min-width:0; margin:0; font-size:12px; }
+.material-field-grid label:has(textarea) { grid-column:1/-1; }
+.material-vector { display:flex;gap:4px;min-width:0; }
+.material-vector > * { flex:1;min-width:0; }
+.material-instance-params { display:grid;gap:5px;margin-top:6px; }
+.material-instance-param { display:flex;align-items:flex-end;gap:6px; }
+.material-instance-param .field { flex:1;min-width:0; }
+.material-editor .material-source-field {
+  width:100%;
+  min-height:70px;
+  resize:vertical;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  overflow-x:hidden;
+  font:12px/1.45 'Cascadia Mono',Consolas,monospace;
+  tab-size:2;
+  color:var(--w-code-text,#243630);
+  background:var(--w-code-background,#f7faf9);
+}
+@media(max-width:760px){
+  .material-editor-dialog { height:95dvh; }
+  .material-editor-workspace { display:block;overflow:auto; }
+  .material-editor-graph { min-height:375px;border-right:none;border-bottom:1px solid var(--material-border); }
+  .material-preview-pane { overflow:visible; }
+}

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>络简 · 服务管理</title><link rel="stylesheet" href="/admin.css"><script defer src="/admin.js"></script></head>
+<body>
+<main id="login" hidden><form id="login-form">
+  <div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>络简</div>
+  <h1>登录服务管理</h1><p>在服务器上运行 <code>manage-server.ps1</code> 可直接打开管理页。也可输入当前 Windows 用户的管理密钥。</p>
+  <label>本机管理密钥<input id="key" type="password" autocomplete="off" required maxlength="64"></label>
+  <small>%LOCALAPPDATA%\Luojian\Admin\access.key</small><p id="login-error" role="alert"></p>
+  <button class="primary" type="submit">登录</button></form></main>
+<div id="shell" hidden>
+<aside><div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>络简<span>服务管理</span></div>
+<nav aria-label="服务管理"><button data-tab="overview" aria-current="page"><span data-icon="grid"></span>运行概览</button>
+<button data-tab="settings"><span data-icon="sliders"></span>服务配置</button>
+<button data-tab="lan"><span data-icon="network"></span>局域网接入</button>
+<button data-tab="logs"><span data-icon="file"></span>运行日志</button></nav>
+<div class="side-bottom"><a id="visit" target="_blank" rel="noreferrer" hidden><span data-icon="external"></span>打开工作空间</a>
+<button id="logout"><span data-icon="logout"></span>退出管理</button></div></aside>
+<main class="content">
+<header><h1 id="title">运行概览</h1><div class="refresh"><span id="updated"></span><button id="refresh" aria-label="刷新状态" title="刷新状态"><span data-icon="refresh"></span></button></div></header>
+<div id="notice" role="status" hidden></div>
+<section id="overview" class="view">
+<div class="card service"><div class="service-title"><span class="server-icon" data-icon="server"></span><div>
+<div class="line"><h2>络简服务</h2><span class="badge" id="state">读取中</span></div>
+<div class="caption" id="details"></div></div></div>
+<div class="ops"><button data-control="Start" class="primary"><span data-icon="start"></span>启动服务</button>
+<button data-control="Restart"><span data-icon="refresh"></span>重启服务</button>
+<button data-control="Stop" class="danger"><span data-icon="stop"></span>停止服务</button></div></div>
+<div class="stats">
+<article class="card"><div class="caption">在线连接<span data-icon="users"></span></div><div class="value" id="clients">—</div><small id="connections"></small></article>
+<article class="card"><div class="caption">服务器工程<span data-icon="folder"></span></div><div class="value" id="projects">—</div><small id="listed"></small></article>
+<article class="card"><div class="caption">正在上传<span data-icon="up"></span></div><div class="value" id="uploads">—</div><small id="queued"></small></article>
+<article class="card"><div class="caption">服务内存<span data-icon="chip"></span></div><div class="value" id="memory">—</div><small id="pid"></small></article>
+</div>
+<div class="twocol"><section class="card chart"><div class="line between"><h2>网络流量</h2><small>最近 60 秒</small></div>
+<div class="legend"><span>接收 <strong id="inbound">—</strong></span><span>发送 <strong id="outbound">—</strong></span></div>
+<canvas id="traffic" aria-label="最近一分钟服务接收与发送速率"></canvas>
+</section>
+<section class="card info"><div class="line between"><h2>运行环境</h2><button class="link" data-go="settings">修改配置</button></div>
+<dl><dt>访问地址</dt><dd><span id="url">—</span><button id="copy" class="icon" title="复制访问地址" aria-label="复制访问地址"><span data-icon="copy"></span></button></dd>
+<dt>监听地址</dt><dd id="host">—</dd><dt>数据目录</dt><dd id="directory">—</dd>
+<dt>单工程连接上限</dt><dd id="room-cap">—</dd></dl>
+</section></div>
+<section class="card latest"><div class="line between"><h2>最近日志</h2><button class="link" data-go="logs">查看全部</button></div><div id="recent"></div></section>
+</section>
+<section id="settings" hidden class="view">
+<form id="config">
+<div class="card group"><h2>访问与域名</h2>
+<div class="pair"><label>监听范围<select name="host"><option value="0.0.0.0">允许局域网访问</option><option value="127.0.0.1">仅允许本机访问</option></select></label>
+<label>HTTPS 端口<input type="number" name="port" min="1" max="65535" required></label></div>
+<label>同子网 IP 直连（HTTP）<select name="httpAddress"><option value="">关闭</option></select></label>
+<p>仅在可信内网选择网卡。同一子网的用户可直接用浏览器访问，无需设置域名或证书。HTTP 未加密，密码和工程内容可能被截取。保留原 HTTPS 入口。</p>
+<label class="check"><input type="checkbox" name="enabled">启用局域网域名</label>
+<label>局域网域名<input name="domain" required maxlength="253" spellcheck="false" placeholder="luojian.Project.home"></label>
+<label class="check"><input type="checkbox" name="standardPorts" checked>优先使用不带端口号的 HTTPS 地址，保留原端口</label>
+<p>只填写域名。保存后请到<button type="button" class="link" data-go="lan">局域网接入</button>检查解析并更新客户端接入包。</p></div>
+<div class="card group"><h2>并发连接</h2><div class="pair">
+<label>全站连接上限<input type="number" name="maxClients" min="1" max="10000" required></label>
+<label>单工程连接上限<input type="number" name="projectClients" min="1" max="10000" required></label></div>
+<p>每个在线页面通常使用一条协作连接。单工程连接数不能超过全站上限。</p></div>
+<div class="card group"><h2>工程存储</h2>
+<label>服务器工程存储目录<input name="dataDir" required maxlength="240" spellcheck="false" placeholder="D:\Luojian\Data"></label>
+<p>当前目录 <span class="path" id="storage-path"></span></p>
+<p>请输入本机固定磁盘上的新目录或空目录。切换时会暂停服务，复制并校验工程、附件、备份和证书，原目录保留。请确保目标盘空间充足。</p></div>
+<div class="buttons"><button id="reset" type="button">重新读取</button><button class="primary" id="apply" type="submit">保存配置</button></div>
+</form></section>
+<section id="lan" class="view" hidden>
+<div class="card group">
+  <div class="line between"><h2>同子网 IP 直连</h2><button type="button" class="link" data-go="settings">设置网卡</button></div>
+  <div class="line between" id="lan-ip-row" hidden><a id="lan-ip-url" target="_blank" rel="noreferrer"></a><button type="button" id="copy-ip">复制链接</button></div>
+  <p id="lan-ip-status" role="status"></p>
+</div>
+<div class="card group">
+  <div class="line between"><h2>HTTPS 与 MCP 接入</h2><button class="link" id="lan-refresh"><span data-icon="refresh"></span>重新检测</button></div>
+  <p id="lan-result" role="status"></p>
+  <div id="lan-endpoints" hidden>
+    <dl><dt data-domain-only>完整访问地址</dt><dd id="lan-url" data-domain-only></dd><dt>服务器网卡</dt></dl>
+    <select id="lan-address" aria-label="客户端可访问的服务器网卡"></select>
+    <div id="lan-selected" hidden>
+      <dl><dt>局域网直连地址</dt><dd><a id="lan-direct" target="_blank" rel="noreferrer"></a></dd>
+      <dt data-domain-only>内网 DNS 记录</dt><dd id="lan-record" data-domain-only></dd></dl>
+      <dl><dt>MCP 连接地址</dt><dd id="lan-mcp-url"></dd></dl>
+      <div class="buttons"><button type="button" id="copy-mcp"><span data-icon="copy"></span>复制 MCP 连接地址</button></div>
+      <p>可信内网可直接填写服务器地址，MCP 会自动下载并记住首次获取的公开证书。使用上方带指纹的地址可在首次连接时核对身份。</p>
+    </div>
+    <p data-domain-only>选择其他设备能访问的以太网或 Wi-Fi 地址。浏览器使用域名时，可在内网 DNS 添加 A 记录。</p>
+  </div>
+</div>
+<div class="card group" id="lan-enroll" hidden>
+  <h2>客户端接入包</h2>
+  <p>接入包已填好 MCP 地址。解压后用 Node.js 24 运行 <code>setup-lan-client.bat</code>。<span data-domain-only>浏览器 IP 直连无需下载，配置浏览器 HTTPS 时才需要 <code>setup-browser.cmd</code>。</span></p>
+  <dl data-domain-only><dt>浏览器安装前需单独核对的根证书 SHA-256</dt><dd id="lan-pin"></dd></dl>
+  <div class="buttons"><button type="button" class="primary" id="lan-download">验证并下载接入包</button></div>
+  <p role="status" id="lan-message"></p>
+</div>
+<div class="card group"><h2>服务器诊断</h2><p>在服务器运行 <code>diagnose-lan.cmd</code> 生成检查报告。需要修复本机 HTTPS 时，运行 <code>repair-lan.cmd</code>。</p></div>
+</section>
+<section id="logs" class="view" hidden><div class="card group">
+<div class="line between"><h2>服务日志</h2><small>最近 48 条</small></div>
+<input type="search" id="log-search" aria-label="筛选日志" placeholder="搜索时间或日志内容"><div id="log-list"></div></div></section>
+</main></div>
+<dialog id="confirm"><form method="dialog"><h2 id="confirm-title"></h2><p id="impact"></p>
+<div class="buttons"><button value="cancel" autofocus>取消</button><button value="ok" class="primary" id="continue">确认</button></div></form></dialog>
+</body></html>

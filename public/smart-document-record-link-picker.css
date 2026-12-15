@@ -1,0 +1,142 @@
+.sd-link-cell { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.sd-link-grid-cell { flex-wrap: nowrap; }
+.sd-link-grid-labels { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: clip; }
+.sd-link-grid-labels > .sd-tag {
+  flex: none;
+  min-width: min(var(--sd-link-tag-min), 100%);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sd-link-grid-labels > [data-link-tag-clipped] { visibility: hidden; }
+.sd-link-grid-cell > .sd-link-preview-trigger { flex: none; }
+.sd-link-chip { display: inline-flex; align-items: center; border-radius: 4px; background: #e2e6ed; }
+.sd-link-chip > button:is([data-link-remove], [data-record-create-link-remove]) { min-height: 22px; padding: 0 5px; line-height: 1; color: var(--sd-muted); }
+.sd-link-chip > button:is([data-link-remove], [data-record-create-link-remove]):hover { color: var(--sd-text); background: #ccd0d6; }
+.sd-link-picker-trigger { color: var(--sd-green, #287c60); white-space: nowrap; }
+:is(.sd-editor, .sd-reader) .sd-link-preview-trigger { display: inline-grid; place-items: center; color: var(--sd-muted); padding-inline: 6px; }
+.sd-form-derived-link { display: flex; align-items: center; gap: 4px; }
+.sd-form-derived-link output { flex: 1; min-width: 0; }
+.sd-form-derived-link [data-form-derived-preview]:empty { display: none; }
+.sd-record-link-source { margin: 0 0 10px; color: var(--sd-muted); font-size: 13px; }
+.sd-record-link-source :is([data-record-link-source-open], [data-detail-source-open]) { color: var(--sd-green); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.sd-record-link-source :is([data-record-link-source-open], [data-detail-source-open]) > :last-child { margin-inline-start: 4px; }
+.sd-detail-source { border-bottom: 1px solid var(--sd-line); padding-block: 4px 9px; }
+.sd-record-link-cloud-source { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; overflow-wrap: anywhere; }
+.sd-record-link-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.sd-record-link-controls > input { flex: 1 1 190px; }
+.sd-record-link-records { max-height: min(45vh, 380px); overflow: auto; border: 1px solid var(--sd-line); }
+.sd-record-link-table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; text-align: left; font-size: 13px; }
+.sd-record-link-table :is(th, td) { padding: 8px; border-bottom: 1px solid var(--sd-line); border-right: 1px solid var(--sd-line); }
+.sd-record-link-table :is(th, td):last-child { border-right: 0; }
+.sd-record-link-table :is(th, td):first-child { position: sticky; left: 0; width: 40px; text-align: center; background: var(--sd-bg); }
+.sd-record-link-table :is(th, td):not(:first-child) { min-width: 124px; max-width: 236px; overflow-wrap: anywhere; }
+.sd-record-link-table th { position: sticky; top: 0; z-index: 1; background: var(--sd-bg); }
+.sd-record-link-table th:first-child { z-index: 2; }
+.sd-record-link-table th .sd-field-icon { margin-right: 6px; }
+.sd-record-link-table tr:has([data-record-link-option]:checked) td { background: #e2f2f0; }
+.sd-record-link-table .sd-record-link-value { background: #e0f3f1; color: var(--sd-text); }
+.sd-record-link-table tr[hidden] { display: none; }
+.sd-record-link-records [data-record-link-empty] { margin: 12px; color: var(--sd-muted); font-size: 13px; }
+.sd-record-link-picker [data-record-link-status]:empty { display: none; }
+.sd-record-link-picker [data-record-link-status]:not(.sd-error) { color: var(--sd-green); font-size: 13px; }
+.sd-panel footer > [data-record-link-add-record], .sd-record-link-create-dialog footer > .sd-check { margin-right: auto; }
+.sd-record-link-create-dialog {
+  position: fixed;
+  margin: auto;
+  padding: 0;
+  width: min(700px, calc(100vw - 32px));
+  max-height: min(700px, calc(100dvh - 32px));
+  color: inherit;
+}
+.sd-record-link-create-dialog:not([open]) { display: none; }
+.sd-record-link-create-dialog::backdrop { background: #1b2a3740; }
+.sd-record-link-create-dialog[data-record-link-create-dialog][data-detail-fullscreen] {
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
+.sd-record-link-create-dialog[data-detail-fullscreen] > form,
+.sd-record-link-create-dialog[data-detail-fullscreen] .sd-panel-body { flex: 1; }
+.sd-panel[data-record-link-picker-dismissed] { visibility: hidden; }
+.sd-panel[data-record-link-picker-dismissed] dialog { visibility: visible; }
+.sd-record-create-field-settings, .sd-record-create-exit {
+  position: fixed;
+  margin: auto;
+  padding: 0;
+  width: min(430px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  color: inherit;
+}
+.sd-record-create-field-settings:not([open]), .sd-record-create-exit:not([open]) { display: none; }
+.sd-record-create-field-settings::backdrop, .sd-record-create-exit::backdrop { background: #1b2a3740; }
+.sd-record-create-field-settings[data-field-center-open] {
+  width: min(1050px, calc(100vw - 32px));
+  height: min(680px, calc(100dvh - 32px));
+}
+.sd-record-link-create-dialog header small { margin-left: 6px; color: var(--sd-muted); font-weight: 400; }
+.sd-record-create-column { position: relative; }
+.sd-record-create-column > label { display: grid; gap: 6px; margin: 0 0 16px; }
+.sd-record-create-column > label > input[type=checkbox] { justify-self: start; }
+.sd-record-create-column > label > textarea { min-height: 68px; }
+.sd-record-create-column > [data-record-create-field-menu] {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 0;
+  min-height: 20px;
+  padding: 0 6px;
+}
+.sd-record-create-column:has(> [data-record-create-field-menu]) > :first-child > span:first-child {
+  padding-inline-end: 32px;
+}
+.sd-record-link-create-dialog [data-record-create-hidden] { margin-block: 6px 16px; }
+.sd-record-link-create-dialog [data-record-create-hidden] > summary {
+  color: var(--sd-muted);
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+.sd-record-link-create-tab { width: max-content; margin-bottom: 14px; border-bottom: 2px solid var(--sd-green); padding-bottom: 5px; }
+
+.sd-panel.sd-linked-records-dialog {
+  position: fixed;
+  margin: auto;
+  padding: 0;
+  width: min(840px, calc(100vw - 24px));
+  max-height: min(680px, calc(100dvh - 24px));
+  color: inherit;
+}
+.sd-linked-records-dialog:not([open]) { display: none; }
+.sd-linked-records-dialog::backdrop { background: #1b2a3740; }
+.sd-linked-records-dialog .sd-record-link-source { display: flex; align-items: center; gap: 4px; }
+.sd-linked-records-dialog .sd-record-link-cloud-source { gap: 6px 12px; }
+.sd-linked-records-dialog [data-linked-records-source] { display: inline-flex; align-items: center; gap: 6px; color: var(--sd-text); }
+.sd-linked-records-dialog [data-linked-records-source] > span:first-of-type { overflow: hidden; text-overflow: ellipsis; }
+.sd-linked-records-dialog a[data-linked-records-source] { color: var(--sd-green); text-decoration: underline; text-underline-offset: 2px; }
+.sd-linked-records-dialog .sd-record-link-source > :is(button, strong) { min-width: 0; overflow-wrap: anywhere; }
+.sd-linked-records-dialog .sd-record-link-records { max-height: min(54dvh, 470px); }
+.sd-linked-records-dialog .sd-record-link-table thead th { z-index: 2; }
+.sd-linked-records-dialog .sd-record-link-table thead th:first-child { z-index: 3; }
+.sd-linked-records-dialog .sd-record-link-table tbody th { top: auto; color: var(--sd-muted); font-weight: 400; }
+.sd-linked-records-dialog .sd-record-link-table th:has(.sd-linked-record-row-actions) { width: 88px; }
+.sd-linked-record-row-actions { display: inline-flex; gap: 2px; margin-left: 4px; vertical-align: middle; }
+.sd-editor .sd-linked-records-dialog [data-linked-records-open],
+.sd-reader .sd-linked-records-dialog [data-linked-records-open] {
+  padding: 0 3px;
+  min-height: 24px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: var(--sd-green);
+}
+.sd-editor .sd-linked-record-row-actions > button,
+.sd-reader .sd-linked-record-row-actions > button { padding: 0 4px; min-height: 24px; }
+.sd-linked-record-row-actions > button[hidden] { display: none; }
+.sd-linked-record-row-actions [data-linked-records-remove]:hover { color: var(--sd-danger); }
+.sd-linked-records-dialog :is([data-linked-records-empty], [data-linked-records-error]) { margin: 9px 10px; }

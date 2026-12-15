@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "络简主题 v1",
+  "description": "本机界面主题。仅允许六位十六进制颜色，不包含 CSS、脚本或图形数据。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "name",
+    "colorScheme",
+    "colors"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1,
+      "description": "主题数据格式版本。"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "pattern": "\\S",
+      "description": "主题名称；首尾空格会被移除。"
+    },
+    "colorScheme": {
+      "enum": [
+        "light",
+        "dark"
+      ],
+      "description": "控制滚动条、原生下拉框等浏览器控件的明暗。"
+    },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "background",
+        "surface",
+        "elevated",
+        "sidebar",
+        "text",
+        "mutedText",
+        "border",
+        "hover",
+        "input",
+        "focus",
+        "primary",
+        "primaryHover",
+        "primaryText",
+        "primarySoft",
+        "success",
+        "successSoft",
+        "warning",
+        "warningSoft",
+        "danger",
+        "dangerSoft",
+        "codeBackground",
+        "codeText",
+        "canvas",
+        "canvasGrid"
+      ],
+      "properties": {
+        "background": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "页面底色",
+          "description": "工作区与页面周围的底色。"
+        },
+        "surface": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "内容底色",
+          "description": "卡片、面板和对话框的底色。"
+        },
+        "elevated": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "浮层底色",
+          "description": "顶部工具栏与浮动操作区的底色。"
+        },
+        "sidebar": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "侧栏底色",
+          "description": "工作空间导航的底色。"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "正文文字",
+          "description": "正文及主要操作文字。"
+        },
+        "headingText": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "标题文字",
+          "description": "页面标题、章节和 Markdown 标题。留空时跟随正文色。"
+        },
+        "mutedText": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "次要文字",
+          "description": "辅助说明、日期及次要标签。"
+        },
+        "border": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "边框",
+          "description": "面板、控件及分隔线的颜色。"
+        },
+        "hover": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "悬停底色",
+          "description": "列表、次要按钮与工具的悬停颜色。"
+        },
+        "input": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "输入框底色",
+          "description": "输入框、下拉框和文本域的底色。"
+        },
+        "focus": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "焦点描边",
+          "description": "键盘导航与输入控件的焦点提示。"
+        },
+        "primary": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "主题色",
+          "description": "主要按钮、链接和选中状态。"
+        },
+        "primaryHover": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "主题色悬停",
+          "description": "主要按钮悬停时的颜色。"
+        },
+        "primaryText": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "主按钮文字",
+          "description": "主题色背景上的文字。"
+        },
+        "primarySoft": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "主题浅底",
+          "description": "选中条目、标签及重点区域的底色。"
+        },
+        "success": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "成功文字",
+          "description": "保存成功及已完成状态。"
+        },
+        "successSoft": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "成功底色",
+          "description": "成功提示的底色。"
+        },
+        "warning": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "警告文字",
+          "description": "未保存、冲突及需注意状态。"
+        },
+        "warningSoft": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "警告底色",
+          "description": "警告提示的底色。"
+        },
+        "danger": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "错误文字",
+          "description": "错误、删除及危险操作。"
+        },
+        "dangerSoft": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "错误底色",
+          "description": "错误提示与删除按钮的底色。"
+        },
+        "codeBackground": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "代码底色",
+          "description": "代码块与 JSON 源编辑区域。"
+        },
+        "codeText": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "代码文字",
+          "description": "代码编辑区的默认文字颜色。"
+        },
+        "canvas": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "画布底色",
+          "description": "关系图工作台的底色；不改节点与连线内容。"
+        },
+        "canvasGrid": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "画布网点",
+          "description": "关系图工作台及主题预览中的网点颜色。"
+        }
+      }
+    }
+  }
+}

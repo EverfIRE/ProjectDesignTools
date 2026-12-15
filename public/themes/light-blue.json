@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "name": "浅蓝",
+  "colorScheme": "light",
+  "colors": {
+    "background": "#f5f7fb",
+    "surface": "#ffffff",
+    "elevated": "#fbfcff",
+    "sidebar": "#edf2fa",
+    "text": "#203047",
+    "mutedText": "#5d6e83",
+    "border": "#d4dfef",
+    "hover": "#e4ebf6",
+    "input": "#ffffff",
+    "focus": "#4278c4",
+    "primary": "#315f9e",
+    "primaryHover": "#244c83",
+    "primaryText": "#ffffff",
+    "primarySoft": "#e6eefb",
+    "success": "#256648",
+    "successSoft": "#e9f4eb",
+    "warning": "#835515",
+    "warningSoft": "#fff5e3",
+    "danger": "#a33946",
+    "dangerSoft": "#fff0f1",
+    "codeBackground": "#edf2f9",
+    "codeText": "#274568",
+    "canvas": "#f4f7fc",
+    "canvasGrid": "#d2ddec"
+  }
+}

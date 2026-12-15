@@ -1,0 +1,201 @@
+.sd-formula-setting {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+}
+.sd-formula-setting output {
+  width: 100%;
+  border: 1px solid var(--sd-line);
+  border-radius: 5px;
+  background: var(--sd-soft);
+  padding: 7px 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'IBM Plex Mono', Consolas, monospace;
+}
+.sd-editor :is(.sd-formula-setting [data-formula-edit], .sd-formula-dialog [data-formula-switch]) {
+  padding-inline: 4px;
+  color: var(--sd-green);
+  white-space: normal;
+}
+.sd-formula-dialog {
+  width: min(690px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 16px 18px 14px;
+  overflow: auto;
+  border: 1px solid var(--sd-line, #dbe1e5);
+  border-radius: 8px;
+  background: var(--sd-bg, #fff);
+  color: var(--sd-text, #24282a);
+  box-shadow: 0 12px 38px #17232a36;
+}
+.sd-formula-dialog[data-formula-mode=simple] { width: min(420px, calc(100vw - 24px)); }
+.sd-formula-dialog::backdrop { background: #18232f33; }
+.sd-formula-dialog > :is(header, footer) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sd-formula-dialog > header { justify-content: space-between; padding-bottom: 12px; }
+.sd-formula-dialog > header h3 { margin: 0; font-size: 15px; }
+.sd-formula-dialog > footer { justify-content: flex-end; margin-top: 14px; }
+.sd-formula-simple { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 7px; }
+.sd-formula-simple select { width: 100%; min-width: 0; }
+.sd-formula-advanced { display: grid; gap: 10px; }
+.sd-formula-expression-box {
+  position: relative;
+  display: grid;
+  grid-template-columns: 29px minmax(0, 1fr);
+  border: 1px solid var(--sd-line);
+  border-radius: 6px;
+  background: var(--sd-bg);
+}
+.sd-formula-expression-box:focus-within {
+  border-color: var(--sd-green);
+  box-shadow: 0 0 0 1px var(--sd-green);
+}
+.sd-formula-call-hint {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: calc(100% + 3px);
+  inset-inline-start: 4px;
+  max-width: calc(100% - 8px);
+  pointer-events: none;
+  border: 1px solid var(--sd-line);
+  border-radius: 5px;
+  background: var(--sd-soft);
+  color: var(--sd-text);
+  padding: 5px 8px;
+  font: 12px/1.5 'IBM Plex Mono', Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.sd-formula-equals { padding-top: 7px; text-align: center; color: var(--sd-muted); font: 600 14px/28px 'IBM Plex Mono', Consolas, monospace; user-select: none; }
+.sd-formula-expression-body { position: relative; min-width: 0; }
+.sd-editor .sd-formula-expression-body textarea,
+.sd-formula-mirror > div {
+  padding: 7px 8px 9px 1px;
+  font: 13px/28px 'IBM Plex Mono', Consolas, monospace;
+  font-variant-ligatures: none;
+  letter-spacing: normal;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  tab-size: 4;
+  direction: ltr;
+}
+.sd-editor .sd-formula-expression-body textarea {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 66px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+}
+.sd-formula-mirror, .sd-formula-scope-buttons { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.sd-formula-mirror > div { color: transparent; }
+.sd-formula-mirror [data-formula-reference-chip] { background: var(--sd-green-soft); border-radius: 3px; }
+.sd-formula-mirror [data-formula-reference-chip=column] { background: #dbece5; }
+.sd-formula-mirror [data-formula-reference-chip=table] { background: var(--sd-soft); }
+.sd-editor .sd-formula-scope-buttons button {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 11px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 3px;
+  background: var(--sd-green-soft);
+  color: var(--sd-green);
+  pointer-events: auto;
+}
+.sd-formula-scope-buttons button::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin-top: -3px;
+  transform: rotate(45deg);
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+}
+.sd-editor .sd-formula-scope-buttons button:is(:hover, [aria-expanded=true]) { background: #cde9db; border-color: transparent; }
+.sd-formula-reference-menu {
+  position: absolute;
+  z-index: 2;
+  width: min(290px, calc(100% - 16px));
+  padding: 5px;
+  border: 1px solid var(--sd-line);
+  border-radius: 8px;
+  background: var(--sd-bg);
+  box-shadow: 0 5px 16px #17232a26;
+}
+.sd-editor .sd-formula-reference-menu button {
+  position: relative;
+  display: grid;
+  width: 100%;
+  gap: 3px;
+  padding: 7px 8px 7px 27px;
+  text-align: left;
+  white-space: normal;
+}
+.sd-formula-reference-menu button[aria-checked=true] { background: var(--sd-soft); }
+.sd-formula-reference-menu button[aria-checked=true]::before { content: '✓'; position: absolute; top: 9px; left: 9px; color: var(--sd-green); }
+.sd-formula-reference-menu small { color: var(--sd-muted); }
+.sd-formula-reference { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px; min-height: 186px; }
+.sd-formula-library { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; min-width: 0; }
+.sd-formula-library > input { width: 100%; }
+.sd-formula-items {
+  max-height: min(220px, 37vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--sd-line);
+  border-radius: 5px;
+}
+.sd-formula-items h4 { margin: 7px 6px 3px; color: var(--sd-muted); font-size: 12px; font-weight: 500; }
+.sd-formula-items .sd-note, .sd-formula-items p { margin: 8px 6px; }
+.sd-editor .sd-formula-items button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sd-editor .sd-formula-items .sd-formula-table-toggle { justify-content: flex-start; gap: 7px; font-weight: 600; }
+.sd-formula-table-toggle::before { content: ''; width: 0; height: 0; flex: none; border: 4px solid transparent; border-right: 0; border-left-color: var(--sd-muted); }
+.sd-formula-table-toggle[aria-expanded=true]::before { transform: rotate(90deg); }
+.sd-formula-table-fields { margin-inline-start: 14px; }
+.sd-formula-items button[aria-current=true] { background: var(--sd-green-soft); color: var(--sd-green); }
+.sd-formula-items button > small { margin-inline-start: 4px; color: var(--sd-muted); }
+.sd-formula-help { min-width: 0; border-left: 1px solid var(--sd-line); padding: 0 0 0 12px; }
+.sd-formula-help h4 { margin: 4px 0; font-size: 14px; overflow-wrap: anywhere; }
+.sd-formula-help p { margin: 5px 0 12px; color: var(--sd-muted); line-height: 1.45; }
+.sd-formula-help code { display: block; margin-top: 4px; padding: 7px; border-radius: 5px; background: var(--sd-soft); overflow-wrap: anywhere; }
+.sd-editor .sd-formula-help [data-workday-calendar-open]:not([hidden]) { display: block; padding-inline: 4px; margin-bottom: 8px; color: var(--sd-green); }
+.sd-formula-dialog.sd-workday-calendar { width: min(450px, calc(100vw - 24px)); }
+.sd-workday-form, .sd-workday-dates { display: grid; gap: 10px; }
+.sd-workday-switch, .sd-workday-dates-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sd-workday-form fieldset { min-width: 0; padding: 6px 8px 8px; border: 1px solid var(--sd-line); border-radius: 5px; }
+.sd-workday-weekdays { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.sd-workday-weekdays label { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; }
+.sd-workday-form input[type=checkbox] { accent-color: var(--sd-green); }
+.sd-workday-form [data-workday-date-picker] { padding: 6px 8px; border: 1px solid var(--sd-line); border-radius: 5px; }
+.sd-workday-form [data-workday-today] { margin-top: 5px; color: var(--sd-green); }
+.sd-editor .sd-workday-form [data-workday-exception=restday] { background: var(--sd-soft); color: var(--sd-text); border-color: var(--sd-muted); }
+.sd-workday-dates { margin: 0; }
+.sd-workday-dates dt { font-weight: 600; }
+.sd-workday-dates dd { margin: 3px 0 0; color: var(--sd-muted); overflow-wrap: anywhere; max-height: 90px; overflow: auto; }
+.sd-formula-error { margin: 8px 0 0; font-size: 12px; }
+.sd-formula-error:empty { display: none; }
+@media (max-width: 470px) {
+  .sd-formula-dialog { padding-inline: 12px; }
+  .sd-formula-reference { grid-template-columns: 1fr; }
+  .sd-formula-items { max-height: 112px; }
+  .sd-formula-help { border-left: 0; border-top: 1px solid var(--sd-line); padding: 5px 0 0; }
+}

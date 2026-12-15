@@ -1,0 +1,58 @@
+services:
+  linkweave:
+    build: .
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3210"
+      DATA_DIR: /app/data
+      WENSHU_HTTP: "1"
+      WENSHU_PUBLIC_URL: "https://${WENSHU_DOMAIN:?Set WENSHU_DOMAIN to the public DNS hostname}"
+      WENSHU_AI_CLIENTS: "${WENSHU_AI_CLIENTS:-}"
+      WENSHU_AI_TRUSTED_PROXIES: "${WENSHU_PROXY_IP:-172.30.251.2}"
+      WENSHU_PLUGIN_CATALOG_URL: "${WENSHU_PLUGIN_CATALOG_URL:-}"
+      WENSHU_PLUGIN_TRUSTED_KEYS: "${WENSHU_PLUGIN_TRUSTED_KEYS:-}"
+      WENSHU_PLUGIN_ADMIN_SECRET: "${WENSHU_PLUGIN_ADMIN_SECRET:-}"
+      WENSHU_PLUGIN_CONNECTIONS: "${WENSHU_PLUGIN_CONNECTIONS:-}"
+    networks:
+      - workspace-edge
+    volumes:
+      - "${WENSHU_DATA_DIR:-linkweave-data}:/app/data"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    image: caddy:2.11-alpine
+    environment:
+      WENSHU_DOMAIN: "${WENSHU_DOMAIN:?Set WENSHU_DOMAIN to the public DNS hostname}"
+      WENSHU_PROXY_TARGET: linkweave:3210
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    networks:
+      workspace-edge:
+        ipv4_address: "${WENSHU_PROXY_IP:-172.30.251.2}"
+    volumes:
+      - ./examples/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  linkweave-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  workspace-edge:
+    ipam:
+      config:
+        - subnet: "${WENSHU_PROXY_SUBNET:-172.30.251.0/24}"

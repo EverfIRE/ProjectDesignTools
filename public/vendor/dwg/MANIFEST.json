@@ -1,0 +1,147 @@
+{
+  "acadsharp": "3.8.35",
+  "runtime": "10.0.15",
+  "entry": "dotnet.js",
+  "files": {
+    "ACadSharp-LICENSE.txt": {
+      "bytes": 1072,
+      "sha256": "3ca5f3195b1f3056543596f7bb413bb143484c53ca9def699af8f7964f509190"
+    },
+    "ACadSharp.lchbxizmce.wasm": {
+      "bytes": 1485077,
+      "sha256": "9525c2953e3c10851cfba17d4892846007679e817845bb81854f9f6de028b571"
+    },
+    "CSUtilities-LICENSE.txt": {
+      "bytes": 1072,
+      "sha256": "1470b2a639ca88a2300888c058da79bf20ce81a985896a03c6d2c54e4c69e8ef"
+    },
+    "DOTNET-LICENSE.txt": {
+      "bytes": 1116,
+      "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310"
+    },
+    "DOTNET-THIRD-PARTY-NOTICES.txt": {
+      "bytes": 76623,
+      "sha256": "66f1d4e44973185519bb4aa8a9718eb22fc7af2cc532e3ae9cfc4c127ee7fc54"
+    },
+    "DwgPreview.c53sw45lff.wasm": {
+      "bytes": 8469,
+      "sha256": "10c1dbf58855aadc8e766f134db96be115c6ccfdcb0cc9e2f6e2f6a164de6317"
+    },
+    "System.Collections.Concurrent.3o9n4tq0l3.wasm": {
+      "bytes": 20245,
+      "sha256": "4db7cbd4066e26689a9e51fec8eb59744e91d73cdf195efda243b3d920e6636b"
+    },
+    "System.Collections.NonGeneric.hsc3s7ndvh.wasm": {
+      "bytes": 5397,
+      "sha256": "7fd45ea113a70a6be62fb62488b878488e63ce984a4d34260a7b1a486fe7d752"
+    },
+    "System.Collections.Specialized.i3a6cj38az.wasm": {
+      "bytes": 10005,
+      "sha256": "9e6087f8c91ad5d7105672df50b0508fdf22124fdc68b0b7b6169656f27d5336"
+    },
+    "System.Collections.z3w2m07brc.wasm": {
+      "bytes": 9493,
+      "sha256": "0f15d7a575d8c10545433394838d36710ad355a735034da59f3b105a9071dfc5"
+    },
+    "System.ComponentModel.Primitives.3va8u885ud.wasm": {
+      "bytes": 8981,
+      "sha256": "ffa63d4a0439f7ea3fa2162a7db57278ecde7c2caffb65a4983effb9896bd354"
+    },
+    "System.ComponentModel.TypeConverter.1i7kj89xbo.wasm": {
+      "bytes": 82709,
+      "sha256": "f945a3f97cb6b9ef714c442404008028f6f62909a1ad7629427f8dc5d16f853f"
+    },
+    "System.ComponentModel.s232flgnjt.wasm": {
+      "bytes": 4885,
+      "sha256": "ece03e5a7c488394ecb1187ec63113a6e3d4c0d8dfd5bdacc4dc0c128ae73fa2"
+    },
+    "System.Linq.99omliyhme.wasm": {
+      "bytes": 68885,
+      "sha256": "b3bee53af938ccc180007e4c74a9507060f211212fb2951e59210aa29d98d1d1"
+    },
+    "System.Linq.Expressions.rcvh864rgr.wasm": {
+      "bytes": 354069,
+      "sha256": "fb982266222db8961d2f5ffc5647ed503bbb94971abf599e60a2d9e51a1c20f5"
+    },
+    "System.Memory.614hhaw2kz.wasm": {
+      "bytes": 7445,
+      "sha256": "aac758e3dbf9d97412a3ec7aa95e93617a3b33f3c355f26048dc0e4aac9dee87"
+    },
+    "System.ObjectModel.lzssvuezvs.wasm": {
+      "bytes": 13077,
+      "sha256": "c1d8c2cf61fdd2190fe6afe2aae716807b7f7d458dd9404be105a3cf364244d5"
+    },
+    "System.Private.CoreLib.ed6gx301ru.wasm": {
+      "bytes": 1584917,
+      "sha256": "be8ec5e3b40eb833c239df84d7dd078491e823f2d0394d642411c7f027fb462d"
+    },
+    "System.Private.Uri.k43kk2tgqn.wasm": {
+      "bytes": 66837,
+      "sha256": "d4f81203a51507a41c83d849d460550f6c56eb0039dc8635b71452be83948e6e"
+    },
+    "System.Private.Xml.jlf89ioqit.wasm": {
+      "bytes": 157461,
+      "sha256": "09ce513df29b8442ec7c2ae27cf28dec032d5a2767529d54545caa0afbeafd2f"
+    },
+    "System.Runtime.2fenpg33x8.wasm": {
+      "bytes": 10005,
+      "sha256": "426edb367975a144df5b59139a22df5b5615a366f38eb83186a75c5684808c8d"
+    },
+    "System.Runtime.InteropServices.7iu8w9dqkh.wasm": {
+      "bytes": 8981,
+      "sha256": "917f27740bb86c95c943de415be4273ca6d3f6a352377ed3d408e46c4c17c215"
+    },
+    "System.Runtime.InteropServices.JavaScript.gq4wxe0cbw.wasm": {
+      "bytes": 40725,
+      "sha256": "0867f050345fc04696042abaa984a277f3f2c164741e3ff372dfa0e1e598f550"
+    },
+    "System.Text.Encoding.CodePages.lr2ryb1wdc.wasm": {
+      "bytes": 688917,
+      "sha256": "c1c473c55980c935466f0f7b88421b201f2210a619b72b041eef61886817738e"
+    },
+    "System.Text.Encoding.Extensions.mo66izveyc.wasm": {
+      "bytes": 4885,
+      "sha256": "56950241a4cd6911034f9d2502c5fbe36c194fe464e7b3021cfd6e64e87de794"
+    },
+    "System.Text.RegularExpressions.rv4kv2twnz.wasm": {
+      "bytes": 141589,
+      "sha256": "491322a3c5bbe112ab16faa5f4d0d64408f132a78f9335062e18f322f78b91b9"
+    },
+    "System.Threading.Thread.mr28lyuhh2.wasm": {
+      "bytes": 4885,
+      "sha256": "fe2267cf5437ff6fd661b1292faccc5c95e103198c5376478cddf000b409068a"
+    },
+    "System.Threading.t130wai14r.wasm": {
+      "bytes": 12053,
+      "sha256": "71f78b4bfefb8cbd769b2100f3a5e9a9b889ebf7eac4de9c875e451afe172ad2"
+    },
+    "System.Xml.ReaderWriter.xl3khp7ehk.wasm": {
+      "bytes": 4885,
+      "sha256": "45f4fdca1e4e3db86da9d9a576c402be79bc450537b060f9998de53d904ada89"
+    },
+    "System.bzv2fdl90t.wasm": {
+      "bytes": 4885,
+      "sha256": "999ef2db89b87789cf85e90309a5ffb389dd654838b6e133a063e344fc355ecc"
+    },
+    "WEBASSEMBLY-PACK-THIRD-PARTY-NOTICES.txt": {
+      "bytes": 76623,
+      "sha256": "66f1d4e44973185519bb4aa8a9718eb22fc7af2cc532e3ae9cfc4c127ee7fc54"
+    },
+    "dotnet.js": {
+      "bytes": 46940,
+      "sha256": "6bfbb1fc99eab15bc63ceb85e0b2daa9447428eeb63a22ae8b8adc7d3efa3b4b"
+    },
+    "dotnet.native.3bptkeu1pi.wasm": {
+      "bytes": 3002122,
+      "sha256": "5fd1cd34ed0f5a877b82e5288408eb489323e90c582c29be4a58cd61a4fc361a"
+    },
+    "dotnet.native.6ilbvndvcf.js": {
+      "bytes": 145050,
+      "sha256": "62f362d90fb21e75e2f224fb44ecdad0e1165afdad0a9b932361a069ebab6b75"
+    },
+    "dotnet.runtime.v2rwe8u38b.js": {
+      "bytes": 197975,
+      "sha256": "e9206a0db2cbcb8eb407177bc0c66888ef7b8597cb4ee17e1d18564f77a54bb5"
+    }
+  }
+}

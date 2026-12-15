@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "name": "深色",
+  "colorScheme": "dark",
+  "colors": {
+    "background": "#151c24",
+    "surface": "#1c2631",
+    "elevated": "#23303d",
+    "sidebar": "#18222d",
+    "text": "#e4edf6",
+    "mutedText": "#a2b2c3",
+    "border": "#3b4e61",
+    "hover": "#2b3a4b",
+    "input": "#15202b",
+    "focus": "#75bea8",
+    "primary": "#85c9b0",
+    "primaryHover": "#a3ddc8",
+    "primaryText": "#142b24",
+    "primarySoft": "#233e37",
+    "success": "#90d5aa",
+    "successSoft": "#233b31",
+    "warning": "#edc67d",
+    "warningSoft": "#3b3224",
+    "danger": "#f2a59e",
+    "dangerSoft": "#442d30",
+    "codeBackground": "#111b25",
+    "codeText": "#bcdfcf",
+    "canvas": "#17222d",
+    "canvasGrid": "#344656"
+  }
+}

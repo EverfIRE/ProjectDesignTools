@@ -1,0 +1,110 @@
+{
+  "slang": "https://github.com/shader-slang/slang/releases/tag/v2026.23.1",
+  "wasmClang": "https://github.com/binji/wasm-clang/tree/648c4a89997a351eef75cdaec3ef5b89d4937dec",
+  "files": {
+    "clang-host.js": {
+      "bytes": 23973,
+      "sha256": "4de0be862bda1a7571c1f0632abe3c62c47a56e734cc6b703155805a4b160b1c"
+    },
+    "clang.wasm.gz": {
+      "bytes": 10620308,
+      "sha256": "186e17d42f824eddc682a07fb8f9c3d1e4915da1b3cc63869d9e69f453dd41d3"
+    },
+    "licenses/clang-compiler-rt.txt": {
+      "bytes": 4289,
+      "sha256": "dd27f8c290bcdc8368549cd7cd98710a9dbdc34122f2e096a1edb97824ed4148"
+    },
+    "licenses/clang-libcxx.txt": {
+      "bytes": 3493,
+      "sha256": "c3b21ee90de785b9e45590253fd08fb22b269abccaadb175c4d96d7f420340cd"
+    },
+    "licenses/clang-libcxxabi.txt": {
+      "bytes": 3499,
+      "sha256": "4ce86cf966c41a381f04ae1c82e22ea13043cd693fd726e26872620d49e94580"
+    },
+    "licenses/clang-llvm.txt": {
+      "bytes": 3192,
+      "sha256": "24b67da19b1422a819395738cb83ea34eee3fdce52870b0d1758524ba1615069"
+    },
+    "licenses/musl.txt": {
+      "bytes": 6110,
+      "sha256": "3520d478bccbdf68d9dc0c03984efb0fa4b99868ab2599f5b5f72f3fb3b07a49"
+    },
+    "licenses/slang-Apache-2.0.txt": {
+      "bytes": 10280,
+      "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+    },
+    "licenses/slang-BSL-1.0.txt": {
+      "bytes": 1338,
+      "sha256": "84c6ef3ea9e3254a54d0acf5d3e0c61ae011b8fef7dd6940591cf060e6380a8f"
+    },
+    "licenses/slang-CC-BY-4.0.txt": {
+      "bytes": 17023,
+      "sha256": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744"
+    },
+    "licenses/slang-cmark-COPYING": {
+      "bytes": 7567,
+      "sha256": "c22e885f33b821bddb24cf007145e5540655b6c0f403e49e6c76a93c28e6d9a9"
+    },
+    "licenses/slang-LicenseRef-UOI-NCSA.txt": {
+      "bytes": 2721,
+      "sha256": "f06d1f94379189536107328d9b393a462e3b2f67aa2b5b0f947add2c28098a1c"
+    },
+    "licenses/slang-LLVM-exception.txt": {
+      "bytes": 919,
+      "sha256": "e34c58338bd89d43e709e226610d8f32b3e3c47f4ad9a99a8dc1d4ac7842488e"
+    },
+    "licenses/slang-lz4-LICENSE": {
+      "bytes": 1311,
+      "sha256": "8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c"
+    },
+    "licenses/slang-miniz-LICENSE": {
+      "bytes": 1184,
+      "sha256": "0115478d567121238cf6cc1c0c361926cf07a49d9e4c9e66da97fac6a01646b3"
+    },
+    "licenses/slang-MIT.txt": {
+      "bytes": 1078,
+      "sha256": "b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0"
+    },
+    "licenses/slang-Unlicense.txt": {
+      "bytes": 1211,
+      "sha256": "0bdebfeda07d45dada625ae1317c6f833186e798b171d0db640bcf32e92a8240"
+    },
+    "licenses/slang-unordered_dense-LICENSE": {
+      "bytes": 1078,
+      "sha256": "4f5a62734899ec0ba85d3e8264a7ed1fcb4bcb8f0b4359c0afd627b6314ae599"
+    },
+    "licenses/wasi-libc-apache.txt": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "licenses/wasi-libc-mit.txt": {
+      "bytes": 1023,
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "licenses/wasm-clang.txt": {
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "lld.wasm.gz": {
+      "bytes": 6769787,
+      "sha256": "afc023f6ff86c6fd38583c203eeef96db10b02c45ddaaa70399628c43e597329"
+    },
+    "memfs.wasm.gz": {
+      "bytes": 18974,
+      "sha256": "72ae2604b4a3d5b687d726461bc1b138af01545d42c09bdfdff876feaf4f5fd4"
+    },
+    "slang-wasm.gz": {
+      "bytes": 10820903,
+      "sha256": "46bedcce19b2eaa0b75e36d849bfe67837d34a3882e319acc216be99f9d3dafd"
+    },
+    "slang-wasm.js": {
+      "bytes": 155251,
+      "sha256": "fd932ed49f6e61ad6283083372834823f9e29de876d4823f115bfebfe7970a6f"
+    },
+    "sysroot.tar.gz": {
+      "bytes": 1829599,
+      "sha256": "dbd80bb247dfae964265a3d738ff83a78bb106f9eab834988196fad760c351ed"
+    }
+  }
+}

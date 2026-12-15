@@ -1,0 +1,19 @@
+.sd-rating {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  gap: 1px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.sd-rating [data-rating-filled] { color: #717b85; }
+.sd-rating [data-rating-filled=true] { color: #a96a00; }
+.sd-editor .sd-rating [data-rating-star] {
+  min-width: 18px;
+  min-height: 26px;
+  padding: 0 1px;
+  font-size: 16px;
+  line-height: 1;
+}
+.sd-editor .sd-rating [data-rating-star]:hover:not(:disabled) { color: #a96a00; }

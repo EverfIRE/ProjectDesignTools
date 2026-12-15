@@ -1,0 +1,20 @@
+.resource-launcher{position:fixed;z-index:10000;right:16px;top:10px;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;padding:6px 12px;border:1px solid #bdcdbd;border-radius:7px;color:#38654c;background:#f8fbf6;font:600 13px/1.4 system-ui,"Microsoft YaHei",sans-serif;box-shadow:0 1px 3px #203d1b09;cursor:pointer;white-space:nowrap;flex-shrink:0}
+.resource-launcher:hover{background:#e8f0e3;border-color:#8cae8d}.resource-launcher:focus-visible{outline:3px solid #7fa68d;outline-offset:3px}.resource-launcher:disabled{opacity:.5;cursor:default}.resource-launcher[hidden]{display:none}
+.has-resource-access .wiki-topbar,.has-resource-access .main-shell > .topbar{padding-right:110px}
+.resource-launcher.resource-launcher--modal{position:relative;inset:auto;align-self:center;margin-left:8px;z-index:3}
+.resource-modal-bar{position:sticky;top:0;display:flex;justify-content:flex-end;background:inherit;padding:8px 10px;z-index:4}
+.resource-library-dialog{width:min(88vw,1280px);height:82dvh;max-width:1280px;max-height:calc(100dvh - 32px);padding:0;border:1px solid #cbd7c6;border-radius:14px;background:#f7f9f4;color:#293b2e;box-shadow:0 20px 80px #172a1940;overflow:hidden}
+.resource-library-dialog::backdrop{background:#172a1c66;backdrop-filter:blur(2px)}
+.resource-library-dialog.resource-library-dialog--dragging{display:block;position:fixed;inset:0;opacity:0;pointer-events:none}
+.resource-library-root{height:100%;min-height:0;display:flex;flex-direction:column}
+.resource-delete-dialog{box-sizing:border-box;width:min(420px,calc(100vw - 32px));padding:20px;border:1px solid var(--line,#cbd7c6);border-radius:12px;background:var(--paper,#fff);color:var(--ink,#293b2e);box-shadow:0 18px 55px #15251d40}
+.resource-delete-dialog::backdrop{background:#15251d55}
+.resource-delete-dialog h2{margin:0 0 12px;font-size:18px}
+.resource-delete-dialog p{overflow-wrap:anywhere;margin:8px 0}
+.resource-delete-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.resource-delete-dialog button{padding:6px 14px;border:1px solid var(--line,#cbd7c6);border-radius:6px}
+.resource-delete-dialog [data-resource-delete-confirm]{background:#a23d39;color:#fff;border-color:#a23d39}
+.resource-source-highlight{animation:resource-focus 2.5s ease-out;outline:2px solid #6d9e78;outline-offset:5px;border-radius:6px}
+@keyframes resource-focus{0%{background-color:#e4efcf;outline-color:#427650}100%{background-color:transparent;outline-color:transparent}}
+@media print{.resource-launcher,.resource-library-dialog,.resource-modal-bar{display:none!important}}
+@media(max-width:700px){.resource-launcher{right:8px;top:9px;padding:6px 9px;gap:5px}.has-resource-access .wiki-topbar{padding-right:89px}.resource-library-dialog{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;border-radius:0}.resource-launcher.resource-launcher--modal{font-size:12px;padding:6px 8px;margin-left:3px}.ws-editor-header{flex-wrap:wrap}.ws-editor-header>.resource-launcher{margin-left:auto}}

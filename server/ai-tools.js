@@ -1,0 +1,309 @@
+import { compileAction, querySmartTable, SMART_TABLE_QUERY_SCHEMA } from './automation-actions.js';
+import { aiActions, contentTypes, isObject, objectSchema as object, validateAiAction } from './ai-action-policy.js';
+import { parseProjectLink } from '../public/core/project-link.js';
+import { projectShareURL } from '../public/core/project-navigation.js';
+import { searchPages } from '../public/core/wiki.js';
+import { serializeMermaid } from '../public/core/graph.js';
+import { AI_EDIT, AI_PLAN_ID, AI_REQUEST_ID, AI_RESULT_BYTES, aiDigest, aiId, aiMutationResponse } from './ai-state.js';
+import { createBoundedCache } from '../public/core/bounded-cache.js';
+import { embeddedMedia } from '../public/core/embedded-media.js';
+import { safeUrl } from '../public/core/wiki-url.js';
+
+const ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
+const MAX_RESPONSE_BYTES = 256 * 1024;
+const MAX_PLAN_BYTES = 2 * 1024 * 1024;
+const PAGE_SIZE = 30;
+const PLAN_MS = 5 * 60_000;
+const string = maxLength => ({ type:'string', maxLength });
+const identifier = { ...string(64), pattern:ID.source };
+const revision = { type:'integer', minimum:0 };
+const EXTENSION_ID = /^[a-z][a-z0-9_.-]{0,63}$/u;
+const extensionId = { ...string(64), pattern:EXTENSION_ID.source };
+const actionInput = { expectedRevision:revision, action:{ enum:[...aiActions.keys()] }, args:{ type:'object' } };
+const tools = [
+  { name:'project_context', description:'读取已授权项目及页面、图表和独立资料的索引', inputSchema:object({ offset:revision }) },
+  { name:'resolve_link', description:'在已授权项目中查找项目链接指向的内容', inputSchema:object({ link:string(4096) }, ['link']) },
+  { name:'search_pages', description:'在当前项目搜索活动页面', inputSchema:object({ query:string(200), offset:revision }, ['query']) },
+  { name:'read_page', description:'按页读取活动页面的文字及组件入口，提供 blockId 后按字符位置读取指定文字组件', inputSchema:object({ pageId:identifier, blockId:identifier, offset:revision }, ['pageId']) },
+  { name:'read_diagram', description:'按片段读取图表的 Mermaid 源码', inputSchema:object({ documentId:identifier, offset:revision }, ['documentId']) },
+  { name:'read_resource', description:'按字符位置读取当前项目的独立资料 JSON，拼接 json 片段后解析', inputSchema:object({ resourceId:identifier, offset:revision }, ['resourceId']) },
+  { name:'extension_types', description:'分页列出已启用的扩展资料。提供插件 ID、资料类型和数据版本可读取对应内容契约与初始值',
+    inputSchema:object({offset:revision,pluginId:extensionId,resourceType:extensionId,dataVersion:{type:'integer',minimum:1,maximum:65535}}) },
+  { name:'query_smart_table', description:'读取当前项目内智能表格的视图和记录', inputSchema:SMART_TABLE_QUERY_SCHEMA },
+  { name:'action_catalog', description:'列出可用内容操作，可指定 action 获取完整参数定义', inputSchema:object({ action:{ enum:[...aiActions.keys()] },
+    detail:{ enum:['compact','full'] } }) },
+  { name:'preview_changes', description:'预演一次内容变更并冻结计划', inputSchema:object(actionInput, ['expectedRevision','action','args']) },
+  { name:'apply_changes', description:'提交预演计划或直接提交一次内容变更', inputSchema:object({ requestId:{ ...string(128), pattern:AI_REQUEST_ID.source },
+    planId:{ ...string(35), pattern:AI_PLAN_ID.source }, ...actionInput }, ['requestId']) },
+  { name:'operation_result', description:'按原请求 ID 核对已保存的写入结果', inputSchema:object({
+    requestId:{ ...string(128), pattern:AI_REQUEST_ID.source },
+  }, ['requestId']) },
+];
+const editTools = new Set(['action_catalog','preview_changes','apply_changes','operation_result']);
+const pageInfo = ({ id, title, summary, kind, parentId, resourceId, docId }) => ({ id, title, summary, kind, parentId, resourceId, docId });
+const diagramInfo = ({ id, name, mode }) => ({ id, name, mode });
+const resourceInfo = ({ id, type, name }) => ({ id, type, name });
+
+export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
+  prepareAction = (project, action, args, context) => compileAction(project, action, args, { ...context, validateAction:validateAiAction }) }) {
+  const plans = createBoundedCache({ maxEntries:256, maxWeight:16 * 1024 * 1024 });
+  const fail = (status, code, message) => { throw new RequestError(status, code, message); };
+  const check = (data, allowed) => {
+    if (!isObject(data) || Object.keys(data).some(key => !allowed.includes(key))) fail(400, 'AI_INVALID_INPUT', '参数无效或包含未允许的字段');
+  };
+  function identifierValue(value) {
+    if (typeof value !== 'string' || !ID.test(value)) fail(400, 'AI_INVALID_INPUT', '请提供有效的内容 ID');
+    return value;
+  }
+  function offset(value = 0) {
+    if (!Number.isSafeInteger(value) || value < 0) fail(400, 'AI_INVALID_INPUT', '分页位置无效');
+    return value;
+  }
+  function paginate(items, start, size = PAGE_SIZE) {
+    return { items:items.slice(start, start + size), nextOffset:start + size < items.length ? start + size : null };
+  }
+  function textPart(text, start, key) {
+    const end = start + 16_384;
+    return { [key]:text.slice(start, end), nextOffset:end < text.length ? end : null };
+  }
+  function find(items, id) { return items.find(item => item.id === id) ?? fail(404, 'AI_TARGET_NOT_FOUND', '找不到指定内容'); }
+  function activePage(project, id) { return find(project.pages.filter(page => !page.archived), identifierValue(id)); }
+  function blockAt(project, source, owner, blockId) {
+    if (source === 'page') return activePage(project,owner).blocks.find(item=>item.id===blockId);
+    const module = project.home.modules.find(item=>item.id===owner);
+    return module?.block?.id === blockId ? module.block : undefined;
+  }
+  function blockLocation(source, owner, block) {
+    return {type:block.type,blockId:block.id,...(source === 'page' ? {pageId:owner} : {moduleId:owner}),
+      ...(block.resourceId && {resourceId:block.resourceId}),...(block.docId && {documentId:block.docId})};
+  }
+  function targetInfo(project, { kind, id }) {
+    if (kind === 'home') return { kind, title:project.home.title || project.name };
+    if (kind === 'page') {
+      const {kind:pageKind = 'document', ...page} = pageInfo(activePage(project,id));
+      return {kind,pageKind,...page};
+    }
+    if (kind === 'document') return { kind, ...diagramInfo(find(project.documents, id)) };
+    const [source, owner, blockId, mediaBlockId, mediaIndex] = id.split(':');
+    if (source === 'resource') return { kind, ...resourceInfo(find(project.resources ?? [], owner)) };
+    if (source === 'doc') return { kind:'document', ...diagramInfo(find(project.documents, owner)) };
+    if (source === 'media') {
+      const block = blockAt(project,owner,blockId,mediaBlockId);
+      const media = embeddedMedia(block)[Number(mediaIndex)];
+      const url = safeUrl(media?.url,{image:true});
+      if (!url) fail(404,'AI_TARGET_NOT_FOUND','找不到指定的媒体');
+      return {kind,id,...blockLocation(owner,blockId,block),type:media.type,url};
+    }
+    const block = blockAt(project,source,owner,blockId);
+    if (!block) fail(404,'AI_TARGET_NOT_FOUND','找不到指定内容');
+    return {kind,id,...blockLocation(source,owner,block)};
+  }
+
+  function focusedTarget(project, target, focus) {
+    if (!focus) return undefined;
+    const blockId = focus.smartBlock ?? focus.focusBlock;
+    let location;
+    let block;
+    if (target.kind === 'page' && blockId) {
+      block = blockAt(project,'page',target.id,blockId);
+      if (block) location = blockLocation('page',target.id,block);
+    } else if (target.kind === 'home' && blockId && focus.focusModule) {
+      block = blockAt(project,'home',focus.focusModule,blockId);
+      if (block) location = blockLocation('home',focus.focusModule,block);
+    } else if (target.kind === 'resource' && target.blockId) {
+      const source = target.pageId ? 'page' : 'home', owner = target.pageId ?? target.moduleId;
+      block = blockAt(project,source,owner,target.blockId);
+      if (block) location = blockLocation(source,owner,block);
+    }
+    if (!focus.smartTable) return location;
+    const resourceId = location?.resourceId ??
+      (target.kind === 'resource' && target.type === 'smartTable' && !target.blockId ? target.id : target.resourceId);
+    const document = resourceId ? project.resources?.find(item=>item.id===resourceId && item.type==='smartTable')?.smartTable : block?.smartTable;
+    const table = document?.tables.find(item=>item.id===focus.smartTable);
+    if (!table) return location;
+    const view = table.views.find(item=>item.id===focus.smartView);
+    return {...(location ?? {type:'smartTable',resourceId,...(target.kind==='page' && {pageId:target.id})}),
+      tableId:table.id,...(view && {viewId:view.id})};
+  }
+
+  function resultLink(project, args, result) {
+    const documentId = result.documentId ?? args.documentId;
+    const pageId = result.pageId ?? args.pageId;
+    const resourceId = result.resourceId ?? args.resourceId;
+    const target = documentId ? { graph:true, docId:documentId } : pageId ? { pageId } : resourceId ? { resourceId:`resource:${resourceId}` } : {};
+    const link = projectShareURL({ isShared:true, project }, target, origin);
+    const blockId = result.blockId ?? args.blockId;
+    if (!documentId && pageId && blockId) link.searchParams.set('focusBlock', blockId);
+    if (!documentId && result.tableId && !pageId) link.searchParams.set('smartTable',result.tableId);
+    else if (!documentId && result.tableId && blockId) {
+      link.searchParams.set('smartTable',result.tableId);
+      link.searchParams.set('smartBlock',blockId);
+    }
+    return link.href;
+  }
+
+  function mutationResult(project, args, result) {
+    if (!result.steps) return { ...result, link:resultLink(project, args, result) };
+    const index = result.steps.findIndex((step, offset) => step.result.pageId || args.steps[offset].args.pageId);
+    const main = index < 0 ? 0 : index;
+    const link = resultLink(project, args.steps[main].args, result.steps[main].result);
+    const response = { link, stepCount:result.steps.length, steps:[] };
+    for (const step of result.steps) {
+      response.steps.push(step);
+      if (Buffer.byteLength(JSON.stringify(response)) > AI_RESULT_BYTES - 60) { response.steps.pop(); break; }
+    }
+    if (response.steps.length !== response.stepCount) response.omittedSteps = response.stepCount - response.steps.length;
+    return response;
+  }
+
+  async function changes(auth, name, input) {
+    const preview = name === 'preview_changes';
+    check(input, preview ? ['expectedRevision','action','args'] : ['requestId','planId','expectedRevision','action','args']);
+    const { grant } = auth;
+    const { action, planId, requestId = preview ? aiId('pv') : undefined } = input;
+    if (typeof requestId !== 'string' || !AI_REQUEST_ID.test(requestId)) fail(400, 'AI_INVALID_INPUT', '请提供有效的 requestId');
+    const fromPlan = planId !== undefined;
+    if (fromPlan) {
+      check(input, ['requestId','planId']);
+      if (typeof planId !== 'string' || !AI_PLAN_ID.test(planId)) fail(400, 'AI_INVALID_INPUT', '预演计划 ID 无效');
+    } else if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 || typeof action !== 'string' || !isObject(input.args)) {
+      fail(400, 'AI_INVALID_INPUT', '请提供 expectedRevision、action 和 args');
+    }
+    const plan = fromPlan ? plans.get(planId) : null;
+    const ai = { grant, authorize:auth.assert, planId, digest:aiDigest(fromPlan ? { planId } : {
+      expectedRevision:input.expectedRevision, action, args:input.args,
+    }) };
+    let frozen;
+    const compile = async project => {
+      if (fromPlan) return plan.prepared;
+      const args = input.args;
+      const nativePlan = await prepareAction(project, action, args, { actor:auth.session.nickname, guardAi:true });
+      const prepared = { ...nativePlan, result:mutationResult(project, args, nativePlan.result ?? {}) };
+      if (Buffer.byteLength(JSON.stringify(prepared.result ?? {})) > AI_RESULT_BYTES) fail(413, 'AI_RESULT_TOO_LARGE', '操作回执超出大小限制');
+      if (preview) {
+        const bytes = Buffer.byteLength(JSON.stringify(prepared));
+        if (bytes > MAX_PLAN_BYTES) fail(413, 'AI_PLAN_TOO_LARGE', '请缩小修改范围再预演');
+        frozen = { prepared:structuredClone(prepared), bytes };
+      }
+      return prepared;
+    };
+    ai.planAvailable = () => {
+      if (fromPlan && (plan?.grantId !== grant.id || plan.expiresAt <= Date.now())) fail(409, 'AI_PLAN_EXPIRED', '预演计划已失效，请重新预演');
+    };
+    const result = await mutate(auth.session, { requestId, expectedRevision:fromPlan ? plan?.revision : input.expectedRevision,
+      dryRun:preview, action:fromPlan ? 'apply_plan' : action }, { compile, delegated:ai });
+    if (!preview) return result;
+    const id = aiId('ap'), expiresAt = Math.min(grant.expiresAt, Date.now() + PLAN_MS);
+    plans.set(id, { grantId:grant.id, revision:result.revision, expiresAt, prepared:frozen.prepared }, frozen.bytes);
+    return { projectId:result.projectId, revision:result.revision, planId:id, expiresAt:new Date(expiresAt).toISOString(), result:result.result };
+  }
+
+  function list(auth) { return tools.filter(tool => auth.grant.scope.includes(AI_EDIT) || !editTools.has(tool.name)); }
+  async function invoke(auth, name, input = {}) {
+    const {project,aiReceipts,uncertainAiReceipts} = auth.assert();
+    if (!tools.some(tool => tool.name === name)) fail(404, 'AI_TOOL_NOT_FOUND', '找不到此 AI 工具');
+    if (editTools.has(name) && !auth.grant.scope.includes(AI_EDIT)) fail(403, 'AI_SCOPE_REQUIRED', '此操作需要项目内容编辑授权');
+    if (name === 'preview_changes' || name === 'apply_changes') return changes(auth, name, input);
+    if (name === 'operation_result') {
+      check(input,['requestId']);
+      if (typeof input.requestId !== 'string' || !AI_REQUEST_ID.test(input.requestId)) fail(400,'AI_INVALID_INPUT','请提供有效的 requestId');
+      if (uncertainAiReceipts?.some(item=>item.grantId === auth.grant.id && item.requestId === input.requestId &&
+          (item.expiresAt ?? Infinity) > Date.now())) {
+        fail(503,'STORAGE_OUTCOME_UNKNOWN','此请求的磁盘保存状态待核对，请稍后查询原请求');
+      }
+      const receipt = aiReceipts?.find(item=>item.grantId === auth.grant.id && item.requestId === input.requestId);
+      if (!receipt || receipt.expiresAt <= Date.now()) fail(404,'AI_RECEIPT_UNAVAILABLE','此请求没有可用的已保存回执');
+      return aiMutationResponse(project,input,receipt,true);
+    }
+    let result;
+    switch (name) {
+      case 'project_context': {
+        check(input, ['offset']);
+        const start = offset(input.offset);
+        result = { name:project.name, pages:paginate(project.pages.filter(page => !page.archived).map(pageInfo), start),
+          documents:paginate(project.documents.map(diagramInfo), start), resources:paginate((project.resources ?? []).map(resourceInfo), start) };
+        break;
+      }
+      case 'resolve_link': {
+        check(input, ['link']);
+        const link = parseProjectLink(input.link, { origin, sharedOnly:true });
+        if (!link) fail(400, 'AI_INVALID_LINK', '请使用本站的共享项目链接');
+        if (link.projectId !== project.id) fail(403, 'AI_PROJECT_FORBIDDEN', '此授权属于另一个项目');
+        const target = targetInfo(project,link.target);
+        const selection = focusedTarget(project,target,link.focus);
+        result = {target,...(link.focus && {focus:link.focus}),...(selection && {selection})};
+        break;
+      }
+      case 'search_pages': {
+        check(input, ['query','offset']);
+        if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 200) fail(400, 'AI_INVALID_INPUT', '请输入 1–200 个字符的查询');
+        result = paginate(searchPages(project, input.query).map(({ page, excerpt, score }) => ({ page:pageInfo(page), excerpt, score })), offset(input.offset));
+        break;
+      }
+      case 'read_page': {
+        check(input, ['pageId','blockId','offset']);
+        const page = activePage(project, input.pageId);
+        if (input.blockId !== undefined) {
+          const block = find(page.blocks, identifierValue(input.blockId));
+          if (!contentTypes.includes(block.type)) fail(400, 'AI_INVALID_INPUT', '正在读取的组件没有可分段读取的文字内容');
+          result = { pageId:page.id, blockId:block.id, ...textPart(block.content, offset(input.offset), 'content') };
+          break;
+        }
+        result = { page:pageInfo(page), blocks:paginate(page.blocks.map(block => ({ id:block.id, type:block.type,
+          ...(contentTypes.includes(block.type) ? { content:block.content.slice(0, 4096), truncated:block.content.length > 4096 } : {}),
+          ...(block.docId ? { documentId:block.docId } : {}), ...(block.resourceId ? { resourceId:block.resourceId } : {}),
+          ...(block.assetId ? { assetId:block.assetId } : {}),
+          ...(block.pageId ? { pageId:block.pageId } : {}) })), offset(input.offset), 12) };
+        break;
+      }
+      case 'read_diagram': {
+        check(input, ['documentId','offset']);
+        const document = find(project.documents, identifierValue(input.documentId));
+        const source = document.mode === 'text' ? document.source : serializeMermaid(document.graph);
+        result = { document:diagramInfo(document), ...textPart(source, offset(input.offset), 'source') };
+        break;
+      }
+      case 'read_resource': {
+        check(input, ['resourceId','offset']);
+        const resource = find(project.resources, identifierValue(input.resourceId));
+        result = { resource:resourceInfo(resource), ...textPart(JSON.stringify(resource), offset(input.offset), 'json') };
+        break;
+      }
+      case 'extension_types': {
+        check(input,['offset','pluginId','resourceType','dataVersion']);
+        const {pluginId,resourceType,dataVersion} = input;
+        if (pluginId !== undefined || resourceType !== undefined || dataVersion !== undefined) {
+          if (input.offset !== undefined || [pluginId,resourceType].some(id=>typeof id !== 'string' || !EXTENSION_ID.test(id)) ||
+              !Number.isInteger(dataVersion) || dataVersion < 1 || dataVersion > 65535) {
+            fail(400,'AI_INVALID_INPUT','请同时提供有效的插件 ID、资料类型与数据版本');
+          }
+          const type = pluginCatalog?.resolveType({pluginId,resourceType,dataVersion});
+          if (!type) fail(404,'PLUGIN_TYPE_NOT_FOUND','找不到已启用的扩展资料类型或版本');
+          result = {type};
+        } else {
+          const entries = pluginCatalog?.listEnabled().flatMap(plugin=>plugin.resources.map(({entryUrl,...resource})=>({pluginId:plugin.id,...resource}))) ?? [];
+          result = paginate(entries,offset(input.offset));
+        }
+        break;
+      }
+      case 'query_smart_table':
+        check(input, Object.keys(SMART_TABLE_QUERY_SCHEMA.properties));
+        if (input.limit > 30) fail(400, 'AI_INVALID_INPUT', '每次最多读取 30 条记录');
+        result = querySmartTable(project, { limit:30, ...input });
+        break;
+      case 'action_catalog':
+        check(input, ['action','detail']);
+        if (input.detail !== undefined && !['compact','full'].includes(input.detail)) fail(400, 'AI_INVALID_INPUT', '可选详情规格为 compact 或 full');
+        if (input.action !== undefined) {
+          const selected = aiActions.get(input.action);
+          if (!selected) fail(404, 'AI_ACTION_NOT_FOUND', '找不到此 AI 内容操作');
+          result = { actions:[selected] };
+        } else result = { actions:input.detail === 'full' ? [...aiActions.values()] : [...aiActions.values()].map(({ name, description }) => ({ name, description })) };
+        break;
+    }
+    const response = { projectId:project.id, revision:project.revision, ...result };
+    if (Buffer.byteLength(JSON.stringify(response)) > MAX_RESPONSE_BYTES) fail(413, 'AI_RESPONSE_TOO_LARGE', '结果过大，请减小读取范围');
+    return response;
+  }
+  return { invoke, list };
+}

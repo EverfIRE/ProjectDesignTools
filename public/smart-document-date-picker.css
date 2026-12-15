@@ -1,0 +1,47 @@
+[data-smart-date] { display: flex; align-items: center; gap: 4px; min-width: 0; }
+[data-smart-date] > input { flex: 1; min-width: 0; width: 100%; }
+[data-smart-date] > input::-webkit-calendar-picker-indicator { display: none; }
+.sd-editor [data-date-picker-open] { flex: none; width: 24px; min-height: 26px; padding: 0; color: var(--sd-muted); }
+.sd-editor .sd-grid td [data-smart-date] > input { border: 0; border-radius: 0; background: transparent; padding: 5px 0; }
+.sd-grid .sd-formatted-cell[data-smart-date] { grid-template-columns: minmax(0, 1fr) 24px; }
+.sd-formatted-cell[data-smart-date] > [data-date-picker-open] { grid-area: 1 / 2; }
+.sd-date-picker {
+  position: fixed;
+  inset: auto;
+  z-index: 65;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--sd-line, #dbe1e5);
+  border-radius: 8px;
+  background: var(--sd-bg, #fff);
+  color: var(--sd-text, #24282a);
+  box-shadow: 0 8px 24px #17232a26;
+}
+.sd-date-picker-body { display: flex; align-items: stretch; gap: 12px; }
+.sd-date-calendar { flex: 1; min-width: 0; }
+.sd-date-picker-nav { display: grid; grid-template-columns: auto auto 1fr auto auto; align-items: center; text-align: center; gap: 2px; }
+.sd-editor .sd-date-picker-nav button { min-height: 28px; padding: 0 7px; color: var(--sd-muted); }
+.sd-date-picker-nav > span { white-space: nowrap; font-weight: 600; }
+.sd-date-weekdays, .sd-date-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+.sd-date-weekdays { margin: 9px 0 4px; color: var(--sd-muted); font-size: 12px; }
+.sd-editor .sd-date-days > button { min-height: 28px; padding: 0; border-radius: 5px; font-variant-numeric: tabular-nums; }
+.sd-editor .sd-date-days > [data-other-month] { color: var(--sd-muted); }
+.sd-editor .sd-date-days > [data-rest-day] { background: var(--sd-soft); }
+.sd-editor .sd-date-days > [aria-current=date] { border-color: var(--sd-green); }
+.sd-editor .sd-date-days > [aria-pressed=true] { background: var(--sd-green); color: #fff; }
+.sd-date-calendar > [data-date-rest-scope] { display: block; margin-top: 5px; }
+.sd-date-clock { flex: 0 0 104px; padding-left: 10px; border-left: 1px solid var(--sd-line); text-align: center; }
+.sd-date-clock > output { display: block; padding: 7px 0 9px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sd-date-clock .sd-time-picker-columns { --sd-time-picker-list-height: 204px; }
+.sd-editor .sd-date-clock [data-time-picker-option] { padding: 0 2px; }
+.sd-date-picker > footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--sd-line); }
+.sd-date-picker > footer [data-date-picker-now] { margin-right: auto; color: var(--sd-green); }
+@media(max-width: 405px) {
+  .sd-date-picker-body { flex-wrap: wrap; }
+  .sd-date-calendar, .sd-date-clock { flex-basis: 100%; }
+  .sd-date-clock { padding: 0; border-left: 0; border-top: 1px solid var(--sd-line); }
+  .sd-date-clock .sd-time-picker-columns { --sd-time-picker-list-height: 96px; }
+}

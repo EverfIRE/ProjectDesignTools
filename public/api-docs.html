@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>络简 · API 参考</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/api-docs.css"><link rel="stylesheet" href="/theme.css"><script type="module" src="/theme-runtime.js"></script></head>
+<body><header><a href="/">络简</a><span>API 参考</span><nav><a href="/api/v1/openapi.json" target="_blank" rel="noreferrer">OpenAPI</a><a href="/api/v1/schema.json" target="_blank" rel="noreferrer">JSON Schema</a><a href="/api/v1/catalog" target="_blank" rel="noreferrer">操作目录</a></nav></header>
+<main><h1>文档生成与排版接口</h1><p>使用项目编辑密码取得会话，读取当前修订，再提交操作。阅读者可以获取内容、布局和截图。</p>
+<section><h2>连接与修改</h2><pre><code>POST /api/v1/projects/{projectId}/join
+Content-Type: application/json
+{"password":"项目密码","nickname":"项目编辑员","role":"editor"}
+
+POST /api/v1/projects/{projectId}/actions
+Authorization: Bearer &lt;返回的 token&gt;
+Content-Type: application/json
+{
+  "requestId": "create_page_001",
+  "expectedRevision": 0,
+  "action": "page.create",
+  "args": {"title":"项目安排","blocks":[{"type":"markdown","content":"正文"}]}
+}</code></pre><p><code>expectedRevision</code> 使用当前项目修订。<code>requestId</code> 每次新修改不同；同一请求重试保留原值和完整请求体。先验证可添加 <code>"dryRun": true</code>。</p></section>
+<section><h2>页面结构、布局与截图</h2><div class="routes"><code>GET /api/v1/projects/{projectId}/layout</code><span>读取全部页面和首页的结构、顺序、列宽与图表坐标，无需浏览器。</span><code>POST /api/v1/projects/{projectId}/render/layout</code><span>读取浏览器实际排布的元素矩形、页面尺寸和渲染警告。</span><code>POST /api/v1/projects/{projectId}/render/screenshot</code><span>返回同一快照的布局与 Base64 PNG。</span><code>POST /api/v1/projects/{projectId}/render/screenshot.png</code><span>直接返回 PNG；响应头包含项目和修订。</span></div><pre><code>{
+  "target": {"kind":"page","id":"page_id"},
+  "viewport": {"width":1440,"height":1000},
+  "fullPage": true,
+  "expectedRevision": 1
+}</code></pre><p>首页目标为 <code>{"kind":"home"}</code>，图表目标为 <code>{"kind":"document","id":"doc_id"}</code>。截图服务使用服务器安装的 Chrome、Edge 或 Chromium。外部媒体不联网抓取，返回明确警告。</p><p id="renderer-status" role="status">正在查询截图服务…</p></section>
+<section><h2>工作空间与脑图导入</h2><div class="routes"><code>GET /api/v1/workspace</code><span>读取当前数据目录的工作空间 ID 与项目名称、编号、更新时间；正文仍需项目认证。</span><code>POST /api/v1/projects/{projectId}/mindmaps/parse?filename=plan.xmind</code><span>通过 Bearer 会话发送原始文件字节，返回图形文档、统计与转换警告，不修改项目。XMind ZIP 最多 16 MiB，纯文本最多 8 MiB。</span></div><p>核对解析结果后，使用 <code>import.graphs</code> 提交 <code>documents</code>；可选 <code>pageTitle</code> 创建引用这些图表的页面，或用 <code>targetDocumentId</code> 合并到当前画布。文本大纲可直接调用 <code>import.mindmap</code>。这些命令继续要求修订号，支持试运行与幂等重试。</p></section>
+<section><h2>表格与公式</h2><div class="routes"><code>POST /api/v1/projects/{projectId}/spreadsheets/parse?filename=plan.xlsx</code><span>发送原始文件字节，返回 workbook 与兼容警告，不写工程。</span><code>POST /api/v1/projects/{projectId}/spreadsheets/export</code><span>发送 pageId、blockId 和 format（xlsx / csv），获取文件。</span><code>POST /api/v1/projects/{projectId}/spreadsheets/evaluate</code><span>读取临时计算的单元格值、错误和缓存，不改变修订。</span><code>POST /api/v1/projects/{projectId}/plots/evaluate</code><span>临时计算公式曲线与参数，不改变共享默认值。</span><code>DELETE /api/v1/projects/{projectId}</code><span>编辑令牌、expectedRevision、confirmName 和 requestId 均需有效；删除在线工程会撤销成员会话。</span></div><p>表格持久化字段为 <code>block.workbook</code>，公式为 <code>block.plot</code>。通过内容块操作或 <code>spreadsheet.edit</code> 保存；阅读者只能读取、导出和临时计算。</p></section>
+<section><h2>可调用操作 <span id="action-count"></span></h2><label>筛选操作<input type="search" id="action-search" placeholder="页面、首页、节点、导入…"></label><div id="actions" aria-live="polite"></div></section>
+<section><h2>浏览器本机交互</h2><p>已打开的阅读界面和图表工作台提供 <code>window.WenShu</code>。<code>list()</code> 列出操作，<code>state()</code> 返回当前视图和草稿状态，<code>call(action,args,options)</code> 执行操作。本机收藏、导航、草稿、撤销和视图属于当前标签页；服务器接口不会控制其他人的标签页。</p><pre><code>WenShu.list()
+WenShu.state()
+await WenShu.call('page.create', {title:'新页面'}, {
+  expectedRevision: WenShu.state().revision,
+  dryRun: true
+})</code></pre></section>
+<section><h2>接入文件</h2><p>发行包的 <code>docs/AUTOMATION_API.md</code> 提供完整说明；<code>examples/wenshu-client.mjs</code> 是原生 Node.js 客户端，<code>examples/project-edit.mjs</code> 演示创建、读取布局、修改列宽和再次截图。项目 ZIP、媒体上传、搜索、Markdown/JSON 导出也在 OpenAPI 中列出。</p></section>
+</main><script type="module" src="/api-docs.js"></script></body></html>

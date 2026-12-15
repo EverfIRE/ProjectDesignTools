@@ -1,0 +1,199 @@
+const minimumPercent = 50;
+const maximumPercent = 200;
+const fitPercent = 100;
+const stepPercent = 25;
+
+export function bindPreviewZoom(rescale, { canRead = () => true, onChange = () => {} } = {}) {
+  let percent = fitPercent, disposed = false;
+  function getState() {
+    return { percent, canZoomIn:percent < maximumPercent, canZoomOut:percent > minimumPercent };
+  }
+  function setPercent(next) {
+    if (disposed || next === percent || !canRead()) return false;
+    rescale(next / 100, percent / 100);
+    percent = next;
+    onChange(getState());
+    return true;
+  }
+  onChange(getState());
+  return {
+    getState,
+    zoomByStep(direction) {
+      if (direction !== -1 && direction !== 1) return false;
+      return setPercent(Math.max(minimumPercent, Math.min(maximumPercent, percent + direction * stepPercent)));
+    },
+    reset:() => setPercent(fitPercent),
+    dispose() { disposed = true; },
+  };
+}
+
+/** Scale the preview's layout box so enlarged pages remain scrollable. */
+export function bindDocumentPreviewZoom(frame, viewport, { canRead = () => true, position = () => {}, onChange = () => {} } = {}) {
+  const win = viewport.ownerDocument.defaultView;
+  const originalWidth = frame.style.width, originalZoom = frame.style.zoom;
+
+  function fitWidth() {
+    const { paddingLeft, paddingRight } = win.getComputedStyle(viewport);
+    const width = viewport.clientWidth - (parseFloat(paddingLeft) || 0) - (parseFloat(paddingRight) || 0);
+    if (width > 0 && frame.style.width !== `${width}px`) frame.style.width = `${width}px`;
+  }
+
+  function viewportCenter() {
+    const rect = viewport.getBoundingClientRect();
+    return { x:rect.left + viewport.clientLeft + viewport.clientWidth / 2,
+      y:rect.top + viewport.clientTop + viewport.clientHeight / 2 };
+  }
+
+  function scaleFrame(scale, previousScale) {
+    fitWidth();
+    const previousCenter = viewportCenter(), before = frame.getBoundingClientRect();
+    const x = (previousCenter.x - before.left) / previousScale;
+    const y = (previousCenter.y - before.top) / previousScale;
+    frame.style.zoom = String(scale);
+    position();
+    fitWidth();
+    const center = viewportCenter(), after = frame.getBoundingClientRect();
+    viewport.scrollTo({ left:viewport.scrollLeft + after.left + x * scale - center.x,
+      top:viewport.scrollTop + after.top + y * scale - center.y, behavior:'instant' });
+  }
+
+  frame.style.zoom = '1';
+  fitWidth();
+  const observer = new win.ResizeObserver(fitWidth);
+  observer.observe(viewport);
+  const zoom = bindPreviewZoom(scaleFrame, { canRead, onChange });
+  let disposed = false;
+
+  return {
+    ...zoom,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      zoom.dispose();
+      observer.disconnect();
+      frame.style.width = originalWidth;
+      frame.style.zoom = originalZoom;
+    },
+  };
+}
+
+const imageZoomStep = 1.1;
+const imageZoomMaximum = 5;
+
+export function bindAttachmentImageZoom(stage, viewport, image, { isSideways, canRead, position, onChange }) {
+  let mode = 'auto', manualScale, scale = 1;
+  let drag;
+  const win = viewport.ownerDocument.defaultView;
+  const events = new win.AbortController();
+  const listener = { signal:events.signal };
+
+  function dimensions() {
+    if (!image.complete || !image.naturalWidth || !image.naturalHeight) return;
+    const sideways = isSideways();
+    const width = sideways ? image.naturalHeight : image.naturalWidth;
+    const height = sideways ? image.naturalWidth : image.naturalHeight;
+    const bounds = viewport.getBoundingClientRect();
+    const fit = Math.min(bounds.width / width, bounds.height / height);
+    if (fit > 0) return { width, height, fit, minimum: Math.min(fit, 1) };
+  }
+
+  function nextSize({ fit }) {
+    return mode === 'actual' || (mode === 'auto' && fit >= 1) ? 'fit' : 'actual';
+  }
+
+  function refresh(center = false, pointer) {
+    if (!canRead()) return;
+    const size = dimensions();
+    if (!size) {
+      onChange({ percent: 100, canZoomIn: false, canZoomOut: false });
+      return;
+    }
+    const rect = pointer && viewport.getBoundingClientRect();
+    const anchorX = pointer ? pointer.clientX - rect.left - viewport.clientLeft : viewport.clientWidth / 2;
+    const anchorY = pointer ? pointer.clientY - rect.top - viewport.clientTop : viewport.clientHeight / 2;
+    const x = center ? 0 : (viewport.scrollLeft + anchorX - stage.offsetWidth / 2) / scale;
+    const y = center ? 0 : (viewport.scrollTop + anchorY - stage.offsetHeight / 2) / scale;
+    const fitted = mode === 'fit' ? size.fit : mode === 'actual' ? 1 : size.minimum;
+    scale = manualScale === undefined ? fitted : Math.max(size.minimum, manualScale);
+    stage.style.setProperty('--sd-preview-image-width', size.width * scale + 'px');
+    stage.style.setProperty('--sd-preview-image-height', size.height * scale + 'px');
+    stage.style.setProperty('--sd-preview-image-content-width', image.naturalWidth * scale + 'px');
+    viewport.scrollTo({
+      left: stage.offsetWidth / 2 + x * scale - (pointer ? anchorX : viewport.clientWidth / 2),
+      top: stage.offsetHeight / 2 + y * scale - (pointer ? anchorY : viewport.clientHeight / 2),
+      behavior: 'instant',
+    });
+    image.toggleAttribute('data-image-pannable', viewport.scrollWidth > viewport.clientWidth || viewport.scrollHeight > viewport.clientHeight);
+    onChange({
+      percent: Math.round(scale * 100), sizeAction: nextSize(size),
+      canZoomIn: scale < imageZoomMaximum, canZoomOut: scale > size.minimum,
+    });
+  }
+
+  function zoomTo(target, pointer) {
+    const size = dimensions();
+    if (!size || !canRead()) return;
+    const next = target > scale ? Math.max(scale, Math.min(imageZoomMaximum, target)) : Math.max(size.minimum, target);
+    if (next === scale) return;
+    manualScale = next;
+    refresh(false, pointer);
+    position();
+  }
+
+  image.addEventListener('wheel', event => {
+    if (!event.deltaY || event.ctrlKey || event.metaKey || event.shiftKey || !canRead()) return;
+    event.preventDefault();
+    const unit = event.deltaMode === win.WheelEvent.DOM_DELTA_LINE ? 16
+      : event.deltaMode === win.WheelEvent.DOM_DELTA_PAGE ? viewport.clientHeight : 1;
+    zoomTo(scale * Math.exp(-event.deltaY * unit / 1000), event);
+  }, { ...listener, passive:false });
+
+  image.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0 || !canRead()
+      || !image.hasAttribute('data-image-pannable')) return;
+    event.preventDefault();
+    viewport.focus({ preventScroll:true });
+    image.setPointerCapture(event.pointerId);
+    drag = { id:event.pointerId, x:event.clientX, y:event.clientY, left:viewport.scrollLeft, top:viewport.scrollTop };
+    image.setAttribute('data-image-dragging', '');
+  }, listener);
+
+  image.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId || !canRead()) return;
+    viewport.scrollTo({ left:drag.left + drag.x - event.clientX, top:drag.top + drag.y - event.clientY, behavior:'instant' });
+  }, listener);
+
+  function finishDrag(event) {
+    if (!drag || event && event.pointerId !== drag.id) return;
+    const { id } = drag;
+    drag = undefined;
+    image.removeAttribute('data-image-dragging');
+    if (image.hasPointerCapture(id)) image.releasePointerCapture(id);
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) image.addEventListener(type, finishDrag, listener);
+
+  const observer = new win.ResizeObserver(() => refresh());
+  observer.observe(viewport);
+  refresh(true);
+
+  return {
+    refresh,
+    toggleSize() {
+      const size = dimensions();
+      if (!size || !canRead()) return;
+      mode = nextSize(size);
+      manualScale = undefined;
+      refresh(true);
+      position();
+    },
+    zoomByStep(direction) {
+      if (direction === 1) zoomTo(scale * imageZoomStep);
+      else if (direction === -1) zoomTo(scale / imageZoomStep);
+    },
+    dispose() {
+      events.abort();
+      observer.disconnect();
+      finishDrag();
+    },
+  };
+}

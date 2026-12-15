@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>计数器</title>
+<style>
+  body { margin: 16px; font: 15px system-ui, sans-serif; color: #263e33; }
+  .counter { display: flex; gap: 12px; align-items: center; }
+  output { min-width: 3ch; text-align: center; font-variant-numeric: tabular-nums; }
+  button { padding: 6px 12px; font: inherit; }
+</style>
+<div class="counter">
+  <button type="button" id="decrement" disabled aria-label="减一">−</button>
+  <output aria-label="当前计数" aria-live="polite" id="count">0</output>
+  <button type="button" id="increment" disabled aria-label="加一">+</button>
+</div>
+<script>
+  const count = document.querySelector('#count');
+  const decrement = document.querySelector('#decrement');
+  const increment = document.querySelector('#increment');
+  let value = 0;
+  let content;
+  let parentOrigin;
+  let editable = false;
+
+  function render() {
+    count.value = value;
+    decrement.disabled = !editable || value <= 0;
+    increment.disabled = !editable || value >= Number.MAX_SAFE_INTEGER;
+  }
+
+  function change(amount) {
+    if (!editable || !parentOrigin) return;
+    value += amount;
+    render();
+    parent.postMessage({ type:'wenshu:plugin:save', data:{ ...content, count:value } }, parentOrigin);
+  }
+
+  addEventListener('message', event => {
+    if (event.source !== parent || !/^https?:\/\//.test(event.origin)
+      || (parentOrigin && event.origin !== parentOrigin)) return;
+    const data = event.data;
+    if (data?.type !== 'wenshu:plugin:load' || data.resourceType !== 'counter' || data.dataVersion !== 1) return;
+    parentOrigin = event.origin;
+    content = data.data;
+    const valid = Number.isSafeInteger(content?.count) && content.count >= 0;
+    value = valid ? content.count : 0;
+    editable = valid && data.mode === 'edit';
+    render();
+  });
+  decrement.onclick = () => change(-1);
+  increment.onclick = () => change(1);
+  parent.postMessage({ type:'wenshu:plugin:ready' }, '*');
+</script>
+</html>

@@ -1,0 +1,13 @@
+main { max-width: 620px; }
+[hidden] { display: none !important; }
+label { display: block; margin: 18px 0 4px; }
+.link-input, .actions { display: flex; gap: 10px; }
+.link-input input { width: 100%; min-width: 0; }
+.credential input { display: block; width: 100%; }
+.actions { justify-content: flex-end; margin-top: 24px; }
+button { padding: 8px 14px; border: 1px solid var(--w-border, #ccd9c6); border-radius: 6px; color: inherit; background: var(--w-surface, #fff); font: inherit; cursor: pointer; }
+#approve { background: var(--w-primary, #237b65); border-color: var(--w-primary, #237b65); color: #fff; }
+button:disabled { cursor: default; opacity: .55; }
+#project-name { color: inherit; font-weight: 600; overflow-wrap: anywhere; }
+#status:empty { display: none; }
+@media (max-width: 420px) { .link-input { flex-wrap: wrap; } }

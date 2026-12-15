@@ -1,0 +1,208 @@
+.sd-grid-sheet {
+  display: flex;
+  width: max-content;
+}
+
+.sd-grid-sheet > .sd-grid {
+  flex: none;
+}
+
+.sd-grid [data-frozen-column] {
+  left: var(--sd-frozen-left);
+}
+
+.sd-grid tbody td[data-frozen-column] {
+  position: sticky;
+  background-color: var(--sd-frozen-bg);
+  z-index: var(--sd-frozen-layer);
+}
+
+.sd-grid thead th[data-frozen-column],
+.sd-grid tfoot td[data-frozen-column] {
+  z-index: calc(3 + var(--sd-frozen-layer));
+}
+
+.sd-grid [data-frozen-column]::after {
+  content: "";
+  position: absolute;
+  width: var(--sd-frozen-line);
+  inset-block: 0;
+  right: 0;
+  background: #a8b4bf;
+  pointer-events: none;
+}
+
+.sd-grid thead th[data-header-colored]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: var(--sd-header-color);
+  pointer-events: none;
+}
+
+.sd-grid-scroll {
+  --sd-field-header-height: 36px;
+  --sd-field-group-height: 28px;
+}
+
+.sd-grid[data-stacked-field-headers] thead {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+
+.sd-grid[data-stacked-field-headers] thead th {
+  position: relative;
+  top: auto;
+}
+
+.sd-grid[data-stacked-field-headers] thead th:is(.sd-row-number, [data-frozen-column], [data-frozen-group-active]) {
+  position: sticky;
+}
+
+.sd-grid[data-stacked-field-headers] thead th[data-frozen-group-active] {
+  z-index: 4;
+}
+
+.sd-grid thead th[data-grid-field-group] {
+  padding-inline: 5px;
+}
+
+.sd-grid thead th[data-grid-field-group][scope=colgroup] {
+  height: var(--sd-field-group-height);
+}
+
+.sd-grid-group-heading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.sd-grid-group-heading:has([data-action=field-group-menu]) {
+  padding-inline: min(20px, 12%);
+}
+
+.sd-grid-group-heading [data-action=field-group-toggle] {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 0 3px;
+  color: inherit;
+}
+
+.sd-grid-group-heading [data-action=field-group-toggle] svg {
+  flex: none;
+}
+
+.sd-grid-group-heading [data-action=field-group-toggle] span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sd-grid-group-heading [data-action=field-group-menu] {
+  position: absolute;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  min-height: 22px;
+  padding: 0;
+  color: inherit;
+}
+
+@media (hover: hover) {
+  .sd-grid [data-grid-field-group]:not(:hover, :focus-within) [data-action=field-group-menu]:not([aria-expanded=true]) {
+    opacity: 0;
+  }
+}
+
+.sd-grid thead th[data-field-selected] {
+  box-shadow: inset 0 -2px var(--sd-green);
+  background: var(--sd-green-soft, #eef7f3);
+}
+
+.sd-grid-field-edge {
+  flex: 0 0 42px;
+  width: 42px;
+  border-radius: 0 6px 0 0;
+  background: var(--sd-bg);
+  box-shadow: inset -1px 0 var(--sd-line), inset 0 -1px var(--sd-line);
+}
+
+.sd-grid-field-edge:hover,
+.sd-grid-field-edge:focus-within {
+  background: #f3f4f5;
+}
+
+.sd-editor .sd-grid-field-edge > button {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: var(--sd-field-header-height);
+  padding: 0;
+  border: 1px solid var(--sd-line);
+  border-left: 0;
+  border-radius: 0 6px 0 0;
+  background: #f8f9fa;
+  color: #626c75;
+  font-size: 0;
+  line-height: 1;
+}
+
+.sd-grid-field-edge > button::before,
+.sd-grid-field-edge > button::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 14px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.sd-grid-field-edge > button::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.sd-editor .sd-grid-field-edge > button:hover {
+  background: #ebedef;
+}
+
+.sd-editor .sd-grid[data-stacked-field-headers] + .sd-grid-field-edge > button {
+  height: calc(var(--sd-field-header-height) + var(--sd-field-group-height));
+}
+
+.sd-editor .sd-grid-field-edge > button:focus-visible,
+.sd-editor .sd-grid-add-record button:focus-visible {
+  outline-offset: -2px;
+}
+
+.sd-editor .sd-grid .sd-grid-add-record > td {
+  height: 34px;
+  padding: 0;
+  overflow: visible;
+}
+
+.sd-editor .sd-grid-add-record button {
+  position: sticky;
+  left: 0;
+  padding-inline: 14px;
+  color: var(--sd-muted);
+}
+
+@media (max-width: 600px) {
+  .sd-grid-scroll {
+    --sd-field-header-height: 32px;
+  }
+}

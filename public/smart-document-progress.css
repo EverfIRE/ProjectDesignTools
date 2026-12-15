@@ -1,0 +1,34 @@
+.sd-progress-control { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; }
+.sd-progress-track { position: relative; display: flex; flex: 1; align-items: center; min-width: 20px; max-width: 180px; height: 28px; }
+.sd-progress-track > progress {
+  width: 100%; height: 7px; border: 0; border-radius: 9px; overflow: hidden;
+  background: var(--sd-line); color: var(--sd-green); appearance: none; pointer-events: none;
+}
+.sd-progress-track > progress::-webkit-progress-bar { background: var(--sd-line); border-radius: inherit; }
+.sd-progress-track > progress::-webkit-progress-value { background: var(--sd-green); border-radius: inherit; }
+.sd-progress-track > progress::-moz-progress-bar { background: var(--sd-green); border-radius: inherit; }
+.sd-editor .sd-progress-control .sd-progress-track > input[type=range][data-progress-slider] {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0;
+  border: 0; padding: 0; background: transparent; appearance: none; cursor: ew-resize;
+  touch-action: pan-y;
+}
+.sd-progress-track > input::-webkit-slider-runnable-track { height: 14px; background: transparent; }
+.sd-progress-track > input::-moz-range-track { height: 14px; background: transparent; }
+.sd-progress-track > input::-webkit-slider-thumb {
+  width: 14px; height: 14px; border: 1px solid var(--sd-line); border-radius: 50%; background: var(--sd-bg); appearance: none;
+}
+.sd-progress-track > input::-moz-range-thumb {
+  width: 12px; height: 12px; border: 1px solid var(--sd-line); border-radius: 50%; background: var(--sd-bg);
+}
+.sd-progress-track:not(:hover, :focus-within) > input::-webkit-slider-thumb { opacity: 0; }
+.sd-progress-track:not(:hover, :focus-within) > input::-moz-range-thumb { opacity: 0; }
+.sd-editor .sd-progress-control > [data-progress-text] {
+  flex: 0 1 72px; width: 42%; min-width: 0; text-align: right; font-variant-numeric: tabular-nums;
+}
+.sd-editor .sd-grid .sd-progress-control > input[type=text][data-progress-text] { min-height: 28px; padding: 3px 0; border-color: transparent; background: transparent; }
+.sd-editor .sd-progress-control > [data-progress-text]:focus { flex: 1; text-align: left; }
+.sd-progress-control:has(> [data-progress-text]:focus) > .sd-progress-track { display: none; }
+.sd-progress-range-bounds { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.sd-progress-range-bounds > label { position: relative; min-width: 0; }
+.sd-editor .sd-progress-range-bounds input[type=text] { width: 100%; padding-inline-end: 24px; }
+.sd-progress-range-bounds > label > span { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); color: var(--sd-muted); pointer-events: none; }

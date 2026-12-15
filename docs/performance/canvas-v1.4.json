@@ -1,0 +1,283 @@
+{
+  "node": "v24.22.1",
+  "platform": "linux",
+  "arch": "x64",
+  "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "warmup": 3,
+  "samples": 9,
+  "note": "Same-process alternating CPU timing with simulated DOM. Not browser layout, painting, frame rate or FPS.",
+  "results": [
+    {
+      "nodes": 1000,
+      "edges": 3000,
+      "groups": 40,
+      "operation": "setGraph",
+      "variant": "6aa3be9",
+      "medianMs": 439.646,
+      "minMs": 328.329,
+      "maxMs": 1130.954,
+      "dom": {
+        "created": 23022,
+        "attributes": 146091,
+        "replacements": 9
+      },
+      "findCalls": 15000,
+      "findComparisons": 10507500
+    },
+    {
+      "nodes": 1000,
+      "edges": 3000,
+      "groups": 40,
+      "operation": "setGraph",
+      "variant": "current",
+      "medianMs": 271.333,
+      "minMs": 188.817,
+      "maxMs": 632.564,
+      "dom": {
+        "created": 23022,
+        "attributes": 146091,
+        "replacements": 9
+      },
+      "findCalls": 0,
+      "findComparisons": 0
+    },
+    {
+      "nodes": 1000,
+      "edges": 3000,
+      "groups": 40,
+      "operation": "selectEdge",
+      "variant": "6aa3be9",
+      "medianMs": 101.712,
+      "minMs": 87.194,
+      "maxMs": 132.886,
+      "dom": {
+        "created": 8,
+        "attributes": 10036,
+        "replacements": 1
+      },
+      "findCalls": 3003,
+      "findComparisons": 4501988
+    },
+    {
+      "nodes": 1000,
+      "edges": 3000,
+      "groups": 40,
+      "operation": "selectEdge",
+      "variant": "current",
+      "medianMs": 22.751,
+      "minMs": 15.085,
+      "maxMs": 73.217,
+      "dom": {
+        "created": 8,
+        "attributes": 10036,
+        "replacements": 1
+      },
+      "findCalls": 0,
+      "findComparisons": 0
+    },
+    {
+      "nodes": 1000,
+      "edges": 3000,
+      "groups": 40,
+      "operation": "dragPaint",
+      "variant": "6aa3be9",
+      "medianMs": 205.97,
+      "minMs": 143.359,
+      "maxMs": 736.91,
+      "dom": {
+        "created": 4122,
+        "attributes": 32989,
+        "replacements": 3
+      },
+      "findCalls": 12000,
+      "findComparisons": 6006000
+    },
+    {
+      "nodes": 1000,
+      "edges": 3000,
+      "groups": 40,
+      "operation": "dragPaint",
+      "variant": "current",
+      "medianMs": 25.364,
+      "minMs": 14.858,
+      "maxMs": 73.178,
+      "dom": {
+        "created": 4122,
+        "attributes": 32989,
+        "replacements": 3
+      },
+      "findCalls": 0,
+      "findComparisons": 0
+    },
+    {
+      "nodes": 1000,
+      "edges": 3000,
+      "groups": 40,
+      "operation": "wheelPan",
+      "variant": "6aa3be9",
+      "medianMs": 99.838,
+      "minMs": 44.913,
+      "maxMs": 126.114,
+      "dom": {
+        "created": 4002,
+        "attributes": 25010,
+        "replacements": 2
+      },
+      "findCalls": 6000,
+      "findComparisons": 3003000
+    },
+    {
+      "nodes": 1000,
+      "edges": 3000,
+      "groups": 40,
+      "operation": "wheelPan",
+      "variant": "current",
+      "medianMs": 0.044,
+      "minMs": 0.005,
+      "maxMs": 0.508,
+      "dom": {
+        "created": 0,
+        "attributes": 5,
+        "replacements": 1
+      },
+      "findCalls": 0,
+      "findComparisons": 0
+    },
+    {
+      "nodes": 2000,
+      "edges": 6000,
+      "groups": 80,
+      "operation": "setGraph",
+      "variant": "6aa3be9",
+      "medianMs": 1127.92,
+      "minMs": 765.257,
+      "maxMs": 1593.042,
+      "dom": {
+        "created": 46042,
+        "attributes": 292171,
+        "replacements": 9
+      },
+      "findCalls": 30000,
+      "findComparisons": 42015000
+    },
+    {
+      "nodes": 2000,
+      "edges": 6000,
+      "groups": 80,
+      "operation": "setGraph",
+      "variant": "current",
+      "medianMs": 317.49,
+      "minMs": 220.803,
+      "maxMs": 1205.644,
+      "dom": {
+        "created": 46042,
+        "attributes": 292171,
+        "replacements": 9
+      },
+      "findCalls": 0,
+      "findComparisons": 0
+    },
+    {
+      "nodes": 2000,
+      "edges": 6000,
+      "groups": 80,
+      "operation": "selectEdge",
+      "variant": "6aa3be9",
+      "medianMs": 281.683,
+      "minMs": 257.378,
+      "maxMs": 363.019,
+      "dom": {
+        "created": 8,
+        "attributes": 20036,
+        "replacements": 1
+      },
+      "findCalls": 6003,
+      "findComparisons": 18003488
+    },
+    {
+      "nodes": 2000,
+      "edges": 6000,
+      "groups": 80,
+      "operation": "selectEdge",
+      "variant": "current",
+      "medianMs": 30.378,
+      "minMs": 24.724,
+      "maxMs": 39.913,
+      "dom": {
+        "created": 8,
+        "attributes": 20036,
+        "replacements": 1
+      },
+      "findCalls": 0,
+      "findComparisons": 0
+    },
+    {
+      "nodes": 2000,
+      "edges": 6000,
+      "groups": 80,
+      "operation": "dragPaint",
+      "variant": "6aa3be9",
+      "medianMs": 362.934,
+      "minMs": 339.308,
+      "maxMs": 431.588,
+      "dom": {
+        "created": 8242,
+        "attributes": 65969,
+        "replacements": 3
+      },
+      "findCalls": 24000,
+      "findComparisons": 24012000
+    },
+    {
+      "nodes": 2000,
+      "edges": 6000,
+      "groups": 80,
+      "operation": "dragPaint",
+      "variant": "current",
+      "medianMs": 38.42,
+      "minMs": 28.984,
+      "maxMs": 80.663,
+      "dom": {
+        "created": 8242,
+        "attributes": 65969,
+        "replacements": 3
+      },
+      "findCalls": 0,
+      "findComparisons": 0
+    },
+    {
+      "nodes": 2000,
+      "edges": 6000,
+      "groups": 80,
+      "operation": "wheelPan",
+      "variant": "6aa3be9",
+      "medianMs": 163.818,
+      "minMs": 154.911,
+      "maxMs": 184.731,
+      "dom": {
+        "created": 8002,
+        "attributes": 50010,
+        "replacements": 2
+      },
+      "findCalls": 12000,
+      "findComparisons": 12006000
+    },
+    {
+      "nodes": 2000,
+      "edges": 6000,
+      "groups": 80,
+      "operation": "wheelPan",
+      "variant": "current",
+      "medianMs": 0.041,
+      "minMs": 0.004,
+      "maxMs": 0.461,
+      "dom": {
+        "created": 0,
+        "attributes": 5,
+        "replacements": 1
+      },
+      "findCalls": 0,
+      "findComparisons": 0
+    }
+  ]
+}

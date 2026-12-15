@@ -1,0 +1,23 @@
+文枢离线地址目录
+
+数据来源：中国行政区划数据集（持续更新版），nbsetsail / real-china-division
+https://github.com/nbsetsail/real-china-division/releases/tag/0.3.0
+原始数据包 SHA-256：d5b7233644b0e1620b79f08795f17506a30748f7ddb99a5f8b6443f4c8649192
+数据许可证：Creative Commons Attribution 4.0 International（CC BY 4.0）
+https://creativecommons.org/licenses/by/4.0/
+上游许可声明：../licenses/real-china-division@0.3.0/DATA-LICENSE.md
+
+省、地、县数据基线为 2025 年 12 月 31 日。乡镇和村级条目采用 0.3.0 数据包随附的快照。
+文枢保留区划及地名的名称、代码和已核对的父子关系，将数据分片用于局域网按需加载。
+没有独立地级条目的直辖市和省直辖县，按上游区县分组显示市辖区、县或省直辖县级行政区划。
+这些分组用于选择器的层级显示。原始数据的村级归属以 town 字段和所属区县共同判断。
+
+目录包含 34 个省级条目、2,847 个区县条目、38,749 个乡镇街道条目和 601,338 个村级条目。
+上游五级数据有 604,626 个行政村或社区。2,560 个条目的乡镇代码不在目录，679 个的县没有乡镇目录，
+48 个没有有效的乡镇代码，1 个没有村级代码，因此这些 3,288 个条目不提供选择。
+上游还未覆盖部分特殊县域的村级数据，港澳台下辖地区也未包含在本目录中。
+四个无区县目录的地级市为东莞市、中山市、儋州市和嘉峪关市。
+原始记录保留录入时的地址文字，目录用于录入选择。
+
+用锁定的上游数据包重新生成目录：
+node scripts/vendor-address-regions.mjs <real-china-division-data-0.3.0.tar.gz>

@@ -1,0 +1,11 @@
+{
+	admin off
+	skip_install_trust
+}
+
+https://{$WENSHU_DOMAIN} {
+	tls {
+		issuer acme
+	}
+	reverse_proxy {$WENSHU_PROXY_TARGET:127.0.0.1:3210}
+}

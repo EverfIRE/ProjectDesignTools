@@ -1,0 +1,440 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import {projectRecordPath} from '../server/project-paths.js';
+import { once } from 'node:events';
+import http from 'node:http';
+import WebSocket from 'ws';
+import { createApp } from '../server/app.js';
+import { createPage, createBlock } from '../public/core/wiki.js';
+import { createNode } from '../public/core/graph.js';
+import { createResource } from '../public/core/resources.js';
+
+const password = 'automation-editor-password';
+const readerPassword = 'automation-reader-password';
+async function harness(t, options = {}, initialPages) {
+  const root = await mkdtemp(path.join(tmpdir(), 'wenshu-api-'));
+  const publicDir = path.join(root, 'public'), dataDir = path.join(root, 'data');
+  await mkdir(publicDir); await writeFile(path.join(publicDir, 'index.html'), '<!doctype html><title>Test</title>');
+  const app = await createApp({ dataDir, publicDir, ...options });
+  t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }); });
+  const url = `http://127.0.0.1:${app.port}`;
+  const request = async (route, { body, token, method = body === undefined ? 'GET' : 'POST' } = {}) => {
+    const response = await fetch(`${url}${route}`, { method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: response.status, headers: response.headers, data: response.headers.get('content-type')?.includes('json') ? await response.json() : await response.text() };
+  };
+  const page = createPage('API 入门', { id: 'p_api', tags: ['指南'], blocks: [createBlock('markdown', { id: 'b_intro', content: '自动化编辑说明' })] });
+  const created = await request('/api/projects', { body: { name: '接口测试', password, readerPassword, nickname: '真实编辑者', pages: initialPages ?? [page] } });
+  assert.equal(created.status, 201);
+  const session = created.data, projectId = session.project.id;
+  const base = `/api/v1/projects/${projectId}`;
+  const api = (route = '', options = {}) => request(`${base}${route}`, { token: session.token, ...options });
+  const mutate = body => api('/operations', { body });
+  const action = body => api('/actions', { body });
+  const connect = async (who = session, projectEncoding) => {
+    const ws = new WebSocket(`${url.replace('http:', 'ws:')}/ws`, { origin: url });
+    const messages = [], waiters = [];
+    ws.on('message', raw => { const msg = JSON.parse(raw); const i = waiters.findIndex(w => w.test(msg)); if (i < 0) messages.push(msg); else waiters.splice(i, 1)[0].resolve(msg); });
+    ws.on('error', () => {});
+    const next = (type, predicate = () => true) => { const matches = msg => msg.type === type && predicate(msg); const i = messages.findIndex(matches); if (i >= 0) return Promise.resolve(messages.splice(i, 1)[0]); return new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error(`No ${type}`)), 3000); waiters.push({ test: matches, resolve: msg => { clearTimeout(timer); resolve(msg); } }); }); };
+    await once(ws, 'open'); ws.send(JSON.stringify({ type:'hello',projectId,token:who.token,clientId:who.clientId,projectEncoding }));
+    const snapshot = await next('snapshot');
+    return { ws, next, messages, snapshot };
+  };
+  return { app, root, dataDir, url, request, api, mutate, action, session, projectId, base, connect };
+}
+
+const rename = name => [{ kind: 'project:rename', name }];
+
+test('compact WebSocket peers get a revision delta and legacy peers still get a complete snapshot', async t => {
+ const h=await harness(t);
+ const other=await h.request('/api/projects/'+h.projectId+'/join',{body:{password:readerPassword,role:'reader',nickname:'Reader'}});
+ const legacy=await h.connect(other.data), compact=await h.connect(h.session,'compact');
+ assert.equal(compact.snapshot.projectEncoding,'compact');
+ assert.equal(legacy.snapshot.projectEncoding,undefined);
+ const response=await h.action({requestId:'compact_delta',expectedRevision:0,action:'page.create',args:{id:'new_page',title:'新页面'}});
+ assert.equal(response.status,200);
+ const [update,old]=await Promise.all([compact.next('update'),legacy.next('update')]);
+ assert.equal(update.project,undefined);
+ assert.equal(update.changes.baseRevision,0);
+ assert.equal(update.changes.revision,1);
+ assert.deepEqual(update.changes.pages.items.map(page=>page.id),['new_page']);
+ assert.equal(old.project.pages.at(-1).id,'new_page');
+ assert.ok(Buffer.byteLength(JSON.stringify(update)) < Buffer.byteLength(JSON.stringify(old)));
+});
+
+test('delayed button commits before waiting and continues after its browser connection closes', { timeout:12000 }, async t => {
+  const h = await harness(t);
+  const resource = createResource('smartTable', { name:'延迟验收', id:'delay_table', smartTable:{
+    version:1, activeTableId:'records', tables:[{
+      id:'records', title:'验收记录', fields:[
+        { id:'title', title:'文本', type:'text' },
+        { id:'button', title:'执行', type:'button', buttonSettings:{ label:'执行', color:'blue', successMessage:'', action:{
+          type:'sequence', steps:[
+            { type:'updateRecord', fieldId:'title', value:'前置写入' },
+            { type:'delay', seconds:2 },
+            { type:'updateRecord', fieldId:'title', value:'后置写入' },
+          ],
+        } } },
+      ], records:[{ id:'first', values:{ title:'初始记录' } }],
+      views:[{ id:'grid', title:'表格', type:'grid' }],
+    }],
+  } });
+  const saved = await h.mutate({ requestId:'delay_fixture', expectedRevision:0, ops:[{ kind:'resource:add', resource }] });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  const peer = await h.connect();
+  t.after(() => peer.ws.terminate());
+  const route = `/api/projects/${h.projectId}/smart-button-delays`;
+  const requests = (suffix = '', options = {}) => h.request(route + suffix, { token:h.session.token, ...options });
+  const body = { requestId:'delay_click', expectedRevision:1, sourceId:'resource:delay_table', tableId:'records', fieldId:'button', recordId:'first' };
+  const reader = await h.request(`${h.base}/join`, { body:{ password:readerPassword, nickname:'合成读者', role:'reader' } });
+  assert.equal(reader.status, 200);
+  assert.equal((await requests('', { body, token:reader.data.token })).status, 403);
+  const started = await requests('', { body });
+  assert.equal(started.status, 202, JSON.stringify(started.data));
+  assert.equal(started.data.status, 'waiting');
+  const update = await peer.next('update');
+  assert.equal(update.project.resources[0].smartTable.tables[0].records[0].values.title, '前置写入');
+  peer.ws.close();
+  await once(peer.ws, 'close');
+  const duplicate = await requests('', { body });
+  assert.equal(duplicate.data.status, 'waiting');
+  assert.equal((await requests('', { body:{ ...body, recordId:'other' } })).status, 409);
+  assert.equal((await requests('/delay_click', { token:undefined })).status, 401);
+  const renamed = await h.mutate({ requestId:'during_delay', expectedRevision:2, ops:rename('等待期间修改') });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.data));
+
+  let result;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    result = await requests('/delay_click');
+    if (result.data.status !== 'waiting') break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(result.data.status, 'completed', JSON.stringify(result.data));
+  const project = (await h.api('/export.json')).data.project;
+  assert.equal(project.revision, 4);
+  assert.equal(project.name, '等待期间修改');
+  const [record] = project.resources[0].smartTable.tables[0].records;
+  assert.equal(record.values.title, '后置写入');
+  assert.equal(record.updatedBy, '真实编辑者');
+});
+
+test('former model endpoints are absent from the local and project APIs', async t => {
+  const h = await harness(t);
+  const token = h.session.token;
+  const body = { outputType: 'text', jobs: [{ recordId: 'r_test', prompt: '测试内容' }] };
+  for (const base of ['/api', `/api/projects/${h.projectId}`]) {
+    const routes = [
+      [`${base}/smart-ai`, { token, body }],
+      [`${base}/smart-ai/model-accounts`, { token }],
+      [`${base}/smart-ai/model-accounts`, { token, body: {} }],
+    ];
+    for (const [route, options] of routes) {
+      const result = await h.request(route, options);
+      assert.equal(result.status, 404, route);
+      assert.equal(result.data.code, 'NOT_FOUND', route);
+    }
+  }
+  const { data: openapi } = await h.request('/api/v1/openapi.json');
+  assert.equal(Object.keys(openapi.paths).some(route => route.includes('/smart-ai')), false);
+  assert.doesNotMatch(JSON.stringify(openapi), /"workflowSettings"|"coze"|"dify"/u);
+  assert.equal((await readdir(h.dataDir)).includes('.smart-ai-model-accounts'), false);
+});
+
+test('v1 exposes public catalog, all native kinds, valid OpenAPI and authenticated read/export resources', async t => {
+  const h = await harness(t);
+  const catalog = await h.request('/api/v1/catalog');
+  assert.equal(catalog.status, 200); assert.ok(catalog.data.actions.some(a => a.name === 'page.create'));
+  assert.equal(catalog.data.operations.length, 31);
+  for (const kind of ['resource:add','resource:update','resource:remove','page:purge','trash:empty','history:apply']) assert.ok(catalog.data.operations.some(operation=>operation.kind===kind));
+  const schema = await h.request('/api/v1/schema.json'); assert.equal(schema.status, 200); assert.equal(schema.data.$defs.Operation.oneOf.length, 31);
+  const openapi = await h.request('/api/v1/openapi.json'); assert.equal(openapi.status, 200); assert.equal(openapi.data.openapi, '3.1.0'); assert.ok(openapi.data.paths['/api/v1/projects/{projectId}/actions']);
+  assert.equal((await h.api('', { token: undefined })).status, 401);
+  for (const route of ['', '/home', '/pages', '/pages/p_api', '/pages/p_api/blocks', '/pages/p_api/blocks/b_intro', '/documents', '/search?q=自动化', '/pages/p_api/backlinks', '/export.json']) {
+    const r = await h.api(route); assert.equal(r.status, 200, route); assert.equal(r.data.projectId, h.projectId); assert.equal(r.data.revision, 0);
+  }
+  assert.match((await h.api('/pages/p_api/markdown')).data, /API 入门/);
+  const id = h.session.project.documents[0].id;
+  assert.equal((await h.api(`/documents/${id}/analyze`)).status, 200);
+  assert.match((await h.api(`/documents/${id}/mermaid`)).data, /flowchart/);
+  assert.equal((await h.api('/pages/missing')).status, 404);
+  assert.equal((await h.api('/pages', { method: 'DELETE' })).status, 405);
+});
+
+test('HTTP mutation saves once, broadcasts to WS, uses session author and detects changed retry payload', async t => {
+  const h = await harness(t), peer = await h.connect();
+  const payload = { requestId: 'change_1', expectedRevision: 0, ops: [{ kind: 'block:update', pageId: 'p_api', id: 'b_intro', patch: { content: '新的正文' } }] };
+  const result = await h.mutate(payload);
+  assert.equal(result.status, 200, JSON.stringify(result.data)); assert.equal(result.data.applied, true); assert.equal(result.data.deduplicated, false); assert.equal(result.data.dryRun, false); assert.equal(result.data.revision, 1);
+  assert.equal(result.data.project.pages[0].updatedBy, '真实编辑者');
+  const update = await peer.next('update', m => m.opId === 'change_1'); assert.equal(update.project.revision, 1); assert.equal(update.clientId, h.session.clientId);
+  assert.ok(update.recentOpIds.includes('change_1'));
+  const retry = await h.mutate(payload); assert.equal(retry.status, 200); assert.equal(retry.data.deduplicated, true); assert.equal(retry.data.applied, false); assert.equal(retry.data.revision, 1);
+  const changed = await h.mutate({ ...payload, ops: rename('不同请求') }); assert.equal(changed.status, 409); assert.equal(changed.data.code, 'IDEMPOTENCY_CONFLICT');
+  const stored = JSON.parse(await readFile(projectRecordPath(h.dataDir,h.session.project.id), 'utf8')); assert.equal(stored.project.revision, 1); assert.equal(stored.project.pages[0].blocks[0].content, '新的正文');
+});
+
+test('HTTP strict revisions and atomic validation share the WS queue and preserve legacy stale granular operations', async t => {
+  const h = await harness(t), peer = await h.connect();
+  const [a, b] = await Promise.all([h.mutate({ requestId: 'race_a', expectedRevision: 0, ops: rename('A') }), h.mutate({ requestId: 'race_b', expectedRevision: 0, ops: rename('B') })]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  assert.equal((await h.mutate({ requestId: 'no_revision', ops: rename('X') })).status, 400);
+  const invalid = await h.mutate({ requestId: 'invalid_atomic', expectedRevision: 1, ops: [...rename('不能保存'), { kind: 'invalid' }] }); assert.equal(invalid.status, 400);
+  assert.equal((await h.api()).data.revision, 1);
+  peer.ws.send(JSON.stringify({ type: 'op', opId: 'legacy_stale', baseRevision: 0, ops: rename('旧版客户端') }));
+  assert.equal((await peer.next('update', m => m.opId === 'legacy_stale')).project.revision, 2);
+  const stale = await h.mutate({ requestId: 'stale', expectedRevision: 1, ops: rename('HTTP') }); assert.equal(stale.status, 409); assert.equal(stale.data.code, 'STALE_REVISION');
+});
+
+test('actions keep generated IDs on replay; dry runs reserve no IDs and valid no-ops keep revision', async t => {
+  const h = await harness(t), peer = await h.connect();
+  const input = { requestId: 'action_1', expectedRevision: 0, action: 'page.create', args: { title: '自动生成' } };
+  const dry = await h.action({ ...input, dryRun: true }); assert.equal(dry.status, 200, JSON.stringify(dry.data)); assert.equal(dry.data.applied, false); assert.equal(dry.data.revision, 0); assert.equal(dry.data.dryRun, true); assert.equal(dry.data.project.pages.length, 2);
+  assert.equal((await h.api()).data.project.pages.length, 1); assert.equal(peer.messages.some(m => m.type === 'update'), false);
+  const applied = await h.action(input); assert.equal(applied.status, 200); assert.equal(applied.data.revision, 1);
+  await peer.next('update', m => m.opId === 'action_1');
+  await h.mutate({ requestId: 'later', expectedRevision: 1, ops: [...rename('后续修改'), { kind: 'node:add', docId: h.session.project.documents[0].id, node: createNode('未分组节点', 0, 0, { id: 'n_single' }) }] });
+  await peer.next('update', m => m.opId === 'later');
+  const recordPath = projectRecordPath(h.dataDir,h.session.project.id);
+  const beforeNoOp = await readFile(recordPath, 'utf8');
+  const repeated = await h.action(input); assert.equal(repeated.status, 200); assert.equal(repeated.data.revision, 2); assert.deepEqual(repeated.data.result, applied.data.result); assert.equal(repeated.data.project.pages.length, 2);
+  const noOp = await h.action({ requestId: 'no_op', expectedRevision: 2, action: 'nodes.ungroup', args: { documentId: h.session.project.documents[0].id, nodeIds: ['n_single'] } }); assert.equal(noOp.status, 200, JSON.stringify(noOp.data)); assert.equal(noOp.data.applied, false); assert.equal(noOp.data.revision, 2);
+  const noOpPayload = { requestId: 'no_op', expectedRevision: 2, action: 'nodes.ungroup', args: { documentId: h.session.project.documents[0].id, nodeIds: ['n_single'] } };
+  const noOpReplay = await h.action(noOpPayload); assert.equal(noOpReplay.status, 200); assert.equal(noOpReplay.data.deduplicated, true); assert.deepEqual(noOpReplay.data.result, noOp.data.result);
+  const staleNoOp = await h.action({ ...noOpPayload, requestId: 'stale_no_op', expectedRevision: 1 }); assert.equal(staleNoOp.status, 409); assert.equal(staleNoOp.data.code, 'STALE_REVISION');
+  const staleDryRun = await h.action({ ...noOpPayload, requestId: 'stale_dry_run', expectedRevision: 1, dryRun: true }); assert.equal(staleDryRun.status, 409); assert.equal(staleDryRun.data.code, 'STALE_REVISION');
+  assert.equal(await readFile(recordPath, 'utf8'), beforeNoOp);
+  assert.equal(JSON.parse(beforeNoOp).appliedOperations.some(item => item.opId === 'no_op'), false);
+  const flushed = once(peer.ws, 'pong'); peer.ws.ping(); await flushed;
+  assert.equal(peer.messages.some(m => m.type === 'update'), false);
+  assert.equal((await h.mutate({ requestId: 'empty', expectedRevision: 2, ops: [] })).status, 400);
+});
+
+test('v1 aliases support auth and read media while readers and foreign sessions cannot mutate', async t => {
+  const h = await harness(t);
+  const joined = await h.request(`${h.base}/join`, { body: { password: readerPassword, nickname: '读者', role: 'reader' } }); assert.equal(joined.status, 200);
+  assert.equal((await h.api('/home', { token: joined.data.token })).status, 200);
+  assert.equal((await h.mutate({ requestId: 'denied', expectedRevision: 0, ops: rename('拒绝') })).status, 200);
+  const denied = await h.api('/operations', { token: joined.data.token, body: { requestId: 'reader_denied', expectedRevision: 1, ops: rename('拒绝') } }); assert.equal(denied.status, 403);
+  assert.equal((await h.api('/assets')).status, 200);
+  const another = await h.request('/api/v1/projects', { body: { name: '另一个项目', password, nickname: '别的会话' } }); assert.equal(another.status, 201);
+  assert.equal((await h.api('/pages', { token: another.data.token })).status, 403);
+  assert.equal((await h.api('/actions', { body: { requestId: 'forged', expectedRevision: 1, action: 'page.update', args: { pageId: 'p_api', patch: { updatedBy: '伪造作者' } } } })).status, 400);
+});
+
+test('render routes authorize reads, preserve captured revision and expose JSON, layout and PNG contracts', async t => {
+  const { normalizeRenderRequest } = await import('../server/page-renderer.js');
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const captures = [];
+  let begin, release, hold = false, closed = false;
+  const started = new Promise(resolve => { begin = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  const renderer = {
+    async status() { return { available: true, ready: true }; },
+    async capture(input) {
+      const normalized = normalizeRenderRequest(input);
+      captures.push(input);
+      if (hold) { begin(); await held; }
+      return { layout: { target: normalized.target, revision: normalized.project.revision }, warnings: [], png };
+    },
+    async close() { closed = true; release(); }
+  };
+  const h = await harness(t, { renderer });
+  assert.equal((await h.request('/api/v1/render/status')).data.available, true);
+  const reader = await h.request(`${h.base}/join`, { body: { password: readerPassword, nickname: '截图读者', role: 'reader' } });
+  const body = { target: { kind: 'page', id: 'p_api' }, viewport: { width: 900, height: 600 }, expectedRevision: 0 };
+  const screenshot = await h.api('/render/screenshot', { body, token: reader.data.token });
+  assert.equal(screenshot.status, 200, JSON.stringify(screenshot.data));
+  assert.equal(screenshot.data.projectId, h.projectId); assert.equal(screenshot.data.revision, 0);
+  assert.deepEqual(screenshot.data.image, { mimeType: 'image/png', encoding: 'base64', data: png.toString('base64') });
+  assert.equal(captures[0].sessionToken, reader.data.token); assert.ok(captures[0].signal instanceof AbortSignal);
+  captures[0].project.name = '仅截图副本';
+  assert.equal((await h.api()).data.project.name, '接口测试');
+  const layout = await h.api('/render/layout', { body }); assert.equal(layout.status, 200); assert.equal(layout.data.image, undefined);
+  const binary = await fetch(`${h.url}${h.base}/render/screenshot.png`, { method: 'POST', headers: { Authorization: `Bearer ${h.session.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal(binary.status, 200); assert.equal(binary.headers.get('content-type'), 'image/png'); assert.equal(binary.headers.get('x-wenshu-revision'), '0'); assert.equal(binary.headers.get('x-wenshu-project-id'), h.projectId); assert.deepEqual(Buffer.from(await binary.arrayBuffer()), png);
+  assert.equal((await h.api('/render/layout', { body, token: undefined })).status, 401);
+  for (const invalid of [{}, { target: { kind: 'home', id: 'p_api' } }, { ...body, format: 'jpeg' }, { ...body, fullPage: null }, { ...body, format: null }, { ...body, target: null }, { ...body, viewport: null }, { ...body, viewport: { width: null } }, { ...body, viewport: { width: 900, height: 600, deviceScaleFactor: 1.5 } }, { ...body, url: 'https://example.com' }]) {
+    assert.equal((await h.api('/render/layout', { body: invalid })).status, 400, JSON.stringify(invalid));
+  }
+  assert.equal((await h.api('/render/layout', { body: { target: { kind: 'page', id: 'missing' } } })).status, 404);
+  assert.equal((await h.api('/render/layout', { body: { ...body, expectedRevision: 1 } })).status, 409);
+  hold = true;
+  const pending = h.api('/render/screenshot', { body });
+  await started;
+  assert.equal((await h.mutate({ requestId: 'while_rendering', expectedRevision: 0, ops: rename('截图期间修改') })).status, 200);
+  release();
+  const captured = await pending;
+  assert.equal(captured.data.revision, 0); assert.equal(captured.data.layout.revision, 0); assert.equal((await h.api()).data.revision, 1);
+  await h.app.close(); assert.equal(closed, true);
+});
+
+test('renderer unavailable errors retain status and code; shutdown releases active captures before draining requests', async t => {
+  const unavailable = await harness(t, { renderer: { async status() { return { available: false }; }, async capture() { throw Object.assign(new Error('浏览器未安装'), { status: 503, code: 'RENDER_BROWSER_UNAVAILABLE' }); }, async close() {} } });
+  const error = await unavailable.api('/render/screenshot', { body: { target: { kind: 'home' } } });
+  assert.equal(error.status, 503); assert.equal(error.data.code, 'RENDER_BROWSER_UNAVAILABLE'); assert.equal((await unavailable.api()).data.revision, 0);
+  let begin, abort, closed = false;
+  const started = new Promise(resolve => { begin = resolve; });
+  const blocked = new Promise((resolve, reject) => { abort = () => reject(Object.assign(new Error('渲染已取消'), { status: 499, code: 'RENDER_CANCELLED' })); });
+  const h = await harness(t, { renderer: { async capture() { begin(); return blocked; }, async close() { closed = true; abort(); } } });
+  const pending = h.api('/render/layout', { body: { target: { kind: 'home' } } });
+  await started;
+  await h.app.close();
+  const response = await pending;
+  assert.equal(closed, true); assert.equal(response.status, 499);
+});
+
+
+test('shutdown rejects delayed render bodies before initializing a renderer', async t => {
+  let captures = 0;
+  const h = await harness(t, { renderer: {
+    async capture() { captures++; return { layout: {}, warnings: [], png: Buffer.alloc(0) }; },
+    async close() {}
+  } });
+  const body = JSON.stringify({ target: { kind: 'home' } });
+  const received = once(h.app.server, 'request');
+  let finish;
+  const pending = new Promise((resolve, reject) => {
+    const request = http.request(`${h.url}${h.base}/render/layout`, {
+      method: 'POST', headers: { Authorization: `Bearer ${h.session.token}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
+    }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => resolve({ status: response.statusCode, data: JSON.parse(Buffer.concat(chunks).toString()) }));
+    });
+    request.on('error', reject);
+    request.write(body.slice(0, 1));
+    finish = () => request.end(body.slice(1));
+  });
+  await received;
+  await new Promise(resolve => setImmediate(resolve));
+  const closing = h.app.close();
+  finish();
+  const response = await pending;
+  await closing;
+  assert.equal(response.status, 503);
+  assert.equal(response.data.code, 'SERVER_CLOSING');
+  assert.equal(captures, 0);
+});
+
+
+test('v1 accepts documented binary media and encoded file names with signature checks; fonts have font MIME', async t => {
+  const h = await harness(t);
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XsAAAAASUVORK5CYII=', 'base64');
+  const upload = async (fileName, query = '', body = bytes) => {
+    const response = await fetch(`${h.url}${h.base}/assets${query}`, { method: 'POST', headers: { Authorization: `Bearer ${h.session.token}`, 'Content-Type': 'application/octet-stream', 'X-File-Name': fileName }, body });
+    return { status: response.status, data: await response.json() };
+  };
+  const uploaded = await upload(encodeURIComponent('图像.png'));
+  assert.equal(uploaded.status, 201, JSON.stringify(uploaded.data)); assert.equal(uploaded.data.asset.name, '图像.png'); assert.equal(uploaded.data.asset.mime, 'image/png');
+  const downloaded = await fetch(`${h.url}${h.base}/assets/${uploaded.data.asset.id}`, { headers: { Authorization: `Bearer ${h.session.token}` } });
+  assert.equal(downloaded.status, 200); assert.equal(downloaded.headers.get('content-type'), 'image/png'); assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), bytes);
+  assert.equal((await upload('ignored.exe', '?name=explicit.png')).data.asset.name, 'explicit.png');
+  assert.equal((await upload('unknown.exe')).status, 415);
+  assert.equal((await upload('wrong.jpg')).status, 415);
+  assert.equal((await upload('%ZZ.png')).status, 400);
+  const fontPath = path.join(h.root, 'public', 'assets', 'fonts'); await mkdir(fontPath, { recursive: true }); await writeFile(path.join(fontPath, 'test.ttf'), Buffer.from([0, 1, 0, 0]));
+  const font = await fetch(`${h.url}/assets/fonts/test.ttf`); assert.equal(font.status, 200); assert.equal(font.headers.get('content-type'), 'font/ttf');
+});
+
+
+test('recycle-bin HTTP actions enforce editor/revision guards and preserve shared originals and media',async t=>{
+  const h=await harness(t),resource=createResource('spreadsheet',{id:'shared_sheet',name:'共享原件'});
+  const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XsAAAAASUVORK5CYII=','base64');
+  const uploaded=await fetch(`${h.url}${h.base}/assets`,{method:'POST',headers:{Authorization:`Bearer ${h.session.token}`,'Content-Type':'application/octet-stream','X-File-Name':'shared.png'},body:bytes});
+  assert.equal(uploaded.status,201);const {asset}=await uploaded.json();
+  const documentId=h.session.project.documents[0].id;
+  const sharedBlocks=prefix=>[
+    createBlock('diagram',{id:prefix+'_diagram',docId:documentId}),
+    createBlock('spreadsheet',{id:prefix+'_sheet',resourceId:resource.id,workbook:resource.workbook}),
+    createBlock('image',{id:prefix+'_image',assetId:asset.id,url:asset.url})
+  ];
+  const setup=await h.mutate({requestId:'trash_setup',expectedRevision:0,ops:[
+    {kind:'resource:add',resource},
+    ...sharedBlocks('live').map(block=>({kind:'block:add',pageId:'p_api',block})),
+    {kind:'block:add',pageId:'p_api',block:createBlock('pageLink',{id:'live_trash_link',pageId:'trash_parent'})},
+    {kind:'page:add',page:createPage('归档父页',{id:'trash_parent',blocks:sharedBlocks('archived')})},
+    {kind:'page:add',page:createPage('归档子页',{id:'trash_child',parentId:'trash_parent'})},
+    {kind:'page:archive',pageId:'trash_parent',archived:true},
+    {kind:'page:add',page:createPage('另一归档页',{id:'trash_other',archived:true})}
+  ]});
+  assert.equal(setup.status,200,JSON.stringify(setup.data));assert.equal(setup.data.revision,1);
+  const before=(await h.api()).data.project;
+  const reader=await h.request(`${h.base}/join`,{body:{password:readerPassword,nickname:'回收站读者',role:'reader'}});assert.equal(reader.status,200);
+  const input={requestId:'purge_parent',expectedRevision:1,action:'page.purge',args:{pageId:'trash_parent'}};
+  assert.equal((await h.api('/actions',{token:undefined,body:input})).status,401);
+  assert.equal((await h.api('/actions',{token:reader.data.token,body:input})).status,403);
+  assert.equal((await h.api('/operations',{token:reader.data.token,body:{requestId:'reader_empty',expectedRevision:1,ops:[{kind:'trash:empty',expectedRevision:1}]}})).status,403);
+  assert.equal((await h.action({requestId:'no_revision',action:'trash.empty',args:{}})).status,400);
+  const stale=await h.action({requestId:'stale_empty',expectedRevision:0,action:'trash.empty',args:{}});assert.equal(stale.status,409);assert.equal(stale.data.code,'STALE_REVISION');
+  for(const operation of [{kind:'page:purge',pageId:'trash_parent'},{kind:'trash:empty'}]){
+    const missing=await h.mutate({requestId:'missing_'+operation.kind.replace(':','_'),expectedRevision:1,ops:[operation]});assert.equal(missing.status,400);assert.equal(missing.data.code,'INVALID_REVISION');
+  }
+  const innerStale=await h.mutate({requestId:'inner_stale',expectedRevision:1,ops:[{kind:'page:purge',pageId:'trash_parent',expectedRevision:0}]});assert.equal(innerStale.status,409);assert.equal(innerStale.data.code,'CONFLICT');
+  const live=await h.action({requestId:'purge_live',expectedRevision:1,action:'page.purge',args:{pageId:'p_api'}});assert.equal(live.status,409);
+  const dry=await h.action({...input,dryRun:true});assert.equal(dry.status,200,JSON.stringify(dry.data));assert.equal(dry.data.applied,false);assert.deepEqual(dry.data.result.pageIds,['trash_parent','trash_child']);
+  assert.deepEqual((await h.api()).data.project,before);
+  const purged=await h.action(input);assert.equal(purged.status,200,JSON.stringify(purged.data));assert.equal(purged.data.revision,2);assert.equal(purged.data.result.pageCount,2);
+  assert.deepEqual(purged.data.project.pages.map(page=>page.id),['p_api','trash_other']);
+  const replay=await h.action(input);assert.equal(replay.status,200);assert.equal(replay.data.deduplicated,true);assert.equal(replay.data.applied,false);
+  const emptied=await h.action({requestId:'empty_remaining',expectedRevision:2,action:'trash.empty',args:{}});assert.equal(emptied.status,200,JSON.stringify(emptied.data));assert.equal(emptied.data.revision,3);
+  const after=(await h.api()).data.project;
+  assert.deepEqual(after.pages,[before.pages[0]]);assert.deepEqual(after.resources,before.resources);assert.deepEqual(after.documents,before.documents);assert.deepEqual(after.home,before.home);
+  assert.equal(after.pages[0].blocks.find(block=>block.id==='live_trash_link').pageId,'trash_parent');
+  const media=await fetch(`${h.url}${h.base}/assets/${asset.id}`,{headers:{Authorization:`Bearer ${h.session.token}`}});assert.equal(media.status,200);assert.deepEqual(Buffer.from(await media.arrayBuffer()),bytes);
+});
+
+test('recycle-bin HTTP rejects an archived parent with a live descendant atomically',async t=>{
+  const h=await harness(t,{},[
+    createPage('归档父页',{id:'mixed_parent',archived:true}),
+    createPage('使用中的子页',{id:'mixed_child',parentId:'mixed_parent'}),
+    createPage('其他归档页',{id:'unrelated_trash',archived:true})
+  ]);
+  const before=(await h.api()).data.project;
+  for(const [index,action,args] of [[1,'page.purge',{pageId:'mixed_parent'}],[2,'trash.empty',{}]]){
+    const response=await h.action({requestId:'mixed_reject_'+index,expectedRevision:0,action,args});assert.equal(response.status,409,JSON.stringify(response.data));assert.match(response.data.error,/未归档的子页面/);
+  }
+  assert.deepEqual((await h.api()).data.project,before);
+});
+
+test('recycle-bin WebSocket operations require current editor permission and captured revision',async t=>{
+  const h=await harness(t);
+  assert.equal((await h.mutate({requestId:'ws_trash_setup',expectedRevision:0,ops:[{kind:'page:add',page:createPage('归档页',{id:'ws_trash',archived:true})}]})).status,200);
+  const readerSession=await h.request(`${h.base}/join`,{body:{password:readerPassword,nickname:'实时读者',role:'reader'}}),reader=await h.connect(readerSession.data),editor=await h.connect();
+  reader.ws.send(JSON.stringify({type:'op',opId:'reader_purge',baseRevision:1,ops:[{kind:'page:purge',pageId:'ws_trash',expectedRevision:1}]}));
+  const denied=await reader.next('error',message=>message.opId==='reader_purge');assert.equal(denied.code,'READ_ONLY');
+  assert.equal((await h.mutate({requestId:'changed_after_confirmation',expectedRevision:1,ops:rename('确认后修改')})).status,200);
+  editor.ws.send(JSON.stringify({type:'op',opId:'stale_purge',baseRevision:1,ops:[{kind:'page:purge',pageId:'ws_trash',expectedRevision:1}]}));
+  const stale=await editor.next('error',message=>message.opId==='stale_purge');assert.equal(stale.code,'CONFLICT');assert.equal(stale.project.revision,2);
+  assert.equal((await h.action({requestId:'restore_before_purge',expectedRevision:2,action:'page.restore',args:{pageId:'ws_trash'}})).status,200);
+  editor.ws.send(JSON.stringify({type:'op',opId:'restored_purge',baseRevision:3,ops:[{kind:'page:purge',pageId:'ws_trash',expectedRevision:3}]}));
+  assert.equal((await editor.next('error',message=>message.opId==='restored_purge')).code,'CONFLICT');
+  const after=(await h.api()).data.project;assert.equal(after.revision,3);assert.equal(after.pages.find(page=>page.id==='ws_trash').archived,false);
+});
+
+test('AI authoring dry-runs and publishes atomically, then queries smart-table rows with reader access',async t=>{
+ const h=await harness(t);
+ const steps=[
+  {action:'smartTable.create',args:{id:'tasks',name:'实施任务',tableId:'work',fields:[{id:'name',title:'任务',type:'text'},{id:'hours',title:'工时',type:'number'}],records:[{id:'first',values:{name:'计划',hours:2}},{id:'second',values:{name:'验证',hours:4}}]}},
+  {action:'plot.example.create',args:{id:'waves',example:'interference'}},
+  {action:'webgl.example.create',args:{id:'galaxy',example:'galaxy'}},
+  {action:'page.create',args:{id:'author_page',title:'实施进度',blocks:[{id:'task_block',type:'smartTable',resourceId:'tasks'},{type:'plot',resourceId:'waves'},{type:'webgl',resourceId:'galaxy'}]}},
+ ];
+ const payload={requestId:'ai_author_page',expectedRevision:0,action:'project.batch',args:{steps}};
+ const dry=await h.action({...payload,dryRun:true});assert.equal(dry.status,200,JSON.stringify(dry.data));assert.equal(dry.data.applied,false);
+ assert.equal(((await h.api()).data.project.resources??[]).length,0);
+ const saved=await h.action(payload);assert.equal(saved.status,200,JSON.stringify(saved.data));assert.equal(saved.data.revision,1);
+ assert.equal(saved.data.project.resources.find(resource=>resource.id==='tasks').smartTable.tables[0].records[0].createdBy,'真实编辑者');
+ const joined=await h.request(h.base+'/join',{body:{password:readerPassword,nickname:'读者',role:'reader'}});assert.equal(joined.status,200);
+ const query=body=>h.api('/smart-tables/query',{body,token:joined.data.token});
+ const first=await query({pageId:'author_page',blockId:'task_block',limit:1,fieldIds:['name']});
+ assert.equal(first.status,200,JSON.stringify(first.data));
+ assert.deepEqual(first.data.records,[{id:'first',values:{name:'计划'}}]);assert.equal(first.data.nextOffset,1);
+ const second=await query({resourceId:'tasks',offset:first.data.nextOffset,fieldIds:['hours']});
+ assert.deepEqual(second.data.records,[{id:'second',values:{hours:4}}]);assert.equal(second.data.nextOffset,null);
+ assert.equal((await query({resourceId:'tasks',limit:500})).status,400);
+ assert.equal((await h.api('/actions',{token:joined.data.token,body:{...payload,expectedRevision:1}})).status,403);
+ const replay=await h.action(payload);assert.equal(replay.status,200);assert.equal(replay.data.deduplicated,true);assert.deepEqual(replay.data.result,saved.data.result);
+});

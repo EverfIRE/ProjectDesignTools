@@ -1,0 +1,75 @@
+.sd-barcode-cell {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.sd-editor .sd-barcode-cell textarea {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  resize: none;
+  line-height: 20px;
+}
+.sd-editor .sd-grid .sd-barcode-cell textarea {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 0;
+}
+.sd-editor .sd-barcode-cell button {
+  flex: none;
+  width: 23px;
+  min-height: 27px;
+  padding: 0;
+  color: var(--sd-green);
+}
+.sd-editor .sd-grid td:has(.sd-barcode-cell) { padding-inline: 5px; }
+.sd-editor .sd-grid .sd-barcode-cell button[data-barcode-generate]:disabled { display: none; }
+.sd-barcode-readonly { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sd-barcode-dialog {
+  width: min(380px, calc(100vw - 32px));
+  border: 1px solid var(--sd-line);
+  border-radius: 8px;
+  padding: 0;
+  background: var(--sd-bg);
+  color: var(--sd-text);
+  box-shadow: 0 10px 50px #24333f26;
+}
+.sd-barcode-dialog::backdrop { background: #16232d66; }
+.sd-barcode-dialog > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--sd-line);
+}
+.sd-barcode-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px;
+}
+.sd-editor .sd-barcode-dialog-actions > button,
+.sd-barcode-image-button {
+  border: 1px solid var(--sd-line);
+  border-radius: 4px;
+  padding: 6px 10px;
+}
+.sd-barcode-image-button { position: relative; cursor: pointer; }
+.sd-barcode-image-button:hover { background: var(--sd-soft); }
+.sd-barcode-image-button:focus-within { outline: 2px solid var(--sd-green); }
+.sd-barcode-image-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.sd-barcode-dialog video {
+  display: block;
+  width: calc(100% - 28px);
+  max-height: 42vh;
+  margin: 0 auto;
+  border-radius: 4px;
+  background: #202020;
+  object-fit: contain;
+}
+.sd-barcode-dialog [data-barcode-qr] { display: grid; justify-items: center; gap: 10px; padding: 14px; }
+.sd-barcode-dialog canvas { width: min(100%, 256px); height: auto; image-rendering: pixelated; }
+.sd-barcode-dialog [data-barcode-qr] a { color: var(--sd-green); }
+.sd-barcode-dialog [data-barcode-status] { margin: 0; padding: 0 14px 14px; }
+.sd-barcode-dialog [data-barcode-status]:empty { display: none; }

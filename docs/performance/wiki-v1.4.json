@@ -1,0 +1,69 @@
+{
+  "runtime": "v24.22.1",
+  "platform": "linux/x64",
+  "samples": 3,
+  "warmRepeats": 3,
+  "fixture": {
+    "pages": 500,
+    "blocks": 2000,
+    "jsonBytes": 2691707,
+    "sha256": "5c8531e3b2dbbc7ea1c84cc8d8993cfa0dcc08b24805b5ffefd8caae61be0198"
+  },
+  "batches": {
+    "firstSearch": "1 query, including every matching result and excerpt",
+    "search": "5 consecutive queries, including all results and excerpts",
+    "backlinks": "4 target pages across the full project",
+    "markdown": "100 complete Markdown blocks and heading arrays"
+  },
+  "units": "Milliseconds of Node.js CPU-path wall time, baseline/current alternated in the same process. Full-data JIT warm-up precedes a fresh uncached copy (cold), then repeats of that copy (warm). Not browser interaction latency.",
+  "workloads": {
+    "firstSearch": {
+      "baseline": {
+        "coldMedianMs": 41.02841599999999,
+        "warmMedianMs": 47.61232200000006
+      },
+      "current": {
+        "coldMedianMs": 90.58243500000003,
+        "warmMedianMs": 12.475453000000016
+      },
+      "warmSpeedup": 3.8164804115730306,
+      "checksum": "ee3417e6f7795c34691535026d6d19a242c6615023c3f8a742553f7247ae1696"
+    },
+    "search": {
+      "baseline": {
+        "coldMedianMs": 411.4350219999999,
+        "warmMedianMs": 173.2519440000001
+      },
+      "current": {
+        "coldMedianMs": 146.90450699999997,
+        "warmMedianMs": 49.6237799999999
+      },
+      "warmSpeedup": 3.4913088845710756,
+      "checksum": "0d2398ce4f17ded7ff62036e4aa88ed0d673c29662a5825c982685cefa1b6fe3"
+    },
+    "backlinks": {
+      "baseline": {
+        "coldMedianMs": 5726.187781,
+        "warmMedianMs": 5193.579138999998
+      },
+      "current": {
+        "coldMedianMs": 423.96866199999977,
+        "warmMedianMs": 17.028309999997873
+      },
+      "warmSpeedup": 304.99674594840275,
+      "checksum": "9f49b95e2d7ade0470aa42d5fcc491251d37cba452f219add0246cef0033099d"
+    },
+    "markdown": {
+      "baseline": {
+        "coldMedianMs": 74.72049599999997,
+        "warmMedianMs": 79.72434399999997
+      },
+      "current": {
+        "coldMedianMs": 47.39207400000009,
+        "warmMedianMs": 5.175114000000008
+      },
+      "warmSpeedup": 15.405330974351454,
+      "checksum": "eb5df1598191d72ce72e1e9a3a37a07c468f9bd8aacdded024cf4e3afebb7494"
+    }
+  }
+}

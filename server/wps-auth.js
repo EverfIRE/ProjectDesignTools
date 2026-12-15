@@ -1,0 +1,194 @@
+import {randomBytes,timingSafeEqual} from 'node:crypto';
+import {createWpsOAuthClient} from './wps-oauth-client.js';
+import {normalizeWpsAvatarUrl} from '../public/core/wps-identity.js';
+
+const DAY=86400000,STATE_TTL=600000,COMPLETE='/wps-auth-complete.html';
+const LOGIN_STATE='lw_wps_state';
+const stateTokenPattern=/^[A-Za-z0-9_-]{43}$/u;
+const callbackErrors=new Set(['WPS_UNAVAILABLE','WPS_STATE_INVALID','WPS_AUTH_DENIED','WPS_CODE_INVALID','WPS_RESPONSE_INVALID',
+ 'WPS_IDENTITY_INVALID','WPS_SESSION_EXPIRED','SERVER_BUSY','WPS_CLOUD_FILES_UNAVAILABLE','WPS_CLOUD_WIKI_UNAVAILABLE','WPS_CLOUD_SESSION_INVALID','WPS_CLOUD_IDENTITY_MISMATCH']);
+const token=()=>randomBytes(32).toString('base64url');
+function fail(status,code,message){throw Object.assign(new Error(message),{status,code});}
+function cookie(request,name){const matches=(request.headers.cookie||'').split(';').map(value=>value.trim()).filter(value=>value.startsWith(name+'='));return matches.length===1?matches[0].slice(name.length+1):'';}
+function setCookie(request,response,name,value,maxAge){const secure=request.socket.encrypted||request.headers['x-forwarded-proto']==='https',cookiePath=name==='lw_wps_identity'?'/api':'/api/auth/wps',valueText=`${name}=${value}; Path=${cookiePath}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure?'; Secure':''}`,previous=response.getHeader('Set-Cookie');response.setHeader('Set-Cookie',[...(Array.isArray(previous)?previous:previous?[previous]:[]),valueText]);}
+function redirect(response,url,status=303){response.writeHead(status,{Location:url,'Cache-Control':'no-store'});response.end();}
+const validString=(value,max=256)=>typeof value==='string'&&value.trim()===value&&value.length>0&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value);
+
+/** Opaque browser login sessions. Provider codes/tokens are never persisted or returned. */
+export function createWpsAuthentication({client,env=process.env,onLogout=async()=>{},onCloudRelationsAuthorized,now=Date.now,maxIdentities=10000,cloudFilesEnabled=false,cloudRelationsEnabled=false,wikiEnabled=false}={}){
+ if(typeof now!=='function'||!Number.isSafeInteger(maxIdentities)||maxIdentities<1||maxIdentities>10000)throw new Error('WPS 身份会话配置无效');
+ let configured=client,message='WPS 登录未配置。';
+ if(client===undefined){
+  const appId=env.WENSHU_WPS_APP_ID,appSecret=env.WENSHU_WPS_APP_SECRET,redirectUri=env.WENSHU_WPS_REDIRECT_URI;
+  if(appId||appSecret||redirectUri)try{configured=createWpsOAuthClient({appId,appSecret,redirectUri});}catch{configured=null;message='WPS 应用配置无效，请联系管理员。';}
+ }
+ let available=false;
+ try{const url=new URL(configured?.redirectUri);available=!!configured&&validString(configured.appId,128)&&/^[A-Za-z0-9_-]+$/.test(configured.appId)&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.hash&&['authorizationUrl','exchangeCode','fetchUser'].every(method=>typeof configured[method]==='function');}catch{}
+ const states=new Map(),identities=new Map();
+ const appId=available?configured.appId:'';
+ const makeCloudFlow=(id,prefix,stateCookie,setting,method)=>({id,prefix,stateCookie,method,
+  available:available&&setting===true&&typeof configured[method]==='function',states:new Map(),grants:new Map(),attempts:new Map()});
+ const cloudFiles=makeCloudFlow('cloud-files','cloud_','lw_wps_cloud_files_state',cloudFilesEnabled,'cloudFilesAuthorizationUrl');
+ const cloudRelations=makeCloudFlow('cloud-relations','relation_','lw_wps_cloud_relations_state',cloudRelationsEnabled,'cloudRelationsAuthorizationUrl');
+ const cloudWiki=makeCloudFlow('cloud-wiki','wiki_','lw_wps_cloud_wiki_state',wikiEnabled,'cloudWikiAuthorizationUrl');
+ const cloudFlows=[cloudFiles,cloudRelations,cloudWiki];
+ function enabled(){if(!available)fail(503,'WPS_UNAVAILABLE',message);}
+ function cloudEnabled(flow){
+  if(flow.available)return;
+  if(flow===cloudWiki)fail(503,'WPS_CLOUD_WIKI_UNAVAILABLE','当前 WPS 知识库授权未配置。');
+  fail(503,'WPS_CLOUD_FILES_UNAVAILABLE','当前 WPS 云文件授权未配置。');
+ }
+ function get(id){const value=identities.get(id);return value&&value.expiresAt>now()&&value.identity.appId===appId?value:null;}
+ function current(request,required=true){enabled();const value=get(cookie(request,'lw_wps_identity'));if(!value&&required)fail(401,'WPS_LOGIN_REQUIRED','请先登录 WPS 账号。');return value;}
+ function removeIdentity(id){
+  identities.delete(id);
+  for(const flow of cloudFlows){
+   flow.grants.delete(id);
+   const attempt=flow.attempts.get(id);
+   if(attempt)flow.states.delete(attempt.state);
+   flow.attempts.delete(id);
+  }
+ }
+ async function remove(id){if(!id)return;removeIdentity(id);await onLogout(id);}
+ async function prune(){
+  const time=now();
+  const expired=[...identities].filter(([,value])=>value.expiresAt<=time);
+  for(const [id]of expired)removeIdentity(id);
+  for(const pending of [states,...cloudFlows.flatMap(flow=>[flow.states,flow.grants,flow.attempts])]){
+   for(const [key,value]of pending)if(value.expiresAt<=time)pending.delete(key);
+  }
+  await Promise.allSettled(expired.map(([id])=>onLogout(id)));
+ }
+ function cloudGrant(flow,id){
+  const grant=flow.grants.get(id);
+  if(grant&&grant.expiresAt>now()&&get(id))return grant;
+  flow.grants.delete(id);
+  return null;
+ }
+ function clearCloudGrant(flow,id,grant){return !!grant&&flow.grants.get(id)===grant&&flow.grants.delete(id);}
+
+ function begin(request,response,url,flow){
+  if(flow)cloudEnabled(flow);
+  else enabled();
+  const principal=flow?current(request):null;
+  const returnTo=url.searchParams.get('returnTo')||COMPLETE;
+  if(returnTo!==COMPLETE)fail(400,'WPS_RETURN_INVALID','WPS 登录返回地址无效。');
+  const flowStates=flow?.states??states;
+  if(flowStates.size>=1000)fail(429,'RATE_LIMITED','WPS 登录请求较多，请稍后重试。');
+  const state=(flow?.prefix??'')+token(),binding=token(),redirectUri=configured.redirectUri;
+  let target;
+  try { target=new URL(flow?configured[flow.method](state):configured.authorizationUrl(state)); }
+  catch { fail(503,'WPS_CONFIG_INVALID','WPS 授权地址无效。'); }
+  if(!['http:','https:'].includes(target.protocol)||target.username||target.password||target.hash)fail(503,'WPS_CONFIG_INVALID','WPS 授权地址无效。');
+  const pending={state,binding,returnTo,redirectUri,expiresAt:now()+STATE_TTL,...(principal?{wpsSessionId:principal.id}:{})};
+  if(principal){
+   const previous=flow.attempts.get(principal.id);
+   if(previous)flow.states.delete(previous.state);
+   flow.attempts.set(principal.id,pending);
+  }
+  flowStates.set(state,pending);
+  setCookie(request,response,flow?.stateCookie??LOGIN_STATE,binding,600);
+  redirect(response,target.href,302);
+ }
+
+ async function callback(request,response,url){
+  const state=url.searchParams.get('state')??'';
+  const flow=cloudFlows.find(item=>state.startsWith(item.prefix)&&stateTokenPattern.test(state.slice(item.prefix.length)));
+  const flowStates=flow?.states??states,stateCookie=flow?.stateCookie??LOGIN_STATE;
+  const pending=flowStates.get(state);
+  let returnTo=COMPLETE,stateVerified=false;
+  function complete(code){
+   if(flow&&stateVerified&&flow.attempts.get(pending.wpsSessionId)===pending){
+    flow.attempts.delete(pending.wpsSessionId);
+    setCookie(request,response,stateCookie,'',0);
+   }
+   const query=new URLSearchParams();
+   if(flow)query.set('flow',flow.id);
+   if(code)query.set('error',code);
+   redirect(response,query.size?`${returnTo}?${query}`:returnTo);
+  }
+  function cloudPrincipal(){
+   const principal=get(pending.wpsSessionId);
+   if(!principal||cookie(request,'lw_wps_identity')!==principal.id
+      ||flow.attempts.get(principal.id)!==pending||pending.expiresAt<=now()){
+    fail(401,'WPS_CLOUD_SESSION_INVALID','WPS 身份或授权窗口已改变，请重新发起授权。');
+   }
+   return principal;
+  }
+  try{
+   if(flow)cloudEnabled(flow);
+   else enabled();
+   const binding=cookie(request,stateCookie),expected=pending&&Buffer.from(pending.binding),received=Buffer.from(binding);
+   if(!pending||pending.expiresAt<=now()||pending.redirectUri!==configured.redirectUri
+      ||received.length!==expected.length||!timingSafeEqual(received,expected)){
+    fail(400,'WPS_STATE_INVALID','WPS 登录状态已失效，请重新登录。');
+   }
+   flowStates.delete(state);
+   stateVerified=true;
+   returnTo=pending.returnTo;
+   if(!flow)setCookie(request,response,stateCookie,'',0);
+   if(flow)cloudPrincipal();
+   if(url.searchParams.has('error'))fail(401,'WPS_AUTH_DENIED','WPS 授权已取消。');
+   const code=url.searchParams.get('code');
+   if(!validString(code,8192))fail(400,'WPS_CODE_INVALID','WPS 授权码无效。');
+   const startedAt=now(),credential=await configured.exchangeCode(code);
+   if(!Number.isSafeInteger(credential?.expiresIn)||credential.expiresIn<1)fail(502,'WPS_RESPONSE_INVALID','WPS 凭证有效期无效。');
+   if(flow){
+    cloudPrincipal();
+    if(!validString(credential.accessToken,16384)||!/^[\x21-\x7e]+$/u.test(credential.accessToken))fail(502,'WPS_RESPONSE_INVALID','WPS 授权凭证无效。');
+   }
+   const user=await configured.fetchUser(credential.accessToken);
+   const avatarUrl=normalizeWpsAvatarUrl(user?.avatar);
+   const identity={appId,companyId:user?.companyId,userId:user?.id,name:user?.name,...(avatarUrl?{avatarUrl}:{})};
+   if(!validString(identity.companyId)||!validString(identity.userId)||typeof identity.name!=='string'
+      ||identity.name.length>256||/[\u0000-\u001f\u007f]/.test(identity.name)){
+    fail(502,'WPS_IDENTITY_INVALID','WPS 返回的账号信息不完整。');
+   }
+   const principal=flow?cloudPrincipal():null;
+   const expiresAt=Math.min(startedAt+DAY,startedAt+credential.expiresIn*1000,principal?.expiresAt??Infinity);
+   if(expiresAt<=now())fail(401,'WPS_SESSION_EXPIRED','WPS 身份已过期，请重新登录。');
+   if(principal){
+    if(identity.companyId!==principal.identity.companyId||identity.userId!==principal.identity.userId){
+     fail(403,'WPS_CLOUD_IDENTITY_MISMATCH','请用当前已登录的 WPS 账号授权。');
+    }
+    flow.grants.set(principal.id,Object.freeze({accessToken:credential.accessToken,expiresAt}));
+   }else{
+    await remove(cookie(request,'lw_wps_identity'));
+    if(identities.size>=maxIdentities)fail(503,'SERVER_BUSY','WPS 身份会话已满，请稍后重试。');
+    const id=token();
+    identities.set(id,{id,identity,expiresAt});
+    setCookie(request,response,'lw_wps_identity',id,Math.max(1,Math.floor((expiresAt-now())/1000)));
+   }
+   complete();
+   if(flow===cloudRelations&&onCloudRelationsAuthorized){
+    void Promise.resolve().then(()=>onCloudRelationsAuthorized(principal)).catch(()=>{});
+   }
+  }catch(error){
+   complete(callbackErrors.has(error?.code)?error.code:'WPS_LOGIN_FAILED');
+  }
+ }
+
+ return {available,appId,get,current,prune,
+  cloudFilesAvailable:cloudFiles.available,cloudFileGrant:id=>cloudGrant(cloudFiles,id),clearCloudFileGrant:(id,grant)=>clearCloudGrant(cloudFiles,id,grant),
+  cloudRelationsAvailable:cloudRelations.available,cloudRelationGrant:id=>cloudGrant(cloudRelations,id),clearCloudRelationGrant:(id,grant)=>clearCloudGrant(cloudRelations,id,grant),
+  cloudWikiAvailable:cloudWiki.available,cloudWikiGrant:id=>cloudGrant(cloudWiki,id),clearCloudWikiGrant:(id,grant)=>clearCloudGrant(cloudWiki,id,grant),
+  assertPolicy(policy){enabled();if(policy?.appId!==appId)fail(409,'WPS_APP_MISMATCH','此项目绑定了不同的 WPS 应用，请恢复原应用配置后登录。');},
+  async handle(request,response,url,json){
+   if(!url.pathname.startsWith('/api/auth/wps/'))return false;
+   await prune();
+   const endpoint=url.pathname.slice('/api/auth/wps/'.length);
+   if(endpoint==='status'&&request.method==='GET'){const value=available?current(request,false):null;json(response,200,{available,authenticated:!!value,...(value?{identity:{...value.identity}}:{}),...(!available?{message}:{})});return true;}
+   const flow=cloudFlows.find(item=>endpoint===item.id+'/start');
+   if((endpoint==='start'||flow)&&request.method==='GET'){begin(request,response,url,flow);return true;}
+   if(endpoint==='callback'&&request.method==='GET'){await callback(request,response,url);return true;}
+   if(endpoint==='logout'&&request.method==='POST'){
+    request.resume();
+    await remove(cookie(request,'lw_wps_identity'));
+    for(const name of ['lw_wps_identity',LOGIN_STATE,...cloudFlows.map(item=>item.stateCookie)])setCookie(request,response,name,'',0);
+    json(response,200,{ok:true});return true;
+   }
+   fail(405,'METHOD_NOT_ALLOWED','此 WPS 登录请求方法不受支持。');
+  },
+  close(){for(const store of [states,identities,...cloudFlows.flatMap(flow=>[flow.states,flow.grants,flow.attempts])])store.clear();},
+ };
+}

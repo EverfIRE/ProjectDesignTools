@@ -1,0 +1,279 @@
+/* Theme colors only. Layout, project content, node fill/stroke and embedded
+   application canvases remain owned by their original renderers. */
+:root[data-wenshu-theme] {
+  --bg: var(--w-background);
+  --paper: var(--w-surface);
+  --panel: var(--w-surface);
+  --surface: var(--w-elevated);
+  --border: var(--w-border);
+  --text: var(--w-text);
+  --sidebar: var(--w-sidebar);
+  --ink: var(--w-text);
+  --heading: var(--w-heading-text, var(--w-text));
+  --muted: var(--w-muted-text);
+  --line: var(--w-border);
+  --accent: var(--w-primary);
+  --accent-soft: var(--w-primary-soft);
+  --green: var(--w-primary);
+  --green-dark: var(--w-primary-hover);
+  --green-light: var(--w-primary-soft);
+  --shadow: 0 12px 40px #00000024;
+  --resource-ink: var(--w-text);
+  --resource-muted: var(--w-muted-text);
+  --resource-line: var(--w-border);
+}
+:root[data-wenshu-theme] body { background-color: var(--w-background); color: var(--w-text); accent-color: var(--w-primary); }
+:root[data-wenshu-theme] ::selection { background-color: var(--w-primary-soft); color: var(--w-text); }
+:root[data-wenshu-theme] :is(#sidebar, #workspace-sidebar) { background-color: var(--w-sidebar); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(#sidebar, #workspace-sidebar) .workspace-switch { background: var(--w-surface); border-color: var(--w-border); color: var(--w-text); }
+:root[data-wenshu-theme] :is(#sidebar, #workspace-sidebar) .workspace-avatar { background: var(--w-primary-soft); color: var(--w-primary); }
+:root[data-wenshu-theme] :is(#sidebar, #workspace-sidebar) .workspace-switch > svg { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.brand-title, .brand-title small) { color: var(--w-text); }
+:root[data-wenshu-theme] :is(.version, .nav-count, .nav-section, .sort-note, .sidebar-foot, .tree-section-toggle, .workspace-switch small) { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.nav-item, .tree-row, .tree-label, .tree-toggle) { color: var(--w-text); }
+:root[data-wenshu-theme] :is(.nav-item, .tree-row):hover { background: var(--w-hover); }
+:root[data-wenshu-theme] :is(.nav-item, .tree-row).active { background: var(--w-primary-soft); color: var(--w-primary); }
+:root[data-wenshu-theme] .theme-entry { text-decoration: none; flex-shrink: 0; }
+:root[data-wenshu-theme] :is(.invite-box, .member-dot) { background: var(--w-elevated); color: var(--w-muted-text); border-color: var(--w-border); }
+
+/* Workspace, reading chrome and editor panels. */
+:root[data-wenshu-theme] :is(.main-shell, .wiki-workspace, .wiki-topbar, .topbar, .editor-inspector, .inspector, .format-toolbar, .floating-tools, .zoom-controls, .minimap-wrap) { background-color: var(--w-surface); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.article-title, .article-header h1, .home-module h2, .collection-card h3, .page-link-card strong, .editor-inspector h3, .inspector h3) { color: var(--w-text); }
+:root[data-wenshu-theme] :is(.article-summary, .article-meta, .article-toc, .article-bottom, .home-module-tools, .home-tip, .inspector-note, .inspector-bottom, .inspector-bottom small, .inspector-bottom span:last-child, .field-label) { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.inspector-bottom, .home-module, .collection-card, .page-link-card, .diagram-card, .wiki-mermaid, .home-search, .home-module-search, .code-card) { background-color: var(--w-elevated); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.editor-mode, .tag, .tag-input, .callout, .hint-note, .hint-box, .badge-soft) { background-color: var(--w-primary-soft); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.block-tools, .insert-block) { background-color: var(--w-surface); color: var(--w-primary); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.icon-btn, .tool, .inspector-tabs button, .shape-button) { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.icon-btn, .tool, .shape-button):hover { background-color: var(--w-hover); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.tool, .inspector-tabs button, .shape-button).active { background-color: var(--w-primary-soft); color: var(--w-primary); }
+:root[data-wenshu-theme] :is(.inspector-tabs, .relation-row, .article-header, .article-bottom, .code-toolbar) { border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.segmented, .segmented button) { background-color: var(--w-elevated); color: var(--w-muted-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] .segmented button.active { background-color: var(--w-primary-soft); color: var(--w-primary); }
+
+/* These are form chrome, not the values of custom node/edge colors. */
+:root[data-wenshu-theme] :is(.field > span, .field small, .form-label, .modal-note) { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.field input, .field textarea, .field select, .generic-input, .text-input, .tag-input input, .home-search input, .home-module-search input, .wiki-modal input, .wiki-modal select, .wiki-modal textarea, .modal-content .field input, .modal-content .field textarea, .modal-content .field select) { background-color: var(--w-input); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.field input, .field textarea, .generic-input, .text-input, .wiki-modal input, .wiki-modal textarea, .modal-content .field input)::placeholder { color: var(--w-muted-text); opacity: .8; }
+:root[data-wenshu-theme] :is(.field input, .field textarea, .field select, .generic-input, .text-input, .wiki-modal input, .wiki-modal select, .wiki-modal textarea):focus { border-color: var(--w-focus); box-shadow: 0 0 0 2px var(--w-primary-soft); }
+:root[data-wenshu-theme] :is(button, a, input, select, textarea, summary):focus-visible { outline-color: var(--w-focus); }
+
+/* Shared buttons, dialogs and contextual menus. */
+:root[data-wenshu-theme] :is(.button, .button.quiet, .button.outline, .button.plain) { background-color: var(--w-elevated); border-color: var(--w-border); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.button, .button.quiet, .button.outline, .button.plain):hover:not(:disabled) { background-color: var(--w-hover); border-color: var(--w-focus); color: var(--w-text); }
+:root[data-wenshu-theme] .button.primary { background: var(--w-primary); border-color: var(--w-primary); color: var(--w-primary-text); }
+:root[data-wenshu-theme] .button.primary:hover:not(:disabled) { background: var(--w-primary-hover); border-color: var(--w-primary-hover); color: var(--w-primary-text); }
+:root[data-wenshu-theme] :is(.button.danger, .project-manager .button.danger.small) { background: var(--w-danger-soft); border-color: var(--w-border); color: var(--w-danger); }
+:root[data-wenshu-theme] :is(.wiki-modal, .modal, .dropdown-menu, .wenshu-context-menu) { background-color: var(--w-elevated); border-color: var(--w-border); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.modal-head, .modal-header, .modal-footer, .modal-actions) { border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.modal-head h2, .modal-header h2) { color: var(--w-text); }
+:root[data-wenshu-theme] :is(.modal-head p, .modal-header p, .dropdown-menu small, .wenshu-context-menu-shortcut) { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.dropdown-menu button, .wenshu-context-menu-item) { color: var(--w-text); }
+:root[data-wenshu-theme] :is(.dropdown-menu button, .wenshu-context-menu-item):is(:hover, :focus-visible) { background: var(--w-hover); }
+:root[data-wenshu-theme] :is(.dropdown-menu button.danger, .wenshu-context-menu-item.is-danger) { color: var(--w-danger); }
+:root[data-wenshu-theme] :is(.dropdown-divider, .wenshu-context-menu-separator) { background-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.project-code, .copy-area, .share-link, .choice-card, .choice-icon) { background: var(--w-primary-soft); border-color: var(--w-border); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.choice-card:hover, .choice-card:has(input:checked)) { border-color: var(--w-primary); }
+:root[data-wenshu-theme] :is(.toast, .app-status) { background-color: var(--w-elevated); border-color: var(--w-border); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.toast.error, .component-palette-status.is-error) { background-color: var(--w-danger-soft); color: var(--w-danger); border-color: var(--w-danger); }
+:root[data-wenshu-theme] :is(.toast.warning, .draft-banner, .storage-banner) { background-color: var(--w-warning-soft); color: var(--w-warning); border-color: var(--w-border); }
+:root[data-wenshu-theme] .toast.success { background-color: var(--w-success-soft); color: var(--w-success); }
+
+/* Code panels and the workbench background. Graph contents keep their saved
+   fill/stroke/text colors, including Mermaid and SVG content. */
+:root[data-wenshu-theme] :is(.code-editor-wrap, .code-editor-wrap textarea, .code-intro, .code-note, .markdown-body pre, .markdown-body code, .webgl-source textarea:not([data-webgl-source])) { background-color: var(--w-code-background); color: var(--w-code-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.code-lines, .code-language, .code-state) { background-color: var(--w-code-background); color: var(--w-muted-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] .canvas-stage {
+  background-color: var(--w-canvas);
+  background-image: radial-gradient(var(--w-canvas-grid) .8px, transparent .8px);
+}
+:root[data-wenshu-theme] .mermaid-preview { background-color: var(--w-canvas); border-color: var(--w-border); }
+:root[data-wenshu-theme] .component-tile { background-color: var(--w-background); color: var(--w-text); }
+:root[data-wenshu-theme] .component-tile:hover { background-color: var(--w-primary-soft); border-color: var(--w-primary); }
+:root[data-wenshu-theme] .component-drop-indicator { background-color: var(--w-primary-soft); }
+:root[data-wenshu-theme] .component-drop-indicator[data-kind="line"],
+:root[data-wenshu-theme] .component-drop-indicator[data-kind="line"]::after { background-color: var(--w-primary); color: var(--w-primary-text); }
+:root[data-wenshu-theme] .typed-page-notice { background-color: var(--w-primary-soft); color: var(--w-text); }
+:root[data-wenshu-theme] .typed-page-notice.is-error { background-color: var(--w-warning-soft); color: var(--w-warning); }
+:root[data-wenshu-theme] :is(.webgl-view, .webgl-editor) { background-color: var(--w-elevated); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.webgl-toolbar, .webgl-editor-header, .webgl-editor-footer, .webgl-source) { border-color: var(--w-border); }
+:root[data-wenshu-theme] .webgl-status { color: var(--w-muted-text); }
+:root[data-wenshu-theme] .webgl-status[data-error="true"] { color: var(--w-danger); }
+
+/* Shared resource browser; preview drawings/plot series remain untouched. */
+:root[data-wenshu-theme] .resource-library {
+  --resource-ink: var(--w-text);
+  --resource-muted: var(--w-muted-text);
+  --resource-line: var(--w-border);
+  background-color: var(--w-background);
+}
+:root[data-wenshu-theme] :is(.resource-launcher, .resource-library-dialog, .resource-library__header, .resource-library__toolbar, .resource-library__filters, .resource-library__create-menu, .resource-library__item, .resource-library__pagination) { background-color: var(--w-elevated); border-color: var(--w-border); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.resource-library__search, .resource-library__sort select, .resource-library__views, .resource-library .resource-library__close, .resource-library__pagination button, .resource-library__empty button) { background-color: var(--w-input); border-color: var(--w-border); color: var(--w-text); }
+:root[data-wenshu-theme] .resource-library__search:focus-within { border-color: var(--w-focus); box-shadow: 0 0 0 2px var(--w-primary-soft); }
+:root[data-wenshu-theme] .resource-library__search input::placeholder { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.resource-library__title, .resource-library__group h3, .resource-library__empty h3) { color: var(--w-text); }
+:root[data-wenshu-theme] :is(.resource-library__location, .resource-library__summary, .resource-library__open-icon, .resource-library__item-meta, .resource-library__group h3 span, .resource-library__empty p, .resource-library__source, .resource-library__sheet-name, .resource-library__formula code, .resource-library__dimension, .resource-library__filters button) { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.resource-library__create summary, .resource-library .resource-library__import, .resource-library .resource-library__insert, .resource-library__kind-icon, .resource-library__category-count, .resource-library__badge, .resource-library__cell--head) { background-color: var(--w-primary-soft); border-color: var(--w-border); color: var(--w-primary); }
+:root[data-wenshu-theme] :is(.resource-library__preview, .resource-library__graph, .resource-library__item[data-kind="webgl"] .resource-library__preview, .resource-library__item[data-kind="plot"] .resource-library__preview) { background-color: var(--w-canvas); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.resource-library__sheet-grid, .resource-library__cell, .resource-library__dimension) { background-color: var(--w-surface); border-color: var(--w-border); color: var(--w-text); }
+:root[data-wenshu-theme] .resource-library__cell--head { background-color: var(--w-primary-soft); }
+:root[data-wenshu-theme] .resource-library__item[data-kind="webgl"] .resource-library__source { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.resource-library__views button[aria-pressed="true"], .resource-library__filters button[aria-pressed="true"], .resource-library__filters button[aria-pressed="true"] .resource-library__category-count) { background-color: var(--w-primary-soft); border-color: var(--w-border); color: var(--w-primary); }
+:root[data-wenshu-theme] :is(.resource-launcher, .resource-library__create summary, .resource-library .resource-library__import, .resource-library .resource-library__insert, .resource-library .resource-library__close, .resource-library__search button, .resource-library__filters button, .resource-library__pagination button, .resource-library__create-menu button):hover:not(:disabled) { background-color: var(--w-hover); border-color: var(--w-focus); color: var(--w-text); }
+:root[data-wenshu-theme] .resource-library__item:hover { border-color: var(--w-focus); }
+:root[data-wenshu-theme] .resource-library [data-resource-status].is-error { color: var(--w-danger); }
+:root[data-wenshu-theme] :is(.resource-page__type, .resource-page__locations button) { background-color: var(--w-primary-soft); border-color: var(--w-border); color: var(--w-primary); }
+:root[data-wenshu-theme] .resource-page--missing p { color: var(--w-muted-text); }
+
+/* Page content and workspace controls */
+:root[data-wenshu-theme] :is(.wiki-workspace, .main-shell) { background-color: var(--w-background); }
+:root[data-wenshu-theme] :is(.typed-page-view, .component-palette, .article-layout.editing .component-rail, .home-page-card, .article-next button, .recent-list, .sd-stage, .ws-frame-host, .ws-editor-frame) { background-color: var(--w-surface); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.home-module-tools, .home-module-preview, .home-page-options, .home-add-bar, .media-figure, .media-figure figcaption, .media-placeholder, .markdown-body th, .callout[data-tone="neutral"], .top-search kbd, .edit-help kbd) { background-color: var(--w-elevated); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.home-page-card, .home-recent-row, .home-graph-link, .page-link-card, .collection-card, .article-next button, .block-tools button, .format-toolbar button):hover { background-color: var(--w-hover); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.home-page-symbol, .home-featured-card .home-page-symbol, .home-module[data-home-type="featured"], .role-pill, .top-search kbd, .width-option.active, .markdown-body blockquote, .callout, .new-page-kinds .choice-card:has(input:checked)) { background-color: var(--w-primary-soft); border-color: var(--w-primary); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.home-module-heading, .home-page-copy > strong, .home-recent-row strong, .home-field, .home-module-settings > summary, .home-width-select, .article-title, .title-input, .markdown-body) { color: var(--w-text); }
+:root[data-wenshu-theme] :is(.home-module-heading > svg, .home-empty, .home-page-summary, .home-page-meta, .home-page-card > svg, .home-recent-row small, .home-recent-row > svg, .home-module-kind, .home-core-label, .home-tool, .home-module-count, .home-upload-status, .home-page-options > label, .media-figure figcaption) { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.home-graph-link, .text-link, .markdown-body a, .home-recent-row:hover strong) { color: var(--w-primary); }
+:root[data-wenshu-theme] :is(.title-input, .summary-input, .block-textarea, .inline-block-editor textarea, textarea.inline-block-editor, .component-rail input, .component-rail select, .home-field input, .home-field select, .home-field textarea, .home-add-bar select, .ws-sheet-name-editor input, .ws-editor select, .ws-formula-bar input, .ws-formula-bar textarea) { background-color: var(--w-input); border-color: var(--w-border); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.editing .wiki-block, .home-module, .home-page-card, .home-module-tools, .markdown-body :is(hr, th, td), .typed-page-view, .component-tile, .ws-editor-dialog) { border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.editing .wiki-block.is-selected, .home-module.is-selected, .home-module-search:focus-within, .home-search:focus-within) { border-color: var(--w-focus); }
+:root[data-wenshu-theme] .read-progress,
+:root[data-wenshu-theme] .editing .wiki-block.drop-before::before { background-color: var(--w-primary); }
+:root[data-wenshu-theme] .callout[data-tone="success"] { background-color: var(--w-success-soft); color: var(--w-success); }
+:root[data-wenshu-theme] :is(.callout[data-tone="warning"], .home-notice, .diagram-error, .ws-cache-flag) { background-color: var(--w-warning-soft); color: var(--w-warning); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.home-error, .home-tool.home-remove:hover, .ws-editor-message.is-error, .ws-editor-notice.is-error, .form-error) { background-color: var(--w-danger-soft); color: var(--w-danger); border-color: var(--w-border); }
+:root[data-wenshu-theme] .save-label i { background-color: var(--w-success); }
+:root[data-wenshu-theme] :is(.save-label[data-status="saving"], .save-label[data-status="reconnecting"]) i { background-color: var(--w-warning); }
+:root[data-wenshu-theme] :is(.icon-btn.starred, .icon-btn.starred:hover) { background-color: var(--w-warning-soft); color: var(--w-warning); }
+:root[data-wenshu-theme] .markdown-body pre code { background: transparent; }
+
+/* Worksheet and Smart Table chrome */
+:root[data-wenshu-theme] :is(.ws-view button, .ws-editor button):hover:not(:disabled) { background-color: var(--w-hover); border-color: var(--w-focus); }
+:root[data-wenshu-theme] :is(.ws-editor button[aria-pressed="true"], .ws-sheet-tabs button[aria-selected="true"]) { background-color: var(--w-primary-soft); color: var(--w-primary); }
+:root[data-wenshu-theme] .ws-editor [data-ws-action="save"] { background-color: var(--w-primary); border-color: var(--w-primary); color: var(--w-primary-text); }
+:root[data-wenshu-theme] .ws-editor [data-ws-action="save"]:hover:not(:disabled) { background-color: var(--w-primary-hover); }
+:root[data-wenshu-theme] :is(.smart-table-editor, .smart-table-view) { --smart-soft: var(--w-elevated); }
+:root[data-wenshu-theme] {
+  --sd-bg: var(--w-surface);
+  --sd-soft: var(--w-elevated);
+  --sd-line: var(--w-border);
+  --sd-text: var(--w-text);
+  --sd-muted: var(--w-muted-text);
+  --sd-green: var(--w-primary);
+  --sd-green-soft: var(--w-primary-soft);
+  --sd-danger: var(--w-danger);
+}
+:root[data-wenshu-theme] :is(.sd-editor, .sd-reader) {
+  --sd-bg: inherit;
+  --sd-soft: inherit;
+  --sd-line: inherit;
+  --sd-text: inherit;
+  --sd-muted: inherit;
+  --sd-green: inherit;
+  --sd-green-soft: inherit;
+  --sd-danger: inherit;
+}
+:root[data-wenshu-theme] .sd-navigation { background-color: var(--w-sidebar); }
+:root[data-wenshu-theme] .sd-nav-search input { background-color: var(--w-input) !important; }
+:root[data-wenshu-theme] :is(.sd-editor, .sd-reader) :is(input:not([type="checkbox"], [type="radio"], [type="color"], [type="range"]), select, textarea) { background-color: var(--w-input); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.sd-editor, .sd-reader) :focus-visible { outline-color: var(--w-focus); }
+:root[data-wenshu-theme] :is(.sd-editor, .sd-reader) button.sd-primary { background-color: var(--w-primary); border-color: var(--w-primary); color: var(--w-primary-text); }
+:root[data-wenshu-theme] :is(.sd-editor, .sd-reader) button.sd-primary:hover:not(:disabled) { background-color: var(--w-primary-hover); }
+:root[data-wenshu-theme] :is(.sd-editor-dialog, .sd-grid .sd-row-number, .sd-kanban-column, .sd-calendar, .sd-gantt-track, .sd-form-view form) { background-color: var(--w-surface); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.sd-grid thead th, .sd-grid thead .sd-row-number, .sd-grid tfoot :is(th, td), .sd-grid .sd-group-row th, .sd-kanban, .sd-gallery, .sd-detail-fields output, .sd-form-view) { background-color: var(--w-elevated); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.sd-nav-view.is-active, .sd-selectionbar, .sd-grid tr.is-selected :is(td, .sd-row-number), .sd-grid td[aria-selected="true"]) { background-color: var(--w-primary-soft); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.sd-grid tr:not(.is-selected):hover td, .sd-nav-view button:hover) { background-color: var(--w-hover); }
+@media (max-width: 600px) {
+  :root[data-wenshu-theme] .sd-new-table { background-color: var(--w-sidebar) !important; }
+}
+
+/* Formula and WebGL editors. The iframe and plot series retain their own colors. */
+:root[data-wenshu-theme] :is(.formula-plot, .formula-plot__curve-row) { background-color: var(--w-surface); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.formula-plot__parameter, .formula-plot__debug, .formula-plot-dialog, .formula-plot-dialog__header, .formula-plot button, .formula-plot-dialog__header button) { background-color: var(--w-elevated); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.formula-plot__field :is(input, select), .formula-plot__parameter input[type="number"]) { background-color: var(--w-input); color: var(--w-text); border-color: var(--w-border); }
+:root[data-wenshu-theme] :is(.formula-plot__field input, .home-field :is(input, textarea), .title-input, .block-textarea, .sd-editor input)::placeholder { color: var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.formula-plot button, .formula-plot-dialog__header button):hover:not(:disabled) { background-color: var(--w-hover); border-color: var(--w-focus); }
+:root[data-wenshu-theme] .formula-plot :is(button.formula-plot__primary, button.formula-plot__save) { background-color: var(--w-primary); border-color: var(--w-primary); color: var(--w-primary-text); }
+:root[data-wenshu-theme] .formula-plot :is(button.formula-plot__primary, button.formula-plot__save):hover:not(:disabled) { background-color: var(--w-primary-hover); filter: none; }
+:root[data-wenshu-theme] .formula-plot :focus-visible { outline-color: var(--w-focus); }
+:root[data-wenshu-theme] :is(.formula-plot__canvas, .webgl-stage) { background-color: var(--w-canvas); color: var(--w-muted-text); }
+:root[data-wenshu-theme] .formula-plot .formula-plot__plot-area { fill: var(--w-canvas); stroke: var(--w-border); }
+:root[data-wenshu-theme] .formula-plot .formula-plot__grid { stroke: var(--w-canvas-grid); }
+:root[data-wenshu-theme] .formula-plot .formula-plot__axes { stroke: var(--w-muted-text); }
+:root[data-wenshu-theme] .formula-plot :is(.formula-plot__ticks, .formula-plot__axis-label) { fill: var(--w-text); }
+:root[data-wenshu-theme] .formula-plot__issue { color: var(--w-warning); }
+:root[data-wenshu-theme] :is(.formula-plot__issue--error, .formula-plot__message--error) { color: var(--w-danger) !important; }
+
+/* Graph controls sit over the saved diagram artwork. */
+:root[data-wenshu-theme] :is(.workspace-bar, .node-inline-editor) { background-color: var(--w-input); border-color: var(--w-border); color: var(--w-text); }
+:root[data-wenshu-theme] :is(.breadcrumb, .breadcrumb > span:last-child, .save-state, .inspector-note, .version-chip, .tiny-tag) { color: var(--w-muted-text); }
+:root[data-wenshu-theme] .graph-svg :is(.selected .edge-line, .port, .edge-endpoint > circle:last-child, .edge-endpoint > line, .ghost-edge) { stroke: var(--w-primary); }
+:root[data-wenshu-theme] .graph-svg #arrow-selected path,
+:root[data-wenshu-theme] .graph-svg .edge-endpoint[data-endpoint="source"] > circle:last-child { fill: var(--w-primary); }
+:root[data-wenshu-theme] .graph-svg :is(.port, .edge-endpoint[data-endpoint="target"] > circle:last-child) { fill: var(--w-surface); }
+:root[data-wenshu-theme] [data-themed-graph] [data-graph-background] { fill: var(--w-canvas); }
+:root[data-wenshu-theme] :is(.graph-svg, [data-themed-graph]) [data-group-grab="body"] {
+  fill: color-mix(in srgb, var(--w-surface) 90%, var(--graph-group-tint));
+  fill-opacity: .9;
+  stroke: color-mix(in srgb, var(--w-border) 65%, var(--graph-group-tint));
+  stroke-opacity: 1;
+}
+:root[data-wenshu-theme] :is(.graph-svg, [data-themed-graph]) [data-group-grab="title"] {
+  fill: var(--w-heading-text, var(--w-text));
+  stroke: var(--w-surface);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+}
+:root[data-wenshu-theme] .graph-svg .edge-label rect { fill: var(--w-canvas); stroke: var(--w-border); }
+:root[data-wenshu-theme] .graph-svg .edge-label text { fill: var(--w-text); }
+:root[data-wenshu-theme] :is(.node-inline-editor, .home-field :is(input, select, textarea), .formula-plot__field :is(input, select), .component-rail :is(input, select)):focus-visible { outline: 2px solid var(--w-focus); outline-offset: 1px; }
+
+/* Content headings and inline emphasis share the editor and reader colors. */
+:root[data-wenshu-theme] :is(.article-main, .project-home-title, .home-heading, .home-module, .collection-heading, .collection-card, .resource-page, .workspace-heading, .title-row, .wiki-modal, .modal-header, .typed-page-view, .search-wrap, .no-pages, .project-manager, .help-section) :is(h1, h2, h3, h4, h5, h6),
+:root[data-wenshu-theme] :is(.markdown-body, .block-content, .home-module-body) :is(h1, h2, h3, h4, h5, h6),
+:root[data-wenshu-theme] :is(.article-title, .block-heading, .home-module-heading, .page-fields .title-input, .article-header .title-input, .sd-document-title, .sd-view-heading h2, .ws-editor-header h2, .webgl-editor-header h2, .formula-plot-dialog__header h2, .resource-library__group h3, .resource-library__title, .sf-title h1) { color: var(--heading); }
+:root[data-wenshu-theme] :is(.markdown-body, .block-content, .home-module-body) :is(strong, em, del) { color: inherit; }
+:root[data-wenshu-theme] :is(.section-heading h2 small, .article-bottom h3, .outline-empty) { color: var(--w-muted-text); }
+:root[data-wenshu-theme] .markdown-body a { text-decoration-color: currentColor; }
+:root[data-wenshu-theme] .markdown-body :is(h1,h2,h3,h4,h5,h6) a { color: inherit; }
+
+:root[data-wenshu-theme] .diagram-card:has(>.embedded-graph) {
+  border:0;
+  background-color:var(--w-canvas);
+}
+:root[data-wenshu-theme] .diagram-card:has(>.embedded-graph) .diagram-header {
+  border-color:var(--w-border);
+  background-color:var(--w-elevated);
+  color:var(--w-text);
+}
+:root[data-wenshu-theme] .diagram-card:has(>.embedded-graph) .diagram-actions :is(a,button) { color:var(--w-primary); }
+
+/* Keep timeline cells opaque when sticky columns overlap scrolling data. */
+:root[data-wenshu-theme] :is(.sd-gantt, .sd-calendar) {
+  --sd-timeline-bg:var(--w-primary-soft);
+  --sd-timeline-ink:var(--w-text);
+  --sd-weekend-bg:var(--w-elevated);
+  --sd-timeline-grid:var(--w-border);
+  background-color:var(--w-surface);
+  color:var(--w-text);
+}
+:root[data-wenshu-theme] :is(.sd-gantt-row > .sd-gantt-lead, .sd-gantt-row > button, .sd-calendar-day, .sd-record-card) {
+  background-color:var(--w-surface);
+  color:var(--w-text);
+  border-color:var(--w-border);
+}
+:root[data-wenshu-theme] :is(.sd-gantt-header, .sd-gantt-header > .sd-gantt-lead,
+  .sd-gantt-header > strong, .sd-gantt-lead > strong, .sd-calendar-grid > .sd-weekday,
+  .sd-calendar-day.is-outside) { background-color:var(--w-elevated); color:var(--w-muted-text); }
+:root[data-wenshu-theme] :is(.sd-gantt-group > .sd-gantt-lead > button, .sd-gantt-group > .sd-gantt-track) {
+  background-color:var(--w-elevated);
+  color:var(--w-text);
+  background-image:none;
+}
+:root[data-wenshu-theme] .sd-calendar-day.is-today > span {
+  background-color:var(--w-primary);
+  color:var(--w-primary-text);
+}
+:root[data-wenshu-theme] :is(.sd-gantt-lead, .sd-calendar-day) button:hover:not(:disabled):not([data-action="add-record"]) {
+  box-shadow:inset 0 0 0 1px var(--w-focus);
+}

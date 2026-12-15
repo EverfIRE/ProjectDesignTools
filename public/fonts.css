@@ -1,0 +1,15 @@
+/* Offline CJK fallback. Keep platform fonts first in each UI's font stack. */
+@font-face {
+  font-family: 'Noto Sans SC';
+  src: url('/assets/fonts/NotoSansSC.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Noto Color Emoji';
+  src: url('/assets/fonts/NotoColorEmoji.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}

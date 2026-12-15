@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>络简 · 项目资料</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/wiki.css"><link rel="stylesheet" href="/spreadsheet.css"><link rel="stylesheet" href="/smart-document-editor.css"><link rel="stylesheet" href="/plot.css">
+<link rel="stylesheet" href="/ai-render.css">
+<link rel="stylesheet" href="/webgl.css"><link rel="stylesheet" href="/workspace-navigation.css">
+<link rel="stylesheet" href="/component-palette.css">
+<link rel="stylesheet" href="/component-resize.css"></head>
+<body class="snapshot-renderer">
+<div class="wiki-shell" inert>
+ <aside id="sidebar" class="wiki-sidebar" aria-label="工作空间导航"></aside>
+ <button class="sidebar-scrim" aria-label="收起导航"></button>
+ <div class="wiki-workspace">
+  <header id="topbar" class="wiki-topbar"></header>
+  <div class="read-progress" id="read-progress"></div>
+  <main id="main-content" aria-label="项目资料快照" tabindex="-1"></main>
+  <footer id="app-status" class="app-status"></footer>
+ </div>
+</div>
+<script type="module" src="/ai-render.js"></script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readWpsStatus, openWpsLogin, openWpsCloudWiki, bindWpsSubmitGate } from '../public/wps-login.js';
+
+const identity={appId:'app',companyId:'company',userId:'user',name:'测试账号'};
+const response=body=>({ok:true,json:async()=>body});
+function windowFixture(){const handlers=new Map(),popup={closed:false,close(){this.closed=true;}};return {location:{origin:'http://127.0.0.1:9000'},popup,opened:[],open(...args){this.opened.push(args);return popup;},addEventListener(name,handler){handlers.set(name,handler);},removeEventListener(name,handler){if(handlers.get(name)===handler)handlers.delete(name);},message(data,source=popup,origin='http://127.0.0.1:9000'){handlers.get('message')?.({data,source,origin});},handlers};}
+
+test('popup accepts only its own same-origin completion and verifies identity with a fresh status request',async()=>{
+ const windowImpl=windowFixture(),calls=[];
+ const pending=openWpsLogin({windowImpl,fetchImpl:async(url,options)=>{calls.push({url,options});return response({available:true,authenticated:true,identity});}});
+ assert.equal(windowImpl.opened.length,1,'popup opens before awaiting network');
+ windowImpl.message({type:'wenshu-wps-auth-complete',ok:true},windowImpl.popup,'https://other.example');
+ windowImpl.message({type:'wenshu-wps-auth-complete',ok:true},{closed:false});
+ assert.equal(calls.length,0);
+ windowImpl.message({type:'wenshu-wps-auth-complete',ok:true,token:'must-not-be-trusted'});
+ const status=await pending;assert.deepEqual(status.identity,identity);assert.equal(calls.length,1);assert.equal(calls[0].url,'/api/auth/wps/status');assert.equal(calls[0].options.credentials,'same-origin');assert.equal(windowImpl.popup.closed,true);assert.equal(windowImpl.handlers.size,0);
+});
+test('completion cannot manufacture an authenticated identity or write to an obsolete form',async()=>{
+ for(const mode of ['unauthenticated','obsolete']){let current=true;const windowImpl=windowFixture();const pending=openWpsLogin({windowImpl,isCurrent:()=>current,fetchImpl:async()=>response({available:true,authenticated:false})});if(mode==='obsolete')current=false;windowImpl.message({type:'wenshu-wps-auth-complete',ok:true});await assert.rejects(pending,mode==='obsolete'?/改变|关闭|失效/:/确认|登录/);assert.equal(windowImpl.popup.closed,true);}
+});
+
+test('Wiki authorization only resumes after its own popup and server confirmation', async () => {
+  const windowImpl = windowFixture();
+  const status = { available:true, authorized:true };
+  let checks = 0;
+  const pending = openWpsCloudWiki({ windowImpl, readStatus:async () => { checks++; return status; } });
+  assert.equal(windowImpl.opened[0][0], '/api/auth/wps/cloud-wiki/start');
+  windowImpl.message({ type:'wenshu-wps-cloud-relations-complete', ok:true });
+  windowImpl.message({ type:'wenshu-wps-cloud-wiki-complete', ok:true }, { closed:false });
+  assert.equal(checks, 0);
+  windowImpl.message({ type:'wenshu-wps-cloud-wiki-complete', ok:true });
+  assert.strictEqual(await pending, status);
+  assert.equal(checks, 1);
+  assert.equal(windowImpl.popup.closed, true);
+});
+test('blocked popups and unavailable or malformed status responses do not claim login success',async()=>{
+ const windowImpl=windowFixture();windowImpl.open=()=>null;await assert.rejects(openWpsLogin({windowImpl}),/弹窗/);
+ const status=await readWpsStatus({fetchImpl:async()=>response({available:false,authenticated:false,message:'尚未配置 WPS 应用'})});assert.equal(status.available,false);
+ await assert.rejects(readWpsStatus({fetchImpl:async()=>response({available:true,authenticated:true})}),/身份|响应/);
+ const long={...identity,companyId:'c'.repeat(256),userId:'u'.repeat(256)};assert.deepEqual((await readWpsStatus({fetchImpl:async()=>response({available:true,authenticated:true,identity:long})})).identity,long);
+});
+test('an authenticated WPS subject remains valid when its optional display name is empty',async()=>{
+ const status=await readWpsStatus({fetchImpl:async()=>response({available:true,authenticated:true,identity:{...identity,name:''}})});
+ assert.equal(status.authenticated,true);assert.equal(status.identity.userId,'user');assert.equal(status.identity.name,'');
+});
+test('WPS avatar is optional and only an unsigned HTTPS WPS-owned URL survives status normalization',async()=>{
+ const read=avatarUrl=>readWpsStatus({fetchImpl:async()=>response({available:true,authenticated:true,identity:{...identity,avatarUrl}})});
+ const trusted='https://wps-home.wpscdn.cn/images/synthetic-avatar.png';
+ assert.deepEqual((await read(trusted)).identity,{...identity,avatarUrl:trusted});
+ for(const unsafe of ['http://wps-home.wpscdn.cn/face.png','https://wpscdn.cn.evil.invalid/face.png','https://other.invalid/face.png',
+  'https://wpscdn.cn:444/face.png','https://u:p@wpscdn.cn/face.png','https://wpscdn.cn/face.png?credential=test','https://wpscdn.cn/face.png#preview',
+  'data:image/png;base64,x','https://127.0.0.1/face.png']){
+  assert.deepEqual((await read(unsafe)).identity,identity);
+ }
+});
+test('a submit gate rechecks its workspace after asynchronous identity confirmation',async()=>{
+ const form=new EventTarget();form.isConnected=true;let submitted=0,finish;form.requestSubmit=()=>submitted++;const session={workspace:{workspaceId:'original'}};
+ const binding=bindWpsSubmitGate(form,{session,enabled:()=>true,ensureAuthenticated:()=>new Promise(resolve=>{finish=resolve;})});form.dispatchEvent(new Event('submit',{cancelable:true}));await new Promise(resolve=>setImmediate(resolve));session.workspace.workspaceId='replacement';finish();await new Promise(resolve=>setImmediate(resolve));assert.equal(submitted,0);binding.dispose();
+});

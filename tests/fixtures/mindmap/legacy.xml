@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0" xmlns:xhtml="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink" version="2.0">
+  <sheet id="s1"><title>旧版图</title><topic id="root"><title>项目</title><children>
+    <topics type="attached"><topic id="a" xlink:href="https://example.invalid"><title>设计 &amp; 测试</title><notes><plain>未转化备注</plain></notes></topic><topic id="b"><title>实现</title></topic></topics>
+    <topics type="detached"><topic id="f"><title>游离主题</title><children><topics type="attached"><topic id="fc"><title>游离子主题</title></topic></topics></children></topic></topics>
+  </children></topic><relationships><relationship id="r" end1="a" end2="b"><title>顺序</title></relationship></relationships></sheet>
+  <sheet id="s2"><title>第二页</title><topic id="root"><title>另一页</title></topic></sheet>
+</xmap-content>

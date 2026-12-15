@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "name": "络简绿",
+  "colorScheme": "light",
+  "colors": {
+    "background": "#f8f9f6",
+    "surface": "#ffffff",
+    "elevated": "#fcfdfb",
+    "sidebar": "#f1f3ee",
+    "text": "#283a33",
+    "mutedText": "#66746b",
+    "border": "#dce4d6",
+    "hover": "#e8ece3",
+    "input": "#ffffff",
+    "focus": "#4b9c83",
+    "primary": "#287961",
+    "primaryHover": "#216c54",
+    "primaryText": "#ffffff",
+    "primarySoft": "#e5f0e7",
+    "success": "#287961",
+    "successSoft": "#e7f3eb",
+    "warning": "#8a5a17",
+    "warningSoft": "#fff4e4",
+    "danger": "#a3453b",
+    "dangerSoft": "#fcf1ec",
+    "codeBackground": "#eff3e9",
+    "codeText": "#385632",
+    "canvas": "#f7f8f4",
+    "canvasGrid": "#d7dfd1"
+  }
+}

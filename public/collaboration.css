@@ -1,0 +1,9 @@
+.peer-layer{position:fixed;inset:0;overflow:hidden;z-index:18;pointer-events:none;user-select:none;contain:strict}
+.peer-layer *{position:absolute;inset:auto;left:0;top:0;box-sizing:border-box;pointer-events:none}
+.peer-selection{border:1.6px solid var(--peer);border-radius:5px;background:color-mix(in srgb,var(--peer) 5%,transparent)}
+.peer-highlight{background:var(--peer);opacity:.23;border-radius:2px}
+.peer-caret{background:var(--peer);border-radius:1px}
+.peer-pointer{width:14px;height:18px;background:var(--peer);clip-path:polygon(0 0,100% 65%,52% 67%,25% 100%);transition:transform 55ms linear}
+.peer-label{background:color-mix(in srgb,var(--peer) 85%,#111);color:white;font:500 12px/19px system-ui,sans-serif;padding:0 7px;border-radius:5px 5px 5px 1px;max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 3px #0002}
+.board-stage>.peer-layer{position:absolute;z-index:6}
+#canvas-stage>.peer-layer{position:absolute;z-index:9}

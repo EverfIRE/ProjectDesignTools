@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>插件管理 · 络简</title>
+  <link rel="stylesheet" href="/plugins.css">
+  <script type="module" src="/plugins.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>插件管理</h1>
+      <a href="/#/home">返回工作空间</a>
+    </header>
+    <form id="authorization">
+      <label for="admin-secret">插件管理员密钥</label>
+      <div class="actions">
+        <input id="admin-secret" type="password" autocomplete="off" required>
+        <button type="submit">连接</button>
+      </div>
+    </form>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <div id="management" hidden>
+      <div class="actions toolbar">
+        <button id="refresh" type="button">刷新</button>
+        <button id="disconnect" type="button">断开管理员连接</button>
+      </div>
+      <section aria-labelledby="installed-heading">
+        <h2 id="installed-heading">已安装</h2>
+        <div id="installed"></div>
+      </section>
+      <section aria-labelledby="available-heading">
+        <h2 id="available-heading">签名目录</h2>
+        <p id="catalog-notice" role="status"></p>
+        <div id="available"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,18 @@
+.resource-page{width:100%;max-width:1480px;margin:0 auto;padding:34px 38px 54px;box-sizing:border-box;color:var(--ink)}
+.resource-page__header{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:24px}
+.resource-page__type{font-size:11px;color:var(--muted)}
+.resource-page h1{margin:6px 0 0;font-size:27px;line-height:1.4;overflow-wrap:anywhere}
+.resource-page__actions{display:flex;flex-wrap:wrap;gap:8px;flex-shrink:0}
+.resource-page__content{min-width:0}.resource-page__content .ws-reader-grid{max-height:none;height:max(360px,calc(100dvh - 295px))}
+.resource-page__content .formula-plot__canvas{min-height:420px}.resource-page__content .webgl-frame{min-height:440px}
+.resource-page__locations{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:24px;padding-top:18px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+.resource-page__locations strong{font-weight:500;margin-right:5px}.resource-page__locations button{padding:5px 9px;background:var(--paper,#fff);border:1px solid var(--line);border-radius:5px;text-align:left}
+.resource-page--missing p{font-size:13px;line-height:1.8;color:var(--muted);margin:18px 0}
+.extension-resource-preview pre{overflow:auto;max-height:24rem;padding:12px;background:var(--paper);border:1px solid var(--line);border-radius:6px}
+.extension-resource-preview p{color:var(--muted)}
+.extension-resource-dialog{box-sizing:border-box;width:min(850px,calc(100vw - 32px));max-height:calc(100dvh - 32px);padding:0;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:10px}
+.extension-resource-dialog::backdrop{background:#151f2990}
+.extension-resource-dialog iframe{display:block;width:100%;min-height:210px;border:1px solid var(--line);border-radius:6px;margin:0 0 16px}
+.extension-resource-dialog textarea{font-family:monospace}
+@media(max-width:740px){.resource-page{padding:26px 21px 45px}.resource-page__header{align-items:flex-start;flex-direction:column;gap:14px}.resource-page h1{font-size:24px}.resource-page__content .ws-reader-grid{height:max(320px,calc(100dvh - 320px))}}
+@media print{.resource-page{max-width:none;padding:0}.resource-page__actions{display:none}.resource-page__content .ws-reader-grid{height:auto;max-height:none;overflow:visible}}

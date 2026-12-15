@@ -1,0 +1,44 @@
+.sd-address-cell { min-width: 0; display: flex; }
+.sd-address-cell [data-address-open] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+  border-color: var(--sd-line);
+}
+.sd-grid .sd-address-cell [data-address-open] { border-color: transparent; padding-inline: 0; }
+.sd-address-cell [data-address-display] { overflow: hidden; text-overflow: ellipsis; }
+.sd-grid button > [data-address-display] { white-space: nowrap; }
+.sd-address-form-field { display: grid; gap: 7px; margin-bottom: 17px; font-size: 12px; min-width: 0; }
+.sd-address-form-field > [data-address-display] { overflow-wrap: anywhere; }
+[data-address-preset] { margin-top: 6px; width: 100%; }
+[data-address-preset-level-note] { margin: 4px 0 0; }
+.sd-address-picker {
+  box-sizing: border-box;
+  width: min(440px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 0;
+  border: 1px solid var(--sd-line);
+  border-radius: 8px;
+  background: var(--sd-bg);
+  color: var(--sd-text);
+  box-shadow: 0 12px 48px #1d283445;
+  overflow: hidden;
+}
+.sd-address-picker[open] { display: flex; flex-direction: column; }
+.sd-address-picker::backdrop { background: #16232d55; }
+.sd-address-picker > header, .sd-address-picker > footer { flex-shrink: 0; padding: 10px 14px; }
+.sd-address-picker > header { border-bottom: 1px solid var(--sd-line); }
+.sd-address-picker > header h3 { font-size: 14px; margin: 0; }
+.sd-address-picker-body { display: grid; gap: 10px; padding: 14px; overflow: auto; }
+.sd-address-levels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sd-address-levels label, .sd-address-detail-input { display: grid; gap: 5px; min-width: 0; }
+.sd-address-picker select, .sd-address-picker textarea { width: 100%; }
+.sd-address-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--sd-muted); }
+.sd-address-notice:has([data-address-status]:empty), .sd-address-picker [data-address-error]:empty { display: none; }
+.sd-address-picker [data-address-error] { margin: 0; }
+.sd-address-picker > footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; border-top: 1px solid var(--sd-line); }
+.sd-address-picker > footer [data-address-reselect] { margin-right: auto; }

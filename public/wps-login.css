@@ -1,0 +1,18 @@
+.wps-login-panel{margin:10px 0 16px;padding:12px 14px;border:1px solid #dce5df;border-radius:6px;background:#f5f9f6}.wps-login-panel p{font-size:12px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 9px}.wps-login-panel button{margin:0}.wps-access-fields textarea{min-height:110px;resize:vertical;font:12px/1.7 Consolas,"Microsoft YaHei",monospace}.wps-access-owner{font-size:12px;line-height:1.7;color:#657b6b;overflow-wrap:anywhere}.wps-complete{margin:0;background:#f6f8f6;font:14px/1.7 "Segoe UI","Microsoft YaHei",sans-serif;color:#283a33}.wps-complete main{margin:60px auto;padding:24px;max-width:440px;border:1px solid #dde5de;border-radius:8px;background:#fff}.wps-complete h1{font-size:20px;margin:0 0 15px}.wps-complete button{padding:8px 15px;border:1px solid #cddace;border-radius:5px;background:#eef5ef;color:#2b694d;cursor:pointer}@media(max-width:600px){.wps-login-panel{padding:10px}.wps-complete main{margin:25px 14px}}
+
+.wps-login-panel [data-wps-status]:has([data-wps-profile-avatar]) { display: flex; align-items: flex-start; gap: 9px; }
+.wps-login-panel [data-wps-profile-avatar] {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  flex: 0 0 29px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #e2eee6;
+  color: #2b694d;
+}
+[data-wps-profile-avatar]::before { content: attr(data-wps-avatar-initial); }
+[data-wps-profile-avatar] img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+[data-wps-profile-avatar] img[data-wps-avatar-loaded] { opacity: 1; }

@@ -1,0 +1,35 @@
+services:
+  linkweave:
+    build: .
+    ports:
+      - "${PORT:-3210}:3210"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3210"
+      DATA_DIR: /app/data
+      WENSHU_TLS_NAMES: "${WENSHU_TLS_NAMES:-}"
+      WENSHU_PUBLIC_URL: "${WENSHU_PUBLIC_URL:-}"
+      WENSHU_LAN_DOMAIN: "${WENSHU_LAN_DOMAIN:-}"
+      WENSHU_MAX_CLIENTS: "${WENSHU_MAX_CLIENTS:-1024}"
+      WENSHU_PROJECT_CLIENTS: "${WENSHU_PROJECT_CLIENTS:-256}"
+      UV_THREADPOOL_SIZE: "${UV_THREADPOOL_SIZE:-16}"
+      WENSHU_AI_CLIENTS: "${WENSHU_AI_CLIENTS:-}"
+      WENSHU_PLUGIN_CATALOG_URL: "${WENSHU_PLUGIN_CATALOG_URL:-}"
+      WENSHU_PLUGIN_TRUSTED_KEYS: "${WENSHU_PLUGIN_TRUSTED_KEYS:-}"
+      WENSHU_PLUGIN_ADMIN_SECRET: "${WENSHU_PLUGIN_ADMIN_SECRET:-}"
+      WENSHU_PLUGIN_CONNECTIONS: "${WENSHU_PLUGIN_CONNECTIONS:-}"
+    volumes:
+      - "${WENSHU_DATA_DIR:-linkweave-data}:/app/data"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  linkweave-data:

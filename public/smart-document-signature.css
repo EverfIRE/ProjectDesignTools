@@ -1,0 +1,16 @@
+.sd-signature-cell, [data-signature-preview] { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.sd-signature-cell .sd-signature-ink { width: 60px; height: 28px; flex: 0 1 auto; }
+.sd-signature-ink path { fill: none; stroke: currentColor; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+.sd-signature-ink circle { fill: currentColor; }
+.sd-signature-actions { display: inline-flex; align-items: center; gap: 2px; }
+.sd-editor .sd-signature-cell button, .sd-reader .sd-signature-cell button { padding: 2px 4px; }
+.sd-signature-dialog { width: min(500px, 94vw); border: 1px solid var(--sd-line); border-radius: 10px; background: var(--sd-bg); color: var(--sd-text); }
+.sd-signature-dialog::backdrop { background: #16212b55; }
+.sd-signature-dialog > header, .sd-signature-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sd-signature-dialog h3 { margin-block: 0.4em; }
+[data-signature-library] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-block: 8px; }
+[data-signature-library] > button, .sd-signature-template { background: var(--sd-soft); border: 1px solid var(--sd-line); border-radius: 6px; }
+.sd-signature-template { display: flex; align-items: start; }
+.sd-signature-template [data-signature-select] { flex: 1; min-width: 0; }
+.sd-signature-template .sd-signature-ink { display: block; width: 100%; height: 52px; }
+[data-signature-canvas] { display: block; box-sizing: border-box; width: 100%; border: 1px solid var(--sd-line); background: #fff; touch-action: none; cursor: crosshair; margin-block: 8px; }

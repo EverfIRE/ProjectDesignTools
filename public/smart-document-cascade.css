@@ -1,0 +1,136 @@
+.sd-cascade-tag {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 7px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #edf2fa;
+  color: #375075;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+[data-cascade-cell] { display: block; min-width: 0; max-width: 100%; }
+.sd-editor button[data-cascade-open] {
+  display: flex;
+  width: 100%;
+  min-height: 24px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px;
+  text-align: left;
+}
+[data-cascade-open] > span:last-child,
+[data-cascade-open] [data-cascade-display]:not(.sd-cascade-tag) { color: var(--sd-muted); }
+[data-cascade-open] [data-cascade-display] { overflow: hidden; text-overflow: ellipsis; }
+.sd-cascade-picker {
+  position: fixed;
+  inset: auto;
+  z-index: 75;
+  max-width: min(640px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--sd-line);
+  border-radius: 7px;
+  background: var(--sd-bg);
+  color: var(--sd-text);
+  box-shadow: 0 8px 28px #24333f28;
+}
+.sd-cascade-menu-levels { display: flex; width: max-content; }
+.sd-cascade-menu-levels > section {
+  display: flex;
+  flex-direction: column;
+  width: 140px;
+  max-height: min(290px, 75vh);
+  padding: 6px;
+  border-right: 1px solid var(--sd-line);
+}
+.sd-cascade-menu-levels > section:last-child { border-right: 0; }
+.sd-cascade-menu-levels strong {
+  display: block;
+  padding: 5px 8px;
+  overflow: hidden;
+  color: var(--sd-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.sd-cascade-menu-levels section > div { overflow: auto; }
+.sd-cascade-menu-levels > p { margin: 8px 12px; }
+.sd-editor .sd-cascade-menu-levels button {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 4px 18px 4px 8px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+.sd-cascade-menu-levels [data-cascade-branch]::after {
+  position: absolute;
+  right: 6px;
+  content: '›';
+  color: var(--sd-muted);
+}
+.sd-editor .sd-cascade-menu-levels button[aria-pressed=true] { color: var(--sd-green); background: var(--sd-green-soft); }
+.sd-cascade-picker footer { padding: 4px 7px; border-top: 1px solid var(--sd-line); }
+.sd-cascade-settings {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--sd-line);
+  border-radius: 5px;
+}
+.sd-cascade-settings legend { color: var(--sd-muted); font-size: 12px; }
+.sd-cascade-settings [data-cascade-config-open] { justify-self: end; }
+.sd-editor .sd-cascade-settings [data-cascade-config-preview] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  min-width: 0;
+  min-height: 42px;
+  text-align: left;
+}
+.sd-cascade-settings [data-cascade-config-empty] { color: var(--sd-muted); border-style: dashed; }
+.sd-cascade-config-dialog:not([open]) { display: none; }
+.sd-panel.sd-cascade-config-dialog {
+  width: min(780px, calc(100vw - 24px));
+  max-height: min(85vh, 720px);
+  padding: 0;
+  color: var(--sd-text);
+}
+.sd-cascade-config-dialog::backdrop { background: #1b2a373d; }
+.sd-cascade-config-dialog > .sd-panel-body > .sd-inline-label { gap: 8px; margin-bottom: 12px; }
+.sd-cascade-config-dialog > footer {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--sd-line);
+}
+.sd-cascade-config-levels { display: flex; gap: 8px; min-width: 0; overflow: auto; padding: 2px; }
+.sd-cascade-config-levels section {
+  flex: 1 0 146px;
+  min-width: 146px;
+  padding: 7px;
+  border: 1px solid var(--sd-line);
+  border-radius: 5px;
+}
+.sd-cascade-config-levels ul { display: grid; gap: 4px; max-height: 220px; margin: 5px 0; padding: 0; overflow: auto; }
+.sd-cascade-config-levels p { margin: 8px 0; }
+.sd-cascade-config-levels li { display: flex; gap: 2px; align-items: center; }
+.sd-cascade-config-levels :is(input, textarea) { width: 100%; min-width: 0; }
+.sd-cascade-config-levels li input { flex: 1; font-size: 12px; }
+.sd-editor .sd-cascade-config-levels li button { min-height: 26px; padding: 0 4px; }
+.sd-editor .sd-cascade-config-levels li button[aria-pressed=true] { color: var(--sd-green); background: var(--sd-green-soft); }
+.sd-cascade-config-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.sd-editor .sd-cascade-config-actions button { min-height: 24px; padding: 2px 4px; font-size: 12px; }

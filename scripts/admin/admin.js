@@ -1,0 +1,308 @@
+'use strict';
+const byId=id=>document.getElementById(id);
+const set=(id,value)=>{byId(id).textContent=value??'—';};
+const icons={
+  network:'M9 2h6v6H9zM12 8v4M5 16v-4h14v4M2 16h6v6H2zM16 16h6v6h-6z',
+  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  sliders:'M3 6h5m4 0h9M3 18h9m4 0h5M8 3h4v6H8zM12 15h4v6h-4z',
+  file:'M5 2h10l4 4v16H5zM14 2v5h5M9 12h6M9 16h6',
+  external:'M14 3h7v7M21 3 10 14M10 5H4v15h15v-6',
+  logout:'M10 3H4v18h6M9 12h12m-5-5 5 5-5 5',
+  refresh:'M21 4v6h-6M3 20v-6h6M4 9a8.4 8.4 0 0 1 16-1l1 2M3 14l1 2a8.4 8.4 0 0 0 16-1',
+  server:'M3 3h18v7H3zM3 14h18v7H3zM7 6.5h2M7 17.5h2',
+  start:'M6 3v18l14-9z',stop:'M5 5h14v14H5z',
+  users:'M3 21v-2a6 6 0 0 1 12 0v2M9 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8M16 4c4 1 4 6 0 7m1 3q5 1 4 7',
+  folder:'M2 5h8l2 2h10v13H2zM2 10h20',
+  up:'M12 16V3m-6 6 6-6 6 6M4 14v6h16v-6',chip:'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',
+  copy:'M9 9h12v12H9zM15 6V3H3v12h3'
+};
+for(const mark of document.querySelectorAll('[data-icon]')){
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+  path.setAttribute('d',icons[mark.dataset.icon]);svg.append(path);mark.append(svg);
+}
+const config=byId('config'),field=name=>config.elements.namedItem(name);
+const controls=document.querySelectorAll('[data-control]');
+const labels={running:'运行中',stopped:'已停止',missing:'未安装',starting:'正在启动',stopping:'正在停止',unknown:'状态未知'};
+const time=value=>new Date(value).toLocaleTimeString('zh-CN',{hour12:false});
+function notice(message,error=false) {
+  set('notice',message);byId('notice').hidden=!message;byId('notice').classList.toggle('error',error);
+}
+function size(bytes){
+  if(!Number.isFinite(bytes))return '—';
+  const unit=Math.min(3,Math.floor(Math.log2(Math.max(1,bytes))/10));
+  return (bytes/1024**unit).toFixed(unit?1:0)+' '+['B','KiB','MiB','GiB'][unit];
+}
+const chart=byId('traffic');
+let samples=[],last=null;
+function draw(){
+  const w=chart.clientWidth,h=chart.clientHeight,ratio=window.devicePixelRatio||1;
+  if(!w||!h)return;
+  chart.width=w*ratio;chart.height=h*ratio;
+  const ctx=chart.getContext('2d');
+  ctx.scale(ratio,ratio);ctx.font='11px Segoe UI, sans-serif';ctx.fillStyle='#62776f';
+  const top=12,bottom=h-26,left=74,right=w-8;
+  const peak=Math.max(1024,...samples.map(p=>Math.max(p.inbound,p.outbound)));
+  const limit=2**Math.ceil(Math.log2(peak));
+  for(let i=0;i<5;i++){
+    const y=top+(bottom-top)*i/4;
+    ctx.beginPath();ctx.strokeStyle='#e3ece8';ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
+    ctx.fillText(size(limit*(4-i)/4),0,y+4);
+  }
+  for(let i=0;i<=4;i++){
+    if(w<370&&i%2)continue;
+    ctx.textAlign=i===4?'right':i?'center':'left';
+    ctx.fillText(i===4?'现在':(60-i*15)+' 秒前',left+(right-left)*i/4,h-3);
+  }
+  if(!samples.length){
+    ctx.textAlign='center';ctx.fillText(last?'等待下一次采样':'暂无运行数据',(left+right)/2,(top+bottom)/2-10);return;
+  }
+  for(const key of ['inbound','outbound']){
+    ctx.lineWidth=2;ctx.strokeStyle=key==='inbound'?'#128465':'#4675c0';ctx.beginPath();
+    const x=t=>right-(right-left)*(last.at-t)/60000;
+    let prior;
+    for(const sample of samples){
+      const y=bottom-(bottom-top)*sample[key]/limit;
+      if(!prior||sample.at-prior>8500)ctx.moveTo(Math.max(left,x(sample.from)),y);
+      ctx.lineTo(x(sample.at),y);prior=sample.at;
+    }
+    ctx.stroke();
+  }
+}
+new ResizeObserver(draw).observe(chart);
+function sample(r){
+  if(!r||last?.startedAt!==r.startedAt||r.at-last.at>12000){samples=[];last=r;}
+  if(r&&r.at-last.at>700){
+    const p={from:last.at,at:r.at};
+    for(const key of ['inbound','outbound'])p[key]=Math.max(0,(r[key]-last[key])*1000/(r.at-last.at));
+    samples=samples.filter(s=>s.at>=r.at-60000);samples.push(p);last=r;
+  }
+  for(const key of ['inbound','outbound'])set(key,samples.length?size(samples.at(-1)[key])+'/s':'—');
+  draw();
+}
+let key=location.hash.slice(1)||sessionStorage.getItem('admin-key')||'';
+if(location.hash)history.replaceState(null,'','/');
+let snapshot=null,base=null,dirty=false,busy=false,loading=false;
+function showLogs(){
+  const logs=snapshot?.logs||[],query=byId('log-search').value.toLowerCase();
+  const render=(id,lines)=>{
+    const list=byId(id);list.replaceChildren();
+    for(const line of lines){
+      const row=document.createElement('div'),stamp=document.createElement('time'),msg=document.createElement('span');
+      const parts=/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) (.*)$/.exec(line);
+      stamp.textContent=parts?parts[1].replace('T',' '):'';
+      msg.textContent=parts?parts[2]:line;
+      row.className='log';row.append(stamp,msg);list.append(row);
+    }
+    if(!lines.length)list.textContent=logs.length?'未找到匹配的日志。':'暂无可读取的日志。';
+  };
+  render('recent',logs.slice(0,3));render('log-list',logs.filter(line=>line.toLowerCase().includes(query)));
+}
+byId('log-search').oninput=showLogs;
+function buttons(){
+  const state=snapshot?.state,locked=busy||snapshot?.busy||!['running','stopped'].includes(state);
+  for(const b of controls){
+    b.hidden=b.dataset.control==='Start'?state!=='stopped':state==='stopped';
+    b.disabled=locked;
+  }
+  byId('apply').disabled=locked||!base||!dirty;
+  byId('reset').disabled=busy;byId('refresh').disabled=busy||loading;
+  byId('logout').disabled=busy;
+  for(const el of config.elements)if(el.name)el.disabled=busy||!base||(['domain','standardPorts'].includes(el.name)&&!field('enabled').checked)||
+    (el.name==='httpAddress'&&(field('host').value!=='0.0.0.0'||(!snapshot?.adapters?.length&&!base?.httpAddress)));
+}
+function populate(settings){
+  dirty=false;base=settings||null;
+  const ip=field('httpAddress'),choices=snapshot?.adapters||[];
+  ip.replaceChildren(new Option('关闭',''),...choices.map(a=>new Option(a.label+' · '+a.address,a.address)));
+  if(settings?.httpAddress&&!choices.some(o=>o.address===settings.httpAddress))
+    ip.add(new Option(settings.httpAddress+' · 网卡当前不可用',settings.httpAddress));
+  if(settings)for(const el of config.elements)if(el.name){
+    if(el.type==='checkbox')el.checked=settings[el.name]??el.defaultChecked;else el.value=settings[el.name]??'';
+  }
+  buttons();
+}
+function render(data){
+  snapshot=data;
+  byId('shell').hidden=false;byId('login').hidden=true;
+  const {state,settings:s,runtime:r}=data;
+  set('updated','更新于 '+time(Date.now()));set('state',labels[state]||labels.unknown);
+  byId('state').classList.toggle('live',!!r);
+  const elapsed=r?Math.max(0,Math.floor((r.at-r.startedAt)/1000)):0;
+  set('details',r?`v${r.version} · 已运行 ${Math.floor(elapsed/3600)} 小时 ${Math.floor(elapsed/60)%60} 分 ${elapsed%60} 秒`:
+      state==='missing'?'请先运行 start.bat 安装服务。':state==='running'?'尚未取得运行数据，请检查日志和证书。':'Windows 系统服务');
+  set('clients',r?.clients);set('connections',r?`上限 ${r.maxClients} · TCP 连接 ${r.connections}`:'');
+  set('projects',r?.projects);set('listed',r?'公开工程 '+r.listed:'');
+  set('uploads',r?.uploads);set('queued',r?'排队中的操作 '+r.queued:'');
+  set('memory',size(r?.rss));set('pid',r?'进程 ID '+r.pid:'');
+  set('host',s?s.host+':'+s.port:null);set('room-cap',r?.maxRoomClients??s?.projectClients);
+  set('directory',data.dataDir);set('storage-path',data.dataDir);
+  const direct=r?.lanHttp?.url;
+  const url=s?(direct||r?.publicUrl||'https://'+(s.enabled?s.domain:'127.0.0.1')+(s.port===443?'':':'+s.port)):null;
+  byId('lan-ip-row').hidden=!direct;
+  if(direct){set('lan-ip-url',direct);byId('lan-ip-url').href=direct;}
+  const hint=!s?.httpAddress?'已关闭。可在服务配置中选择网卡，允许同一子网的设备直接访问。':
+    !r?'等待服务启动后确认地址。':!direct?'尚未监听。请检查服务版本、所选网卡和端口占用。':
+    (r.lanHttp.standardError?'80 端口不可用，请保留链接中的备用端口。':'')+'请分享完整的 http:// 链接。无需安装客户端，传输未加密。';
+  set('lan-ip-status',hint);
+  set('url',url);byId('copy').disabled=!url;
+  byId('visit').hidden=!r||(!direct&&!url?.startsWith('https://'));
+  if(!byId('visit').hidden)byId('visit').href=localAccessUrl(s,url);
+  if(!dirty)populate(s);
+  buttons();sample(r);showLogs();
+}
+function logout(message=''){
+  lanPlan=null;lanRevision++;
+  key='';sessionStorage.removeItem('admin-key');byId('shell').hidden=true;byId('login').hidden=false;
+  snapshot=null;base=null;dirty=false;samples=[];last=null;set('login-error',message);notice('');
+  byId('key').value='';byId('key').focus();
+}
+async function request(payload){
+  const headers={Authorization:'Bearer '+key};
+  if(payload)headers['Content-Type']='application/json';
+  const res=await fetch(payload?'/control':'/status',{headers,method:payload?'POST':'GET',
+    body:payload?JSON.stringify(payload):undefined,signal:payload?undefined:AbortSignal.timeout(9000)});
+  const data=await res.json();
+  if(res.status===401)logout(data.error);
+  if(!res.ok)throw Error(data.error||'无法读取服务状态。');
+  return data;
+}
+async function refresh(reset=false){
+  if(!key||loading||busy)return;
+  const current=key;
+  loading=true;buttons();
+  try{
+    const data=await request();
+    if(key!==current||busy)return;
+    if(reset){dirty=false;notice('');}
+    sessionStorage.setItem('admin-key',key);byId('key').value='';render(data);
+  }catch(e){
+    if(key!==current)return;
+    if(!snapshot)logout(e.message);
+    else {set('updated','更新失败');notice('未能刷新，仍显示上次数据。'+e.message,true);}
+  }finally{loading=false;buttons();}
+}
+byId('login-form').onsubmit=e=>{e.preventDefault();key=byId('key').value.trim();refresh();};
+byId('logout').onclick=()=>logout();
+byId('refresh').onclick=()=>refresh();
+byId('reset').onclick=()=>refresh(true);
+async function copyAddress(id){
+  try{await navigator.clipboard.writeText(byId(id).textContent);notice('已复制访问地址。');}
+  catch{notice('无法访问剪贴板，请选中地址复制。',true);}
+}
+byId('copy').onclick=()=>copyAddress('url');
+byId('copy-ip').onclick=()=>copyAddress('lan-ip-url');
+byId('copy-mcp').onclick=()=>copyAddress('lan-mcp-url');
+for(const b of document.querySelectorAll('[data-tab],[data-go]'))b.onclick=()=>{
+  const id=b.dataset.tab||b.dataset.go;
+  for(const view of document.querySelectorAll('.view'))view.hidden=view.id!==id;
+  for(const tab of document.querySelectorAll('[data-tab]')){
+    if(tab.dataset.tab===id){tab.setAttribute('aria-current','page');set('title',tab.innerText);}
+    else tab.removeAttribute('aria-current');
+  }
+  window.scrollTo(0,0);draw();
+  if(id==='lan')void refreshLan();
+};
+let lanPlan=null,lanRevision=0;
+function localAccessUrl(settings,url){
+  return lanPlan?.url===url&&!lanPlan.matches?'https://127.0.0.1'+(new URL(url).port?':'+settings.port:''):url;
+}
+function selectAddress(){
+  const item=lanPlan?.options.find(i=>i.address===byId('lan-address').value);
+  byId('lan-selected').hidden=!item;
+  set('lan-mcp-url',item?item.url+'/#sha256='+lanPlan.fingerprint:'');
+  byId('lan-download').disabled=!item;
+  set('lan-message','');
+  const records=lanPlan?.dnsAddresses;
+  const dnsOk=!!records?.length&&records.every(ip=>item?ip===item.address:lanPlan.options.some(o=>o.address===ip));
+  const local=lanPlan.matches?'本机解析到 '+lanPlan.addresses.join('、')+'。':'本机解析异常。';
+  const dns=records==null?'未能核实内网 DNS。':!records.length?'DNS 未返回 A 记录，本机 hosts 只在本机生效。':
+    'DNS 返回 '+records.join('、')+'。'+(dnsOk?'':'请核实是否指向所选网卡。');
+  set('lan-result',(lanPlan.domain?local+dns:'使用内网 IP 接入 MCP。')+(lanPlan.warning||''));
+  byId('lan-result').classList.toggle('warn',!!lanPlan.domain&&(!lanPlan.matches||!dnsOk)||!!lanPlan.warning);
+  if(!item)return;
+  set('lan-direct',item.url);byId('lan-direct').href=item.url;
+  set('lan-record',lanPlan.domain?lanPlan.domain+'  →  '+item.address:'');
+}
+async function refreshLan(){
+  const revision=++lanRevision;
+  lanPlan=null;byId('lan-refresh').disabled=true;
+  byId('lan-endpoints').hidden=true;byId('lan-enroll').hidden=true;
+  set('lan-result','正在检测已生效的配置与本机域名解析…');
+  try{
+    const res=await fetch('/lan',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(10000)});
+    const plan=await res.json();
+    if(revision!==lanRevision)return;
+    if(!res.ok)throw Error(res.status===404?'管理进程需要更新。可先运行 repair-lan.cmd，或注销并重新打开管理页。':plan.error);
+    lanPlan=plan;
+    for(const element of document.querySelectorAll('[data-domain-only]'))element.hidden=!plan.domain;
+    set('lan-url',plan.url);set('lan-pin',plan.fingerprint);
+    const choose=byId('lan-address');
+    choose.replaceChildren(...plan.options.map(o=>new Option(o.label+' · '+o.address,o.address)));
+    if(plan.options.length>1){
+      choose.prepend(new Option('请选择其他电脑可访问的网卡',''));choose.value='';
+    }
+    byId('lan-endpoints').hidden=false;byId('lan-enroll').hidden=false;selectAddress();
+    if(plan.url)byId('visit').href=snapshot.runtime?.lanHttp?.url||localAccessUrl(snapshot.settings,plan.url);
+  }catch(e){if(revision===lanRevision)set('lan-result',e.message);}
+  finally{if(revision===lanRevision)byId('lan-refresh').disabled=false;}
+}
+byId('lan-address').onchange=selectAddress;
+byId('lan-refresh').onclick=refreshLan;
+byId('lan-download').onclick=async()=>{
+  if(!lanPlan||!byId('lan-address').value)return;
+  const address=byId('lan-address').value,{url,fingerprint}=lanPlan,revision=lanRevision;
+  byId('lan-download').disabled=byId('lan-address').disabled=true;
+  set('lan-message','正在通过所选网卡核实 HTTPS 地址和证书…');
+  try{
+    const res=await fetch('/lan-kit',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+      body:JSON.stringify({address,url,fingerprint}),signal:AbortSignal.timeout(20000)});
+    if(!res.ok)throw Error((await res.json()).error);
+    const blob=await res.blob();
+    if(revision!==lanRevision)return;
+    const link=document.createElement('a');link.href=URL.createObjectURL(blob);
+    link.download='Luojian-LAN-'+address+'.zip';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    set('lan-message','验证通过。已请求浏览器下载接入包。');
+  }catch(e){if(revision===lanRevision)set('lan-message',e.message);}
+  finally{byId('lan-address').disabled=false;byId('lan-download').disabled=!byId('lan-address').value;}
+};
+async function operate(action,settings){
+  if(busy||snapshot?.busy)return;
+  const isConfig=action==='configure',running=snapshot.state==='running';
+  const move=isConfig&&settings.dataDir.toLowerCase()!==base.dataDir.toLowerCase();
+  const title=({Start:'启动服务',Stop:'停止服务',Restart:'重启服务',configure:running?'保存并重启服务':'保存服务配置'})[action];
+  const dialog=byId('confirm');
+  set('confirm-title',title);set('continue',title);
+  const impact=running?(snapshot.runtime?`当前有 ${snapshot.runtime.clients} 条在线协作连接。`:'当前连接数未知。')+
+    (action==='Stop'?'停止后，用户将暂时无法访问工程。':'服务重启会断开现有连接。'):'';
+  set('impact',impact+(move?`将复制数据到 ${settings.dataDir}，逐个校验后切换，保留原目录。切换期间请勿修改文件。新目录对应独立工作空间，浏览器可能需要重新加入，原有本地记录仍保留在原工作空间。`:'')+'继续后请确认 Windows 管理员提示。');
+  if(isConfig&&settings.httpAddress){
+    byId('impact').textContent+=' 将在 '+settings.httpAddress+' 启用未加密的 HTTP，密码和内容可能被截取。仅限可信的专用或域网络，允许本地子网访问本程序的 TCP 80，若被占用则使用 3212。';
+  }
+  dialog.returnValue='';dialog.showModal();
+  await new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+  if(dialog.returnValue!=='ok')return;
+  busy=true;buttons();notice(move?'正在等待确认或复制并校验数据，请勿重复操作。':'正在等待确认或执行服务操作。');
+  try{
+    const data=await request({action,settings});
+    if(isConfig)dirty=false;
+    render(data);notice(title+'已完成。');
+  }catch(e){notice(e.message,true);}
+  finally{busy=false;buttons();}
+}
+for(const b of controls)b.onclick=()=>operate(b.dataset.control);
+config.oninput=()=>{dirty=true;buttons();};
+config.onsubmit=e=>{
+  e.preventDefault();if(!base||!dirty)return;
+  const values={...base};
+  for(const el of config.elements)if(el.name)values[el.name]=el.type==='checkbox'?el.checked:el.type==='number'?el.valueAsNumber:el.value.trim();
+  values.dataDir=values.dataDir.replaceAll('/','\\').replace(/\\+$/,'');
+  if(values.host==='127.0.0.1')values.httpAddress='';
+  if(values.httpAddress&&values.httpAddress!==base.httpAddress&&snapshot.state!=='running')return notice('请先启动服务，再启用 IP 直连。',true);
+  if(values.projectClients>values.maxClients)return notice('单工程连接上限不能超过全站上限。',true);
+  if(JSON.stringify(base)===JSON.stringify(values)){populate(base);notice('配置没有变化。');return;}
+  operate('configure',values);
+};
+if(key)refresh();else logout();
+setInterval(()=>{if(!document.hidden)refresh();},4000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});

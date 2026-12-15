@@ -1,0 +1,271 @@
+{
+  "format": "wenshu-resource",
+  "version": 1,
+  "resource": {
+    "type": "smartTable",
+    "name": "资料整理计划",
+    "smartTable": {
+      "version": 1,
+      "activeTableId": "tasks",
+      "tables": [
+        {
+          "id": "tasks",
+          "title": "资料整理计划",
+          "description": "合成演示数据，可自由编辑。",
+          "fields": [
+            {
+              "id": "task",
+              "title": "事项",
+              "type": "text",
+              "required": true,
+              "width": 280
+            },
+            {
+              "id": "status",
+              "title": "状态",
+              "type": "select",
+              "width": 140,
+              "options": [
+                "未开始",
+                "进行中",
+                "已完成"
+              ],
+              "defaultValue": "未开始"
+            },
+            {
+              "id": "priority",
+              "title": "优先级",
+              "type": "select",
+              "width": 110,
+              "options": [
+                "高",
+                "中",
+                "低"
+              ]
+            },
+            {
+              "id": "start",
+              "title": "开始日期",
+              "type": "date",
+              "width": 150
+            },
+            {
+              "id": "end",
+              "title": "结束日期",
+              "type": "date",
+              "width": 150
+            },
+            {
+              "id": "progress",
+              "title": "进度",
+              "type": "progress",
+              "width": 100
+            },
+            {
+              "id": "notes",
+              "title": "备注",
+              "type": "longText",
+              "width": 280
+            }
+          ],
+          "records": [
+            {
+              "id": "record_1",
+              "values": {
+                "task": "整理资料目录",
+                "status": "已完成",
+                "priority": "高",
+                "start": "2026-11-02",
+                "end": "2026-11-04",
+                "progress": 100,
+                "notes": "核对分类与命名"
+              }
+            },
+            {
+              "id": "record_2",
+              "values": {
+                "task": "确认字段结构",
+                "status": "已完成",
+                "priority": "高",
+                "start": "2026-11-03",
+                "end": "2026-11-06",
+                "progress": 100,
+                "notes": "验证必填项与状态选项"
+              }
+            },
+            {
+              "id": "record_3",
+              "values": {
+                "task": "导入历史记录",
+                "status": "进行中",
+                "priority": "高",
+                "start": "2026-11-05",
+                "end": "2026-11-09",
+                "progress": 65,
+                "notes": "预览数据后再确认转换"
+              }
+            },
+            {
+              "id": "record_4",
+              "values": {
+                "task": "完善查看视图",
+                "status": "进行中",
+                "priority": "中",
+                "start": "2026-11-06",
+                "end": "2026-11-11",
+                "progress": 40,
+                "notes": "按同一份记录切换看板与日历"
+              }
+            },
+            {
+              "id": "record_5",
+              "values": {
+                "task": "检查页面引用",
+                "status": "进行中",
+                "priority": "中",
+                "start": "2026-11-07",
+                "end": "2026-11-12",
+                "progress": 20,
+                "notes": "确认引用更新与组件尺寸"
+              }
+            },
+            {
+              "id": "record_6",
+              "values": {
+                "task": "录入补充信息",
+                "status": "未开始",
+                "priority": "低",
+                "start": "2026-11-10",
+                "end": "2026-11-13",
+                "progress": 0,
+                "notes": "可使用表单视图"
+              }
+            },
+            {
+              "id": "record_7",
+              "values": {
+                "task": "核对导出备份",
+                "status": "未开始",
+                "priority": "高",
+                "start": "2026-11-12",
+                "end": "2026-11-16",
+                "progress": 0,
+                "notes": "在新工程中回读校验"
+              }
+            },
+            {
+              "id": "record_8",
+              "values": {
+                "task": "汇总交付资料",
+                "status": "未开始",
+                "priority": "中",
+                "start": "2026-11-16",
+                "end": "2026-11-18",
+                "progress": 0,
+                "notes": "记录验收结果与未决问题"
+              }
+            }
+          ],
+          "views": [
+            {
+              "id": "view_grid",
+              "title": "表格",
+              "type": "grid",
+              "options": {
+                "titleFieldId": "task",
+                "groupFieldId": "status",
+                "dateFieldId": "start",
+                "startFieldId": "start",
+                "endFieldId": "end",
+                "summaries": {
+                  "task": "filled",
+                  "progress": "average"
+                }
+              }
+            },
+            {
+              "id": "view_kanban",
+              "title": "看板",
+              "type": "kanban",
+              "options": {
+                "titleFieldId": "task",
+                "groupFieldId": "status",
+                "dateFieldId": "start",
+                "startFieldId": "start",
+                "endFieldId": "end",
+                "summaries": {
+                  "task": "filled",
+                  "progress": "average"
+                }
+              }
+            },
+            {
+              "id": "view_calendar",
+              "title": "日历",
+              "type": "calendar",
+              "options": {
+                "titleFieldId": "task",
+                "groupFieldId": "status",
+                "dateFieldId": "start",
+                "startFieldId": "start",
+                "endFieldId": "end",
+                "summaries": {
+                  "task": "filled",
+                  "progress": "average"
+                }
+              }
+            },
+            {
+              "id": "view_gantt",
+              "title": "甘特",
+              "type": "gantt",
+              "options": {
+                "titleFieldId": "task",
+                "groupFieldId": "status",
+                "dateFieldId": "start",
+                "startFieldId": "start",
+                "endFieldId": "end",
+                "summaries": {
+                  "task": "filled",
+                  "progress": "average"
+                }
+              }
+            },
+            {
+              "id": "view_gallery",
+              "title": "画册",
+              "type": "gallery",
+              "options": {
+                "titleFieldId": "task",
+                "groupFieldId": "status",
+                "dateFieldId": "start",
+                "startFieldId": "start",
+                "endFieldId": "end",
+                "summaries": {
+                  "task": "filled",
+                  "progress": "average"
+                }
+              }
+            },
+            {
+              "id": "view_form",
+              "title": "表单",
+              "type": "form",
+              "options": {
+                "titleFieldId": "task",
+                "groupFieldId": "status",
+                "dateFieldId": "start",
+                "startFieldId": "start",
+                "endFieldId": "end",
+                "summaries": {
+                  "task": "filled",
+                  "progress": "average"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

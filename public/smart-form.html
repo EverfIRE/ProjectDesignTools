@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,noarchive">
+  <meta name="theme-color" content="#f1f5f2">
+  <title>表单 · 络简</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/smart-form-fill.css">
+  <link rel="stylesheet" href="/smart-document-barcode.css">
+  <link rel="stylesheet" href="/smart-document-signature.css">
+  <link rel="stylesheet" href="/smart-document-rating.css">
+  <link rel="stylesheet" href="/smart-document-date-picker.css">
+  <link rel="stylesheet" href="/smart-document-time-picker.css">
+  <link rel="stylesheet" href="/smart-document-record-link-picker.css">
+  <link rel="stylesheet" href="/smart-document-record-link-list-settings.css">
+  <link rel="stylesheet" href="/theme.css">
+  <script type="module" src="/theme-runtime.js"></script>
+</head>
+<body>
+  <header class="sf-brand"><img src="/favicon.svg" alt="" width="28" height="28"><span>络简</span></header>
+  <main class="sf-sheet" aria-labelledby="form-title">
+    <header class="sf-title">
+      <h1 id="form-title" data-form-title tabindex="-1">表单</h1>
+      <p data-form-description hidden></p>
+    </header>
+    <form autocomplete="off" hidden>
+      <fieldset class="sf-questions" data-form-questions></fieldset>
+      <section class="sf-outputs" data-form-outputs hidden aria-labelledby="form-outputs-title">
+        <h2 id="form-outputs-title">关联结果</h2>
+        <div class="sf-output-list" data-form-output-list></div>
+        <button type="button" data-form-output-retry hidden>重试读取结果</button>
+      </section>
+      <section class="sf-form-history" data-form-old-answers hidden aria-label="原表单中的回答">
+        <h2>原表单中的回答</h2>
+        <p>以下回答保留在当前页面。请按更新后的题目重新填写。</p>
+        <dl></dl>
+      </section>
+      <button type="submit" class="sf-primary" data-form-submit>提交</button>
+    </form>
+    <p class="sf-status" data-form-status role="status">正在加载表单…</p>
+    <div class="sf-actions">
+      <button type="button" data-form-login hidden>登录 WPS</button>
+      <button type="button" data-form-refresh hidden>重新加载</button>
+    </div>
+    <noscript><p>请启用 JavaScript 后填写表单。</p></noscript>
+  </main>
+  <script type="module" src="/smart-form-fill.js"></script>
+</body>
+</html>

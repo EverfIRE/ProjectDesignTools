@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {mkdir,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
+
+const win=process.platform==='win32';
+async function scratch(t) {
+  const base=await mkdtemp(path.join(os.tmpdir(),'luojian service-'));
+  t.after(()=>rm(base,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
+  return base;
+}
+// Use a disposable host directory and the named service SID, without modifying SCM.
+function ps(cmd,env) {
+  const code=`$ProgressPreference='SilentlyContinue';$ErrorActionPreference='Stop'
+    $env:PSModulePath="$PSHOME\\Modules"
+    [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+    . .\\scripts\\service-runtime.ps1
+    ${cmd}`;
+  return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-OutputFormat','Text','-EncodedCommand',Buffer.from(code,'utf16le').toString('base64')],
+    {encoding:'utf8',windowsHide:true,stdio:'pipe',env:{...process.env,...env},timeout:30000}).trim();
+}
+
+test('Windows service uses its verified Node copy, reports the failing path and releases its data directory',{skip:!win},async t=>{
+  const base=await scratch(t);
+  const exe=path.join(base,'LuojianService.exe'),runtime=path.join(base,'node.exe');
+  const config=path.join(base,'service.json'),logs=path.join(base,'logs'),log=path.join(logs,'service.log');
+  const data=path.join(base,'test data');
+  await mkdir(logs);await mkdir(data);
+  execFileSync(path.join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),
+    ['/nologo','/target:exe','/reference:System.ServiceProcess.dll','/reference:System.Web.Extensions.dll','/out:'+exe,path.resolve('scripts/LuojianService.cs')],{windowsHide:true});
+  await writeFile(runtime,'outdated');
+  const vars={LJ_FILE:runtime,LJ_NODE:process.execPath,LJ_LOG:log};
+  ps(String.raw`$source=Find-LuojianNode $env:LJ_NODE
+    Test-LuojianRelease (Get-Location).ProviderPath
+    Sync-LuojianNode $source $env:LJ_FILE
+    $mtime=[IO.File]::GetLastWriteTimeUtc($env:LJ_FILE)
+    Sync-LuojianNode $source $env:LJ_FILE
+    if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $env:LJ_FILE).Hash -or
+        [IO.File]::GetLastWriteTimeUtc($env:LJ_FILE) -ne $mtime) { throw 'Runtime was not verified or an unchanged binary was replaced' }`,vars);
+  const settings={Node:runtime,Root:process.cwd(),DataDir:data,NodeSource:'old user profile',HostSourceHash:'changed',Host:'127.0.0.1',Port:0,Lan:false,MaxClients:1024,ProjectClients:256};
+  const missing=path.join(base,'absent');
+  for(const [extra,reason] of [[{Node:missing},'Node.js executable'],[{Root:missing},'server entry'],[{DataDir:missing},'data directory']]){
+    await writeFile(config,JSON.stringify({...settings,...extra}));
+    const offset=(await readFile(log).catch(()=>Buffer.alloc(0))).length;
+    const result=spawnSync(exe,['--probe'],{windowsHide:true,encoding:'utf8',timeout:15000});
+    assert.equal(result.status,1);
+    const output=ps('Show-LuojianStartError $env:LJ_LOG '+offset,vars);
+    assert.ok(output.includes(reason)&&output.includes(missing),output);
+    assert.equal(output.split('\n').length,1);
+  }
+  assert.equal((await readdir(base)).includes('absent'),false);
+  await writeFile(config,JSON.stringify(settings));
+  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('WENSHU_')));
+  execFileSync(exe,['--probe'],{windowsHide:true,timeout:40000,env});
+  const logContents=await readFile(log,'utf8');
+  assert.match(logContents,/Server listening, child PID/);
+  assert.match(logContents,/Server stopped, exit code 0/);
+  assert.equal((await readdir(data)).some(n=>n.endsWith('.lock')||n.startsWith('.service-check-')),false);
+});
+
+test('Windows service repair grants only service SID access to a restricted deployment and preserves its data',{skip:!win},async t=>{
+  if(ps("if(Get-Service -Name LuojianWorkspace -ErrorAction SilentlyContinue){'installed'}")!=='installed')return t.skip('service SID unavailable');
+  const base=await scratch(t);
+  const root=path.join(base,'app'),host=path.join(base,'service'),data=path.join(base,'independent data');
+  for(const [where,names] of [[root,['server/index.js','public/index.html','node_modules/ws/index.js','node_modules/ws/package.json','package.json','lan.config.json']],
+      [host,['logs/service.log','node.exe','LuojianService.exe','service.json']],[data,['projects/keep.txt']]]){
+    for(const name of names){const file=path.join(where,name);await mkdir(path.dirname(file),{recursive:true});await writeFile(file,'keep');}
+  }
+  const env={LJ_ROOT:root,LJ_HOST:host,LJ_DATA:data};
+  const result=ps(String.raw`
+    $sid=[Security.Principal.NTAccount]::new('NT SERVICE\LuojianWorkspace').Translate([Security.Principal.SecurityIdentifier])
+    $entry=Join-Path $env:LJ_ROOT 'server\index.js'
+    $acl=Get-Acl -LiteralPath $entry
+    $acl.SetAccessRuleProtection($true,$true)
+    Set-Acl -LiteralPath $entry -AclObject $acl
+    foreach ($n in 1..2) {Set-LuojianServiceAccess $env:LJ_ROOT $env:LJ_HOST $env:LJ_DATA}
+    foreach ($item in @($entry,"$env:LJ_ROOT\public\index.html","$env:LJ_ROOT\node_modules\ws\index.js","$env:LJ_HOST\node.exe","$env:LJ_HOST\service.json","$env:LJ_HOST\logs\service.log","$env:LJ_DATA\projects\keep.txt")){
+      $rules=@((Get-Acl -LiteralPath $item).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference -eq $sid -and $_.AccessControlType -eq 'Allow' })
+      if (!$rules) {throw "Missing service SID grant: $item"}
+      $modify=$item.EndsWith('.log') -or $item.EndsWith('.txt')
+      if ($modify -ne [bool]($rules[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData)) {throw "Invalid rights: $item"}
+    }
+    'verified'`,env);
+  assert.equal(result,'verified');
+  assert.equal(await readFile(path.join(data,'projects','keep.txt'),'utf8'),'keep');
+});

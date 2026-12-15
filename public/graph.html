@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<meta name="description" content="络简 · 图表编辑。支持自由画布、Mermaid 源码与局域网协作。">
+<meta name="theme-color" content="#247c6e"><title>络简 · 图表编辑</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/project-manager.css"><link rel="stylesheet" href="/workspace-navigation.css"><link rel="stylesheet" href="/webgl.css">
+<link rel="stylesheet" href="/context-menu.css"><link rel="stylesheet" href="/resource-library.css"><link rel="stylesheet" href="/resource-access.css"><link rel="stylesheet" href="/theme.css"><script type="module" src="/theme-runtime.js"></script><link rel="stylesheet" href="/profile.css"><link rel="stylesheet" href="/collaboration.css"></head>
+<body>
+<div class="app-shell">
+<aside id="workspace-sidebar" class="sidebar wiki-sidebar" aria-label="工作空间导航"></aside>
+<button class="graph-sidebar-scrim" data-action="toggle-sidebar" aria-label="收起导航"></button>
+<section class="main-shell">
+<header class="topbar">
+  <div class="breadcrumb"><button class="icon-button graph-nav-toggle" data-action="toggle-sidebar" aria-label="打开导航"><span data-icon="menu"></span></button><a id="wiki-return" href="/#/home" title="返回来源页面"><span data-icon="arrow"></span></a><span data-icon="folder" data-size="17"></span><button id="breadcrumb-project" data-action="projects">工程</button><span class="slash">/</span><span id="breadcrumb-doc">协作工作流</span></div>
+  <div class="top-actions"><span class="save-state" id="save-state"><i></i><span>本地工程</span><button class="text-link" type="button" id="local-project-recoveries" hidden>查看工程草稿</button></span><div class="avatars" id="avatars"></div><button class="button quiet" data-action="join-project"><span data-icon="users" data-size="16"></span> 加入项目</button><button class="button primary" data-action="share"><span data-icon="lock" data-size="15"></span> 协作 <span data-icon="down" data-size="12"></span></button></div>
+</header>
+<section class="workspace-heading">
+ <div><div class="title-row"><h1 id="doc-title" title="双击修改图表名称">协作工作流</h1><button class="icon-button" data-action="doc-menu" title="图表选项" aria-label="图表选项"><span data-icon="more"></span></button></div><p id="doc-subtitle" hidden></p></div>
+ <button class="button outline" data-action="export"><span data-icon="download" data-size="17"></span> 导出图表</button>
+</section>
+<div class="workspace-bar">
+ <label class="edge-line-type" hidden><span>线型</span><select id="edge-line-type" aria-label="连线线型" title="选中连线后切换线型"><option value="auto">自动</option><option value="curve">曲线</option><option value="straight">直线</option><option value="polyline">折线</option></select></label>
+ <button type="button" class="button plain small" id="reset-edge-bend" hidden>重置走向</button>
+ <div class="segmented" role="tablist" aria-label="图表视图"><button class="active" data-action="view-canvas" role="tab" aria-selected="true"><span data-icon="nodes" data-size="16"></span> 图形画布</button><button data-action="view-preview" role="tab" aria-selected="false"><span data-icon="eye" data-size="16"></span> Mermaid 预览</button></div>
+ <div class="bar-actions"><button class="button plain" id="router-back" data-action="router-back" hidden>返回跳转前</button><button class="button plain" id="router-insert" data-action="router-insert" title="创建 NameRouter 入口和出口" hidden>跳转对</button><button id="undo-btn" class="icon-button" data-action="undo" title="撤销 Ctrl+Z" aria-label="撤销" disabled><span data-icon="undo" data-size="17"></span></button><button id="redo-btn" class="icon-button" data-action="redo" title="重做 Ctrl+Shift+Z" aria-label="重做" disabled><span data-icon="redo" data-size="17"></span></button><span class="bar-divider"></span><button class="button plain" data-action="layout"><span data-icon="layout" data-size="17"></span> 自动排布 <span data-icon="down" data-size="12"></span></button><button class="icon-button" data-action="toggle-inspector" title="切换侧栏" aria-label="切换侧栏"><span data-icon="settings" data-size="17"></span></button></div>
+</div>
+<div class="editor-grid" id="editor-grid">
+ <div class="canvas-wrap">
+  <div id="canvas-stage" class="canvas-stage">
+   <div class="empty-canvas"><div data-icon="nodes" data-size="34"></div><h2>从一个节点开始</h2><p>双击空白处，或点击下方的 ＋</p><button class="button primary" data-action="add-node">添加第一个节点</button></div>
+   <div class="canvas-bottom-left"><div class="zoom-controls"><button class="icon-button small" data-action="zoom-out" title="缩小" aria-label="缩小"><span data-icon="minus" data-size="16"></span></button><button id="zoom-level" data-action="reset-zoom">100%</button><button class="icon-button small" data-action="zoom-in" title="放大" aria-label="放大"><span data-icon="plus" data-size="16"></span></button><span></span><button class="icon-button small" data-action="fit" title="适应画布 F" aria-label="适应画布"><span data-icon="fit" data-size="16"></span></button></div></div>
+   <div class="floating-tools" role="toolbar" aria-label="画布工具">
+    <button class="tool active" data-tool="select" title="选择 V" aria-label="选择工具"><span data-icon="cursor" data-size="20"></span><kbd>V</kbd></button><button class="tool" data-tool="hand" title="平移 H / 按住空格" aria-label="平移工具"><span data-icon="hand" data-size="20"></span><kbd>H</kbd></button><span class="tool-divider"></span><button class="tool" data-tool="node" title="添加节点 N" aria-label="添加节点工具"><span data-icon="plus" data-size="23"></span><kbd>N</kbd></button><button class="tool" data-tool="connect" title="连接 C：拖动或依次点击两个连接点" aria-label="连线工具"><span data-icon="edge" data-size="21"></span><kbd>C</kbd></button><span class="tool-divider"></span><button class="tool" data-action="group" title="将选中节点分组" aria-label="节点分组"><span data-icon="group" data-size="20"></span></button>
+   </div>
+   <div class="minimap-wrap"><svg id="minimap" viewBox="0 0 144 88" aria-label="画布缩略图"></svg><span>全局视图</span></div>
+  </div>
+  <div id="mermaid-preview" class="mermaid-preview" hidden><div class="preview-heading"><span data-icon="eye" data-size="18"></span><span>标准 Mermaid 渲染</span><small>其他 Markdown 工具中的布局可能不同</small></div><div id="preview-content" class="preview-content"></div></div>
+  <footer class="canvas-status"><span id="graph-stats">0 个节点 <i>·</i> 0 条关系</span><span id="graph-kind" class="graph-kind">自由关系图</span><span class="status-hint" id="status-hint">双击节点编辑 · 拖拽移动 · 空格平移</span></footer>
+ </div>
+ <aside class="inspector" id="inspector" aria-label="图表编辑面板">
+  <div class="inspector-tabs" role="tablist"><button class="active" data-inspector="properties" role="tab" aria-selected="true"><span data-icon="settings" data-size="16"></span> 属性</button><button data-inspector="code" role="tab" aria-selected="false"><span data-icon="code" data-size="16"></span> Markdown</button></div>
+  <section id="properties-panel" class="properties-panel"></section>
+  <section id="code-panel" class="code-panel" hidden><div class="code-intro"><strong>Mermaid 源码</strong><p>画布修改会实时生成 Mermaid 文本。<br>也可以直接修改代码，再应用到画布。</p></div><div class="code-toolbar"><span><i></i> MERMAID</span><button class="icon-button small" data-action="copy-code" title="复制 Markdown 代码块" aria-label="复制代码块"><span data-icon="copy" data-size="15"></span></button></div><div class="code-editor-wrap"><div id="code-lines" class="code-lines">1</div><textarea id="code-editor" spellcheck="false" aria-label="Mermaid 源码" wrap="off"></textarea></div><div id="code-state" class="code-state">与画布同步</div><div class="code-buttons"><button class="button primary" data-action="apply-code">应用到画布</button><button class="button quiet" data-action="reset-code">重置</button></div><label class="check-row"><input type="checkbox" id="include-layout" checked> 在导出中保留手动布局</label><div class="code-note"><span data-icon="lock" data-size="14"></span><p>布局以 Mermaid 注释保存。<br>不影响其他工具解析图形关系。</p></div></section>
+ </aside>
+</div>
+</section>
+</div>
+<div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+<dialog id="modal" class="modal"><div id="modal-body"></div></dialog>
+<div id="menu" class="dropdown-menu" hidden></div>
+<input type="file" id="import-file" accept=".xmind,.mm,.opml,.txt,.md,.markdown,.mmd,.mermaid,.json,text/plain,application/json,application/zip" hidden>
+<script type="module" src="/app.js"></script>
+</body></html>
