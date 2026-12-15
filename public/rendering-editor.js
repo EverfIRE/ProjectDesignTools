@@ -21,5 +21,6 @@ export async function openRenderingEditor(options) {
   function close(){dispose();dialog.close();dialog.remove();onClose?.();}
   dialog.querySelector('[data-close]').onclick=close;
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
+  options.bindPeers?.(dialog);
   return {close};
 }

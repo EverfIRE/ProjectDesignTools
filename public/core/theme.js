@@ -27,8 +27,8 @@ const fields = [
   ['dangerSoft', '错误底色', '错误提示与删除按钮的底色。', '主题与状态'],
   ['codeBackground', '代码底色', '代码块与 JSON 源编辑区域。', '代码与画布'],
   ['codeText', '代码文字', '代码编辑区的默认文字颜色。', '代码与画布'],
-  ['canvas', '画布底色', '关系图工作台的底色；不改节点与连线内容。', '代码与画布'],
-  ['canvasGrid', '画布网点', '关系图工作台及主题预览中的网点颜色。', '代码与画布'],
+  ['canvas', '画布底色', '白板、关系图和函数绘图的画布背景。', '代码与画布'],
+  ['canvasGrid', '画布网点', '白板、关系图和函数绘图的网点或网格线。', '代码与画布'],
 ];
 export const THEME_FIELDS = Object.freeze(fields.map(([key, label, description, group, optional = false]) => Object.freeze({ key, label, description, group, optional })));
 

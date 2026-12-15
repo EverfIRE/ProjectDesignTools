@@ -2,7 +2,7 @@ import { collectProjectResources, filterResources, RESOURCE_TYPES } from './core
 import { CREATABLE_RESOURCE_TYPES } from './core/resource-references.js';
 import {esc} from './core/escape-html.js';
 import {boundsOf} from './board/board-geometry.js';
-import {drawBoard} from './board/board-render.js';
+import {boardPalette, drawBoard} from './board/board-render.js';
 
 import {renderedMediaURL} from './local-media.js';
 import {mountContextMenu} from './context-menu.js';
@@ -14,7 +14,8 @@ const creatableKinds = new Set(CREATABLE_RESOURCE_TYPES.map(type => type.kind));
 const controllers = new WeakMap();
 const PAGE_SIZE = 40;
 const paths = {
-  image: '<rect x="2" y="3" width="20" height="18" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m3 18 5-4 4 3 5-6 5 6"/>',
+  cube:'<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>',
+ image: '<rect x="2" y="3" width="20" height="18" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m3 18 5-4 4 3 5-6 5 6"/>',
   video: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 8 6 4-6 4z"/>',
   smartTable: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
   visualBoard: '<rect x="2" y="3" width="20" height="15" rx="2"/><path d="M9 21h6M12 18v3M6 13l3-4 4 3 4-5"/>',
@@ -87,6 +88,7 @@ function previewHTML(resource) {
     : `<span class="resource-library__media-symbol">${icon('visualBoard', 36)}</span>`;
   if (['spreadsheet','smartTable'].includes(resource.kind)) return `<span class="resource-library__sheet"><span class="resource-library__sheet-name">${esc(preview.sheetName)}</span><span class="resource-library__sheet-grid"><span class="resource-library__cell resource-library__cell--head"></span>${(preview.columns || []).map(column => `<span class="resource-library__cell resource-library__cell--head">${esc(column)}</span>`).join('')}${(preview.rows || []).map((row, index) => `<span class="resource-library__cell resource-library__cell--head">${(preview.rowStart || 1) + index}</span>${row.map(cell => `<span class="resource-library__cell">${esc(cell)}</span>`).join('')}`).join('')}</span></span>`;
   if (resource.kind === 'image') return `<img class="resource-library__media" src="${esc(renderedMediaURL(preview.url))}" alt="" loading="lazy">`;
+  if (resource.kind === 'model') return `<span class="resource-library__media-symbol">${icon('cube',37)}</span>`;
   if (resource.kind === 'video') return `<span class="resource-library__media-symbol">${icon('video',37)}</span>`;
   if (resource.kind === 'graph') return graphPreview(preview);
   if (resource.kind === 'plot') return `<span class="resource-library__formulas"><span class="resource-library__dimension">${esc(preview.mode || '2D')}</span>${(preview.expressions || []).map(expression => `<span class="resource-library__formula"><i style="background:${/^#[a-f\d]{6}$/i.test(expression.color) ? expression.color : '#648357'}"></i><code>${esc(expression.formula)}</code></span>`).join('') || '<span>尚未填写表达式</span>'}</span>`;
@@ -180,6 +182,7 @@ export function mountResourceLibrary(container, options = {}) {
   }
   function paintBoards() {
     if (state.view !== 'grid') return;
+    const palette = boardPalette(container.ownerDocument?.documentElement);
     for (const canvas of container.querySelectorAll('[data-resource-board]')) {
       const elements = records.find(record => record.id === canvas.dataset.resourceBoard)?.preview.elements;
       const bounds = elements && boundsOf(elements);
@@ -187,10 +190,12 @@ export function mountResourceLibrary(container, options = {}) {
       const ctx = canvas.getContext('2d');
       if (!ctx) continue;
       const zoom = Math.min(2, (canvas.width - 64) / bounds.w, (canvas.height - 56) / bounds.h);
+      ctx.resetTransform();
+      ctx.clearRect(0,0,canvas.width,canvas.height);
       ctx.translate(canvas.width / 2, canvas.height / 2);
       ctx.scale(zoom, zoom);
       ctx.translate(-bounds.x - bounds.w / 2, -bounds.y - bounds.h / 2);
-      drawBoard(ctx, elements, zoom);
+      drawBoard(ctx, elements, zoom, {palette});
     }
   }
   function paint({ resetScroll = false } = {}) {
@@ -205,7 +210,7 @@ export function mountResourceLibrary(container, options = {}) {
     for (const button of container.querySelectorAll('[data-resource-category]')) button.setAttribute('aria-pressed', pressed(button.dataset.resourceCategory === state.category));
     for (const count of container.querySelectorAll('[data-resource-category-count]')) count.textContent = String(counts.get(count.dataset.resourceCategoryCount) || 0);
     const resultCount = query('[data-resource-count]'); if (resultCount) resultCount.textContent = unavailable ? '项目数据不可用' : countText(data);
-    const results = query('[data-resource-results]'); if (results) { results.innerHTML = resultsHTML(records, state, data, settings()); if (resetScroll) results.scrollTop = 0; }
+    const results = query('[data-resource-results]'); if (results) { results.innerHTML = resultsHTML(records, state, data, settings()); if (resetScroll) results.scrollTop = 0; options.onResults?.(); }
     paintBoards();
     const pagination = query('[data-resource-pagination]'); if (pagination) { pagination.innerHTML = paginationHTML(data); pagination.hidden = data.pages <= 1; }
     const name = query('[data-resource-project-name]'); if (name) { name.textContent = String(project?.name || ''); name.hidden = !project?.name; }
@@ -334,6 +339,7 @@ export function mountResourceLibrary(container, options = {}) {
   };
   try { readProject(); } catch (error) { project = null; records = []; unavailable = true; message = `资料读取失败：${error.message || '请重新打开资料列表。'}`; failure = true; }
   container.innerHTML = renderResourceLibrary(records, { ...settings(), projectName: project?.name, showClose: !!options.onClose });
+  container.ownerDocument?.addEventListener?.('wenshu:themechange', paintBoards);
   paintBoards();
   const contextMenu = options.isContextCurrent && mountContextMenu({
     root: container,
@@ -373,6 +379,7 @@ export function mountResourceLibrary(container, options = {}) {
     getState: () => ({ ...state }),
     destroy() {
       if (destroyed) return; destroyed = true;
+      container.ownerDocument?.removeEventListener?.('wenshu:themechange', paintBoards);
       if (timer !== null) clearTimeout(timer);
       if (dragging) onDragEnd();
       contextMenu?.destroy();

@@ -92,6 +92,14 @@ export function mountContextMenu({root = globalThis.document, resolveContext, al
     }
   }
 
+  // Scrolling a result into view or opening a dialog can queue a scroll or
+  // visualViewport event for the next frame, after the menu is already open.
+  // Dismiss only when the geometry has changed since the menu was positioned.
+  function viewportKey() {
+    const v = view?.visualViewport;
+    return v && [v.offsetLeft, v.offsetTop, v.width, v.height, v.scale].join(',');
+  }
+
   function position(state, point) {
     const viewport = view?.visualViewport;
     const viewportLeft = Math.max(0, viewport?.offsetLeft || 0), viewportTop = Math.max(0, viewport?.offsetTop || 0);
@@ -189,6 +197,11 @@ export function mountContextMenu({root = globalThis.document, resolveContext, al
     const bounds = target.getBoundingClientRect?.() || {left: 0, bottom: 0};
     const hasCoordinates = Number.isFinite(event.clientX) && Number.isFinite(event.clientY);
     position(state, keyboard || !hasCoordinates ? {x: bounds.left, y: bounds.bottom} : {x: event.clientX, y: event.clientY});
+    state.viewport = viewportKey();
+    state.scroll = new Map();
+    for (let el = target; el; el = el.parentElement) {
+      if (Number.isFinite(el.scrollTop)) state.scroll.set(el, [el.scrollLeft, el.scrollTop]);
+    }
     focusRow(available(state)[0]);
     if (!available(state).length) focus(menu);
     observer?.observe(root, {childList: true, subtree: true});
@@ -231,13 +244,19 @@ export function mountContextMenu({root = globalThis.document, resolveContext, al
   listen(doc, 'keydown', menuKey, true);
   listen(doc, 'pointerdown', event => { if (active && !active.menu.contains(event.target)) close(); }, true);
   listen(doc, 'wheel', event => { if (active && !active.menu.contains(event.target)) close(); }, {capture: true, passive: true});
-  listen(doc, 'scroll', event => { if (active && !active.menu.contains(event.target)) close(); }, true);
+  listen(doc, 'scroll', event => {
+    if (!active || active.menu.contains(event.target)) return;
+    const el = event.target === doc ? doc.scrollingElement : event.target;
+    const before = active.scroll?.get(el);
+    if (!before || before[0] !== el.scrollLeft || before[1] !== el.scrollTop) close();
+  }, true);
   listen(doc, 'click', preventTrailingDoubleClick, true);
   listen(doc, 'dblclick', preventTrailingDoubleClick, true);
   listen(doc, 'visibilitychange', () => { if (doc.hidden) close(); });
   for (const type of ['hashchange', 'popstate', 'pagehide', 'resize', 'blur']) listen(view, type, () => close());
-  listen(view?.visualViewport, 'resize', () => close());
-  listen(view?.visualViewport, 'scroll', () => close());
+  for (const type of ['resize', 'scroll']) listen(view?.visualViewport, type, () => {
+    if (active && active.viewport !== viewportKey()) close();
+  });
   return {
     close,
     refresh,

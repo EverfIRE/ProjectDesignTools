@@ -132,11 +132,21 @@ test('copy and repeat canvas pastes create connected nodes', {skip:!executable,t
   await b.evaluate('document.querySelector("[data-action=add-node]").click()');
   const [original]=(await b.graph()).nodes;
   await b.click(`.node[data-node="${original.id}"] .node-body`);
+  // macOS resolves editing commands in the native application menu. CDP
+  // key events bypass that menu, so supply the corresponding browser command.
+  const mac=await b.evaluate('/Mac/.test(navigator.platform)');
+  await b.evaluate(`{window.clipboardEvents=[];
+    for(const type of ['copy','paste'])window.addEventListener(type,e=>{
+      if(e.isTrusted&&e.defaultPrevented)clipboardEvents.push(type);
+    });
+  }`);
   for(const key of ['c','v']){
     for(const type of ['keyDown','keyUp']){
-      await b.send('Input.dispatchKeyEvent',{type,key,code:'Key'+key.toUpperCase(),windowsVirtualKeyCode:key.toUpperCase().charCodeAt(0),modifiers:2});
+      const commands=mac&&type==='keyDown'?[key==='c'?'Copy':'Paste']:undefined;
+      await b.send('Input.dispatchKeyEvent',{type,key,code:'Key'+key.toUpperCase(),windowsVirtualKeyCode:key.toUpperCase().charCodeAt(0),modifiers:mac?4:2,commands});
     }
   }
+  assert.deepEqual(await b.evaluate('clipboardEvents'),['copy','paste']);
   let current=await b.graph();
   assert.equal(current.nodes.length,2);
   let source=current.nodes.find(node=>node.id!==original.id);
@@ -162,4 +172,20 @@ test('copy and repeat canvas pastes create connected nodes', {skip:!executable,t
     assert.ok(current.edges.some(edge=>edge.source===source.id&&edge.target===added.id));
     source=added;
   }
+});
+
+test('graph canvas follows live theme switches without rewriting node colors',{skip:!executable,timeout:60000},async t=>{
+  const b=await launch(t);
+  await b.evaluate(`(()=>{const clipboardData=new DataTransfer();clipboardData.setData('text/plain','默认节点');document.querySelector('.graph-svg').dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));})()`);
+  await b.wait('document.querySelector(".graph-svg .node-body")');
+  const before=await b.graph();
+  const colors=id=>b.evaluate(`(async()=>{const {applyTheme}=await import('/theme-runtime.js'),{THEME_PRESETS}=await import('/core/theme.js');
+    applyTheme(THEME_PRESETS.find(p=>p.id==='${id}').theme,document);
+    const body=document.querySelector('.graph-svg .node-body'), label=document.querySelector('.graph-svg .node-label');
+    return [getComputedStyle(body).fill,getComputedStyle(label).fill,getComputedStyle(document.querySelector('.canvas-stage')).backgroundColor,body.getAttribute('fill')];})()`);
+  const light=await colors('wenshu-green'), dark=await colors('slate-dark');
+  assert.notEqual(dark[0],light[0]);
+  assert.deepEqual(dark.slice(1),['rgb(228, 237, 246)','rgb(23, 34, 45)',light[3]]);
+  assert.deepEqual(await colors('wenshu-green'),light);
+  assert.deepEqual(await b.graph(),before);
 });

@@ -165,3 +165,14 @@ test('20,000 board elements split into bounded valid commits and permit undo at 
   assert.ok(boardOf(partial).elements.some(item => item.parentId === 'f'));
   assert.ok(boardOf(partial).elements.some(item => item.kind === 'media' && !item.parentId));
 });
+
+test('UTF-8 limits split non-ASCII commits even when character count is below the operation budget',()=>{
+  const target=createVisualBoard({elements:Array.from({length:170},(_,i)=>({
+    kind:'note',id:'u'+i,x:i,y:20,w:150,h:130,text:'测试'.repeat(2000),
+  }))});
+  const plan=planBoardEdit('b',empty,target,1);
+  assert.ok(plan.op.upsert.length>0&&plan.op.upsert.length<target.elements.length);
+  assert.ok(Buffer.byteLength(JSON.stringify([plan.op]))<=1_800_000);
+  const overLimit=createVisualBoard({elements:Array.from({length:720},(_,i)=>({...target.elements[0],id:'v'+i}))});
+  assert.throws(()=>planBoardEdit('b',empty,overLimit,1),/大小限制/);
+});

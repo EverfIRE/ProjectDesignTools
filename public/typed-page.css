@@ -9,7 +9,7 @@
 #typed-spreadsheet-editor .ws-editor-grid{min-height:100px;flex:1}
 #typed-smart-document-editor{min-height:0;flex:1;display:flex;flex-direction:column;overflow:hidden}
 #typed-smart-document-editor>.sd-editor{height:100%;min-height:0;flex:1;max-width:none;border:0;border-radius:0}
-.typed-page-notice{margin:0;padding:10px 20px;background:#eef5ec;color:#365848;line-height:1.6;flex:none;font-size:13px;border-bottom:1px solid var(--line,#dce5d7)}
-.typed-page-notice.is-error{background:#fff4e3;color:#89500c}
+.typed-page-notice{margin:0;padding:10px 20px;background:var(--w-primary-soft,#eef5ec);color:var(--w-text,#365848);line-height:1.6;flex:none;font-size:13px;border-bottom:1px solid var(--line,#dce5d7)}
+.typed-page-notice.is-error{background:var(--w-warning-soft,#fff4e3);color:var(--w-warning,#89500c)}
 .typed-page-notice[hidden]{display:none}
 @media(max-width:740px){.new-page-kinds{grid-template-columns:1fr}.typed-page-view{min-height:440px}.typed-page-notice{padding:8px 12px}}

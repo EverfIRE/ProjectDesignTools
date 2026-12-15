@@ -4037,7 +4037,7 @@ test('rich text preserves formatted headings and pasted literal text through edi
   assert.match(await h.evaluate(`document.querySelector('[data-rich-text-outline]').textContent`), /周会纪要/);
   await h.shot('smart-rich-text-editor');
   await h.evaluate(`document.querySelector('[data-rich-text-apply]').click()`);
-  assert.match(await h.evaluate(`document.querySelector('[data-record-row=a] [data-rich-text-open]').textContent`), /周会纪要/);
+  assert.match(await h.evaluate(`document.querySelector('[data-record-row=a] [data-rich-text-summary]').textContent`), /周会纪要/);
   assert.equal(await h.evaluate('await editor.save()'), true);
   const stored = await h.evaluate(`persisted[0].tables[0].records[0].values['${id}']`);
   assert.equal(stored.format, 'wenshu-rich-text');
@@ -9576,4 +9576,112 @@ test('batch expressions preview filtered writes, reject invalid input atomically
   await h.evaluate('await reopen(false)');
   assert.equal(await h.evaluate("document.querySelector('[data-action=batch]')"), null);
   assert.deepEqual(await h.evaluate('editor.getDocument().tables[0].records.map(r=>r.values.amount)'), [2,15]);
+});
+
+test('rich text inline formatting keeps structured content and the advanced and read-only paths', { skip:!executable, timeout:60000 }, async t => {
+  const {evaluate,send} = await setup(t);
+  await evaluate(`(async()=>{
+    sample.tables[0].fields.push({id:'notes',title:'富文本',type:'richText'});
+    sample.tables[0].records[0].values.notes={format:'wenshu-rich-text',nodes:[{tag:'h2',children:['标题']},{tag:'p',children:['原文']}]};
+    await reopen();
+  })()`);
+  const point=async selector=>evaluate(`(()=>{
+    const el=document.querySelector('${selector}');
+    el.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+    const rect=el.getBoundingClientRect();
+    return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};
+  })()`);
+  const click=async(selector,count=1)=>{
+    const position=await point(selector);
+    for(let clickCount=1;clickCount<=count;clickCount++)for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,button:'left',clickCount,...position});
+  };
+  const row='[data-record-row=a] ';
+  await click(row+'[data-rich-text-summary]',2);
+  assert.equal(await evaluate(`document.activeElement.matches('[data-rich-inline-body]')&&!document.querySelector('[data-smart-rich-text-dialog]')`),true);
+  await send('Input.insertText',{text:'继续编辑'});
+  await evaluate(`getSelection().selectAllChildren(document.activeElement.querySelector('p'))`);
+  await click(row+'[data-style=bold]');
+  assert.equal(await evaluate(`document.activeElement.querySelector('b,strong')?.textContent`),'原文继续编辑');
+  await evaluate('document.activeElement.blur()');
+  assert.equal(await evaluate('await editor.save()'),true);
+  assert.equal(await evaluate('persisted[0].tables[0].records[0].values.notes.nodes[0].tag'),'h2');
+  await click(row+'[data-rich-text-open]');
+  assert.equal(await evaluate(`document.querySelector('[data-smart-rich-text-dialog] [data-rich-text-content] b')?.textContent`),'原文继续编辑');
+  await evaluate(`(()=>{
+    document.querySelector('[data-rich-text-apply]').click();
+    document.querySelector('[data-record-row=a] [data-action=record-menu]').click();
+    document.querySelector('[data-panel-form] [data-action=record-detail]').click();
+  })()`);
+  await click('.sd-record-detail [data-rich-text-summary]',2);
+  assert.equal(await evaluate(`document.activeElement.matches('.sd-record-detail [data-rich-inline-body]')`),true);
+  await send('Input.insertText',{text:'记录详情'});
+  await evaluate('document.activeElement.blur()');
+  assert.match(await evaluate(`document.querySelector('.sd-record-detail [data-rich-text-summary]').textContent`),/记录详情/);
+  await evaluate('await reopen(false)');
+  assert.equal(await evaluate(`!!document.querySelector('.sd-rich-quick,[data-rich-inline-body]')`),false);
+});
+
+test('smart document themes update open editors, previews, forms and views without changing authored colors', {skip: !executable, timeout:60000}, async t=>{
+  const {evaluate} = await setup(t);
+  await evaluate(`(async()=>{
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = '/theme.css';
+    await new Promise((resolve,reject)=>{link.onload=resolve;link.onerror=reject;document.head.append(link)});
+    const {applyTheme} = await import('/theme-runtime.js');
+    const {THEME_PRESETS} = await import('/core/theme.js');
+    const dark = THEME_PRESETS.find(p=>p.id==='slate-dark').theme;
+    window.changeColors = overrides => applyTheme({...dark,colors:{...dark.colors,...overrides}},document);
+    window.q = selector => document.querySelector(selector);
+    window.paint = selector => {
+      if(!q(selector))throw Error('Missing '+selector);
+      const style=getComputedStyle(q(selector));
+      return [style.color,style.backgroundColor];
+    };
+    const table=sample.tables[0];
+    table.fields.push({id:'notes',type:'richText',title:'笔记'},{id:'files',type:'attachment',title:'附件'});
+    table.fields[1].optionColors=[{value:'待办',color:'#eeaa66'}];
+    table.records[0].cellStyles={title:{fillColor:'#ffeebb',textColor:'#601716'},amount:{fillColor:'#fffccc'}};
+    table.records[0].values.notes={format:'wenshu-rich-text',nodes:[{tag:'p',children:[{tag:'span',color:'#edaacc',children:['正文']}]},{tag:'pre',children:['test()']}]};
+    table.views.find(v=>v.id==='gantt').options.timelineColor='#bbccdd';
+    await reopen();
+    showReader();
+    changeColors();
+    window.original=JSON.stringify(editor.getDocument());
+  })()`);
+  const ink='rgb(228, 237, 246)',base='rgb(28, 38, 49)',raised='rgb(35, 48, 61)',input='rgb(21, 32, 43)';
+  const check=async(selector,bg,fg)=>{
+    const [color,background]=await evaluate(`paint('${selector}')`);
+    if(bg)assert.equal(background,bg,selector);
+    if(fg)assert.equal(color,fg,selector);
+  };
+  const row='#app [data-record-row=a] ';
+  await check('.sd-editor',base,ink);
+  await check('.sd-grid thead th[data-field-id=title]',raised);
+  await check(row+'[data-grid-field-id=title]','rgb(255, 238, 187)','rgb(96, 23, 22)');
+  await check(row+'input[data-cell-field=title]','rgba(0, 0, 0, 0)','rgb(96, 23, 22)');
+  await check(row+'input[data-cell-field=amount]',null,'rgb(0, 0, 0)');
+  await check('#reader [data-record-row=a] .sd-tag','rgb(238, 170, 102)');
+  await evaluate(`q('${row}[data-attachment-open]').click()`);
+  await check('.sd-attachment-panel',base,ink);
+  await evaluate(`changeColors({surface:'#222244',text:'#ddeecc',primary:'#ddcc88'})`);
+  await check('.sd-attachment-panel','rgb(34, 34, 68)','rgb(221, 238, 204)');
+  await evaluate(`(()=>{q('[data-attachment-close]').click();q('${row}[data-rich-text-open]').click();})()`);
+  await check('.sd-rich-text-dialog','rgb(34, 34, 68)','rgb(221, 238, 204)');
+  await evaluate(`(()=>{window.rich=q('[data-rich-text-content]');rich.focus();changeColors();})()`);
+  assert.equal(await evaluate('document.activeElement===rich'),true);
+  await check('.sd-rich-text-dialog',base,ink);
+  await check('[data-rich-text-content] span',null,'rgb(237, 170, 204)');
+  await check('[data-rich-text-content] pre','rgb(17, 27, 37)','rgb(188, 223, 207)');
+  await evaluate(`(()=>{q('[data-rich-text-apply]').click();q('${row}[data-action=record-menu]').click();q('[data-panel-form] [data-action=record-detail]').click();})()`);
+  await check('.sd-record-detail',base,ink);
+  await check('.sd-record-detail input[data-cell-field=title]',input,ink);
+  await evaluate(`q('.sd-record-detail [data-action=detail-close]').click()`);
+  for(const [view,selector] of [['kanban','.sd-kanban .sd-record-card'],['gallery','.sd-gallery .sd-record-card'],['calendar','.sd-calendar-day:not(.is-outside)'],['gantt','.sd-gantt-row > .sd-gantt-lead'],['form','.sd-form-view form']]){
+    await evaluate(`await editor.selectView('${view}')`);
+    await check('#app '+selector,base,ink);
+    if(view==='gantt')assert.equal(await evaluate(`getComputedStyle(q('.sd-gantt')).getPropertyValue('--sd-timeline-bg').trim()`),'#bbccdd');
+  }
+  await evaluate("await editor.selectView('grid')");
+  assert.equal(await evaluate('JSON.stringify(editor.getDocument())===original'),true);
 });

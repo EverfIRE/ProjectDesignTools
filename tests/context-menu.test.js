@@ -99,6 +99,7 @@ class Surface {
 function harness(options = {}) {
   const doc = new Surface('#document'); doc.nodeType = 9; doc.ownerDocument = null;
   const view = new Surface('#window', doc); view.innerWidth = options.width ?? 800; view.innerHeight = options.height ?? 600;
+  if (options.viewport) view.visualViewport = Object.assign(new Surface('#viewport', doc), options.viewport);
   doc.defaultView = view; doc.parentNode = view;
   doc.documentElement = new Surface('html', doc); doc.append(doc.documentElement);
   doc.body = new Surface('body', doc); doc.documentElement.append(doc.body); doc.activeElement = doc.body;
@@ -256,6 +257,29 @@ test('outside pointer, wheel, scrolling, navigation and source mutations dismiss
     openAt(h); h.emit(h.view, event); assert.equal(h.menu(), null, event);
   }
   openAt(h); h.setCurrent('b'); h.mutate(); assert.equal(h.menu(), null);
+  h.controller.destroy();
+});
+
+test('scroll and visual viewport events queued before opening do not dismiss a newly positioned menu', () => {
+  const h = setup({viewport: {width: 800, height: 600, offsetTop: 0, offsetLeft: 0, scale: 1}});
+  h.root.scrollTop = 123;
+  h.root.scrollLeft = 8;
+  openAt(h);
+  h.emit(h.root, 'scroll');
+  h.emit(h.view.visualViewport, 'resize');
+  h.emit(h.view.visualViewport, 'scroll');
+  assert.ok(h.menu());
+  h.root.scrollLeft++;
+  h.emit(h.root, 'scroll');
+  assert.equal(h.menu(), null);
+  openAt(h);
+  h.view.visualViewport.height--;
+  h.emit(h.view.visualViewport, 'resize');
+  assert.equal(h.menu(), null);
+  openAt(h);
+  h.view.visualViewport.offsetTop++;
+  h.emit(h.view.visualViewport, 'scroll');
+  assert.equal(h.menu(), null);
   h.controller.destroy();
 });
 

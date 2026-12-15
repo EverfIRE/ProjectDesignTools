@@ -36,7 +36,7 @@ function fixture({home=true,dirty=true,shared=false}={}){
   draftWriter:'draft_test',isDraftWriter,rememberEditorDraftWriter(){},
   flushDrafts:()=>{result.flushes++;},persistDrafts:()=>{result.persistedDrafts++;return true;},persistHomeDraft:()=>{result.persistedHome++;return true;},
   getEditorPanelExpanded:()=>true,$:selector=>selector==='#main-content'?main:selector==='#sidebar'?sidebar:null,
-  window:{open(){},history},document:{querySelector:()=>null},navigatePage(){},navigateResource(){},
+  window:{open(){},history},document:Object.assign(new EventTarget(),{querySelector:()=>null}),queueMicrotask,navigatePage(){},navigateResource(){},
  };
  vm.runInNewContext(section('function pageGraphContextSnapshot(','async function openResourceSource(')+section('async function openResourceSource(','function requirePageInsertion(')+'\nthis.openResourceSource=openResourceSource;',scope);
  return {scope,session,model,state,storage,location,history,result,main,open:()=>scope.openResourceSource({kind:'graph',docId:'flow',projectId:model.id})};

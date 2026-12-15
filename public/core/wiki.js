@@ -12,6 +12,7 @@ export const RESOURCE_BLOCK_TYPES=Object.freeze(['diagram',...RESOURCE_KINDS]);
 export function createBlock(type = 'markdown', options = {}) {
   return {
     id: options.id ?? makeId('block'), type,
+    ...(type==='model'&&options.modelNotes!==undefined?{modelNotes:structuredClone(options.modelNotes)}:{}),
     ...(options.unconfigured!==undefined?{unconfigured:options.unconfigured}:{}),
     ...(options.height !== undefined && options.height !== null ? {height: options.height} : {}),
     span: options.span ?? 12, content: options.content ?? '', caption: options.caption ?? '',

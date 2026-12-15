@@ -1,3 +1,4 @@
+import {markSheetCells,sheetLocation} from './spreadsheet-peers.js';
 import { normalizeWorkbook, createWorkbook, cellAddress, parseCellAddress, SPREADSHEET_LIMITS } from './core/spreadsheet.js';
 import { createFormulaEngine, formatCellValue } from './core/spreadsheet-formula.js';
 import { selectionRect, selectedAddresses, rawCellInput, setCellInputs, clearCells, formatCells, mergeCells, unmergeCells, parseTsv, serializeTsv, pasteCells, offsetFormula, changeSheetAxis, addSheet, renameSheet, deleteSheet, resizeDimension } from './core/spreadsheet-edit.js';
@@ -19,7 +20,9 @@ export function mountSpreadsheetEditor(container, options={}) {
   const rect=()=>selectionRect(anchor,head);
   const dirty=()=>formulaDirty||!!(sheetRename&&sheetRename.input.value!==sheetRename.previous)||!!(inline&&inline.input.value!==rawCellInput(sheet().cells[cellAddress(inline.row,inline.column)]))||JSON.stringify(workbook)!==saved;
   const announce=(text,error=false)=>{message.textContent=text;message.classList.toggle('is-error',error);};
-  const viewport=mountSheetViewport(scroller,{workbook,sheetId,selection:rect(),editable});
+  let peers=[];
+  const mark=()=>markSheetCells(scroller,sheetId,peers);
+  const viewport=mountSheetViewport(scroller,{workbook,sheetId,selection:rect(),editable,onRender:mark});
   const historyPush=()=>{const snapshot=JSON.stringify(workbook);undo.push(snapshot);historyBytes+=snapshot.length;while(undo.length>40||historyBytes>8*1024*1024){historyBytes-=undo.shift().length;}redo=[];};
   function toolbar() {
     const active=sheet().cells[cellAddress(anchor.row,anchor.column)]||{},state=editor.querySelector('.ws-save-state');
@@ -29,6 +32,7 @@ export function mountSpreadsheetEditor(container, options={}) {
     for(const b of editor.querySelectorAll('[data-ws-action]')){const action=b.dataset.wsAction;b.disabled=busy&&action!=='close'||!editable&&!['close','export-xlsx','export-csv'].includes(action)||(action==='undo'&&!undo.length)||(action==='redo'&&!redo.length)||(action==='sheet-delete'&&workbook.sheets.length<2);}
     for(const e of editor.querySelectorAll('[data-ws-format],[data-ws-align],[data-ws-color]'))e.disabled=busy||!editable;
     formula.readOnly=busy||!editable;
+    options.onSelection?.(sheetLocation(sheetId,rect(),!!inline||formulaDirty));
     options.onState?.({dirty:dirty(),busy,editable});
     const format=editor.querySelector('[data-ws-format]');format.value=[...format.options].some(o=>o.value===(active.numberFormat||''))?(active.numberFormat||''):'';
     editor.querySelector('[data-ws-align]').value=active.style?.align||'left';
@@ -187,6 +191,7 @@ export function mountSpreadsheetEditor(container, options={}) {
     if(!inline)viewport.update({editable});tabs();toolbar();
   }
   return {getWorkbook:()=>normalizeWorkbook(workbook),destroy,save,requestClose,isDirty:dirty,isBusy:()=>busy,setEditable,
+    setPeers(value){peers=value;mark();},
     setTitle(value){editor.querySelector('h2').textContent=value;options.title=value;},
     acknowledge(value){saved=JSON.stringify(normalizeWorkbook(value));toolbar();},
   };

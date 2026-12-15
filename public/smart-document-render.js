@@ -389,6 +389,9 @@ export function richTextCellMarkup(field, raw, attrs = '', editable = false) {
   const summary = plainSmartRichText(value).replace(/\s+/g, ' ').trim();
   const content = value == null ? '' : esc(JSON.stringify(value));
   const input = editable ? `<input type="hidden" data-rich-text-value ${attrs} value="${content}">` : '';
+  if (editable && attrs.includes('data-cell-record=')) {
+    return `<span class="sd-rich-text-cell sd-rich-quick" data-smart-rich-text-cell data-rich-text-title="${esc(field.title)}">${input}<span data-rich-text-summary tabindex="0" title="双击或按 Enter 编辑文字">${esc(summary || '待添加富文本内容')}</span><button type="button" data-rich-text-open data-write aria-haspopup="dialog" aria-label="高级编辑${esc(field.title)}" title="高级编辑">↗</button></span>`;
+  }
   return `<span class="sd-rich-text-cell" data-smart-rich-text-cell data-rich-text-title="${esc(field.title)}"${editable ? '' : ` data-rich-text-content="${content}"`}>${input}<button type="button" data-rich-text-open${editable ? ' data-write' : ''} aria-haspopup="dialog" aria-label="${editable ? '编辑' : '查看'}${esc(field.title)}"><span data-rich-text-summary>${esc(summary || (editable ? '待添加富文本内容' : '查看富文本'))}</span><span aria-hidden="true">↗</span></button></span>`;
 }
 export function attachmentPreviewURL(file) {
@@ -853,9 +856,10 @@ function renderGrid(projection, context) {
       if (i === firstFieldColumn && (leading || addChild)) content = `<div class="sd-child-leading">${leading}<div class="sd-child-value">${content}</div>${addChild}</div>`;
       const { fillColor, textColor } = record.cellStyles?.[field.id] ?? {};
       const background = fillColor ?? colorFor(record, field, options, fieldsById);
-      const style = [background && `background-color:${background}`, textColor && `color:${textColor}`].filter(Boolean).join(';');
-      const transferAddress = !context.preview ? ` data-grid-field-id="${esc(field.id)}" tabindex="-1"` : '';
-      return `<td${transferAddress}${cellAttributes(i, style)}${textColor ? ' data-smart-cell-text-color' : ''}${generated ? ' data-generated-cell' : ''} class="${issues?.length ? ' has-error' : ''}"${issues?.length ? ` title="${esc(issues.map(issue => issue.message).join('\n'))}"` : ''}>${content}${issues?.length && !formulaError ? `<span class="sd-cell-error" data-smart-issue role="img" aria-label="${esc(issues.map(i=>i.message).join('；'))}">!</span>` : ''}</td>`;
+      const ink = textColor || (background && readableInk(background));
+      const style = [background && `background-color:${background}`, ink && `color:${ink}`].filter(Boolean).join(';');
+      const transferAddress = ` data-grid-field-id="${esc(field.id)}"${context.preview ? '' : ' tabindex="-1"'}`;
+      return `<td${transferAddress}${cellAttributes(i, style)}${background ? ' data-smart-cell-fill' : ''}${textColor ? ' data-smart-cell-text-color' : ''}${generated ? ' data-generated-cell' : ''} class="${issues?.length ? ' has-error' : ''}"${issues?.length ? ` title="${esc(issues.map(issue => issue.message).join('\n'))}"` : ''}>${content}${issues?.length && !formulaError ? `<span class="sd-cell-error" data-smart-issue role="img" aria-label="${esc(issues.map(i=>i.message).join('；'))}">!</span>` : ''}</td>`;
     }).join('')}</tr>`;
   };
   const renderGroups = items => items.map(group => {

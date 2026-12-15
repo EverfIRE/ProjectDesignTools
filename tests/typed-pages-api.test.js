@@ -25,14 +25,14 @@ async function harness(t){
  assert.equal(created.status,201,JSON.stringify(created.data));
  const session=created.data,base=`/api/v1/projects/${session.project.id}`;
  const joined=await request(`${base}/join`,{body:{password:'reader-secret',nickname:'读者',role:'reader'}});assert.equal(joined.status,200);
- return {session,resource,reader:joined.data,base,request,api:(route,options={})=>request(base+route,{token:session.token,...options})};
+ return {session,resource,reader:joined.data,base,origin,request,api:(route,options={})=>request(base+route,{token:session.token,...options})};
 }
 
 test('discoverable schemas include typed pages, full grid widths, instance heights and layout guards',()=>{
  const defs=getAutomationSchema().$defs,create=getActionCatalog().find(item=>item.name==='page.create').parameters;
  assert.deepEqual(defs.Page.properties.kind.enum,['document','spreadsheet','smartTable','board','graph']);
  assert.ok(defs.Page.properties.resourceId);assert.ok(defs.Page.properties.docId);
- assert.deepEqual(create.properties.kind.enum,['document','spreadsheet','smartTable']);
+ assert.deepEqual(create.properties.kind.enum,['document','spreadsheet','smartTable','board']);
  assert.deepEqual(defs.Edge.properties.lineType.enum,['auto','curve','straight','polyline']);
  for(const properties of [defs.Block.properties,defs.Home.properties.modules.items.properties]){
   assert.deepEqual(properties.span,{type:'integer',minimum:1,maximum:12});
@@ -44,7 +44,7 @@ test('discoverable schemas include typed pages, full grid widths, instance heigh
 
 test('typed page actions create canonical sources and Markdown import keeps them atomic',async t=>{
  const h=await harness(t),project=h.session.project;
- for(const kind of ['spreadsheet','smartTable']){
+ for(const kind of ['spreadsheet','smartTable','board']){
   const compiled=compileAction(project,'page.create',{kind,title:'新页面',id:`new_${kind}`});
   assert.deepEqual(compiled.ops.map(op=>op.kind),['resource:add','page:add']);
   assert.deepEqual(compiled.ops.at(-1).page.blocks,[]);
@@ -98,4 +98,103 @@ test('resize actions preserve the auto-height compare value and normalize resets
  assert.deepEqual(resize.ops[0].expected,{span:8,height:null});
  const resized=applyOperations(withBlock,resize.ops),reset=compileAction(resized,'block.update',{pageId:'normal_page',blockId:'auto_block',patch:{height:null}});
  assert.equal(Object.hasOwn(applyOperations(resized,reset.ops).pages[1].blocks[1],'height'),false);
+});
+
+const boardFrame = {kind:'frame',id:'frame',x:0,y:0,w:600,h:400,title:'阶段'};
+const boardNote = {kind:'note',id:'note',parentId:'frame',x:40,y:50,w:100,h:60,text:'草稿'};
+const boardLine = {kind:'edge',id:'line',from:'frame',to:'note'};
+const addElement = element => ({type:'element:add',element});
+const patchElement = (elementId,patch) => ({type:'element:update',elementId,patch});
+const dropElement = elementId => ({type:'element:remove',elementId});
+const newBoard = {type:'visualBoard',id:'shared_board',name:'白板',board:{version:1,elements:[boardFrame,boardNote,boardLine]}};
+
+test('board actions preview, save and retry one revision, edit through aliases and reject stale edits',async t=>{
+ const h=await harness(t);
+ const run=body=>h.api('/actions',{body});
+ const request={requestId:'board_batch',expectedRevision:0,action:'project.batch',args:{steps:[
+  {action:'resource.create',args:newBoard},
+  {action:'page.create',args:{title:'白板页面',kind:'board',id:'board_page',resourceId:newBoard.id}},
+  {action:'page.create',args:{title:'复用',kind:'board',id:'alias',resourceId:newBoard.id}},
+  {action:'board.edit',args:{pageId:'board_page',operations:[
+   patchElement('note',{color:'#ffccff',text:'开工'}),addElement({kind:'stroke',id:'ink',points:[[1,2],[3,4,0.5]],width:2,color:'#ee3300'}),
+  ]}},
+ ]}};
+ const preview=await run({...request,dryRun:true});
+ assert.equal(preview.status,200,JSON.stringify(preview.data));
+ assert.deepEqual(preview.data.result.steps.at(-1).result.elementIds,['note','ink']);
+ assert.equal((await h.api('')).data.project.revision,0);
+ assert.equal((await h.api('/actions',{token:h.reader.token,body:request})).status,403);
+ const first=await run(request);
+ assert.equal(first.status,200,JSON.stringify(first.data));
+ assert.equal(first.data.revision,1);
+ assert.deepEqual(first.data.project.resources.at(-1).board.elements[2],boardLine);
+ const patch={sourcePort:'bottom',targetPort:'right',lineType:'curve',curveControls:[{x:20,y:30},{x:-5,y:-20}],
+  style:'dashed',direction:'both',stroke:'#000088',label:'计划与目标'};
+ const edit={requestId:'board_patch',expectedRevision:1,action:'board.edit',args:{pageId:'alias',operations:[
+  patchElement('note',{color:null}),patchElement('line',patch),
+ ]}};
+ const result=await run(edit);
+ assert.equal(result.status,200,JSON.stringify(result.data));
+ assert.equal(result.data.result.resourceId,newBoard.id);
+ assert.equal(result.data.revision,2);
+ assert.equal((await run(edit)).data.deduplicated,true);
+ assert.equal((await run({...edit,requestId:'stale_board'})).status,409);
+ const {resource}=(await h.api('/resources/'+newBoard.id,{token:h.reader.token})).data;
+ assert.deepEqual(resource.board.elements[2],{...boardLine,...patch});
+ assert.deepEqual(resource.board.elements[1],{...boardNote,text:'开工'});
+ assert.equal(resource.updatedBy,'编辑者');
+ for(const page of result.data.project.pages.slice(-2))assert.equal(page.updatedBy,'编辑者');
+ const cleared=await run({requestId:'remove_group',expectedRevision:2,action:'board.edit',args:{resourceId:newBoard.id,operations:[dropElement('frame')]}});
+ assert.equal(cleared.status,200,JSON.stringify(cleared.data));
+ assert.equal(cleared.data.result.removedCount,2);
+ const [note,ink]=cleared.data.project.resources.at(-1).board.elements;
+ assert.equal(note.parentId,undefined);
+ assert.equal(note.text,'开工');
+ assert.equal(ink.id,'ink');
+ const replacement=await run({requestId:'replace_board',expectedRevision:3,action:'resource.update',args:{resourceId:newBoard.id,patch:{board:newBoard.board}}});
+ assert.equal(replacement.status,200,JSON.stringify(replacement.data));
+ assert.deepEqual(replacement.data.project.resources.at(-1).board,newBoard.board);
+});
+
+test('board edits validate targets, element fields, links and cycles atomically and scale to large boards',async t=>{
+ const h=await harness(t),source=h.session.project;
+ const project=applyOperations(source,compileAction(source,'resource.create',newBoard).ops);
+ const initial=structuredClone(project);
+ const edit=(operations,target={resourceId:newBoard.id})=>compileAction(project,'board.edit',{...target,operations});
+ for(const target of [{},{resourceId:'table'},{pageId:'normal_page'},{pageId:'normal_page',resourceId:newBoard.id}]){
+  assert.throws(()=>edit([patchElement('note',{text:'当前'})],target));
+ }
+ for(const item of [addElement(boardNote),addElement({...boardNote,id:'new',typo:1}),patchElement('note',{id:'fake'}),
+  patchElement('note',{title:'名称'}),patchElement('note',{}),patchElement('line',{style:'dotted'}),patchElement('line',{to:'gone'}),
+  patchElement('frame',{parentId:'frame'}),patchElement('line',{from:'line'}),dropElement('missing'),{type:'element:swap',elementId:'line'}]){
+  assert.throws(()=>edit([patchElement('note',{text:'不得部分更新'}),item]));
+ }
+ assert.deepEqual(initial,project);
+ assert.deepEqual(edit([patchElement('note',{text:boardNote.text})]).ops,[]);
+ const big=project.resources.at(-1).board.elements;
+ for(let i=0;i<600;i++)big.push({...boardNote,id:'card'+i,text:'x'.repeat(3900)});
+ const {ops}=edit([patchElement('note',{text:'增量写入'})]);
+ assert.equal(ops[0].kind,'resource:board-edit');
+ assert.ok(JSON.stringify(ops).length<512);
+ assert.throws(()=>applyOperations({...project,revision:1},ops),{code:'CONFLICT'});
+});
+
+test('board media bindings check project originals, MIME and preview type even for a dry run',async t=>{
+ const h=await harness(t);
+ const body=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XsAAAAASUVORK5CYII=','base64');
+ const upload=await fetch(h.origin+h.base+'/assets?name=board.png',{
+  method:'POST',headers:{Authorization:'Bearer '+h.session.token,'Content-Type':'application/octet-stream'},body,
+ });
+ assert.equal(upload.status,201);
+ const {asset}=await upload.json();
+ const image={kind:'media',id:'img',x:1,y:2,w:80,h:100,assetId:asset.id,mime:'image/png',name:'图像'};
+ const run=(patch,dryRun=true)=>h.api('/actions',{body:{requestId:'board_media',expectedRevision:0,dryRun,action:'resource.create',
+  args:{...newBoard,board:{version:1,elements:[{...image,...patch}]}}}});
+ assert.equal((await run({assetId:'a_'+'f'.repeat(32)})).data.code,'ASSET_NOT_FOUND');
+ assert.equal((await run({mime:'image/jpeg'})).data.code,'INVALID_BOARD_MEDIA');
+ assert.equal((await run({previewId:asset.id,previewIndex:0})).data.code,'INVALID_BOARD_MEDIA');
+ assert.equal((await h.api('')).data.project.revision,0);
+ const saved=await run({},false);
+ assert.equal(saved.status,200,JSON.stringify(saved.data));
+ assert.deepEqual(saved.data.project.resources.at(-1).board.elements,[image]);
 });

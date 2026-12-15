@@ -1,6 +1,6 @@
 import { plainSmartRichText } from './core/smart-document-rich-text.js';
 import { readSmartRichTextInput } from './smart-document-editor-state.js';
-import { openSmartRichTextEditor } from './smart-document-rich-text-editor.js';
+import { openSmartRichTextEditor, editInlineRichText } from './smart-document-rich-text-editor.js';
 
 function attachTablePlacement(dialog, host, trigger) {
   const surface = host.querySelector('.sd-stage, .sd-reader-body');
@@ -65,7 +65,7 @@ export function bindSmartRichTextControls(host, { canEdit = () => false, onDraft
         const serialized = next == null ? '' : JSON.stringify(next);
         if (!input?.isConnected || serialized === input.value) return false;
         input.value = serialized;
-        trigger.querySelector('[data-rich-text-summary]').textContent = plainSmartRichText(next).replace(/\s+/g, ' ').trim() || '待添加富文本内容';
+        cell.querySelector('[data-rich-text-summary]').textContent = plainSmartRichText(next).replace(/\s+/g, ' ').trim() || '待添加富文本内容';
         return true;
       }
       const opened = openSmartRichTextEditor(destination, {
@@ -101,13 +101,32 @@ export function bindSmartRichTextControls(host, { canEdit = () => false, onDraft
           onClose?.(input, { autosaved, trigger });
         },
       });
+      if (input?.dataset.cellRecord) {
+        opened.dataset.cellRecord = input.dataset.cellRecord;
+        opened.dataset.cellField = input.dataset.cellField;
+      }
       dialog = opened;
       placement = stopPlacement = destination === host ? attachTablePlacement(opened, host, trigger) : undefined;
     } catch (error) { onError?.(error); }
   }
 
+  function startInline(event) {
+    if (dialog?.open || !canEdit() || event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    if (event.type === 'keydown' && event.key !== 'Enter') return;
+    const cell = event.target.closest('.sd-rich-quick [data-rich-text-summary]')?.closest('[data-smart-rich-text-cell]');
+    const input = cell?.querySelector('input[data-rich-text-value]');
+    if (!input || cell.querySelector('.sd-rich-inline')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    try { editInlineRichText(cell, input, readSmartRichTextInput(input.value), {canEdit, onError}); }
+    catch (error) { onError?.(error); }
+  }
+  host.addEventListener('dblclick', startInline);
+  host.addEventListener('keydown', startInline);
   host.addEventListener('click', open);
   return () => {
+    host.removeEventListener('dblclick', startInline);
+    host.removeEventListener('keydown', startInline);
     host.removeEventListener('click', open);
     stopPlacement?.();
     dialog?.close();

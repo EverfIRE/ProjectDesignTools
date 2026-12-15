@@ -1,3 +1,4 @@
+import {createLiveJournal} from './live-journal.js';
 import { ACCESS_MODES, projectAccess } from './project-access.js';
 import {normalizeWpsAccess, normalizeWpsParticipantNames} from './wps-policy.js';
 import { constants } from 'node:fs';
@@ -182,6 +183,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
   }
   const workspaceId = `ws_${createHash('sha256').update('wenshu-workspace:v1\0').update(directory).digest('hex')}`;
   const releaseLock = await acquireLock(directory);
+  const journal=createLiveJournal({directory,syncDirectory,recordLimit:RECORD_BYTES,validateRecord});
   const records = new Map();
   const legacyProjects = new Set();
   const uncertainWrites = new Set();
@@ -193,16 +195,25 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
   let lifecycle;
   const isLegacyProject = id => legacyProjects.has(id);
   const recordPath = id => projectRecordPath(directory,id,isLegacyProject(id));
+  async function verifyDirectory(filename) {
+    const [info,location]=await Promise.all([lstat(filename),realpath(filename)]);
+    if (!info.isDirectory() || info.isSymbolicLink() || location!==filename)
+      throw new Error('工程目录必须是服务数据目录下的真实文件夹');
+  }
   async function safeDirectory(filename) {
     await mkdir(filename,{mode:0o700}).catch(error=>{if(error.code!=='EEXIST')throw error;});
-    const info = await lstat(filename);
-    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(filename) !== filename)
-      throw new Error('工程目录必须是服务数据目录下的真实文件夹');
+    await verifyDirectory(filename);
   }
   try {
     await safeDirectory(path.join(directory,'projects'));
     await safeDirectory(path.join(directory,'examples'));
     lifecycle = await createProjectLifecycle(directory, { io: lifecycleIO });
+    // A legacy record in the root may have lost its directory entry on a
+    // crash. Discover its sidecar even if the matching JSON is absent.
+    for(const name of await readdir(directory)){
+      const id=/^\.([A-Za-z_][A-Za-z0-9_-]{0,63})\.json\.live$/.exec(name)?.[1];
+      if(id&&!lifecycle.deletedIds.has(id))await journal.recover(id,projectRecordPath(directory,id,true));
+    }
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (!entry.name.endsWith('.json')) continue;
       try {
@@ -222,6 +233,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
         const id = entry.name;
         if (!ID.test(id) || isDemoProject(id) !== (section === 'examples') || !entry.isDirectory()) continue;
         if (await realpath(path.join(parent,id)) !== path.join(parent,id)) throw new Error('工程目录不能是链接');
+        if(!lifecycle.deletedIds.has(id))await journal.recover(id,projectRecordPath(directory,id));
         const info = await lstat(projectRecordPath(directory,id),{bigint:true}).catch(error=>{
           if(error.code==='ENOENT')return null;
           throw error;
@@ -296,6 +308,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
     if (!info.isFile()) throw new Error('项目记录不是普通文件');
     const fingerprint = fileFingerprint(info);
     if (fingerprint === durableFingerprints.get(id)) return current;
+    await journal.checkpoint(id,recordPath(id));
     const disk = await readRecord(id,info);
     const previous = validateRecord(current,id+'.json');
     const identical = JSON.stringify(disk) === JSON.stringify(previous);
@@ -311,12 +324,13 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
     return identical ? current : disk;
   }
 
-  async function save(record, previous = null, { backup = true, beforeCommit } = {}) {
+  async function save(record, previous = null, { backup = true, beforeCommit, live = false } = {}) {
     if (!ID.test(record.project.id)) throw new Error('项目 ID 不合法');
     if (lifecycle.deletedIds.has(record.project.id) || deletingIds.has(record.project.id)) {
       throw Object.assign(new Error('此项目已删除或正在删除，不能重新写入'), { code: 'PROJECT_DELETED' });
     }
     const creating = !previous;
+    if(live&&creating)throw new Error('必须先创建项目再进行协作编辑');
     const createsBackup = previous && (backup || record.project !== previous.project);
     if (creating && (records.has(record.project.id) || pendingCreations.has(record.project.id))) {
       const error = new Error('项目编号已存在，不能覆盖已有项目'); error.code = 'EEXIST'; throw error;
@@ -328,9 +342,9 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
     const id = record.project.id, target = recordPath(id), targetDirectory = path.dirname(target);
     const temporary = path.join(targetDirectory, `.${id}-${randomBytes(8).toString('hex')}.tmp`);
     const backupDirectory = path.join(directory, 'backups');
-    let backupTemporary;
+    let backupTemporary,backupPath,journalled=false;
     let renamed = false;
-    const managedUpdate = !creating && !isLegacyProject(id) && durableFingerprints.has(id);
+    const managedUpdate = !creating && (live || !isLegacyProject(id)) && durableFingerprints.has(id);
     async function checkDiskVersion() {
       if (!managedUpdate) return;
       const info = await lstat(target,{bigint:true});
@@ -338,41 +352,72 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
         throw Object.assign(new Error('磁盘项目已有外部修改，原文件已保留。'),{code:'PROJECT_CHANGED_ON_DISK'});
     }
     try {
-      if (!isLegacyProject(id)) {
+      if(live){
+        // Validate existing paths together. In particular, do not recreate a
+        // missing project directory after it has been moved outside the app.
+        const dirs=isLegacyProject(id)?[]:[projectContainer(directory,id),targetDirectory];
+        await Promise.all([...dirs.map(verifyDirectory),checkDiskVersion(),
+          verifyDirectory(backupDirectory).catch(error=>{
+            if(error.code!=='ENOENT')throw error;
+            return safeDirectory(backupDirectory);
+          })]);
+      }else if (!isLegacyProject(id)) {
         await safeDirectory(projectContainer(directory,id));
         await safeDirectory(projectDirectory(directory,id));
         if (creating && await lstat(target).catch(error=>{if(error.code==='ENOENT')return null;throw error;}))
           throw Object.assign(new Error('项目目录已有工程记录，不能覆盖'),{code:'EEXIST'});
       }
+      if(!live)await journal.checkpoint(id,target);
       const version = record.mediaState || record.pluginRules || record.aiDelegations?.length || record.aiReceipts?.length ||
         record.project.resources?.some(resource=>resource.type === 'extension') ? 2 : 1;
-      const serialized = `${JSON.stringify({...record,version,project:compactProject(record.project)})}\n`;
+      // Grouped edits already serialized and checked the exact compact project.
+      const serialized = live?.projectJSON
+        ? JSON.stringify({...record,version,project:undefined}).slice(0,-1)+',"project":'+live.projectJSON+'}\n'
+        : JSON.stringify({...record,version,project:compactProject(record.project)})+'\n';
       if (Buffer.byteLength(serialized) > RECORD_BYTES) throw Object.assign(new Error('项目记录超出容量限制'),{code:'PROJECT_STORAGE_LIMIT',status:413});
-      const handle = await open(temporary, 'wx', 0o600);
-      try { await handle.writeFile(serialized, 'utf8'); await handle.sync(); }
-      finally { await handle.close(); }
-      if (createsBackup) {
-        await checkDiskVersion();
-        await mkdir(backupDirectory, { recursive: true, mode: 0o700 });
-        const backup = path.join(backupDirectory, `${record.project.id}-r${String(previous.project.revision).padStart(12, '0')}.json`);
-        backupTemporary = `${backup}.${randomBytes(6).toString('hex')}.tmp`;
-        await copyFile(target, backupTemporary, constants.COPYFILE_EXCL);
-        const backupHandle = await open(backupTemporary, 'r+');
-        try { await backupHandle.sync(); } finally { await backupHandle.close(); }
-        await rename(backupTemporary, backup);
-        backupTemporary = null;
-        await syncDirectory(backupDirectory);
+      async function writeRecord(){
+        const handle = await open(temporary, 'wx', 0o600);
+        try { await handle.writeFile(serialized, 'utf8'); if(!live)await handle.sync(); }
+        finally { await handle.close(); }
       }
-      await checkDiskVersion();
-      beforeCommit?.();
+      async function writeBackup(){
+        if(!createsBackup)return;
+        if(!live){await checkDiskVersion();await safeDirectory(backupDirectory);}
+        backupPath = path.join(backupDirectory, `${record.project.id}-r${String(previous.project.revision).padStart(12, '0')}.json`);
+        backupTemporary = `${backupPath}.${randomBytes(6).toString('hex')}.tmp`;
+        await copyFile(target, backupTemporary, constants.COPYFILE_EXCL | (live?constants.COPYFILE_FICLONE:0));
+        if(!live){
+          const backupHandle = await open(backupTemporary, 'r+');
+          try { await backupHandle.sync(); } finally { await backupHandle.close(); }
+        }
+        await rename(backupTemporary, backupPath);
+        backupTemporary = null;
+        if(!live)await syncDirectory(backupDirectory);
+      }
+      if(live){
+        const results=await Promise.allSettled([writeRecord(),writeBackup()]);
+        for(const result of results)if(result.status==='rejected')throw result.reason;
+      }else{
+        await writeRecord();await writeBackup();
+      }
+      if(live){
+        await journal.append(id,target,serialized,async()=>{await checkDiskVersion();beforeCommit?.();},backupPath,live.onSync);
+        journalled=true;
+        await checkDiskVersion();
+      }else{
+        await checkDiskVersion();
+        beforeCommit?.();
+      }
       await rename(temporary, target);
       renamed = true;
       uncertainWrites.add(record.project.id);
       summaries.delete(record.project.id);
-      await syncDirectory(directory);
-      if (targetDirectory !== directory) {
-        await syncDirectory(targetDirectory);
-        if (creating) await syncDirectory(projectContainer(directory,id));
+      if(!live){
+        await syncDirectory(directory);
+        if (targetDirectory !== directory) {
+          await syncDirectory(targetDirectory);
+          if (creating) await syncDirectory(projectContainer(directory,id));
+        }
       }
       const fingerprint=fileFingerprint(await lstat(target,{bigint:true}));
       records.set(record.project.id,record);
@@ -383,16 +428,18 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
         try {
           const backups = (await readdir(backupDirectory)).filter(name => name.startsWith(`${record.project.id}-r`) && name.endsWith('.json')).sort();
           for (const name of backups.slice(0, -5)) await rm(path.join(backupDirectory, name));
-        } catch { /* A later save retries retention cleanup; the backup itself is already durable. */ }
+        } catch { /* A later save retries retention cleanup; the backupPath itself is already durable. */ }
       }
+      if(live)journal.published(id);
     } catch (error) {
-      error.committed = renamed;
+      error.committed ||= renamed||journalled;
+      if(live&&error.committed)journal.uncertain(id);
       throw error;
     } finally {
       if (creating) pendingCreations.delete(record.project.id);
       const remaining = activeWrites.get(record.project.id) - 1;
       if (remaining) activeWrites.set(record.project.id, remaining); else activeWrites.delete(record.project.id);
-      await rm(temporary, { force: true }).catch(() => {});
+      if(!renamed)await rm(temporary, { force: true }).catch(() => {});
       if (backupTemporary) await rm(backupTemporary, { force: true }).catch(() => {});
     }
   }
@@ -404,6 +451,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
     if (records.get(id) !== record) throw Object.assign(new Error('项目版本已改变，请刷新后重试'), { code: 'PROJECT_CHANGED' });
     deletingIds.add(id);
     try {
+      await journal.checkpoint(id,recordPath(id));
       const diskRecord = await readRecord(id);
       if (JSON.stringify(diskRecord) !== JSON.stringify(validateRecord(record, `${id}.json`))) {
         throw Object.assign(new Error('磁盘项目已被其他程序修改，请检查并重启服务后再删除'), { code: 'PROJECT_CHANGED_ON_DISK' });
@@ -414,5 +462,5 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
     } finally { deletingIds.delete(id); }
   }
   return { directory, workspaceId, records, recordPath, isLegacyProject, listProjects, readForOpen, save, trashProject,
-    isDeleted:id=>lifecycle.deletedIds.has(id),close:releaseLock };
+    isDeleted:id=>lifecycle.deletedIds.has(id),async close(){try{await journal.close();}finally{await releaseLock();}} };
 }

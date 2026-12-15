@@ -337,11 +337,11 @@ live('page body double-click edits text and a held mouse moves the whole compone
  const b=await browser(t);
  await b.call('ui.mode.set',{mode:'edit'});
  await b.doubleClick('[data-block="preview_markdown"] .markdown-body');
- assert.equal(await b.evaluate(`document.activeElement.matches('[data-block="preview_markdown"] .inline-block-editor textarea')`),true);
+ assert.equal(await b.evaluate(`document.activeElement.matches('[data-block="preview_markdown"] .inline-block-editor [contenteditable=true]')`),true);
  assert.equal(await b.evaluate(`!!document.querySelector('.component-rail [data-block-field="content"]')`),false);
  await b.evaluate('document.activeElement.select()');
  await b.send('Input.insertText',{text:'**正文直接更新**'});
- assert.equal(await b.evaluate(`(()=>{const text=document.querySelector('[data-block="preview_markdown"] .block-content strong');return !!text?.getClientRects().length&&text.textContent==='正文直接更新';})()`),true);
+ assert.equal(await b.evaluate(`(()=>{const text=document.querySelector('[data-block="preview_markdown"] .md-edit-surface strong');return !document.querySelector('[data-block="preview_markdown"] .block-content').getClientRects().length&&!!text?.getClientRects().length&&text.textContent==='正文直接更新';})()`),true);
  await b.evaluate('document.activeElement.blur()');
  await b.saved();
  assert.equal((await b.call('page.get',{pageId:'preview_page'})).blocks[1].content,'**正文直接更新**');
@@ -701,6 +701,7 @@ async function browser(t) {
   };
   const editBlock=id=>evaluate(`document.querySelector('[data-block="${id}"] [data-block-action="edit-text"]').click()`);
   return { app, call, mutate, evaluate, send, sendTo:(name,params,id)=>cdp.send(name,params,id),
+    onPrompt:handler=>cdp.on('Page.javascriptDialogOpening',(event,id)=>{if(id===sessionId)void send('Page.handleJavaScriptDialog',{accept:handler(event)});}),
     onFetch: handler=>cdp.on('Fetch.requestPaused',(event,id)=>{if(id===sessionId)void handler(event).catch(error=>errors.push(error));}),
     viewport, reload, click, doubleClick, editBlock, saved, errors };
 }
@@ -1220,7 +1221,7 @@ live('group frame dragging moves its member nodes as one undoable edit and Alt m
  assert.deepEqual(graph.groups[0].nodeIds,['drag_a','drag_b']);
  await graphMouse(b,await graphPoint(b,130,-22),'right');
  assert.equal(await b.evaluate("document.querySelector('.wenshu-context-menu').getAttribute('aria-label')"),'分组操作');
- await b.evaluate("document.querySelector('[data-context-action=group-rename]').click();document.querySelector('#text-value').value='保留成员的新组名';document.querySelector('#text-form').requestSubmit()");
+ await b.evaluate("document.querySelector('[data-context-action=group-rename]').click();document.querySelector('.group-label-editor').value='保留成员的新组名';document.querySelector('.group-label-editor').blur()");
  await waitGraphSave(b);
  assert.equal((await data()).groups[0].label,'保留成员的新组名');
  assert.deepEqual(b.errors,[]);
@@ -1700,5 +1701,359 @@ live('marquee scrolls the page while selecting boxes below the viewport',async t
  }poll();})`);
  await b.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,modifiers:8,...to});
  assert.ok((await b.evaluate('WenShu.state().selectedBlockIds')).includes('long_block_4'));
+ assert.deepEqual(b.errors,[]);
+});
+
+live('homepage inline text preserves formatting, module context and draft isolation', async t=>{
+ const b=await browser(t);
+ for(const [id,block] of [
+  ['home_prose',{type:'markdown',content:'待改文字与**原粗体**'}],
+  ['home_notice',{type:'callout',content:'**注意事项**',tone:'warning'}],
+  ['home_code',{type:'code',language:'js',content:'const a = 1;'}],
+ ])await b.mutate('home.module.add',{id,title:'模块名称',type:'content',block});
+ await b.call('ui.navigate',{route:'home'});
+ await b.call('ui.home.edit');
+ const replace=async(selector,text)=>{
+  await b.evaluate(`(()=>{const field=document.querySelector('${selector}'); field.focus();field.select()})()`);
+  await b.send('Input.insertText',{text});
+ };
+ await replace('.project-home-title h1 input','草稿首页');
+ await replace('[data-home-module=home_prose] h2 input','草稿名称');
+ assert.equal(await b.evaluate(`document.querySelector('.home-component-rail [data-home-field=title]').value`),'草稿名称');
+ await b.doubleClick('[data-home-module=home_prose] .home-module-body');
+ assert.equal(await b.evaluate(`document.activeElement.matches('.home-content-block [contenteditable]') && document.activeElement.querySelector('strong')?.textContent`),'原粗体');
+ await b.evaluate('document.activeElement.setSelectionRange(0,4)');
+ const rail='.home-component-rail [data-inline-tools] ';
+ await b.click(rail+'[data-format=bold]');
+ assert.equal(await b.evaluate(`document.activeElement.querySelector('strong')?.textContent`),'待改文字');
+ await b.click(rail+'[data-md-mode=source]');
+ assert.equal(await b.evaluate('document.activeElement.textContent'),'**待改文字**与**原粗体**');
+ await b.evaluate('document.activeElement.setSelectionRange(2,6)');
+ await b.send('Input.insertText',{text:'新内容'});
+ await b.evaluate('document.activeElement.blur()');
+ assert.equal(await b.evaluate(`document.querySelector('[data-home-module=home_prose] .markdown-body strong')?.textContent`),'新内容');
+ await b.doubleClick('[data-home-module=home_notice] .home-module-body');
+ assert.equal(await b.evaluate(`document.activeElement.matches('.callout[data-tone=warning] [contenteditable]') && !!document.querySelector('.callout .callout-mark')`),true);
+ await b.evaluate(`(()=>{
+  const field=document.activeElement;
+  field.setSelectionRange(2,6);
+  field.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+  field.querySelector('strong').textContent='中文输入';
+  field.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'中文输入'}));
+ })()`);
+ assert.equal((await b.call('ui.home.get')).draft.value.modules.find(item=>item.id==='home_notice').block.content,'**中文输入**');
+ await b.evaluate('document.activeElement.setSelectionRange(2,6)');
+ await b.click(rail+'[data-format=link]');
+ assert.equal(await b.evaluate(`document.activeElement.matches('.md-link input')`),true);
+ await b.send('Input.insertText',{text:'https://example.org/article'});
+ await b.click(rail+'[data-md-apply]');
+ assert.equal(await b.evaluate('document.activeElement.value'),'**[中文输入](<https://example.org/article>)**');
+ await b.doubleClick('[data-home-module=home_code] .home-module-body');
+ assert.equal(await b.evaluate(`document.activeElement.matches('.code-card pre textarea') && !document.querySelector('.home-component-rail [data-inline-tools]')`),true);
+ await b.evaluate('document.activeElement.select()');
+ await b.send('Input.insertText',{text:'const b = 2;'});
+ const draft=(await b.call('ui.home.get')).draft.value;
+ assert.equal(draft.title,'草稿首页');
+ assert.equal(draft.modules.find(item=>item.id==='home_prose').title,'草稿名称');
+ assert.equal(draft.modules.find(item=>item.id==='home_prose').block.content,'**新内容**与**原粗体**');
+ assert.equal(draft.modules.find(item=>item.id==='home_code').block.content,'const b = 2;');
+ await b.evaluate(`document.querySelector('[data-home-command=cancel]').click()`);
+ await b.evaluate(`document.querySelector('[data-home-command=edit]').click()`);
+ const restored=(await b.call('ui.home.get')).draft.value;
+ assert.equal(restored.modules.find(item=>item.id==='home_prose').block.content,'待改文字与**原粗体**');
+ assert.equal(restored.modules.find(item=>item.id==='home_code').block.content,'const a = 1;');
+ assert.deepEqual(b.errors,[]);
+});
+
+live('visual Markdown edits stay in place through link entry, source switching and real IME input',async t=>{
+ const b=await browser(t);
+ await b.call('ui.mode.set',{mode:'edit'});await b.editBlock('preview_markdown');
+ await b.evaluate(`window.visual=document.activeElement;visual.select()`);
+ await b.send('Input.insertText',{text:'交付里程碑及说明'});
+ await b.evaluate('visual.setSelectionRange(2,5)');
+ await b.click('.component-rail [data-format=bold]');
+ assert.deepEqual(await b.evaluate(`[visual===document.activeElement,visual.value,visual.textContent,visual.querySelector('strong')?.textContent,getSelection().toString()]`),[true,'交付**里程碑**及说明','交付里程碑及说明','里程碑','里程碑']);
+ await b.click('[data-md-mode=source]');
+ assert.equal(await b.evaluate('visual.textContent'),'交付**里程碑**及说明');
+ await b.click('[data-md-mode=visual]');
+ assert.equal(await b.evaluate('getSelection().toString()'),'里程碑');
+ await b.evaluate('visual.setSelectionRange(10,12)');
+ await b.click('.component-rail [data-format=link]');
+ await b.send('Input.insertText',{text:'https://example.org/read'});
+ await b.click('[data-md-apply]');
+ assert.equal(await b.evaluate("visual.value"),'交付**里程碑**及[说明](<https://example.org/read>)');
+ await b.evaluate('visual.setSelectionRange(0,0)');
+ await b.send('Input.imeSetComposition',{text:'项目',selectionStart:2,selectionEnd:2});
+ await b.send('Input.insertText',{text:'项目'});
+ assert.deepEqual(await b.evaluate(`[visual.value,visual.selectionStart,visual.querySelector('strong')?.textContent,!!document.querySelector('.wiki-block .is-live-preview')?.offsetWidth]`),['项目交付**里程碑**及[说明](<https://example.org/read>)',2,'里程碑',false]);
+ if(process.env.LUOJIAN_COLLAB_IMAGES){
+  const fs=await import('node:fs/promises');
+  await fs.writeFile(path.join(process.env.LUOJIAN_COLLAB_IMAGES,'inline-page.png'),Buffer.from((await b.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+ }
+ await b.evaluate('visual.blur()');await b.saved();
+ assert.equal(await b.evaluate(`document.querySelector('[data-block=preview_markdown] .markdown-body a')?.getAttribute('href')`),'https://example.org/read');
+ assert.deepEqual(b.errors,[]);
+});
+
+live('inline image, video and diagram captions use the page and homepage draft paths', async t=>{
+ const b=await browser(t);
+ await b.mutate('block.add',{pageId:'preview_page',id:'cap_video',type:'video',url:'/assets/collaboration-flow.mp4',caption:'视频原说明'});
+ const items=[
+  ['preview_image','img','知识图说明',{type:'image',url:'/assets/knowledge-overview.png',alt:'原替代文字'}],
+  ['preview_graph_block','svg','图表说明',{type:'diagram',docId:'preview_graph'}],
+  ['cap_video','video','视频说明',{type:'video',url:'/assets/collaboration-flow.mp4'}]
+ ];
+ assert.equal(await b.evaluate('!!document.querySelector("[data-inline-caption]")'),false);
+ await b.call('ui.mode.set',{mode:'edit'});
+ async function edit(section,tag,text,home){
+  await b.evaluate(`(async()=>{
+   const media=window.capMedia=document.querySelector('${section} ${tag}');
+   if(!${home}&&media.tagName==='VIDEO'){media.muted=true;await media.play()}
+  })()`);
+  if(home&&tag==='video'){
+   await b.evaluate(`document.querySelector('${section} figcaption').focus()`);
+   for(const type of ['keyDown','keyUp'])await b.send('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  }else await b.doubleClick(section+' figcaption');
+  assert.equal(await b.evaluate(`document.activeElement.matches('${section} figcaption textarea')`),true,section);
+  await b.send('Input.insertText',{text});
+  const inspector=home?'.home-component-rail [data-home-block-field=caption]':'[data-editor-panel] [data-block-field=caption]';
+  assert.equal(await b.evaluate(`document.querySelector('${inspector}').value`),text);
+  assert.equal(await b.evaluate(`window.capMedia===document.querySelector('${section} ${tag}')`),true);
+  if(!home&&tag==='video')assert.equal(await b.evaluate('window.capMedia.paused'),false);
+  await b.evaluate('document.activeElement.blur()');
+  assert.equal(await b.evaluate(`document.querySelector('${section} figcaption').textContent`),text);
+ }
+ for(const [id,tag,text] of items){
+  await edit('[data-block='+id+']',tag,text,false);
+  await b.saved();
+  const block=(await b.call('project.get')).pages.find(p=>p.id==='preview_page').blocks.find(item=>item.id===id);
+  assert.equal(block.caption,text);
+  if(tag==='img')assert.equal(block.alt,'知识图');
+ }
+ for(const [id,,,block] of items)await b.mutate('home.module.add',{id:'home_'+id,type:'content',block:{...block,caption:'原说明'}});
+ await b.call('ui.navigate',{route:'home'});
+ await b.call('ui.home.edit');
+ for(const [id,tag,text] of items){
+  await edit('[data-home-module=home_'+id+']',tag,text,true);
+  assert.equal((await b.call('ui.home.get')).draft.value.modules.find(item=>item.id==='home_'+id).block.caption,text);
+ }
+ await b.evaluate(`document.querySelector('[data-home-command=cancel]').click()`);
+ for(const [id] of items)assert.equal(await b.evaluate(`document.querySelector('[data-home-module=home_${id}] figcaption').textContent`),'原说明');
+ assert.deepEqual(b.errors,[]);
+});
+
+live('inline formatting keeps table cells editable and preserves the surrounding page and headings',async t=>{
+ const b=await browser(t);
+ await b.call('ui.mode.set',{mode:'edit'});
+ await b.doubleClick('.article-header [data-inline-page-field=title]');
+ assert.deepEqual(await b.evaluate(`[document.activeElement.dataset.pageField,document.querySelector('.article-title').getClientRects().length]`),['title',0]);
+ await b.evaluate('document.activeElement.blur()');
+ await b.editBlock('preview_markdown');
+ const source=await b.evaluate(`window.bodyField=document.activeElement;bodyField.value`);
+ const index=source.indexOf('状态');
+ await b.evaluate(`bodyField.setSelectionRange(${index},${index+2})`);
+ assert.equal(await b.evaluate('getSelection().toString()'),'状态');
+ await b.send('Input.insertText',{text:'结果'});
+ await b.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+ await b.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+ assert.equal(await b.evaluate('getSelection().toString()'),'可见');
+ await b.send('Input.insertText',{text:'确认'});
+ assert.equal(await b.evaluate('bodyField.value'),source.replace('状态|可见','结果|确认'));
+ assert.equal(await b.evaluate("bodyField.querySelectorAll('.md-table-cell').length"),4);
+ await b.evaluate('bodyField.blur()');await b.saved();
+ assert.equal(await b.evaluate("document.querySelector('[data-block=preview_markdown] td:last-child')?.textContent"),'确认');
+ await b.editBlock('preview_heading');
+ assert.equal(await b.evaluate("document.activeElement.matches('textarea.block-heading')&&!document.querySelector('[data-block=preview_heading] .block-content').offsetWidth"),true);
+ assert.deepEqual(b.errors,[]);
+});
+
+live('theme settings switch in place, return to the same page or graph and keep the unsaved workspace intact',async t=>{
+ const b=await browser(t);
+ const wait=expr=>b.evaluate(`new Promise((resolve,reject)=>{const stop=Date.now()+7000;function check(){
+  if(${expr})return resolve(true);
+  if(Date.now()>stop)return reject(Error(${JSON.stringify(expr)}+' '+document.body.innerText.slice(-200)));
+  setTimeout(check,25);
+ }check()})`);
+ async function shot(name){
+  if(!process.env.LUOJIAN_COLLAB_IMAGES)return;
+  const {writeFile}=await import('node:fs/promises');
+  await writeFile(path.join(process.env.LUOJIAN_COLLAB_IMAGES,name+'.png'),Buffer.from((await b.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+ }
+ const open=async()=>{
+  assert.equal(await b.evaluate("document.querySelector('.theme-entry').target"),'');
+  await b.click('.theme-entry');
+  await wait("document.querySelector('.theme-screen iframe')?.contentDocument?.querySelector('#theme-preset')?.options.length>1");
+  await b.evaluate("window.studio=document.querySelector('.theme-screen iframe').contentDocument;void 0");
+  assert.equal(await b.evaluate("!document.querySelector('.resource-modal-bar')&&studio.documentElement.scrollWidth<=studio.documentElement.clientWidth"),true);
+ };
+ const back=async()=>{
+  await b.evaluate("studio.getElementById('theme-back').click()");
+  await wait("!document.querySelector('.theme-screen')");
+ };
+ await b.call('ui.mode.set',{mode:'edit'});await b.editBlock('preview_markdown');
+ const before=await b.evaluate(`(()=>{window.host=document.querySelector('#main-content');host.scrollTop=68;
+  return [location.href,host.scrollTop,WenShu.state().revision]})()`);
+ await open();
+ await b.evaluate(`(()=>{const v=studio.getElementById('theme-preset');v.value='slate-dark';v.dispatchEvent(new Event('change'));})()`);
+ assert.equal(await b.evaluate("document.documentElement.dataset.colorScheme"),'light');
+ assert.equal(await b.evaluate("studio.defaultView.getComputedStyle(studio.querySelector('.studio-panel')).backgroundColor"),'rgb(28, 38, 49)');
+ await shot('theme-settings');
+ await b.evaluate("studio.getElementById('theme-save').click()");
+ await wait("document.documentElement.dataset.colorScheme==='dark'");
+ await back();
+ assert.deepEqual(await b.evaluate("[location.href,host.scrollTop,WenShu.state().revision]"),before);
+ assert.equal(await b.evaluate("host===document.querySelector('#main-content')&&!!host.querySelector('.article-layout.editing')"),true);
+ await b.evaluate('host.scrollTop=0');
+ await b.editBlock('preview_markdown');
+ const grid=await b.evaluate(`(()=>{
+  const panel=document.querySelector('.md-format-tools');
+  const css=(sel,prop='backgroundColor')=>getComputedStyle(document.querySelector(sel))[prop];
+  const rows=sel=>new Set([...panel.querySelectorAll(sel+' button')].map(b=>Math.round(b.getBoundingClientRect().top))).size;
+  return [rows('.md-modes'),rows('.md-styles'),rows('.md-buttons'),[...panel.querySelectorAll('button')].every(b=>b.scrollWidth<=b.clientWidth),
+   css('.component-rail'),css('.md-modes [aria-pressed=true]'),css('.md-styles button','color'),css('.workspace-switch small','color'),
+   css('.wiki-workspace'),css('.editor-inspector')];
+ })()`);
+ assert.deepEqual(grid,[1,1,3,true,'rgb(28, 38, 49)','rgb(35, 62, 55)','rgb(228, 237, 246)','rgb(162, 178, 195)','rgb(21, 28, 36)','rgb(28, 38, 49)']);
+ await shot('theme-inline');
+ await open();
+ const prompts=[];
+ let resolvePrompt;
+ const promptOpened=new Promise(resolve=>{resolvePrompt=resolve;});
+ b.onPrompt(event=>{prompts.push(event.type);resolvePrompt();return prompts.length>1;});
+ await b.evaluate(`studio.getElementById('theme-name').value='暂存';studio.getElementById('theme-name').dispatchEvent(new Event('input'));history.back()`);
+ await promptOpened;
+ await wait("history.state?.wenshuThemeView===location.href&&studio.getElementById('theme-name').value==='暂存'");
+ await b.evaluate("history.back()");
+ await wait("!document.querySelector('.theme-screen')");
+ assert.deepEqual(prompts,['confirm','confirm']);
+ await b.call('ui.navigate',{route:'home'});
+ await b.call('ui.home.edit');
+ const savedHome=(await b.call('project.get')).home;
+ await b.evaluate("document.querySelector('.project-home-title h1 input').select()");
+ await b.send('Input.insertText',{text:'仍在编辑的首页'});
+ await open();
+ await back();
+ assert.equal((await b.call('ui.home.get')).draft.value.title,'仍在编辑的首页');
+ assert.deepEqual((await b.call('project.get')).home,savedHome);
+ await b.call('ui.home.cancel',{confirm:true});
+ await openGraphWorkspace(b,'preview_graph');
+ await b.evaluate('window.graphHost=document.querySelector(".graph-svg");void 0');
+ await open();
+ assert.equal(await b.evaluate("studio.getElementById('theme-preset').value"),'slate-dark');
+ await b.viewport(390,800);
+ assert.equal(await b.evaluate("studio.documentElement.scrollWidth<=studio.documentElement.clientWidth"),true);
+ await b.evaluate("studio.getElementById('theme-reset').click()");
+ await wait("document.documentElement.dataset.colorScheme==='light'");
+ await back();
+ assert.equal(await b.evaluate("graphHost&&graphHost===document.querySelector('.graph-svg')&&WenShu.state().documentId==='preview_graph'"),true);
+ assert.deepEqual(b.errors,[]);
+});
+
+live('Mermaid previews follow palette changes in the page and the zoom viewer without editing the source',async t=>{
+ const b=await browser(t);
+ const content='flowchart LR\n  A[起点] --> B[结点]';
+ await b.mutate('block.add',{pageId:'preview_page',id:'theme_flow',type:'diagram',content,caption:'图表'});
+ await b.saved();
+ const flow='[data-block="theme_flow"]',viewer='.diagram-viewer[open]';
+ const wait=(container,color)=>b.evaluate(`new Promise((resolve,reject)=>{const start=Date.now();function check(){
+  const rect=document.querySelector('${container} svg .node rect');
+  if(rect&&getComputedStyle(rect).fill==='${color}')return resolve(true);
+  if(Date.now()-start>8000)return reject(Error((rect&&getComputedStyle(rect).fill)+' '+document.querySelector('${container}')?.innerText.slice(-100)));
+  setTimeout(check,25);
+ }check()})`);
+ const apply=mode=>b.evaluate(`(async()=>{
+  const {applyTheme}=await import('/theme-runtime.js'),{THEME_PRESETS}=await import('/core/theme.js');
+  applyTheme(THEME_PRESETS.find(p=>p.id==='${mode}').theme,document);
+ })()`);
+ await wait(flow,'rgb(229, 240, 231)');
+ await apply('slate-dark');
+ await wait(flow,'rgb(35, 62, 55)');
+ await b.evaluate(`document.querySelector('${flow} [data-expand-diagram]').click()`);
+ await wait(viewer,'rgb(35, 62, 55)');
+ const transform=await b.evaluate(`(()=>{document.querySelector('[data-viewer=in]').click();return document.querySelector('svg.diagram-viewer-svg').style.transform})()`);
+ await apply('paper-blue');
+ await wait(viewer,'rgb(230, 238, 251)');
+ assert.equal(await b.evaluate("document.querySelector('svg.diagram-viewer-svg').style.transform"),transform);
+ await b.click('[data-viewer=close]');
+ await wait(flow,'rgb(230, 238, 251)');
+ assert.equal((await b.call('page.get',{pageId:'preview_page'})).blocks.find(v=>v.id==='theme_flow').content,content);
+ assert.deepEqual(b.errors,[]);
+});
+
+live('single-click text placement, adjacent sections and narrow inline tools preserve the active selection',async t=>{
+ const b=await browser(t);
+ await b.call('ui.mode.set',{mode:'edit'});
+ await b.click('[data-block=preview_markdown] td:last-child');
+ const caret=await b.evaluate('document.activeElement.selectionStart-document.activeElement.value.indexOf("可见")');
+ assert.ok(caret>=0&&caret<=2);
+ const press=async(key,windowsVirtualKeyCode)=>{
+  for(const type of ['keyDown','keyUp'])await b.send('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode});
+ };
+ await b.evaluate('document.activeElement.setSelectionRange(0,0)');
+ await press('ArrowUp',38);
+ assert.deepEqual(await b.evaluate('[document.activeElement.dataset.blockId,document.activeElement.selectionStart]'),['preview_heading',4]);
+ await press('Enter',13);
+ assert.deepEqual(await b.evaluate('[document.activeElement.dataset.blockId,document.activeElement.selectionStart]'),['preview_markdown',0]);
+ await b.evaluate('document.activeElement.blur()');
+ await b.viewport(390,789);
+ if(await b.evaluate('document.querySelector(".editor-panel-toggle").ariaExpanded==="true"'))await b.click('.editor-panel-toggle');
+ await b.evaluate("document.querySelector('[data-block=preview_markdown]').scrollIntoView({block:'center'})");
+ await b.click('[data-block=preview_markdown] li:nth-child(2)');
+ assert.equal(await b.evaluate('document.activeElement.value.slice(0,document.activeElement.selectionStart).endsWith("第二项")'),true);
+ await b.evaluate('const at=document.activeElement.selectionStart;document.activeElement.setSelectionRange(at-3,at)');
+ await b.click('[data-quick-format=bold]');
+ assert.equal(await b.evaluate('document.activeElement.value.includes("- **第二项**")'),true);
+ await b.click('[data-quick-add]');
+ assert.equal(await b.evaluate('document.activeElement.value'),"");
+ await b.send('Input.insertText',{text:'新正文'});
+ await b.evaluate('document.activeElement.blur()');await b.saved();
+ const page=await b.call('page.get',{pageId:'preview_page'});
+ assert.equal(page.blocks[2].content,'新正文');
+ assert.deepEqual(b.errors,[]);
+});
+
+live('long prose retains DOM during input, keeps the caret above the mobile drawer and refreshes before blur',async t=>{
+ const b=await browser(t);
+ await b.mutate('page.create',{id:'blank_article',title:'空白页',blocks:[]});
+ await b.call('ui.navigate',{route:'page',pageId:'blank_article'});
+ await b.call('ui.mode.set',{mode:'edit'});
+ await b.viewport(390,789);
+ await b.click('[data-action=append-paragraph]');
+ const text=('初稿内容'.repeat(30)+'\n\n').repeat(60)+'末段';
+ await b.send('Input.insertText',{text});
+ await b.evaluate('window.prose=document.activeElement;window.original=prose.firstElementChild;window.last=prose.lastElementChild;void 0');
+ await b.send('Input.insertText',{text:'。'});
+ assert.equal(await b.evaluate('original===prose.firstElementChild&&last===prose.lastElementChild'),true);
+ await b.send('Input.imeSetComposition',{text:'中文',selectionStart:2,selectionEnd:2});
+ await b.send('Input.insertText',{text:'中文'});
+ await b.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+ assert.equal(await b.evaluate('prose.value'),text+'。中文');
+ assert.equal(await b.evaluate('getSelection().getRangeAt(0).getBoundingClientRect().bottom<document.querySelector(".component-rail").getBoundingClientRect().top'),true);
+ assert.equal(await b.evaluate('prose.blur();document.querySelector(".wiki-block .markdown-body p:last-child").textContent'),'末段。中文');
+ await b.saved();
+ assert.equal((await b.call('page.get',{pageId:'blank_article'})).blocks[0].content,text+'。中文');
+ assert.deepEqual(b.errors,[]);
+});
+
+live('plain typing into 480 paragraphs preserves existing nodes and reports local event processing time',async t=>{
+ const b=await browser(t);
+ await b.call('ui.mode.set',{mode:'edit'});await b.editBlock('preview_markdown');
+ const result=await b.evaluate(`(()=>{
+  const field=document.activeElement;
+  const source=('段落内容'.repeat(30)+'\\n\\n').repeat(480);
+  field.value=source;field.setSelectionRange(55,55);
+  const first=field.firstChild,last=field.lastElementChild;
+  const samples=Array.from({length:36},()=>{
+   const start=performance.now();
+   field.dispatchEvent(new InputEvent('beforeinput',{data:'测',inputType:'insertText',bubbles:true,cancelable:true}));
+   return performance.now()-start;
+  }).sort((a,b)=>a-b);
+  return {stable:first===field.firstChild&&last===field.lastElementChild,
+   exact:field.value===source.slice(0,55)+'测'.repeat(samples.length)+source.slice(55),
+   p95:samples[Math.ceil(samples.length*.95)-1],median:samples[samples.length/2]};
+ })()`);
+ t.diagnostic('Local beforeinput handlers only (ms), median '+result.median.toFixed(2)+', P95 '+result.p95.toFixed(2));
+ assert.ok(result.stable&&result.exact);
+ await b.evaluate('document.activeElement.blur()');await b.saved();
  assert.deepEqual(b.errors,[]);
 });

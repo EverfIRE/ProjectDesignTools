@@ -1,4 +1,4 @@
-import { THEME_FIELDS, THEME_PRESETS, THEME_STORAGE_KEY, THEME_MAX_BYTES, getThemeWarnings, parseTheme, serializeTheme } from './core/theme.js';
+import { THEME_FIELDS, THEME_PRESETS, THEME_STORAGE_KEY, THEME_MAX_BYTES, getThemeWarnings, parseTheme, serializeTheme, themeCSSVariables, contrastRatio } from './core/theme.js';
 import { ThemeEditorModel } from './core/theme-editor.js';
 import { applyTheme, getBrowserStorage } from './theme-runtime.js';
 import { createDraftUndo, undoShortcut, nativeTextUndo } from './draft-undo.js';
@@ -29,6 +29,7 @@ export function createThemeEditorController({ window, storage, view, preview, do
     node.setCustomValidity?.(error || '');
   };
   function status() {
+    view.root.dataset.themeDirty = String(isDirty());
     view.visualFields.disabled = model.sourceDirty;
     view.sourceLock.hidden = !model.sourceDirty;
     view.external.hidden = !model.externalChanged;
@@ -202,7 +203,7 @@ export function createThemeEditorController({ window, storage, view, preview, do
       message('另一个标签页更新了本机主题，本页调色已保留。');
     } else {
       model.receiveExternalChange();
-    if (!model.externalChanged) history.reset(snapshot());
+      if (!model.externalChanged) history.reset(snapshot());
       render();
       message(model.readError || '已同步本机主题。', model.readError ? 'error' : 'success');
     }
@@ -221,6 +222,7 @@ export function createThemeEditorController({ window, storage, view, preview, do
 export function mountThemeEditor(document, window) {
   const byId = id => document.getElementById(`theme-${id}`);
   const view = {
+    root: document.documentElement,
     preset: byId('preset'), name: byId('name'), scheme: byId('scheme'), source: byId('source'),
     visualFields: byId('visual-fields'), sourceLock: byId('source-lock'), state: byId('state'), message: byId('message'),
     external: byId('external'), save: byId('save'), revert: byId('revert'), reload: byId('reload'), reset: byId('reset'),
@@ -296,7 +298,19 @@ export function mountThemeEditor(document, window) {
     view.colors.set(field.key, { picker, hex });
   }
   return createThemeEditorController({
-    window, storage: getBrowserStorage(window), view, preview: theme => applyTheme(theme, document),
+    window, storage: getBrowserStorage(window), view, preview(theme) {
+      applyTheme(theme, document);
+      // The preview always shows the exact draft. Preserve access to save,
+      // reset and return even if a custom palette makes its controls unreadable.
+      const c = theme.colors;
+      const readable = [c.background,c.input,c.surface,c.elevated,c.hover].every(bg => contrastRatio(c.text,bg) >= 3)
+        && contrastRatio(c.mutedText,c.surface) >= 3 && contrastRatio(c.primaryText,c.primary) >= 3
+        && contrastRatio(c.primary,c.surface) >= 3 && contrastRatio(c.codeText,c.codeBackground) >= 3;
+      const palette = readable ? theme : THEME_PRESETS.find(preset => preset.theme.colorScheme === theme.colorScheme).theme;
+      for (const [name, value] of Object.entries(themeCSSVariables(palette))) {
+        document.body.style.setProperty(name.replace('--w-', '--studio-'), value);
+      }
+    },
     download(text, fileName) {
       const url = window.URL.createObjectURL(new Blob([text], { type: 'application/json;charset=utf-8' }));
       const link = document.createElement('a');
@@ -312,4 +326,11 @@ export function mountThemeEditor(document, window) {
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.documentElement.hasAttribute('data-theme-editor')) {
   mountThemeEditor(document, window);
+  document.getElementById('theme-back').addEventListener('click', () => {
+    if (window.frameElement?.closest('.theme-screen')) {
+      window.frameElement.dispatchEvent(new Event('wenshu:themeback'));
+    } else if (document.referrer && new URL(document.referrer).origin === location.origin && history.length > 1) {
+      history.back();
+    } else location.assign('/');
+  });
 }

@@ -48,7 +48,33 @@ function bitmapMatches(bytes, size) {
   return pixelBytes % stride === 0 && pixelBytes / stride === height && (declaredBytes === 0 || declaredBytes === pixelBytes);
 }
 
+const objVertex = /^[ \t]*v(?:[ \t]+[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?){3}(?=[ \t\r\n]|$)/m;
+const objPrimitive = /^[ \t]*(?:f|l|p)[ \t]+-?\d/m;
+const binaryFbx = bytes => bytes.length >= 27 && ascii(bytes,0,23) === 'Kaydara FBX Binary  \x00\x1a\x00';
+
 export function projectAssetPrefixMatches(bytes, mime, size) {
+  if (mime === 'model/x-maya-ascii') return /^\s*\/\/\s*Maya ASCII\s+[\w.]+\s+scene\b/i.test(new TextDecoder().decode(bytes));
+  if (mime === 'model/x-maya-binary') {
+    if(bytes.length<24)return false;
+    const group=ascii(bytes,0,4),head=group==='FOR8'?16:8;
+    if(!['FOR4','FOR8'].includes(group)||size<head*2+8||bytes.length<head*2+8)return false;
+    const data=view(bytes);
+    const length=at=>head===16?Number(data.getBigUint64(at+8)):data.getUint32(at+4);
+    const child=head+4,n=length(child);
+    return length(0)===size-head&&ascii(bytes,head,4)==='Maya'&&ascii(bytes,child,4)===group&&
+      n>=4&&child+head+n<=size&&ascii(bytes,child+head,4)==='HEAD';
+  }
+  if (mime === 'model/fbx') {
+    if (binaryFbx(bytes)) {
+      const version = view(bytes).getUint32(23,true);
+      return size > 40 && version >= 7000 && version < 8000;
+    }
+    return /^[ \t]*FBXVersion:[ \t]*7\d{3}[ \t]*$/m.test(new TextDecoder().decode(bytes));
+  }
+  if (mime === 'model/obj') {
+    const source = new TextDecoder().decode(bytes);
+    return !source.includes('\0') && objVertex.test(source);
+  }
   if (mime === 'application/vnd.ms-excel') return legacyWorkbookPrefixMatches(bytes);
   if (mime === 'application/vnd.ms-powerpoint' || mime === LEGACY_WORD_ASSET_MIME) return compoundSignatureMatches(bytes);
   if (mime === RTF_ASSET_MIME) return rtfPrefixMatches(bytes);
@@ -142,14 +168,18 @@ export function decodeProjectAssetText(bytes) {
   return text;
 }
 
-async function textMatches(prefix, size, read) {
+async function textMatches(prefix, size, read, inspect) {
   const decoder = projectAssetTextDecoder(prefix);
   for (let position = 0; position < size;) {
     const length = Math.min(256 * 1024, size - position);
     const bytes = await read(position, length);
     if (bytes.length !== length) return false;
     position += length;
-    try { if (invalidTextCharacters.test(decoder.decode(bytes, { stream: position < size }))) return false; }
+    try {
+      const text = decoder.decode(bytes, { stream: position < size });
+      if (invalidTextCharacters.test(text)) return false;
+      inspect?.(text);
+    }
     catch { return false; }
   }
   return true;
@@ -620,6 +650,32 @@ export async function verifyProjectAsset(size, mime, read) {
   }
   const prefixLength = Math.min(size, 4096), prefix = await read(0, prefixLength);
   if (prefix.length !== prefixLength) return false;
+  if (mime === 'model/x-maya-binary') return projectAssetPrefixMatches(prefix,mime,size);
+  if (mime === 'model/x-maya-ascii') {
+    if(!projectAssetPrefixMatches(prefix,mime,size))return false;
+    let declaration=false,tail='';
+    const valid=await textMatches(prefix,size,read,chunk=>{
+      if(declaration)return;
+      const value=tail+chunk;
+      declaration=/^[ \t]*(?:requires\s+["']?maya\b|createNode\s+\w+)/m.test(value);
+      tail=value.slice(-128);
+    });
+    return valid&&declaration;
+  }
+  if (mime === 'model/obj' || mime === 'model/fbx') {
+    const obj = mime === 'model/obj';
+    if (!obj && binaryFbx(prefix)) return projectAssetPrefixMatches(prefix,mime,size);
+    // Preserve a bounded overlap so declarations crossing read boundaries are recognized.
+    let header = false, geometry = false, tail = '';
+    const valid = await textMatches(prefix,size,read,chunk => {
+      if (header && geometry) return;
+      const text = tail + chunk;
+      header ||= obj ? objVertex.test(text) : /^[ \t]*FBXVersion:[ \t]*7\d{3}[ \t]*$/m.test(text);
+      geometry ||= obj ? objPrimitive.test(text) : /^[ \t]*Geometry:[ \t]*-?\d/m.test(text);
+      tail = text.slice(-256);
+    });
+    return valid && header && geometry;
+  }
   if (mime === DWG_ASSET_MIME) return dwgHeaderMatches(prefix, size);
   if (mime === RTF_ASSET_MIME) {
     if (!rtfPrefixMatches(prefix)) return false;

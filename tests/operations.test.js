@@ -329,3 +329,14 @@ test('importing a project remaps an alias to the imported target diagram',()=>{
  assert.deepEqual(from.graph.nodes[0].nameRouter,{kind:'alias',docId:to.id,nodeId:'n_a'});
  assert.equal(to.graph.nodes[0].nameRouter.name,'详情出口');
 });
+
+behavior('document and group renames guard only the current label and reject stale writes',()=>{
+ const current=fixture();
+ const ops=[{kind:'doc:update',docId:'doc_1',patch:{name:'流程二'},expected:{name:'流程'}},
+  {kind:'group:update',docId:'doc_1',id:'g_1',patch:{label:'二组'},expected:{label:'一组'}}];
+ const concurrent=applyOperations(current,[{kind:'group:update',docId:'doc_1',id:'g_1',patch:{color:'blue'}}]);
+ const after=applyOperations(concurrent,ops);
+ assert.equal(after.documents[0].graph.groups[0].color,'blue');
+ for(const op of ops)assert.throws(()=>applyOperations(after,[op]),{code:'CONFLICT'});
+ assert.equal(current.documents[0].name,'流程');
+});

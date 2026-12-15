@@ -173,7 +173,7 @@
 .material-inspector-links li { display:flex;align-items:center;flex-wrap:wrap;gap:6px; }
 .material-inspector-links li > span { margin-right:auto;overflow-wrap:anywhere; }
 .material-preview-pane { overflow:auto;min-width:0;min-height:0;padding:10px;font-size:12px; }
-.material-preview-stage { position:relative;height:clamp(175px,37dvh,460px);background:#15242d;border-radius:8px;overflow:hidden; }
+.material-preview-stage { position:relative;height:clamp(175px,37dvh,460px);background:var(--w-canvas,#15242d);border-radius:8px;overflow:hidden; }
 .material-preview-stage :is(canvas,img) { position:absolute;inset:0;width:100%;height:100%;display:block; }
 .material-preview-stage canvas { cursor:grab;touch-action:none; }
 .material-preview-stage canvas:active { cursor:grabbing; }

@@ -1,3 +1,4 @@
+import {MODEL_NOTES_SCHEMA} from './model-notes.js';
 import {collectionOperations,routerPairOperations} from './graph-navigation.js';
 import {createSmartTableResource,smartTableTarget,smartTableQuery} from './smart-table-automation.js';
 import {WEBGL_GALAXY_EXAMPLE} from './webgl-galaxy-example.js';
@@ -9,6 +10,7 @@ import {SMART_DOCUMENT_SCHEMA,applySmartDocumentOperations} from './smart-docume
 import {createResource, RESOURCE_SCHEMA, RESOURCE_PAYLOAD_FIELDS, RENDER_CONTENT_SCHEMA, renderContentCondition, resolveResourceBlock} from './resources.js';
 import {EXTENSION_RESOURCE_SCHEMA} from './extension-resource.js';
 import {VISUAL_BOARD_SCHEMA} from './visual-board.js';
+import {BOARD_OPERATIONS_SCHEMA, checkBoardInput, planBoardAction} from './board-automation.js';
 /** High-level automation actions compile to the very same immutable operations as the UI. */
 import { applyOperations, createOperationDraft } from './operations.js';
 import { trashDeletionPages } from './trash.js';
@@ -19,7 +21,7 @@ import { createNode, nodeEditPatch, makeId, emptyGraph, createTemplate, parseMer
 import { EDGE_LINE_TYPES, EDGE_BEND_LIMIT, EDGE_WAYPOINT_LIMIT, GROUP_FRAME_LIMIT, GRAPH_FONTS, NODE_MARKER_SIDES, NODE_MARKER_SHAPES, NOTE_STYLES } from './graph-appearance.js';
 import { templateBlocks } from './template-blocks.js';
 import { applyHomeEdit } from './home-edit.js';
-import { importMarkdown, prepareProjectImport } from './wiki-import.js';
+import { importMarkdown, importMarkdownGroup, prepareProjectImport } from './wiki-import.js';
 import { parseMindmapText } from './mindmap.js';
 import { prepareMindmapImport } from './mindmap-operations.js';
 
@@ -39,14 +41,14 @@ const color=enumeration('mint','blue','amber','rose','slate','violet');
 const port=enumeration('auto','top','right','bottom','left');
 const blockProperties={
   unconfigured:boolean,
-  type:enumeration('markdown','heading','callout','image','video','diagram','pageLink','divider','code','spreadsheet','smartTable','plot','webgl','extension'),
+  type:enumeration('markdown','heading','callout','image','video','model','diagram','pageLink','divider','code','spreadsheet','smartTable','plot','webgl','extension'),
   span:integer(1,12),height:componentHeight,content:RENDER_CONTENT_SCHEMA,caption:text(2000),url:text(4096),assetId:anchor,alt:text(2000),
   workbook:WORKBOOK_SCHEMA,smartTable:SMART_DOCUMENT_SCHEMA,plot:PLOT_SCHEMA,extension:EXTENSION_RESOURCE_SCHEMA,resourceId:anchor,docId:anchor,pageId:anchor,viewId:anchor,tone:enumeration('info','success','warning','neutral'),language:text(40),level:enumeration(2,3),
 };
 // Empty string is an unset reference; null is not accepted by the core block model.
 for(const field of ['assetId','docId','pageId','resourceId','viewId']) blockProperties[field]={anyOf:[ID,{const:''}]};
-const blockSchema=contentObject({id:ID,...blockProperties},['type']);
-const resourceProperties={name:{...text(120),minLength:1},workbook:WORKBOOK_SCHEMA,smartTable:SMART_DOCUMENT_SCHEMA,plot:PLOT_SCHEMA,content:RENDER_CONTENT_SCHEMA,language:text(40),extension:EXTENSION_RESOURCE_SCHEMA};
+const blockSchema=contentObject({id:ID,...blockProperties,modelNotes:MODEL_NOTES_SCHEMA},['type']);
+const resourceProperties={board:VISUAL_BOARD_SCHEMA,name:{...text(120),minLength:1},workbook:WORKBOOK_SCHEMA,smartTable:SMART_DOCUMENT_SCHEMA,plot:PLOT_SCHEMA,content:RENDER_CONTENT_SCHEMA,language:text(40),extension:EXTENSION_RESOURCE_SCHEMA};
 const pageProperties={title:{...text(160),minLength:1},summary:text(1000),icon:PAGE_ICON_SCHEMA,cover:enumeration('sage','blue','amber','rose','violet','slate'),tags:array(text(32),12)};
 const graphPaintSchema={...text(7),pattern:'^#[0-9A-Fa-f]{6}$'};
 const optionalGraphPaint={anyOf:[graphPaintSchema,{const:'none'}]};
@@ -76,12 +78,15 @@ function define(name,title,properties,required=[],description='') {
   definitions.push({name,title,description:description||title,scope:'project',mutation:true,requiresRevision:true,parameters:object(properties,required)});
 }
 define('project.rename','修改项目名称',{name:{...text(120),minLength:1}},['name']);
-define('resource.create','创建独立资料',{id:ID,type:enumeration('spreadsheet','smartTable','plot','webgl','extension'),...resourceProperties},['type','name']);
+define('resource.create','创建独立资料',{id:ID,type:enumeration(...Object.keys(RESOURCE_PAYLOAD_FIELDS)),...resourceProperties},['type','name']);
 definitions.at(-1).parameters.allOf=[renderContentCondition()];
 define('resource.update','修改共享资料',{resourceId:ID,patch:contentObject(resourceProperties)},['resourceId','patch']);
 define('resource.remove','删除未被引用的资料',{resourceId:ID},['resourceId'],'页面（含归档）或首页仍有引用时拒绝删除。');
 define('resource.duplicate','复制为独立资料',{resourceId:ID,id:ID,name:text(120)},['resourceId']);
-define('page.create','创建页面',{id:ID,...pageProperties,kind:enumeration('document','spreadsheet','smartTable'),resourceId:ID,parentId:nullableID,order:number(-1e9,1e9),template:enumeration('blank','guide','decision','howto'),blocks:array(blockSchema,250)},['title']);
+define('page.create','创建页面',{id:ID,...pageProperties,kind:enumeration('document','spreadsheet','smartTable','board'),resourceId:ID,parentId:nullableID,order:number(-1e9,1e9),template:enumeration('blank','guide','decision','howto'),blocks:array(blockSchema,250)},['title']);
+define('board.edit','批量编辑白板元素及连线',{resourceId:ID,pageId:ID,operations:BOARD_OPERATIONS_SCHEMA},['operations'],
+  '指定 resourceId 或未归档白板 pageId。用 element:add 新增带 ID 的元素，element:update 修改指定属性，element:remove 删除元素及相连的线，删除分组保留成员。坐标为绝对位置。');
+definitions.at(-1).parameters.oneOf=[{required:['resourceId']},{required:['pageId']}];
 define('page.update','修改页面属性',{pageId:ID,patch:object(pageProperties)},['pageId','patch']);
 define('page.move','移动页面层级与顺序',{pageId:ID,parentId:nullableID,beforeId:anchor},['pageId','parentId']);
 define('page.archive','归档页面及子页面',{pageId:ID},['pageId']);
@@ -92,23 +97,35 @@ define('page.duplicate','复制单页',{pageId:ID,id:ID,title:text(160),parentId
 define('block.add','添加内容块',{...blockProperties,pageId:ID,id:ID,afterId:anchor,targetPageId:ID},['pageId','type']);
 definitions.at(-1).parameters.allOf=[renderContentCondition()];
 define('block.update','修改内容块',{pageId:ID,blockId:ID,patch:contentObject(blockProperties)},['pageId','blockId','patch']);
-const sheetId=text(64),range=object({startRow:integer(0,4999),endRow:integer(0,4999),startColumn:integer(0,99),endColumn:integer(0,99)},['startRow','endRow','startColumn','endColumn']);
+const sheetId=WORKBOOK_SCHEMA.properties.sheets.items.properties.id,range=object({startRow:integer(0,4999),endRow:integer(0,4999),startColumn:integer(0,99),endColumn:integer(0,99)},['startRow','endRow','startColumn','endColumn']);
 const sheetStyle=WORKBOOK_SCHEMA.properties.sheets.items.properties.cells.additionalProperties.properties.style;
+const sheetExtensions=WORKBOOK_SCHEMA.properties.extensions.properties;
+const formatPatch=object(Object.fromEntries(Object.entries({...sheetStyle.properties,numberFormat:text(256)})
+ .map(([key,schema])=>[key,{anyOf:[schema,{type:'null'}],description:'设为 null 清除该项格式。'}])));
 const sheetEdit={anyOf:[
  object({kind:{const:'cells'},sheetId,cells:array(object({address:{...text(12),pattern:'^[A-Z]{1,3}[1-9][0-9]{0,3}$'},input:text(32767)},['address','input']),50000)},['kind','cells']),
  object({kind:{const:'clear'},sheetId,range,formats:boolean},['kind','range']),
- object({kind:{const:'format'},sheetId,range,patch:object({...sheetStyle.properties,numberFormat:text(256)})},['kind','range','patch']),
+ object({kind:{const:'format'},sheetId,range,patch:formatPatch},['kind','range','patch']),
  object({kind:enumeration('merge','unmerge'),sheetId,range},['kind','range']),
  object({kind:{const:'axis'},sheetId,axis:enumeration('row','column'),index:integer(0,5000),count:integer(1,5000),remove:boolean},['kind','axis','index','count']),
- object({kind:{const:'sheet.add'},name:text(31)},['kind']),
+ object({kind:{const:'sheet.add'},sheetId,name:{...text(31),minLength:1}},['kind']),
  object({kind:{const:'sheet.rename'},sheetId,name:{...text(31),minLength:1}},['kind','sheetId','name']),
  object({kind:{const:'sheet.remove'},sheetId},['kind','sheetId']),
- object({kind:{const:'resize'},sheetId,axis:enumeration('row','column'),index:integer(0,4999),size:integer(20,600)},['kind','axis','index','size'])
+ object({kind:{const:'sheet.activate'},sheetId},['kind','sheetId']),
+ object({kind:{const:'resize'},sheetId,axis:{const:'row'},index:integer(0,4999),size:integer(20,400)},['kind','axis','index','size']),
+ object({kind:{const:'resize'},sheetId,axis:{const:'column'},index:integer(0,99),size:integer(36,600)},['kind','axis','index','size']),
+ object({kind:{const:'view.upsert'},view:sheetExtensions.views.items},['kind','view']),
+ object({kind:{const:'view.remove'},viewId:ID},['kind','viewId']),
+ object({kind:{const:'floating.upsert'},floating:sheetExtensions.floating.items},['kind','floating']),
+ object({kind:{const:'floating.remove'},floatingId:ID},['kind','floatingId']),
+ object({kind:{const:'smartTable.upsert'},smartTable:sheetExtensions.smartTables.items},['kind','smartTable']),
+ object({kind:{const:'smartTable.remove'},smartTableId:sheetExtensions.smartTables.items.properties.id},['kind','smartTableId'])
 ]};
-define('spreadsheet.edit','编辑单元格、格式、合并区域、行列和工作表',{pageId:ID,blockId:ID,resourceId:ID,edit:sheetEdit},['edit'],'选择 resourceId 独立资料、pageId 电子表格页，或 pageId 与 blockId 内容块；使用 expectedRevision 与内容预期值保护并发修改。');
+define('spreadsheet.edit','编辑单元格、格式、行列、工作表、图表视图、悬浮组件与区域智能表格',{pageId:ID,blockId:ID,resourceId:ID,edit:sheetEdit},['edit'],'选择 resourceId 独立资料、pageId 电子表格页，或 pageId 与 blockId 内容块。upsert 按 ID 新建或替换完整定义，smartTable 仅指本工作簿内的数据区域。新增空白工作表可指定 sheetId。高级工作簿删除、重命名工作表和增删行列需通过高级编辑器。');
 definitions.at(-1).parameters.anyOf=[object({resourceId:ID,edit:sheetEdit},['resourceId','edit']),object({pageId:ID,edit:sheetEdit},['pageId','edit']),object({pageId:ID,blockId:ID,edit:sheetEdit},['pageId','blockId','edit'])];
 define('block.remove','删除内容块',{pageId:ID,blockId:ID},['pageId','blockId']);
-define('block.move','调整内容块顺序',{pageId:ID,blockId:ID,beforeId:anchor},['pageId','blockId']);
+define('block.move','调整内容块顺序或移至其他页面',{pageId:ID,blockId:ID,beforeId:anchor,targetPageId:ID},['pageId','blockId'],
+  '可指定普通页面 targetPageId，保留内容块 ID 与共享资料引用。beforeId 是目标页的内容块 ID，默认追加到末尾。');
 define('block.duplicate','复制内容块',{pageId:ID,blockId:ID,id:ID},['pageId','blockId']);
 define('home.title','修改首页标题',{title:text(160)},['title']);
 define('home.replace','替换首页布局',{home:homeSchema},['home'],'保存整份首页布局，继续校验四类基础模块及并发版本。');
@@ -141,7 +158,12 @@ define('edge.reverse','交换连线起终点和 pin',{documentId:ID,edgeId:ID},[
 define('group.create','创建节点分组',{documentId:ID,id:ID,...groupProperties},['documentId','nodeIds']);
 define('group.update','修改节点分组',{documentId:ID,groupId:ID,patch:object(groupProperties)},['documentId','groupId','patch']);
 define('group.remove','取消节点分组',{documentId:ID,groupId:ID},['documentId','groupId']);
-define('import.markdown','导入 Markdown 到当前项目',{source:text(8*1024*1024),filename:text(256)},['source']);
+const markdownSource=text(8*1024*1024);
+const singleMarkdown={source:markdownSource,filename:text(256),targetPageId:ID,replaceTitle:boolean,includeHome:boolean};
+const multiMarkdown={files:{...array(object({name:text(256),text:markdownSource},['name','text']),500),minItems:1},includeHome:boolean};
+define('import.markdown','导入 Markdown 到当前项目',{...singleMarkdown,...multiMarkdown},[],
+  '提供 source 或 files 二选一。单文件可用 targetPageId 追加到正文或白板，导入表格页会替换该页引用的表格。指定目标页时可用 replaceTitle 替换页面名，默认保留原名。批量导入会重连引用。仅 includeHome 为 true 时替换首页。');
+definitions.at(-1).parameters.anyOf=[object(singleMarkdown,['source']),object(multiMarkdown,['files'])];
 define('import.json','导入项目 JSON 到当前项目',{data:{anyOf:[{type:'object'},{type:'string',maxLength:8*1024*1024}]},includeHome:boolean},['data'],'追加页面和图表并重映射 ID；只有 includeHome:true 才替换首页。媒体文件本体请使用完整 ZIP 导入。');
 const mindmapTarget={targetDocumentId:ID,position:object({x:nodeProperties.x,y:nodeProperties.y},['x','y']),pageTitle:text(160)};
 define('import.mindmap','导入脑图文本或大纲',{source:text(8*1024*1024),format:enumeration('auto','xmind-json','xmind-xml','freemind','opml','markdown','text','html'),filename:text(256),...mindmapTarget},['source'],'将可识别脑图结构添加为新图表；指定 targetDocumentId 时合并单张脑图到现有画布。XMind ZIP 文件先调用 mindmaps/parse。');
@@ -157,23 +179,31 @@ const smartTargetVariants=options=>[
   object({pageId:ID,blockId:ID,...options},['pageId','blockId',...Object.keys(options).filter(key=>key==='operations')]),
 ];
 const smartOperationTypes=[
-  'table:add','table:update','table:duplicate','table:remove',
+  'table:add','table:update','table:duplicate','table:remove','table:activate',
+  'workdayCalendar:update','formulaDashboards:update',
   'field:add','field:update','field:remove','field:move','field:duplicate',
   'record:add','record:addMany','record:update','record:updateMany','record:remove','record:move','record:duplicate','record:addChoice',
+  'record:style','record:pasteLinks',
   'view:add','view:update','view:duplicate','view:remove','view:move',
 ];
+const smartLinks={anyOf:[array(smartTableSchema.id,100),{type:'null'}]};
+const smartColor={anyOf:[smartTableSchema.records.items.properties.cellStyles.additionalProperties.properties.textColor,{type:'null'}]};
+const smartStyles={...array({...object({fieldId:smartTableSchema.id,textColor:smartColor,fillColor:smartColor},['fieldId']),minProperties:2},100),minItems:1,
+  description:'record:style 配合 recordIds 设置单元格文字和底色，颜色为 #RRGGBB，null 清除该项。'};
 const smartOperations={...array(object({type:enumeration(...smartOperationTypes),tableId:smartTableSchema.id,
   table:object({id:smartTableSchema.id,title:smartTableSchema.title,description:smartTableSchema.description,fields:array(smartField,100),records:array(smartRow,5000),views:smartTableSchema.views,printTemplates:{type:'array'}}),patch:{type:'object'},field:{...smartField,required:[]},fieldId:smartTableSchema.id,
-  record:smartRow,records:array({anyOf:[smartRow,object({recordId:smartTableSchema.id,values:smartValues},['recordId','values'])]},5000),recordIds:array(smartTableSchema.id,5000),recordId:smartTableSchema.id,values:smartValues,
+  record:smartRow,records:array({anyOf:[smartRow,object({recordId:smartTableSchema.id,values:smartValues},['recordId','values']),object({recordId:smartTableSchema.id,links:smartLinks},['recordId','links'])]},5000),recordIds:array(smartTableSchema.id,5000),recordId:smartTableSchema.id,values:smartValues,
+  styles:smartStyles,links:smartLinks,calendar:{anyOf:[SMART_DOCUMENT_SCHEMA.properties.workdayCalendar,{type:'null'}]},formulaDashboards:SMART_DOCUMENT_SCHEMA.properties.formulaDashboards,
   view:{...smartTableSchema.views.items,required:[]},viewId:smartTableSchema.id,index:integer(0,5000),parentId:{anyOf:[smartTableSchema.id,{type:'null'}]},
   cascade:boolean,bidirectional:boolean,position:enumeration('before','after'),option:{},choiceChanges:{},
 },['type']),1000),minItems:1};
 define('smartTable.create','按字段和记录创建智能表格资料',{id:ID,name:resourceProperties.name,tableId:smartTableSchema.id,
   tableTitle:smartTableSchema.title,fields:{...array(smartField,100),minItems:1},views:smartTableSchema.views,records:array(smartRow,5000)},['name'],
   '提供字段 ID、标题和类型即可建表。记录 values 使用字段 ID。返回资料 ID 与表 ID，可在同一 project.batch 中嵌入页面。');
-define('smartTable.edit','批量编辑智能表格的字段、记录与视图',{...smartTargets,operations:smartOperations},['operations'],
-  '使用以下表、字段、记录和视图操作类型，结合智能表格字段规范。一次保存一个原子批次，保留未涉及的数据。');
+define('smartTable.edit','批量编辑智能表格的数据表、字段、记录、样式、关联、视图与工作日历',{...smartTargets,operations:smartOperations},['operations'],
+  'table:activate 指定 tableId。record:pasteLinks 指定 tableId、fieldId 和 recordId 与 links，或逐行 records。workdayCalendar:update 设置 calendar，null 恢复默认。formulaDashboards:update 设置 formulaDashboards 中的名称与顺序。批次原子保存。');
 definitions.at(-1).parameters.description='使用 resourceId、pageId 或 pageId 加 blockId 选择一个表格来源。';
+definitions.at(-1).parameters.oneOf=[{required:['resourceId'],not:{anyOf:[{required:['pageId']},{required:['blockId']}]}},{required:['pageId'],not:{required:['resourceId']}}];
 const smartQueryOptions={tableId:smartTableSchema.id,viewId:smartTableSchema.id,query:text(1000),offset:integer(0,5000),limit:integer(1,200),fieldIds:array(smartTableSchema.id,100)};
 export const SMART_TABLE_QUERY_SCHEMA=object({...smartTargets,...smartQueryOptions});
 SMART_TABLE_QUERY_SCHEMA.anyOf=smartTargetVariants(smartQueryOptions);
@@ -197,7 +227,7 @@ define('project.batch','一次创建或编辑页面、资料和图表',{steps:{.
 const byName=new Map(definitions.map(entry=>[entry.name,entry]));
 
 export function getActionCatalog(){return structuredClone(definitions);}
-export function getEntitySchemas(){return structuredClone({Resource:RESOURCE_SCHEMA,ResourcePatch:contentObject({...resourceProperties,board:VISUAL_BOARD_SCHEMA}),Block:blockSchema,Graph:graphSchema,Home:homeSchema,PagePatch:object(pageProperties),Node:object({id:ID,...nodeProperties}),Edge:object({id:ID,...edgeProperties}),Group:object({id:ID,...groupProperties})});}
+export function getEntitySchemas(){return structuredClone({Resource:RESOURCE_SCHEMA,ResourcePatch:contentObject(resourceProperties),Block:blockSchema,Graph:graphSchema,Home:homeSchema,PagePatch:object(pageProperties),Node:object({id:ID,...nodeProperties}),Edge:object({id:ID,...edgeProperties}),Group:object({id:ID,...groupProperties})});}
 
 function invalid(message,code='INVALID_ACTION') {
   const error=new Error(message);error.status=400;error.code=code;throw error;
@@ -243,7 +273,7 @@ export function compileAction(project,action,args={},context={}) {
   return planned;
 }
 
-function planAction(project,action,args,context) {
+function planAction(project,action,args,context,batched=false) {
   context.validateAction?.(project,action,args);
   const definition=byName.get(action);
   if(!definition)invalid(`不支持的操作：${String(action).slice(0,80)}`,'ACTION_NOT_FOUND');
@@ -260,7 +290,7 @@ function planAction(project,action,args,context) {
       current = {...current,modules:current.modules.map(module=>module.id === edit.id && module.block?.resourceId
         ? {...module,block:resolveResourceBlock(project,module.block)} : module)};
     }
-    ops.push({kind:'home:replace',expected:current,home:applyHomeEdit(current,edit)});
+    ops.push({kind:'home:replace',expected:current,home:applyHomeEdit(current,edit,project)});
   };
   const replaceGraph=(value,source='')=>{
     const current=doc();
@@ -273,7 +303,7 @@ function planAction(project,action,args,context) {
       result.steps=[];
       for(const [index,step] of a.steps.entries()){
         try{
-          const planned=planAction(draft.project,step.action,step.args,context);
+          const planned=planAction(draft.project,step.action,step.args,context,a.steps.length>1);
           draft.apply(planned.ops);
           ops.push(...planned.ops);
           result.steps.push({action:step.action,result:planned.result});
@@ -319,12 +349,19 @@ function planAction(project,action,args,context) {
       ops.push({kind:'group:remove',docId:document.id,id:group.id});result.collectionId=group.id;break;
     }
     case 'project.rename':ops.push({kind:'project:rename',name:a.name});break;
-    case 'resource.create':{const value=createResource(a.type,a);ops.push({kind:'resource:add',resource:value});result.resourceId=value.id;break;}
-    case 'resource.update':{const current=resource();ops.push({kind:'resource:update',resourceId:current.id,patch:a.patch,expected:expected(current,a.patch)});result.resourceId=current.id;break;}
+    case 'board.edit':return planBoardAction(project,a,batched);
+    case 'resource.create':{
+      if(a.type==='visualBoard'&&Object.keys(a).some(key=>!['id','name','type','board'].includes(key)))invalid('白板资料只能使用 board 作为内容');
+      if(a.board!==undefined){if(a.type!=='visualBoard')invalid('仅白板资料支持 board 属性');checkBoardInput(a.board);}
+      const value=createResource(a.type,a);ops.push({kind:'resource:add',resource:value});result.resourceId=value.id;break;}
+    case 'resource.update':{
+      const current=resource();
+      if(a.patch.board!==undefined)checkBoardInput(a.patch.board,current.board);
+      ops.push({kind:'resource:update',resourceId:current.id,patch:a.patch,expected:expected(current,a.patch)});result.resourceId=current.id;break;}
     case 'resource.remove':{const current=resource();ops.push({kind:'resource:remove',resourceId:current.id,expected:structuredClone(current)});result.resourceId=current.id;break;}
     case 'resource.duplicate':{const current=resource(),value=createResource(current.type,{...current,id:a.id??makeId('resource'),name:a.name??`${current.name.slice(0,115)} 副本`,createdAt:undefined,updatedAt:undefined,updatedBy:''});ops.push({kind:'resource:add',resource:value});result.resourceId=value.id;break;}
     case 'page.create':{
-      if(['spreadsheet','smartTable'].includes(a.kind)){
+      if(['spreadsheet','smartTable','board'].includes(a.kind)){
         if(a.template&&a.template!=='blank')invalid('类型页面不支持普通页面模板');
         const planned=createTypedPageOperations(a.kind,a.title,without(a,['template']),project);
         ops.push(...planned.operations);result.pageId=planned.page.id;result.blockIds=[];
@@ -365,9 +402,13 @@ function planAction(project,action,args,context) {
       const typed=typedPage?resolveTypedPage(project,typedPage):null;
       if(typedPage&&(typed?.kind!=='spreadsheet'||typedPage.archived))invalid('请提供活动电子表格页，或指定内容块');
       const current=a.resourceId?resource():typed?.resource??block();
-      if(current.type!=='spreadsheet')invalid('该资料不是电子表格');
+      if(current.type!=='spreadsheet'||current.unconfigured)invalid('请选择已配置的电子表格');
       const resolved=resolveResourceBlock(project,current);
-      const workbook=editWorkbook(resolved.workbook,a.edit);
+      const workbook=editWorkbook(resolved.workbook,a.edit,project);
+      if(a.edit.kind.startsWith('sheet.'))result.activeSheet=workbook.activeSheet;
+      if(a.edit.view)result.viewId=a.edit.view.id;
+      if(a.edit.floating)result.floatingId=a.edit.floating.id;
+      if(a.edit.smartTable)result.smartTableId=a.edit.smartTable.id;
       if(a.resourceId||typed){ops.push({kind:'resource:update',resourceId:current.id,patch:{workbook},expected:{workbook:current.workbook}});result.resourceId=current.id;}
       else {ops.push({kind:'block:update',pageId:a.pageId,id:current.id,patch:{workbook},expected:{workbook:resolved.workbook,resourceId:current.resourceId||''}});result.blockId=current.id;}
       break;
@@ -378,7 +419,20 @@ function planAction(project,action,args,context) {
       ops.push({kind:'block:update',pageId:a.pageId,id:current.id,patch:a.patch,expected:prior});break;
     }
     case 'block.remove':ops.push({kind:'block:remove',pageId:a.pageId,id:block().id});break;
-    case 'block.move':ops.push({kind:'block:move',pageId:a.pageId,id:block().id,beforeId:a.beforeId??null});break;
+    case 'block.move':{
+      const original=block(), targetId=a.targetPageId??a.pageId;
+      if(targetId!==a.pageId){
+        const target=find(project.pages,targetId,'目标页面');
+        if(target.archived || (target.kind??'document')!=='document')invalid('目标必须是未归档的普通页面');
+        if(target.blocks.some(item=>item.id===original.id))invalid('目标页面已包含同名内容块 ID');
+        if(a.beforeId)find(target.blocks,a.beforeId,'目标位置');
+        ops.push({kind:'block:add',pageId:targetId,block:structuredClone(original)},
+          {kind:'block:remove',pageId:a.pageId,id:original.id});
+        Object.assign(result,{pageId:targetId,blockId:original.id,sourcePageId:a.pageId});
+      }
+      if(targetId===a.pageId||a.beforeId)ops.push({kind:'block:move',pageId:targetId,id:original.id,beforeId:a.beforeId??null});
+      break;
+    }
     case 'block.duplicate':{
       const original=block(),value={...original,id:a.id??makeId('block')};
       ops.push({kind:'block:add',pageId:a.pageId,block:value,afterId:original.id});result.blockId=value.id;break;
@@ -493,9 +547,23 @@ function planAction(project,action,args,context) {
       ops.push(...imported.ops);Object.assign(result,imported.result);break;
     }
     case 'import.markdown':{
-      const imported=importMarkdown(a.source,a.filename??'导入页面.md',project);
+      if(a.targetPageId&&a.includeHome)invalid('向已有页面导入时不能替换首页');
+      const imported=a.files ? importMarkdownGroup(a.files,project)
+        : importMarkdown(a.source,a.filename??'导入页面.md',project,{targetPageId:a.targetPageId,replaceTitle:a.replaceTitle});
+      if(a.includeHome&&!imported.homeOperation)invalid('没有唯一可导入的首页布局');
       ops.push(...imported.ops);
-      result.pageIds=[imported.page.id];result.documentIds=imported.documents.map(d=>d.id);result.resourceIds=imported.resources.map(r=>r.id);result.warnings=imported.warnings;break;
+      if(a.includeHome)ops.push(imported.homeOperation);
+      result.pageIds=a.targetPageId?[a.targetPageId]:(imported.pages??[imported.page]).filter(Boolean).map(page=>page.id);
+      result.documentIds=(imported.documents??[]).map(d=>d.id);
+      result.resourceIds=(imported.resources??[]).map(r=>r.id);
+      if(a.targetPageId){
+        const target=project.pages.find(item=>item.id===a.targetPageId);
+        if(target.resourceId&&!result.resourceIds.includes(target.resourceId))result.resourceIds.push(target.resourceId);
+        result.pageId=target.id;
+      }
+      result.warnings=imported.warnings;
+      result.homeIncluded=!!a.includeHome;
+      break;
     }
     case 'import.json':{
       const imported=prepareProjectImport(a.data,project);ops.push(...imported.ops);

@@ -227,3 +227,29 @@ test('VISUAL_BOARD_LIMITS are frozen and enforced', () => {
   assert.throws(() => normalizeVisualBoard({version: 1, elements}), /画布元素最多 20000/);
   assert.equal(normalizeVisualBoard({version: 1, elements: elements.slice(0, 20000)}).elements.length, 20000);
 });
+
+test('video links use approved player URLs, remain searchable and add no project attachments', async () => {
+  const {parseBoardVideo} = await import('../public/core/board-video.js');
+  const url = 'https://www.bilibili.com/video/BV1xx411c7mD/?p=2&extra=0';
+  assert.equal(parseBoardVideo(url).src,'https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&autoplay=1&page=2');
+  assert.equal(parseBoardVideo('https://player.bilibili.com/player.html?aid=42').src,
+    'https://player.bilibili.com/player.html?aid=42&autoplay=1');
+  assert.equal(parseBoardVideo('https://www.youtube.com/watch?v=12345678901&origin=untrusted').src,
+    'https://www.youtube-nocookie.com/embed/12345678901?autoplay=1');
+  assert.equal(parseBoardVideo('https://vimeo.com/12345').src,'https://player.vimeo.com/video/12345?autoplay=1');
+  const direct = 'http://192.168.1.15:8088/video.MP4?key=ab%2Fcd#t=15';
+  assert.equal(parseBoardVideo(direct).src,direct);
+  const element = {id:'v',kind:'videoLink',x:0,y:20,w:400,h:225,url};
+  for (const bad of ['javascript:alert(1)','file:///abc.mp4','https://user:pwd@example.org/abc.mp4',
+      'https://youtu.be.evil.test/abcdefghijk','https://www.bilibili.com/video/BV1xx411c7mD/x',
+      'https://www.youtube.com/watch?v=a%2F%2Fb','https://a.test/x.mp4\n','https://a.test/'+ 'b'.repeat(4096)+'.mp4']) {
+    assert.throws(()=>createVisualBoard({elements:[{...element,url:bad}]}), /视频链接/);
+  }
+  const board = createVisualBoard({elements:[element]});
+  const project = applyOperations(base(),createTypedPageOperations('board','视频案例',{board},base()).operations);
+  const [match] = filterResources(collectProjectResources(project),{query:'bilibili'});
+  assert.equal(match.summary,'1 个视频');
+  assert.deepEqual(match.preview.elements,[element]);
+  assert.deepEqual([...boardAssetIds(project)],[]);
+  assert.deepEqual(parseStandaloneResourceFile('视频案例.json',exportStandaloneResource(project.resources[0])).board,board);
+});

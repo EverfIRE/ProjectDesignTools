@@ -1,3 +1,4 @@
+import { bindSmartPresence } from './smart-document-presence.js';
 import { normalizeSmartDocument } from './core/smart-document.js';
 import { projectSmartLinkedRecords, projectSmartTable, formatSmartValue, isSmartPersonMetadataField } from './core/smart-document-query.js';
 import { renderSmartBody, esc, fieldOption, recordLinkPresentations, recordLinkMarkup, recordLinkPreviewButton, findRecordLinkLabel, parentRecordMarkup, displayValue, richTextCellMarkup, attachmentDetailMarkup, loadSmartActorAvatars, automationStatusMarkup, bindSmartAutomationStatusTooltips, formulaErrorMarkup, smartButtonMarkup } from './smart-document-render.js';
@@ -28,7 +29,7 @@ export function renderSmartDocument(input, { blockId = '', tableId, viewId, edit
 }
 
 export function mountSmartDocumentViews(root, {
-  onEdit, loadActorAvatars = true, resolveRelationSource, resolveWpsRelationSource, personInfoReader, readPersonInfo,
+  onEdit, presenceContext, loadActorAvatars = true, resolveRelationSource, resolveWpsRelationSource, personInfoReader, readPersonInfo,
   readPersonInfoDocument, resolvePersonInfoRelationSource = resolveRelationSource,
   hasSavedWpsRelations, authorizeWpsRelations, readRuntimeDocument, readViewerContactId, wpsCloudFiles, workbookPreview, documentPreview,
   relationSourceUrl, documentSource, initialSelection, backFromInitialRecord,
@@ -144,6 +145,9 @@ export function mountSmartDocumentViews(root, {
     const fieldGroupViewKey = () => `${tableId}/${viewId}`;
     const personFilters = bindSmartPersonFilters(config, () => get().table);
     const dateValueFilters = bindSmartDateValueFilters(config, () => get().table);
+    const target = presenceContext?.(host.dataset.smartBlockId);
+    const presence = target?.session?.isShared && target.session.observeCollaboration
+      ? bindSmartPresence(host, target, () => ({tableId,viewId}), true) : null;
     let stopFreezing, stopFittingLinks;
     function update(options = local) {
       attachments.dismiss();
@@ -157,6 +161,7 @@ export function mountSmartDocumentViews(root, {
       stopFreezing?.();
       stopFittingLinks?.();
       body.innerHTML = result.html;
+      presence?.render(document);
       if (loadActorAvatars) loadSmartActorAvatars(body);
       const grid = body.querySelector('[data-smart-grid]');
       stopFreezing = observeSmartGridFreeze(grid);
@@ -222,7 +227,7 @@ export function mountSmartDocumentViews(root, {
           : field.type === 'button' ? smartButtonMarkup(field, record, false, fieldsById, printButtons)
           : isSmartPersonMetadataField(field) || ['progress', 'rating', 'formula', 'url', 'email', 'cascade', 'barcode', 'address', 'signature', 'department'].includes(field.type) ? displayValue(field, value)
           : field.type === 'richText' ? richTextCellMarkup(field, value) : esc(formatSmartValue(field, value)));
-        return `<p><b>${esc(field.title)}</b> ${display}</p>`;
+        return `<p><b data-detail-field="${esc(field.id)}">${esc(field.title)}</b> ${display}</p>`;
       }).join('');
       const previous = activeDetail();
       if (trigger && !previous?.contains(trigger)) detailOrigin = trigger;
@@ -241,6 +246,11 @@ export function mountSmartDocumentViews(root, {
         <summary><span class="sd-detail-title" title="${title}">${title}</span>${detailFullscreenButton()}<button type="button" data-reader-detail-close aria-label="${closeLabel}">${closeText}</button></summary>
         <div class="sd-reader-detail-content">${from}${record.issues?.length ? `<p class="sd-error" data-smart-issue>${esc(record.issues.map(i => i.message).join('；'))}</p>` : ''}${fields}${detailChildrenMarkup(projection, recordId)}</div>
       </details>`;
+      if (ownerDocument === document) {
+        surface.firstElementChild.dataset.detailTable = detailTable.id;
+        surface.firstElementChild.dataset.detailRecord = record.id;
+        presence?.schedule();
+      }
       const close = surface.querySelector('[data-reader-detail-close]');
       if (modal && !detailDialog.open) {
         detailDialog.showModal();
@@ -312,6 +322,7 @@ export function mountSmartDocumentViews(root, {
       attachments.dismissWithin(detailHost);
       closeDetailDialog();
       detailHost.replaceChildren();
+      presence?.schedule();
       detailOrigin = undefined;
       detailDocument = undefined;
       detailContext = undefined;
@@ -651,6 +662,7 @@ export function mountSmartDocumentViews(root, {
     cleanups.push(dateValueFilters.destroy);
     cleanups.push(() => printPreview?.close());
     cleanups.push(()=>{disposed=true;closeSourcePreview();linkedRecords?.close({ restoreFocus: false });if(readRuntimeDocument)body.replaceChildren();else if(hasPersonInfo || resolveWpsRelationSource || readViewerContactId)update();stopFreezing?.();stopFittingLinks?.();detachRichText();clearRecordDetail();attachments.destroy();signatures.destroy();personFilters.destroy();detailDialog.removeEventListener('cancel',cancelRecordDetail);authorizeButton?.remove();host.removeEventListener('click',click);host.removeEventListener('change',change);host.removeEventListener('input',input);host.removeEventListener('submit',submit);host.removeEventListener('keydown',keydown);delete host.dataset.sdMounted;});
+    if (presence) cleanups.push(presence.destroy);
   }
   const cleanup = () => {
     if (released) return;

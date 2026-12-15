@@ -502,6 +502,8 @@ test('AI creates a signed review checklist, browser edits one item and AI reads 
     const target = new URL(link);
     target.searchParams.delete('view');
     await send('Page.navigate',{url:`https://127.0.0.1:${app.port}${target.pathname}${target.search}${target.hash}`});
+    await wait(`location.hash===${JSON.stringify(target.hash)}&&(document.querySelector("#first-nickname")||window.WenShu?.state().status==="synced")`);
+    await evaluate(`{const form=document.querySelector('#first-nickname');if(form){form.elements.nickname.value='评审员';form.requestSubmit()}}`);
     await wait(`location.hash===${JSON.stringify(target.hash)}&&window.WenShu?.state().status==="synced"&&document.querySelector("[data-open-resource-editor]")`);
     await evaluate('document.querySelector("[data-open-resource-editor]").click()');
   }
@@ -623,6 +625,200 @@ test('AI batches apply native page, resource, graph, and table changes under one
   }
 });
 
+test('MCP editing can discover, preview and read back home, graph and page layout without overriding a newer revision', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'linkweave-ai-layout-'));
+  const {app,call} = await start(directory);
+  t.after(async () => { await app.close(); await rm(directory,{recursive:true,force:true}); });
+  const {project} = (await call('/api/projects',{body:{name:'界面布局',accessMode:'open'}})).body;
+  const link = origin + '/?project=' + project.id;
+  const grant = async scope => (await requestGrant(call,link,scope,{resource:origin+'/mcp'})).body.access_token;
+  const editor = await grant('project:edit'), reader = await grant('project:read');
+  async function invoke(name,args = {},token = editor,errorCode) {
+    const response = await call('/mcp',{bearer:token,headers:{Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+      body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}});
+    assert.equal(response.status,200,JSON.stringify(response.body));
+    const {result} = response.body;
+    if (errorCode) {
+      assert.equal(result.isError,true);
+      assert.equal(JSON.parse(result.content[0].text).code,errorCode);
+    } else {
+      assert.equal(result.isError,undefined,JSON.stringify(result.content));
+      return result.structuredContent;
+    }
+  }
+  const catalog = (await invoke('action_catalog',{detail:'full'})).actions;
+  const batch = catalog.find(item => item.name==='project.batch').parameters.properties.steps.items.properties.action.enum;
+  const schema = name=>catalog.find(item=>item.name===name).parameters;
+  assert.deepEqual(schema('import.markdown').required,['source']);
+  assert.equal(schema('import.markdown').properties.replaceTitle.type,'boolean');
+  assert.ok(schema('block.add').properties.type.enum.includes('model'));
+  const kinds = schema('spreadsheet.edit').properties.edit.anyOf;
+  assert.equal(kinds.find(item=>item.properties.kind.const==='cells').properties.cells.maxItems,200);
+  assert.ok(!kinds.some(item=>item.properties.kind.const==='sheet.remove'));
+  for (const name of ['home.title','graph.direction','block.duplicate','group.create','edge.reverse','board.edit']) assert.ok(batch.includes(name),name);
+  assert.ok(!batch.some(name=>name.startsWith('import.')));
+  for (const name of ['project.rename','trash.empty','document.remove','page.purge','import.json','resource.remove','home.replace']) {
+    assert.ok(!catalog.some(item=>item.name===name),name);
+  }
+  const step = (action,args) => ({action,args});
+  const body = '新的正文'.repeat(5200) + '🌏';
+  const plan = await invoke('preview_changes',{expectedRevision:0,action:'project.batch',args:{steps:[
+    step('home.title',{title:'首页更新'}),
+    step('home.module.add',{id:'my_module',type:'content',block:{type:'markdown',id:'my_block',content:'旧内容'}}),
+    step('home.module.update',{moduleId:'my_module',patch:{span:6}}),
+    step('home.module.move',{moduleId:'my_module',toIndex:0}),
+    step('home.block.update',{moduleId:'my_module',patch:{content:body}}),
+    step('page.create',{id:'overview',title:'方案',icon:'🌏',tags:['资料'],blocks:[{type:'heading',id:'title',content:'标题'}]}),
+    step('page.duplicate',{pageId:'overview',id:'draft'}),
+    step('block.duplicate',{pageId:'overview',blockId:'title',id:'second'}),
+    step('block.update',{pageId:'overview',blockId:'second',patch:{span:6,level:3}}),
+    step('block.add',{pageId:'overview',id:'move_me',type:'pageLink',targetPageId:'draft'}),
+    step('block.update',{pageId:'overview',blockId:'move_me',patch:{pageId:'overview'}}),
+    step('block.move',{pageId:'overview',blockId:'move_me',targetPageId:'draft'}),
+    step('document.create',{name:'流程',id:'flow'}),
+    step('node.create',{documentId:'flow',id:'a',label:'步骤 1',appearance:{kind:'box',fill:'#abcdef'}}),
+    step('node.create',{documentId:'flow',id:'b',label:'步骤 2'}),
+    step('edge.create',{documentId:'flow',id:'edge',source:'a',target:'b'}),
+    step('graph.direction',{documentId:'flow',direction:'TB'}),
+    step('group.create',{documentId:'flow',id:'g',nodeIds:['a','b']}),
+    step('edge.update',{documentId:'flow',edgeId:'edge',patch:{label:'通过',stroke:'#001122',lineType:'polyline',waypoints:[{x:50,y:50},{x:110,y:90}]}}),
+    step('edge.reverse',{documentId:'flow',edgeId:'edge'}),
+  ]}});
+  assert.equal((await invoke('read_home',{},reader)).revision,0);
+  const submitted = await invoke('apply_changes',{planId:plan.planId,requestId:'layout'});
+  assert.equal(submitted.revision,1);
+  const home = await invoke('read_home',{},reader);
+  assert.equal(home.home.title,'首页更新');
+  assert.equal(home.modules.items[0].id,'my_module');
+  assert.equal(home.modules.items[0].span,6);
+  assert.equal(home.modules.items[0].block.truncated,true);
+  let offset = 0, raw = '';
+  do {
+    const chunk = await invoke('read_home',{moduleId:'my_module',format:'json',offset},reader);
+    assert.equal(chunk.revision,1);
+    raw += chunk.json;
+    offset = chunk.nextOffset;
+  } while (offset !== null);
+  assert.equal(JSON.parse(raw).block.content,body);
+  const page = JSON.parse((await invoke('read_page',{pageId:'overview',format:'json'},reader)).json);
+  assert.equal(page.icon,'🌏');
+  assert.equal(page.blocks[1].level,3);
+  assert.ok(!page.blocks.some(block=>block.id==='move_me'));
+  const moved = await invoke('read_page',{pageId:'draft',blockId:'move_me',format:'json'},reader);
+  assert.equal(JSON.parse(moved.json).pageId,'overview');
+  const flow = JSON.parse((await invoke('read_diagram',{documentId:'flow',format:'json'},reader)).json);
+  assert.equal(flow.graph.nodes[0].appearance.fill,'#abcdef');
+  assert.equal(flow.graph.direction,'TB');
+  assert.equal(flow.graph.groups[0].id,'g');
+  assert.equal(flow.graph.edges[0].source,'b');
+  assert.equal(flow.graph.edges[0].stroke,'#001122');
+  assert.deepEqual(flow.graph.edges[0].waypoints[0],{x:110,y:90});
+  const edit = {expectedRevision:1,action:'home.block.update',args:{moduleId:'my_module',patch:{content:'替换内容'}}};
+  const stale = await invoke('preview_changes',edit);
+  const saved = await invoke('apply_changes',{...edit,requestId:'home_update'});
+  assert.equal((await invoke('resolve_link',{link:saved.link},reader)).selection.blockId,'my_block');
+  await invoke('apply_changes',{planId:stale.planId,requestId:'late'},editor,'STALE_REVISION');
+  assert.equal((await invoke('project_context',{},reader)).revision,2);
+});
+
+test('delegated table and Markdown edits validate nested fields before committing a batch', async t => {
+  const directory = await mkdtemp(join(tmpdir(),'linkweave-ai-tables-'));
+  const {app,call} = await start(directory);
+  t.after(async () => { await app.close(); await rm(directory,{recursive:true,force:true}); });
+  const {project,token} = (await call('/api/projects',{body:{name:'表格',accessMode:'open'}})).body;
+  const {access_token:bearer} = (await requestGrant(call,origin+'/?project='+project.id,'project:edit')).body;
+  const api = async (method,args,status=200) => {
+    const response = await call('/api/ai/v1',{bearer,body:{method,arguments:args}});
+    assert.equal(response.status,status,JSON.stringify(response.body));
+    return response.body;
+  };
+  const step = (action,args) => ({action,args});
+  const create = step('smartTable.create',{name:'事项',id:'task',tableId:'items',fields:[{type:'text',id:'name',title:'名称'}],
+    views:[{type:'grid',id:'grid',title:'事项'}]});
+  const tableEdit = operations => step('smartTable.edit',{resourceId:'task',operations});
+  const sheetView = {id:'view',type:'table',title:'统计',source:{sheetId:'sheet1',range:'A1:C3'}};
+  const steps = [
+    create,
+    tableEdit([
+      {type:'table:update',tableId:'items',patch:{title:'待办事项'}},
+      {type:'record:addMany',tableId:'items',records:[{id:'one',values:{name:'初稿'}},{id:'two',values:{name:'终稿'}}]},
+      {type:'record:updateMany',tableId:'items',records:[{recordId:'one',values:{name:'草稿'}}]},
+      {type:'record:style',tableId:'items',recordIds:['one'],styles:[{fieldId:'name',fillColor:'#112233'}]},
+      {type:'view:duplicate',tableId:'items',viewId:'grid'},
+      {type:'table:add',table:{id:'other',title:'其他',fields:[{type:'text',id:'note',title:'备注'}]}},
+      {type:'record:add',tableId:'other',record:{values:{note:'新表记录'}}},
+      {type:'table:activate',tableId:'items'},
+    ]),
+    step('resource.create',{id:'sheet',type:'spreadsheet',name:'预算'}),
+    step('spreadsheet.edit',{resourceId:'sheet',edit:{kind:'view.upsert',view:sheetView}}),
+    step('page.create',{id:'article',title:'进度',blocks:[{type:'spreadsheet',id:'embedded',resourceId:'sheet',viewId:'view'}]}),
+    step('home.module.add',{type:'content',id:'budget',block:{id:'budget_sheet',type:'spreadsheet',unconfigured:true}}),
+    step('home.block.update',{moduleId:'budget',patch:{resourceId:'sheet',viewId:'view',unconfigured:false}}),
+    step('home.module.add',{type:'content',id:'home_tasks',block:{id:'home_task_block',type:'smartTable',resourceId:'task',viewId:'grid'}}),
+  ];
+  const preview = await api('preview_changes',{expectedRevision:0,action:'project.batch',args:{steps}});
+  const saved = await api('apply_changes',{planId:preview.planId,requestId:'tables'});
+  assert.equal(saved.revision,1);
+  const smart = JSON.parse((await api('read_resource',{resourceId:'task'})).json).smartTable;
+  assert.equal(smart.activeTableId,'items');
+  assert.equal(smart.tables[0].title,'待办事项');
+  assert.equal(smart.tables[0].records[0].values.name,'草稿');
+  assert.equal(smart.tables[0].records[0].cellStyles.name.fillColor,'#112233');
+  assert.equal(smart.tables[0].views.length,2);
+  assert.equal(smart.tables[1].records[0].values.note,'新表记录');
+  assert.equal((await api('read_page',{pageId:'article'})).blocks.items[0].viewId,'view');
+  const budget = JSON.parse((await api('read_home',{moduleId:'budget',format:'json'})).json).block;
+  assert.equal(budget.resourceId,'sheet');
+  assert.equal(budget.viewId,'view');
+  assert.equal(budget.unconfigured,undefined);
+  assert.equal((await api('read_home',{moduleId:'home_tasks'})).modules.items[0].block.viewId,'grid');
+  for (const bad of [
+    tableEdit([{type:'view:add',tableId:'items',view:{type:'form'}}]),
+    tableEdit([{type:'table:add',table:{id:'bad',title:'新表',fields:[{type:'automation',id:'auto',title:'自动化'}]}}]),
+    step('home.module.add',{type:'content',block:{type:'smartTable',smartTable:smart}}),
+    step('block.update',{pageId:'article',blockId:'embedded',patch:{workbook:{}}}),
+    step('spreadsheet.edit',{resourceId:'sheet',edit:{kind:'view.remove',viewId:'view'}}),
+    step('spreadsheet.edit',{resourceId:'sheet',edit:{kind:'cells',cells:Array.from({length:201},(_,i)=>({address:'A'+(i+1),input:'x'}))}}),
+  ]) {
+    const response = await call('/api/ai/v1',{bearer,body:{method:'apply_changes',arguments:{expectedRevision:1,requestId:'blocked',
+      action:'project.batch',args:{steps:[step('home.title',{title:'不应写入'}),bad]}}}});
+    assert.ok([400,403].includes(response.status),JSON.stringify(response.body));
+    assert.notEqual((await api('read_home',{})).home.title,'不应写入');
+  }
+  for (const marker of ['transfer','block','source','page']) {
+    const source = '# 外部资料\n\n<!-- Linkweave:'+marker+' {} -->';
+    await api('preview_changes',{expectedRevision:1,action:'import.markdown',args:{source}},403);
+  }
+  await api('preview_changes',{expectedRevision:1,action:'import.markdown',args:{files:[{source:'# 不可批量导入'}]}},400);
+  const result = await api('apply_changes',{requestId:'md',expectedRevision:1,action:'import.markdown',args:{source:'# 资料清单\n\n## 文件\n\n- 附录'}});
+  const imported = await api('read_page',{pageId:result.result.pageIds[0]});
+  assert.equal(imported.page.title,'资料清单');
+  assert.equal(new URL(result.link).hash,'#/page/'+imported.page.id);
+  const append = await api('apply_changes',{requestId:'append',expectedRevision:2,action:'import.markdown',args:{source:'新段落',targetPageId:'article'}});
+  assert.equal(new URL(append.link).hash,'#/page/article');
+  const article = await api('read_page',{pageId:'article'});
+  assert.equal(article.page.title,'进度');
+  assert.equal(article.blocks.items.at(-1).content,'新段落');
+  const rename = {source:'# 交付节点\n\n里程碑',replaceTitle:true};
+  await api('preview_changes',{expectedRevision:3,action:'import.markdown',args:rename},400);
+  await api('apply_changes',{requestId:'rename_md',expectedRevision:3,action:'import.markdown',args:{...rename,targetPageId:'article'}});
+  const edited = await api('read_page',{pageId:'article'});
+  assert.equal(edited.page.title,'交付节点');
+  assert.equal(edited.blocks.items.at(-1).content,'里程碑');
+  await api('preview_changes',{expectedRevision:4,action:'block.add',args:{pageId:'article',type:'model',
+    assetId:'a_'+'f'.repeat(32),url:'https://example.org/asset.obj',alt:'asset.obj'}},400);
+  const upload=await call('/api/projects/'+project.id+'/assets?name=triangle.obj',{
+    bearer:token,headers:{'Content-Type':'model/obj'},bytes:Buffer.from('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n')});
+  assert.equal(upload.status,201,JSON.stringify(upload.body));
+  const {id:assetId,url}=upload.body.asset;
+  const model={pageId:'article',type:'model',assetId,url,alt:'triangle.obj',id:'triangle'};
+  const modelPreview=await api('preview_changes',{expectedRevision:4,action:'block.add',args:model});
+  await api('apply_changes',{requestId:'model_obj',planId:modelPreview.planId});
+  const savedModel=await api('read_page',{pageId:'article',blockId:'triangle',format:'json'});
+  assert.equal(JSON.parse(savedModel.json).assetId,assetId);
+
+});
+
 test('HTTPS discovery accepts forwarding from the configured immediate proxy only', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'linkweave-ai-proxy-'));
   let proxy, backend;
@@ -659,4 +855,43 @@ test('HTTPS discovery accepts forwarding from the configured immediate proxy onl
     await backend?.close();
     await rm(directory, { recursive:true, force:true });
   }
+});
+
+test('AI board plans freeze element edits, read back the canonical board, and reject replacements or removals',async t=>{
+  const directory = await mkdtemp(join(tmpdir(),'linkweave-ai-board-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const {app,call} = await start(directory);
+  t.after(()=>app.close());
+  const {project} = (await call('/api/projects',{body:{name:'协作白板',accessMode:'open'}})).body;
+  const {access_token:bearer} = (await requestGrant(call,origin+'/?project='+project.id,'project:edit')).body;
+  const api = (method,args) => call('/api/ai/v1',{bearer,body:{method,arguments:args}});
+  const catalog = (await api('action_catalog',{action:'board.edit'})).body.actions[0];
+  assert.deepEqual(catalog.parameters.properties.operations.items.anyOf.map(schema=>schema.properties.type.const),['element:add','element:update']);
+  const card = {kind:'note',id:'left',text:'白板原文',x:0,y:0,w:160,h:100};
+  const elements = [card,{...card,id:'right',x:400},{kind:'edge',id:'link',from:'left',to:'right'}];
+  const preview = await api('preview_changes',{expectedRevision:0,action:'project.batch',args:{steps:[
+    {action:'page.create',args:{kind:'board',title:'草稿',id:'draft'}},
+    {action:'board.edit',args:{pageId:'draft',operations:elements.map(element=>({type:'element:add',element}))}},
+  ]}});
+  assert.equal(preview.status,200,JSON.stringify(preview.body));
+  const resourceId = preview.body.result.steps[0].result.resourceId;
+  assert.equal((await api('project_context',{})).body.revision,0);
+  const applied = await api('apply_changes',{planId:preview.body.planId,requestId:'board_add'});
+  assert.equal(applied.status,200,JSON.stringify(applied.body));
+  assert.equal((await api('read_page',{pageId:'draft'})).body.page.resourceId,resourceId);
+  const patch = {label:'流程说明',lineType:'polyline',waypoints:[{x:20,y:10}],style:'thick',stroke:'#123456'};
+  const edit = {expectedRevision:1,action:'board.edit',args:{resourceId,operations:[{type:'element:update',elementId:'link',patch}]}};
+  const denied = await api('preview_changes',{...edit,args:{resourceId,operations:[{type:'element:remove',elementId:'right'}]}});
+  assert.equal(denied.body.code,'AI_ACTION_FORBIDDEN');
+  assert.equal((await api('preview_changes',{expectedRevision:1,action:'resource.update',args:{resourceId,patch:{board:{version:1,elements:[]}}}})).status,400);
+  const plan = await api('preview_changes',edit);
+  assert.equal(plan.status,200,JSON.stringify(plan.body));
+  const request = {requestId:'board_format',planId:plan.body.planId};
+  const updated = await api('apply_changes',request);
+  assert.equal(updated.status,200,JSON.stringify(updated.body));
+  assert.equal((await api('operation_result',{requestId:request.requestId})).body.revision,2);
+  assert.equal((await api('preview_changes',edit)).status,409);
+  const read = JSON.parse((await api('read_resource',{resourceId})).body.json);
+  assert.equal(read.updatedBy,'Editor（AI）');
+  assert.deepEqual(read.board.elements,[elements[0],elements[1],{...elements[2],...patch}]);
 });

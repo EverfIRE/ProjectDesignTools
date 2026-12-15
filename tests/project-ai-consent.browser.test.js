@@ -21,7 +21,7 @@ test('browser consent confirms the project, checks its password, and returns an 
     await new Promise((resolve, reject) => holder.close(error => error ? reject(error) : resolve()));
     const origin = `https://127.0.0.1:${port}`;
     const redirectUri = origin + '/api/health?callback=fixture';
-    app = await createApp({ dataDir:directory, port, tls:{}, publicUrl:origin,
+    app = await createApp({ dataDir:directory, port, tls:{}, publicUrl:origin, desktopNickname:()=> '刘阳',
       aiClients:[{ id:'fixture-client', name:'本机 AI 夹具', redirectUris:[redirectUri] }] });
     browser = await launchChromium({ executable, tlsPin:app.tlsPin, selfHost:'127.0.0.1' });
     cdp = await connectCDP(browser.webSocketUrl);
@@ -58,6 +58,8 @@ test('browser consent confirms the project, checks its password, and returns an 
     const link = `${origin}/?project=${project.id}#/home`;
     await evaluate(`document.querySelector('#project-link').value=${JSON.stringify(link)};document.querySelector('#check-project').click()`);
     await until(`document.querySelector('#project-name').textContent.includes('授权夹具')`);
+    await until(`document.querySelector('#nickname').value==='刘阳'`);
+    assert.match(await evaluate("document.querySelector('#scope').textContent"), /24 小时/);
     await evaluate(`document.querySelector('#password').value='wrong-password';document.querySelector('#approve').click()`);
     await until(`document.querySelector('#status').textContent.includes('密码不正确')`);
     await evaluate(`document.querySelector('#password').value='fixture-password';document.querySelector('#approve').click()`);

@@ -98,7 +98,7 @@
 .sd-formula-mirror, .sd-formula-scope-buttons { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .sd-formula-mirror > div { color: transparent; }
 .sd-formula-mirror [data-formula-reference-chip] { background: var(--sd-green-soft); border-radius: 3px; }
-.sd-formula-mirror [data-formula-reference-chip=column] { background: #dbece5; }
+.sd-formula-mirror [data-formula-reference-chip=column] { background: var(--w-primary-soft, #dbece5); }
 .sd-formula-mirror [data-formula-reference-chip=table] { background: var(--sd-soft); }
 .sd-editor .sd-formula-scope-buttons button {
   position: absolute;
@@ -122,7 +122,7 @@
   border-right: 1.5px solid;
   border-bottom: 1.5px solid;
 }
-.sd-editor .sd-formula-scope-buttons button:is(:hover, [aria-expanded=true]) { background: #cde9db; border-color: transparent; }
+.sd-editor .sd-formula-scope-buttons button:is(:hover, [aria-expanded=true]) { background: var(--w-primary-soft, #cde9db); border-color: transparent; }
 .sd-formula-reference-menu {
   position: absolute;
   z-index: 2;

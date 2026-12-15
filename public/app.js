@@ -1,3 +1,4 @@
+import {mermaidTask} from './mermaid-theme.js';
 import {rebaseShared} from './collaboration.js';
 import {liveLabel,graphPresence} from './graph-collaboration.js';
 import { requireNickname, editNickname } from './profile.js';
@@ -8,6 +9,8 @@ import {findStagedHomeDocument} from './wiki-home-drafts.js';
 import {editorDraftStore,editorDraftWriter,rememberEditorDraftWriter} from './editor-draft-store.js';
 import {writeClipboardText} from './clipboard.js';
 import {accessSummary,readProjectAccess} from './project-access-ui.js';
+import {activityRoster} from './peer-activity.js';
+import {peerSource,sourceKey} from './resource-presence.js';
 import {mountResourceAccess} from './resource-access.js';
 import {mountContextMenu} from './context-menu.js';
 import {esc} from './core/escape-html.js';
@@ -25,6 +28,9 @@ import {GraphCanvas} from './canvas.js';
 import {ProjectSession} from './session.js';
 import {createDemoProject,createLocalProject} from './wiki-demo.js';
 import {prepareProjectImport} from './wiki-import.js';
+import {resourceToMarkdown,projectToMarkdown} from './wiki-render.js';
+import {isTransfer} from './core/markdown-transfer.js';
+import {readMarkdownFiles,prepareMarkdownFiles,importSummary} from './markdown-files.js';
 import {settleSourceDrafts} from './drafts.js';
 import {icon,hydrateIcons} from './icons.js';
 import {createGraphAutomation} from './graph-automation.js';
@@ -35,8 +41,8 @@ import {prepareMindmapImport} from './mindmap-operations.js';
 const $=s=>document.querySelector(s);
 
 const copy=value=>structuredClone(value);
-let activeDocId='',selection=[],selectedEdge=null,view='canvas',inspectorTab='properties',history=[],redo=[],clipboard=null,previewSerial=0,mermaidPromise=null,currentTool='select',initialFit=true;
-let currentProjectId='',lastGraph='',lastDocList='',lastPageList='',codeDrafts={},lastPresence=null,lastPreviewSVG='',navigationCollapsed=new Set();
+let activeDocId='',selection=[],selectedEdge=null,view='canvas',inspectorTab='properties',history=[],redo=[],clipboard=null,previewSerial=0,currentTool='select',initialFit=true;
+let currentProjectId='',lastGraph='',lastDocList='',lastPageList='',codeDrafts={},lastPresence=null,navigationCollapsed=new Set();
 let resourceAccess=null,contextMenus=null;
 const routerTrail=[],collectionStates=new Map();
 let collectionSelection=[],collectionProjection=null;
@@ -87,13 +93,16 @@ function handleOutcome(outcome){
  if(active)codeDrafts=settled;
  persistDrafts(settled,projectId,writer);
 }
-const session=new ProjectSession({onChange:renderProject,onStatus:renderStatus,onPeers:renderPeers,onNotice:toast,onOutcome:handleOutcome});
+let titleEdit=null;
+const session=new ProjectSession({onChange:renderProject,onStatus:renderStatus,onPeers:renderPeers,onNotice:toast,onOutcome:handleOutcome,
+ onRejoin:room=>{if(!projectManager.busy&&!document.querySelector('dialog[open]'))projectManager.join(room.projectId,{role:room.role});}
+});
 const homeDrafts=editorDraftStore(session,'home');
 const sourceDrafts=editorDraftStore(session,'source');
-const projectManager=createProjectManager({session,show:openModal,close:closeModal,getDialog:()=>$('#modal'),toast,
+const projectManager=createProjectManager({session,onExportMarkdown:()=>exportFile('project-md'),onImportMarkdown:()=>{closeModal();$('#import-file').click();},show:openModal,close:closeModal,getDialog:()=>$('#modal'),toast,
  canRefresh:()=>!canvas.gesture&&!canvas.editing&&!Object.keys(codeDrafts).length&&!isHomeDraftGraph(activeDocId)&&
   !document.activeElement?.matches('input,textarea,select,[contenteditable="true"]'),
- beforeSwitch:async({localRecovery=false}={})=>{canvas.finishEditing(true);persistDrafts();if(!localRecovery)await session.flushLocalWrites?.();if(session.pending.length||session.inflight)throw new Error('请等待工程同步完成');if(Object.keys(codeDrafts).length)throw new Error('请先应用或导出尚未应用的源码草稿');},
+ beforeSwitch:async({localRecovery=false}={})=>{finishTitle(true);canvas.finishEditing(true);if(currentProjectId)persistDrafts();if(!localRecovery)await session.flushLocalWrites?.();if(session.pending.length||session.inflight)throw new Error('请等待工程同步完成');if(Object.keys(codeDrafts).length)throw new Error('请先应用或导出尚未应用的源码草稿');},
  getRecovery:()=>({sourceDrafts:codeDrafts}),
  onOpen:()=>{projectManager.syncURL();renderProject(session.project);},onEmpty:()=>{location.href='/#/home';}
 });
@@ -124,23 +133,40 @@ const canvas=new GraphCanvas($('#canvas-stage'),{
  },
  onLabelEditor:attachLiveLabel,
  onRename:(id,label)=>updateNode(id,{label}),
- onEdgeEdit:id=>{selectedEdge=id;selection=[];canvas.select([],id);setInspector('properties');$('#edge-label')?.focus();},
+ getGroup:id=>graph().groups.find(group=>group.id===id),
+ onRenameLabel:(kind,id,label,original)=>{
+  if(requireGraph())commit([{kind:kind+':update',docId:activeDocId,id,patch:{label},expected:{label:original}}]);
+ },
  onView:v=>{$('#zoom-level').textContent=`${Math.round(v.zoom*100)}%`;},
  onCursor:pos=>{lastPresence=pos;queueMicrotask(()=>sendPresence(pos));}
 });
 
 function renderStatus(status,count=0){
+ if(!session.writable)finishTitle(false);
+ $('#doc-title').title=session.writable?'双击修改图表名称':'';
  canvas.refreshAccess();syncRouterTrail();contextMenus?.refresh();$('#code-editor').readOnly=!session.writable;
- const labels={deleted:'工程已被删除 · 请导出恢复副本',empty:'尚未选择工程','local-saving':'正在保存至本地工程','workspace-changed':'服务目录已切换 · 请保留草稿后重新加载',local:'已保存到本机','local-unsaved':'本机未保存 · 请导出资料',synced:'已保存到服务器',saving:`正在保存到服务器 · ${count} 项修改`,connecting:'正在连接项目',reconnecting:`离线待同步 · ${count} 项修改`,expired:'会话失效 · 请重新加入'};
+ const labels={'snapshot-error':'工程载入失败 · 同步已暂停',deleted:'工程已被删除 · 请导出恢复副本',empty:'尚未选择工程','local-saving':'正在保存至本地工程','workspace-changed':'服务目录已切换 · 请保留草稿后重新加载',local:'已保存到本机','local-unsaved':'本机未保存 · 请导出资料',synced:'已保存到服务器',saving:`正在保存到服务器 · ${count} 项修改`,connecting:'正在连接项目',reconnecting:`离线待同步 · ${count} 项修改`,expired:'会话失效 · 请重新加入'};
  const el=$('#save-state');el.dataset.status=status;el.querySelector('span').textContent=isHomeDraftGraph(activeDocId)?'已写入首页草稿 · 返回首页后保存':labels[status]||status;
  const recoveries=$('#local-project-recoveries');if(recoveries)recoveries.hidden=!session.hasLocalRecoveries();
  const drafts=$('#source-draft-recoveries');if(drafts)drafts.hidden=!sourceDrafts.hasOther(currentProjectId,draftWriter);
  if($('#workspace-desc'))$('#workspace-desc').textContent=session.isShared?'服务器工程':'本地工程';
 }
+const showActivity=activityRoster(session,p=>peerSource(p)===sourceKey({docId:activeDocId}));
 let lastMembers;
-function renderPeers(peers=[]){
+function renderPeers(peers=[],change){
+ if(!change?.cursorOnly)showActivity();
  const self=session.room?.clientId;
  canvas.setPeers(peers,self,activeDocId);
+ if(change?.cursorOnly)return;
+ const naming=canvas.peers.filter(p=>p.editing&&p.range?.field==='title');
+ let badge=$('#graph-title-peer');
+ if(!naming.length)badge?.remove();
+ else{
+  if(!badge){badge=document.createElement('span');badge.id='graph-title-peer';$('#doc-title').after(badge);}
+  badge.style.color=naming[0].color;
+  badge.textContent=naming.map(p=>p.nickname).join('、')+' 正在编辑标题';
+ }
+ if(change?.stableMembers)return;
  const members=JSON.stringify(peers.map(p=>[p.clientId,p.nickname,p.color,p.role]));
  if(members===lastMembers)return;
  lastMembers=members;
@@ -174,7 +200,9 @@ function renderProject(project,meta={}){
  document.body.classList.toggle('graph-readonly',session.role==='reader');
  const d=doc();
  syncRouterTrail();
- $('#breadcrumb-project').textContent=project.name;$('#breadcrumb-doc').textContent=d.name;$('#doc-title').textContent=d.name;
+ $('#breadcrumb-project').textContent=project.name;$('#breadcrumb-doc').textContent=d.name;if(titleEdit&&(switched||titleEdit.docId!==activeDocId||!session.writable))finishTitle(false);
+ if(titleEdit)titleEdit.input.sharedGraph?.sync();
+ else $('#doc-title').textContent=d.name;
  $('#doc-subtitle').hidden=d.mode!=='text';$('#doc-subtitle').textContent=d.mode==='text'?'Mermaid 源码模式':'';
  renderProjectNavigation();
  const serialized=JSON.stringify(d.graph);
@@ -279,7 +307,7 @@ function sourceDraftRecovery(){
 }
 function switchDoc(id){
  if(!graphProject().documents.some(d=>d.id===id))return;
- contextMenus?.close();canvas.finishEditing(true);document.body.classList.remove('sidebar-open');activeDocId=id;
+ contextMenus?.close();finishTitle(true);canvas.finishEditing(true);document.body.classList.remove('sidebar-open');activeDocId=id;
  const nextURL=new URL(location.href),page=graphPageForDocument(session.project,id,nextURL.searchParams.get('page')||'');
  nextURL.searchParams.set('doc',id);if(page)nextURL.searchParams.set('page',page.id);else nextURL.searchParams.delete('page');
  window.history.replaceState(window.history.state,'',nextURL);selection=[];selectedEdge=null;canvas.clear();history=[];redo=[];initialFit=true;lastGraph='';renderProject(session.project,{origin:'switch'});sendPresence();
@@ -510,12 +538,64 @@ function sendPresence(cursor=lastPresence){
 $('#canvas-stage').addEventListener('pointerleave',()=>{lastPresence=null;sendPresence();});
 function attachLiveLabel(input,item,kind){
  if(!session.isShared||isHomeDraftGraph(activeDocId))return;
- const docId=activeDocId,pid=currentProjectId;
+ const docId=activeDocId,pid=currentProjectId,room=session.room,isTitle=kind==='doc:update';
+ let lastChange;
  return liveLabel(input,{
-  id:item.id,docId,kind,value:item.label,
-  read:()=>pid===currentProjectId&&docId===activeDocId&&session.writable?(kind==='node:update'?graph().nodes:graph().edges).find(el=>el.id===item.id)?.label:undefined,
-  write:op=>commit([op],true,{sharedGraph:true}),publish:()=>sendPresence()
+  id:item.id,docId,kind,value:isTitle?item.name:item.label,
+  read:()=>{
+   if(pid!==currentProjectId||room!==session.room||docId!==activeDocId||!session.writable||doc()?.id!==docId)return;
+   if(isTitle)return doc().name;
+   if(doc().mode==='graph')return (kind==='node:update'?graph().nodes:kind==='group:update'?graph().groups:graph().edges).find(el=>el.id===item.id)?.label;
+  },
+  write:(op,undoValue)=>{
+   const previous=history.at(-1);
+   if(!commit([op],true,{sharedGraph:true}))return false;
+   // Network flushes are not user undo boundaries. The live editor rebases
+   // its opening value when peers type, so undo keeps their inserted text.
+   const current=history.at(-1),key=isTitle?'name':'label';
+   if(!current?.sharedGraph||current===previous)return true;
+   if(lastChange && previous===lastChange && history.at(-2)===previous){
+    history.splice(-2,1);
+    current.undo[0].patch[key]=undoValue;
+    current.redo[0].expected[key]=undoValue;
+    if(op.patch[key]===undoValue)history.pop();
+   }
+   lastChange=current;
+   $('#undo-btn').disabled=!history.length;
+   return true;
+  },publish:()=>sendPresence()
  });
+}
+function finishTitle(save,cancel=false){
+ const edit=titleEdit;if(!edit)return;
+ titleEdit=null;
+ const {input,docId,pid,original}=edit;
+ const valid=docId===activeDocId&&pid===currentProjectId&&session.writable;
+ const name=input.value.trim();
+ if(input.sharedGraph)input.sharedGraph.finish(valid&&save,valid&&cancel);
+ else if(valid&&save&&name&&name!==original)commit([{kind:'doc:update',docId,patch:{name},expected:{name:original}}]);
+ if(valid&&save&&!name)toast('图表名称不能为空，已保留上次的名称。','warning');
+ $('#doc-title').textContent=doc()?.name??'';
+}
+function editTitle(){
+ if(!session.writable||!doc())return;
+ if(titleEdit){titleEdit.input.focus();return;}
+ canvas.finishEditing(true);
+ const input=document.createElement('input');
+ input.type='text';input.className='graph-name-editor';input.value=doc().name;input.maxLength=120;
+ input.setAttribute('aria-label','重命名图表');
+ titleEdit={input,docId:activeDocId,pid:currentProjectId,original:doc().name};
+ attachLiveLabel(input,doc(),'doc:update');
+ let composing=false;
+ input.addEventListener('compositionstart',()=>{composing=true;});
+ input.addEventListener('compositionend',()=>{composing=false;});
+ input.addEventListener('keydown',event=>{
+  event.stopPropagation();
+  if(composing||event.isComposing||event.keyCode===229||!['Enter','Escape'].includes(event.key))return;
+  event.preventDefault();finishTitle(event.key==='Enter',event.key==='Escape');
+ });
+ input.addEventListener('blur',()=>{if(titleEdit?.input===input)finishTitle(true);});
+ $('#doc-title').replaceChildren(input);input.focus({preventScroll:true});input.select();
 }
 function requireGraph(){if(!session.writable){toast('当前为只读访问或连接尚未恢复，暂时不能编辑。','warning');return false;}if(doc().mode==='text'){toast('此图使用源码模式，请在 Markdown 面板编辑。','warning');setInspector('code');return false;}return true;}
 function placementForNewNodes(nodes){
@@ -633,7 +713,7 @@ document.addEventListener('paste',event=>{
  if(!canvasClipboardTarget(event)||!event.clipboardData)return;
  const data=event.clipboardData;
  if(!session.writable){toast('当前会话不允许修改图表。','error');return;}
- if(data.files?.length){event.preventDefault();importFile(data.files[0]);return;}
+ if(data.files?.length){event.preventDefault();void importGraphFiles([...data.files]);return;}
  try{
   const types=[...data.types];if(types.length>64)throw new Error('剪贴板数据类型过多，请使用文件导入');
   const custom=Object.fromEntries(types.filter(type=>!['text/plain','text/html',GRAPH_CLIPBOARD_TYPE].includes(type)).map(type=>[type,data.getData(type)]));
@@ -817,10 +897,10 @@ function renderProperties(){
  panel.innerHTML=`<h2 class="panel-title">画布操作</h2><p class="panel-description">选中节点或连线以编辑属性。</p><button class="guide-step" data-action="add-node"><span class="step-icon">${icon('plus',17)}</span><span><strong>添加节点</strong><small>双击空白处，或使用下方 ＋</small></span></button><button class="guide-step" data-action="add-note"><span class="step-icon">${icon('file',17)}</span><span><strong>添加备注</strong><small>可独立放置或依附于节点</small></span></button><button class="guide-step" data-action="connect-tool"><span class="step-icon">${icon('edge',17)}</span><span><strong>连接节点</strong><small>拖动或依次点击节点边缘的连接点</small></span></button><button class="guide-step" data-action="show-code"><span class="step-icon">${icon('code',17)}</span><span><strong>编辑源码</strong><small>查看或修改 Mermaid 图表源码</small></span></button><div class="graph-detail-stat"><span>${a.nodeCount}<small>节点</small></span><span>${a.edgeCount}<small>关系</small></span><span>${a.components}<small>连通分量</small></span></div>`;
 }
 
-async function getMermaid(){if(!mermaidPromise)mermaidPromise=import('/vendor/mermaid/mermaid.esm.min.mjs').then(async m=>{await document.fonts?.ready;const mermaid=m.default;mermaid.initialize({startOnLoad:false,securityLevel:'strict',suppressErrorRendering:true,theme:'base',fontFamily:'Arial, Microsoft YaHei, Noto Sans SC, Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif',maxTextSize:500000,maxEdges:10000,secure:['securityLevel','startOnLoad','maxTextSize','maxEdges','suppressErrorRendering'],flowchart:{htmlLabels:false,curve:'basis'},themeVariables:{primaryColor:'#e9f3e4',primaryTextColor:'#365b2f',primaryBorderColor:'#95b181',lineColor:'#879c7d',secondaryColor:'#f6efd9',tertiaryColor:'#f6f9f0',fontSize:'14px'}});return mermaid;}).catch(e=>{mermaidPromise=null;throw e;});return mermaidPromise;}
+document.addEventListener('wenshu:themechange',()=>{if(view==='preview'&&doc())renderPreview();});
 async function renderPreview(){
- const serial=++previewSerial,source=sourceFor(doc(),false),target=$('#preview-content');lastPreviewSVG='';target.innerHTML='<div class="preview-message">正在渲染图表<div class="preview-progress"></div></div>';
- try{if(!source.trim())throw new Error('源码为空，请添加节点或输入 Mermaid 文本。');const mermaid=await getMermaid();const result=await mermaid.render(`lw_preview_${serial}`,source);if(serial!==previewSerial)return;target.innerHTML=result.svg;lastPreviewSVG=result.svg;}
+ const serial=++previewSerial,source=sourceFor(doc(),false),target=$('#preview-content');target.innerHTML='<div class="preview-message">正在渲染图表<div class="preview-progress"></div></div>';
+ try{if(!source.trim())throw new Error('源码为空，请添加节点或输入 Mermaid 文本。');const result=await mermaidTask(source,{workbench:true});if(serial!==previewSerial)return;target.innerHTML=result.svg;}
  catch(error){if(serial!==previewSerial)return;target.innerHTML=`<div class="preview-error"><strong>暂时无法渲染这段 Mermaid 源码</strong>\n\n${esc(String(error.message).slice(0,1800))}\n\n原始文本已保留，可在右侧 Markdown 面板修正。</div>`;}
 }
 function setView(next){contextMenus?.close();if(next!=='canvas'){canvas.finishEditing(true);canvas.cancel();}view=next;renderEdgeToolbar();syncRouterTrail();for(const b of document.querySelectorAll('[data-action="view-canvas"],[data-action="view-preview"]')){const on=b.dataset.action===`view-${next}`;b.classList.toggle('active',on);b.setAttribute('aria-selected',on);}
@@ -879,9 +959,9 @@ async function copyText(text,message='已复制'){
 let downloadUrl=null;
 function download(content,name,type){if(downloadUrl)URL.revokeObjectURL(downloadUrl);const blob=new Blob([content],{type});downloadUrl=URL.createObjectURL(blob);openModal('文件已准备好',name,`<p class="modal-note">文件已在当前浏览器中生成。点击下方按钮保存到电脑。</p><div class="modal-actions"><button class="button quiet" id="copy-export">${icon('copy',15)} 复制文件文本</button><a class="button primary" id="save-download">${icon('download',16)} 保存文件</a></div><details class="export-source"><summary>查看文件内容</summary><textarea id="export-source" readonly aria-label="导出文件内容" spellcheck="false"></textarea></details>`);const a=$('#save-download');a.href=downloadUrl;a.download=name;$('#export-source').value=content;$('#copy-export').onclick=()=>copyText(String(content),'文件文本已复制，可粘贴到文本编辑器中保存。');}
 const safeFilename=name=>(name||'diagram').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,100);
-function exportModal(){openModal('导出图表或项目','Markdown 保留图的结构；SVG 保留你当前的画布布局。',`<div class="export-list">${[['md','code','Markdown 图表','.md 文件，含标准 Mermaid 文本块'],['mmd','file','Mermaid 源码','.mmd 文件，可供 Mermaid 工具使用'],['svg','eye','SVG 矢量图','保留当前视图的完整清晰图形'],['json','save','项目数据 JSON','.json 文件，包含页面与图表源数据']].map(([id,i,title,subtitle])=>`<button class="export-option" data-export="${id}"><span>${icon(i,20)}</span><span><strong>${title}</strong><small>${subtitle}</small></span>${icon('arrow',16)}</button>`).join('')}</div><p class="modal-note">JSON 数据导出不包含媒体文件、密码和会话。需要包含媒体的 ZIP 备份，请返回项目资料并选择「下载项目」。其他 Markdown 工具需支持 Mermaid；手动坐标与连接点位置由络简读取。</p>`);}
-async function exportFile(type){try{const d=doc(),meta=$('#include-layout').checked,source=sourceFor(d,meta),name=safeFilename(d.name);if(type==='md')download(`# ${d.name.replace(/[\r\n]/g,' ')}\n\n\`\`\`mermaid\n${source}\n\`\`\`\n`,`${name}.md`,'text/markdown;charset=utf-8');if(type==='mmd')download(source,`${name}.mmd`,'text/plain;charset=utf-8');if(type==='json')download(JSON.stringify({format:'linkweave',version:1,project:session.project},null,2),`${safeFilename(session.project.name)}.linkweave.json`,'application/json');if(type==='svg'){let svg;if(view==='canvas'&&d.mode==='graph')svg=canvas.exportSVG();else{const m=await getMermaid();svg=(await m.render(`export_${Date.now()}`,source)).svg;}download(svg,`${name}.svg`,'image/svg+xml');}}catch(error){toast(error.message,'error');}}
-async function parseDocumentSource(text,name,layoutInfo={}){const result=parseMermaid(text);layoutInfo.hasLayout=result.hasLayout;if(result.graph)return{id:makeId('doc'),name,graph:result.graph,mode:'graph',source:''};const m=await getMermaid();try{await m.parse(text);}catch(error){throw new Error(`Mermaid 语法无法解析：${String(error.message).slice(0,350)}`);}return{id:makeId('doc'),name,graph:emptyGraph(),mode:'text',source:text};}
+function exportModal(){openModal('导出图表或项目','Markdown 保留图的结构；SVG 保留你当前的画布布局。',`<div class="export-list">${[['md','code','Markdown 图表',$('#include-layout').checked?'包含 Mermaid 源码、手动布局和图表设置':'只导出 Mermaid 源码，未勾选保留手动布局'],['project-md','file','工程 Markdown','含归档页面、完整表格、源码和图表，附件仅保留引用'],['mmd','file','Mermaid 源码','.mmd 文件，可供 Mermaid 工具使用'],['svg','eye','SVG 矢量图','保留当前视图的完整清晰图形'],['json','save','项目数据 JSON','.json 文件，包含页面与图表源数据']].map(([id,i,title,subtitle])=>`<button class="export-option" data-export="${id}"><span>${icon(i,20)}</span><span><strong>${title}</strong><small>${subtitle}</small></span>${icon('arrow',16)}</button>`).join('')}</div><p class="modal-note">工程 Markdown 注释可含隐藏字段和未显示的行，分享前请检查。JSON 数据导出不包含媒体文件、密码和会话。需要包含媒体的 ZIP 备份，请返回项目资料并选择「下载项目」。其他 Markdown 工具需支持 Mermaid；手动坐标与连接点位置由络简读取。</p>`);}
+async function exportFile(type){try{const d=doc(),meta=$('#include-layout').checked,source=sourceFor(d,meta),name=safeFilename(d.name);if(type==='project-md')download(projectToMarkdown(session.project),safeFilename(session.project.name)+'.md','text/markdown;charset=utf-8');if(type==='md')download(meta?resourceToMarkdown(d,session.project):`# ${d.name.replace(/[\r\n]/g,' ')}\n\n\`\`\`mermaid\n${source}\n\`\`\`\n`,`${name}.md`,'text/markdown;charset=utf-8');if(type==='mmd')download(source,`${name}.mmd`,'text/plain;charset=utf-8');if(type==='json')download(JSON.stringify({format:'linkweave',version:1,project:session.project},null,2),`${safeFilename(session.project.name)}.linkweave.json`,'application/json');if(type==='svg'){let svg;if(view==='canvas'&&d.mode==='graph')svg=canvas.exportSVG();else{svg=(await mermaidTask(source,{workbench:true,exporting:true})).svg;}download(svg,`${name}.svg`,'image/svg+xml');}}catch(error){toast(error.message,'error');}}
+async function parseDocumentSource(text,name,layoutInfo={}){const result=parseMermaid(text);layoutInfo.hasLayout=result.hasLayout;if(result.graph)return{id:makeId('doc'),name,graph:result.graph,mode:'graph',source:''};try{await mermaidTask(text,{workbench:true,parse:true});}catch(error){throw new Error(`Mermaid 语法无法解析：${String(error.message).slice(0,350)}`);}return{id:makeId('doc'),name,graph:emptyGraph(),mode:'text',source:text};}
 async function applyCode(){
  const d=doc(),draft=codeDrafts[d.id];if(!draft)return toast('源码已与画布同步。');
  if(draft.pending)return toast('源码正在等待保存确认。');
@@ -929,7 +1009,40 @@ function showMindmapImport(parsed){
   }catch(error){confirm.disabled=false;toast(error.message,'error');}
  };
 }
-async function importFile(file){
+async function importGraphFiles(files){
+ if(!files.length)return;
+ if(files.length===1&&!/\.(md|markdown)$/i.test(files[0].name))return importFile(files[0]);
+ const origin=captureResourceSession(session),selected=activeDocId;
+ try{
+  if(!session.writable)throw Error('当前会话没有编辑权限。');
+  const entries=await readMarkdownFiles(files);
+  if(!matchesResourceSession(session,origin)||!session.writable||selected!==activeDocId)throw Error('工程、图表或编辑权限已改变，请重新导入。');
+  if(entries.length===1&&!isTransfer(entries[0].text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n')))return importFile(files[0],entries[0].text);
+  const plan=prepareMarkdownFiles(entries,session.project);
+  openModal('导入 Markdown',`将新增 ${importSummary(plan)}。`,
+   `${plan.warnings.map(text=>`<p class="modal-note">${esc(text)}</p>`).join('')}
+   ${plan.hasHome?'<p class="modal-note">此处保留当前首页。需要同时导入首页布局时，请从项目资料窗口导入。</p>':''}
+   <div class="modal-actions"><button class="button quiet" data-action="close-modal">取消</button><button id="confirm-graph-markdown" class="button primary">导入到项目</button></div>`);
+  const button=$('#confirm-graph-markdown');
+  button.onclick=async()=>{
+   if(button.disabled||!button.isConnected||selected!==activeDocId)return;
+   button.disabled=true;
+   try{
+    await submitGraphImport(origin,plan.ops,{record:false,onSaved:()=>{
+     if(!button.isConnected||!$('#modal').open||selected!==activeDocId)return;
+     closeModal();
+     if(plan.documents.length){
+      const first=plan.documents[0];switchDoc(first.id);setView(first.mode==='text'?'preview':'canvas');
+      if(first.mode==='graph')canvas.fit();
+     }
+     toast(`已导入 ${importSummary(plan)}。`);
+    }});
+    if(button.isConnected&&$('#modal').open)closeModal();
+   }catch(error){if(button.isConnected){button.disabled=false;toast(error.message,'error');}}
+  };
+ }catch(error){toast('导入失败：'+error.message,'error');}
+}
+async function importFile(file,decodedText){
  const origin=captureResourceSession(session);
  if(file&&/\.(xmind|mm|opml|txt)$/i.test(file.name)){
   try{
@@ -941,7 +1054,7 @@ async function importFile(file){
   }catch(error){toast(`导入失败：${error.message}`,'error');}return;
  }
  if(!file)return;if(file.size>8*1024*1024){toast('单个导入文件最大 8 MB。','error');return;}
- try{const text=await file.text();if(!matchesResourceSession(session,origin)||!session.writable)throw new Error('工程或编辑权限已改变，请重新导入。');const baseName=file.name.replace(/\.(md|markdown|mmd|mermaid|json)$/i,'');let documents=[];
+ try{const text=decodedText??await file.text();if(!matchesResourceSession(session,origin)||!session.writable)throw new Error('工程或编辑权限已改变，请重新导入。');const baseName=file.name.replace(/\.(md|markdown|mmd|mermaid|json)$/i,'');let documents=[];
  if((/\.(md|markdown)$/i.test(file.name)&&!extractMermaidBlocks(text).length&&!/^\s*(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|journey|mindmap|timeline)\b/.test(text))||(/\.json$/i.test(file.name)&&/"rootTopic"\s*:/.test(text))){showMindmapImport(await parseMindmapFile(new TextEncoder().encode(text),{filename:file.name}));return;}
  if(file.name.toLowerCase().endsWith('.json')){
   const value=JSON.parse(text);
@@ -975,7 +1088,7 @@ const actions={
  'add-node':()=>addNode(),'add-note':()=>addNode(null,{label:'新备注',note:{style:'sticky'}}),'connect-tool':()=>setTool('connect'),'show-code':()=>setInspector('code'),
  'new-doc':()=>askText('新建图表','输入图表名称。','未命名图表',name=>newDocument('blank',name)),
  templates,import:()=>$('#import-file').click(),search:searchModal,help:helpModal,
- 'create-project':createProjectModal,'join-project':()=>joinProjectModal(),share:shareModal,projects:projectsModal,
+ 'create-project':createProjectModal,'join-project':()=>session.status==='expired'&&session.room?projectManager.join(session.room.projectId,{role:session.role}):joinProjectModal(),share:shareModal,projects:projectsModal,
  'local-workspace':()=>switchLocalWorkspace('local'),'demo-workspace':()=>switchLocalWorkspace('demo'),'retry-workspace':()=>location.reload(),
  'close-modal':closeModal,export:exportModal,
  'view-canvas':()=>setView('canvas'),'view-preview':()=>setView('preview'),
@@ -988,7 +1101,7 @@ const actions={
  'copy-code':()=>copyText(`\`\`\`mermaid\n${sourceFor(doc(),$('#include-layout').checked)}\n\`\`\``,'Markdown 图表代码块已复制'),
  'apply-code':applyCode,'reset-code':()=>{if(!codeDrafts[activeDocId])return;confirmDialog('重置源码草稿','画布当前已保存的内容将重新填入编辑框。',()=>{delete codeDrafts[activeDocId];persistDrafts();renderCode();},'重置草稿');},
  layout:button=>openMenu(button,[{id:'layered',icon:'layout',label:'按关系分层',run:()=>applyLayout('layered')},{id:'circle',icon:'circle',label:'环形排列',run:()=>applyLayout('circle')},{id:'grid',icon:'grid',label:'整齐网格',run:()=>applyLayout('grid')},'divider',...Object.entries({LR:'从左到右',TB:'从上到下',RL:'从右到左',BT:'从下到上'}).map(([direction,label])=>({id:direction,label:`${graph().direction===direction?'✓ ':''}${label}`,icon:'arrow',run:()=>{if(commit([{kind:'graph:direction',docId:activeDocId,direction}]))applyLayout('layered');}})),'divider',{id:'complete',icon:'nodes',label:'所选节点全部互连',run:completeSelection}]),
- 'doc-menu':button=>openMenu(button,[{id:'rename',icon:'file',label:'重命名图表',run:()=>askText('重命名图表','名称也用于 Markdown 导出的文件名。',doc().name,name=>commit([{kind:'doc:update',docId:activeDocId,patch:{name}}]))},{id:'duplicate',icon:'copy',label:'复制图表',run:()=>{const d={...copy(doc()),id:makeId('doc'),name:`${doc().name} · 副本`};commit([{kind:'doc:add',document:d}]);switchDoc(d.id);}},{id:'export',icon:'download',label:'导出图表',run:exportModal},'divider',{id:'delete',icon:'trash',label:'删除当前图表',danger:true,run:()=>{if(session.project.documents.length<=1)return toast('项目至少保留一张图表。','warning');confirmDialog('删除这张图表？',`“${doc().name}”将从项目中删除。建议先导出备份。`,()=>commit([{kind:'doc:remove',docId:activeDocId}]),'删除图表');}}])
+ 'doc-menu':button=>openMenu(button,[{id:'rename',icon:'file',label:'重命名图表',run:editTitle},{id:'duplicate',icon:'copy',label:'复制图表',run:()=>{const d={...copy(doc()),id:makeId('doc'),name:`${doc().name} · 副本`};commit([{kind:'doc:add',document:d}]);switchDoc(d.id);}},...(session.writable?[{id:'import',icon:'upload',label:'导入 Markdown…',run:()=>$('#import-file').click()}]:[]),{id:'export',icon:'download',label:'导出图表',run:exportModal},'divider',{id:'delete',icon:'trash',label:'删除当前图表',danger:true,run:()=>{if(session.project.documents.length<=1)return toast('项目至少保留一张图表。','warning');confirmDialog('删除这张图表？',`“${doc().name}”将从项目中删除。建议先导出备份。`,()=>commit([{kind:'doc:remove',docId:activeDocId}]),'删除图表');}}].filter(item=>session.writable||item.id==='export'))
 };
 
 function graphContextLink(source){
@@ -1017,10 +1130,10 @@ function showGraphSource(canEdit){
  const editor=$('#code-editor');editor.readOnly=!canEdit;editor.focus({preventScroll:true});
 }
 function showCanvasEdge(id,edit=false){
+ if(edit)return canvas.editEdge(id);
  canvas.select([],id);setInspector('properties');
  const grid=$('#editor-grid');grid.classList.remove('hide-inspector');
  if(window.innerWidth<=900)grid.classList.add('show-mobile-inspector');
- if(edit)$('#edge-label')?.focus();
 }
 function resolveCanvasContext(target,event){
  if(!session.project||view!=='canvas'||doc()?.mode!=='graph'||canvas.editing||canvas.gesture||projectManager.busy||document.querySelector('dialog[open]'))return null;
@@ -1071,12 +1184,7 @@ function resolveCanvasContext(target,event){
   }));
   if(collectionSelection.includes(group.id)&&selection.length+collectionSelection.length>1)
    items.push(write('collection-pack','打包选中项为 Collection',packCollection));
-  if(session.writable)items.push(write('group-rename',group.collection?'重命名 Collection':'重命名分组',({groupId})=>{
-   const current=captureGraphEdit(),selected=graph().groups.find(item=>item.id===groupId);
-   askText('重命名分组','',selected.label,label=>{
-    if(current()&&graph().groups.some(item=>item.id===groupId))commit([{kind:'group:update',docId:activeDocId,id:groupId,patch:{label}}]);
-   });
-  }),write('group-remove',group.collection?'解除 Collection 打包':'解散分组（保留节点）',({groupId})=>commit([{kind:'group:remove',docId:activeDocId,id:groupId}]),{danger:true}));
+  if(session.writable)items.push(write('group-rename',group.collection?'重命名 Collection':'重命名分组',({groupId})=>canvas.editGroup(groupId)),write('group-remove',group.collection?'解除 Collection 打包':'解散分组（保留节点）',({groupId})=>commit([{kind:'group:remove',docId:activeDocId,id:groupId}]),{danger:true}));
  }else{
   if(session.writable){
    items.push(write('add-node','在这里添加节点',()=>addNode(point)),write('add-note','在这里添加备注',()=>addNode(point,{label:'新备注',note:{style:'sticky'}})),write('router-insert','在这里创建 NameRouter 跳转对',()=>openNameRouterPair(point)),write('group-create','添加空分组框',()=>{
@@ -1173,6 +1281,7 @@ async function handoffResourceAction(action,{newTab=false}={}){
 document.addEventListener('click',event=>{
  const target=event.target.closest('#workspace-sidebar');if(!target)return;
  const item=event.target.closest('button,a');if(!item)return;
+ if(item.matches('.theme-entry'))return; // The shared theme runtime keeps this workspace mounted.
  event.preventDefault();event.stopImmediatePropagation();
  const run=async()=>{
   if(item.dataset.treeSection!==undefined)return toggleNavigation('section:'+item.dataset.treeSection);
@@ -1216,22 +1325,22 @@ document.addEventListener('click',event=>{
 });
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#menu')&&!e.target.closest('[data-action="layout"],[data-action="doc-menu"]'))$('#menu').hidden=true;});
 $('#modal').addEventListener('click',e=>{if(e.target===$('#modal')){const r=$('#modal').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeModal();}});
-$('#doc-title').addEventListener('dblclick',()=>askText('重命名图表','输入图表名称。',doc().name,name=>commit([{kind:'doc:update',docId:activeDocId,patch:{name}}])));
+$('#doc-title').addEventListener('dblclick',editTitle);
 $('#code-editor').addEventListener('input',()=>{if(!session.writable||$('#code-editor').readOnly)return;setSourceDraft($('#code-editor').value);renderCodeState();});
 $('#code-editor').addEventListener('scroll',()=>{$('#code-lines').scrollTop=$('#code-editor').scrollTop;});
 $('#code-editor').addEventListener('keydown',e=>{if(e.key==='Tab'&&session.writable&&!e.target.readOnly){e.preventDefault();const t=e.target,start=t.selectionStart;t.setRangeText('  ',start,t.selectionEnd,'end');t.dispatchEvent(new Event('input'));}});
-$('#import-file').addEventListener('change',e=>{importFile(e.target.files[0]);e.target.value='';});
+$('#import-file').addEventListener('change',e=>{const files=[...e.target.files];e.target.value='';void importGraphFiles(files);});
 window.addEventListener('keydown',e=>{
  const typing=e.target.matches('input,textarea,select')||e.target.isContentEditable;
  if(e.defaultPrevented||document.querySelector('dialog[open]')||typing)return;
  const key=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
  if(key==='escape'){document.body.classList.remove('sidebar-open');canvas.clear();setTool('select');$('#menu').hidden=true;return;}
  if(mod){if(['z','y','d','k','a','s'].includes(key))e.preventDefault();if(key==='z')e.shiftKey?redoAction():undoAction();else if(key==='y')redoAction();else if(key==='d'){if(copySelection())pasteSelection();}else if(key==='k')searchModal();else if(key==='a')canvas.select(canvas.graph.nodes.filter(n=>!n.collectionId).map(n=>n.id));else if(key==='s')exportFile('json');return;}
- if(key==='delete'||key==='backspace'){e.preventDefault();removeSelection();}else if(key==='v')setTool('select');else if(key==='h')setTool('hand');else if(key==='n')setTool('node');else if(key==='c')setTool('connect');else if(key==='f')canvas.fit();else if(key==='enter'&&selection.length===1){e.preventDefault();if(graph().nodes.find(node=>node.id===selection[0])?.nameRouter)followNameRouter(selection[0]);else canvas.editNode(selection[0]);}
+ if(key==='delete'||key==='backspace'){e.preventDefault();removeSelection();}else if(key==='v')setTool('select');else if(key==='h')setTool('hand');else if(key==='n')setTool('node');else if(key==='c')setTool('connect');else if(key==='f')canvas.fit();else if(key==='enter'&&selectedEdge){e.preventDefault();canvas.editEdge(selectedEdge);}else if(key==='enter'&&selection.length===1){e.preventDefault();if(graph().nodes.find(node=>node.id===selection[0])?.nameRouter)followNameRouter(selection[0]);else canvas.editNode(selection[0]);}
 });
 window.addEventListener('beforeunload',e=>{if(projectManager.busy||session.status==='local-saving'||session.pending.length){e.preventDefault();e.returnValue='';}});
 hydrateIcons();
-resourceAccess=mountResourceAccess({
+resourceAccess=mountResourceAccess({session,
  getProject:()=>session.project,
  getContext:()=>({surface:'graph',editable:session.writable,projectId:session.project?.id,shared:session.isShared,docId:activeDocId,workspaceId:session.workspace?.workspaceId,localId:session.activeLocalProjectId,clientId:session.isShared?session.room?.clientId:undefined}),
  onOpen:createGraphResourceOpener({getSession:()=>session,finishEditing:()=>canvas.finishEditing(true),persistDrafts,activateDocument:switchDoc,isBusy:()=>projectManager.busy||!!document.querySelector('dialog[open]:not(#resource-library-dialog)')}),
@@ -1306,7 +1415,7 @@ window.WenShu=createGraphAutomation({
  setSourceDraft:text=>{setSourceDraft(text);renderCode();},
  discardSourceDraft:()=>{delete codeDrafts[activeDocId];persistDrafts();renderCode();},
  sourceApply:applyAutomationSource,
- exportSVG:async()=>{if(doc().mode==='graph')return canvas.exportSVG();await renderPreview();if(!lastPreviewSVG)throw Object.assign(new Error('图表源码无法渲染。'),{code:'RENDER_FAILED'});return lastPreviewSVG;}
+ exportSVG:async()=>{if(doc().mode==='graph')return canvas.exportSVG();try{return (await mermaidTask(sourceFor(doc(),false),{workbench:true,exporting:true})).svg;}catch{throw Object.assign(new Error('图表源码无法渲染。'),{code:'RENDER_FAILED'});}}
 });
 
 window.WenShu=withProjectAutomation(window.WenShu,{session,manager:projectManager,isBusy:()=>!!($('#modal')?.open||canvas.editing||canvas.gesture||document.activeElement?.matches('input,textarea,select,[contenteditable="true"]')),setSection:(section,collapsed)=>{const key='section:'+section;collapsed?navigationCollapsed.add(key):navigationCollapsed.delete(key);localStorage.setItem(session.storageKey('linkweave:wiki-collapsed'),JSON.stringify([...navigationCollapsed]));renderProjectNavigation();}});

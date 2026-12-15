@@ -1,4 +1,6 @@
 // All browser dependencies and locales are bundled; no CDN or license server is used.
+import { InterceptorEffectEnum } from '@univerjs/core';
+import { SheetInterceptorService, INTERCEPTOR_POINT } from '@univerjs/sheets';
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets';
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
 import { UniverSheetsFilterPreset } from '@univerjs/preset-sheets-filter';
@@ -23,7 +25,7 @@ import '@univerjs/preset-sheets-conditional-formatting/lib/index.css';
 import '@univerjs/preset-sheets-table/lib/index.css';
 export const version = '1.3.1';
 export function createSpreadsheetRuntime(container) {
- return createUniver({
+ const runtime = createUniver({
   locale: LocaleType.ZH_CN,
   locales: { [LocaleType.ZH_CN]: mergeLocales(coreZh, filterZh, sortZh, findZh, validationZh, conditionalZh, tableZh) },
   presets: [
@@ -33,4 +35,17 @@ export function createSpreadsheetRuntime(container) {
    UniverSheetsTablePreset(),
   ],
  });
+ // A display-only fallback keeps explicit cell, row, column and sheet colors
+ // intact. The renderer resolves this token again when its palette changes.
+ runtime.installTheme = automaticCellInk => runtime.univer.__getInjector().get(SheetInterceptorService).intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
+  effect: InterceptorEffectEnum.Style,
+  handler(cell, {worksheet, row, col}, next) {
+   if (!cell || (cell.v == null && !cell.f && !cell.p)) return next(cell);
+   const style = worksheet.getComposedCellStyleByCellData(row, col, cell);
+   if (style?.cl) return next(cell);
+   const rgb = automaticCellInk(style?.bg?.rgb) || 'gray.900';
+   return next({...cell, themeStyle: {...cell.themeStyle, cl: {rgb}}});
+  },
+ });
+ return runtime;
 }

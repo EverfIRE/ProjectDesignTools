@@ -16,7 +16,7 @@
   display: inline-block;
   min-width: 0;
   max-width: 100%;
-  color: #285fc5;
+  color: var(--w-primary, #285fc5);
   text-decoration: none;
   overflow: hidden;
   white-space: nowrap;
@@ -25,12 +25,12 @@
 }
 .sd-hyperlink:not(.sd-hyperlink-button):hover { text-decoration: underline; }
 .sd-hyperlink.sd-hyperlink-button {
-  background: #edf3ff;
-  border: 1px solid #d9e5fc;
+  background: var(--w-primary-soft, #edf3ff);
+  border: 1px solid var(--w-primary-soft, #d9e5fc);
   border-radius: 4px;
   padding: 1px 8px;
 }
-.sd-hyperlink.sd-hyperlink-button:hover { background: #deeaff; }
+.sd-hyperlink.sd-hyperlink-button:hover { background: var(--w-hover, #deeaff); }
 .sd-editor button.sd-hyperlink-edit {
   flex: none;
   padding: 0;

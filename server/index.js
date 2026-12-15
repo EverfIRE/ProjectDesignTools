@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { networkInterfaces } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import { createApp, DEFAULT_DATA_DIR } from './app.js';
+import { desktopNickname } from './local-profile.js';
 import { environmentTls } from './local-tls.js';
 import { withLanDomain, checkLanDomain } from './lan-domain.js';
 import { localHttpsOrigins, openWindowsHttps, setupWindowsLocalHttps } from './windows-local-https.js';
@@ -73,6 +74,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         const directory = answer.trim().replace(/^(["'])(.*)\1$/u,'$2');
         if (directory) options.dataDir = directory;
       }
+      if (interactive && !options.service) options.desktopNickname = desktopNickname;
       app = await createApp(options);
       let stopping = false;
       const stop = async () => {

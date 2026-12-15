@@ -1,9 +1,12 @@
+import { normalizeResource } from './resources.js';
+import { validateProject } from './operations.js';
+import { smartTableMediaReferences } from './smart-document-media.js';
 import { safeUrl } from './wiki-url.js';
-import { withResourcePayload } from './resource-references.js';
+import { RESOURCE_PAYLOAD_FIELDS, withResourcePayload } from './resource-references.js';
 import {normalizeWorkbook,cellAddress,parseCellAddress} from './spreadsheet.js';
 import {createFormulaEngine,formatCellValue} from './spreadsheet-formula.js';
 import {normalizePlot} from './plot.js';
-import { serializeMermaid } from './graph.js';
+import { makeId, serializeMermaid } from './graph.js';
 import { resolveTypedPage } from './typed-pages.js';
 import { isSmartRichText, plainSmartRichText } from './smart-document-rich-text.js';
 import { isSmartAttachmentList } from './smart-document-attachment.js';
@@ -51,7 +54,7 @@ function smartTableMarkdown(document) {
     : isSmartRichText(value) ? plainSmartRichText(value)
     : isSmartHyperlink(value) ? smartHyperlinkAddress(value)
     : isSmartAttachmentList(value) ? value.map(file => file.name).join('、')
-    : Array.isArray(value) ? value.join('、') : typeof value === 'number' ? String(value) : value ?? '');
+    : Array.isArray(value) ? value.join('、') : ['number','boolean'].includes(typeof value) ? String(value) : value ?? '');
   const row = values => `| ${values.join(' | ')} |`;
   return (document?.tables ?? []).map(table => {
     const records = table.records.slice(0, 100);
@@ -65,6 +68,7 @@ function smartTableMarkdown(document) {
         const source = extractionFields.has(field.type) ? projected[index] : record;
         return cell(field, source.values[field.id]);
       }))),
+      ...(table.records.length>records.length ? ['','预览仅显示前 100 条记录，注释中保留完整数据。'] : []),
     ].join('\n');
   }).join('\n\n');
 }
@@ -83,6 +87,13 @@ function exportBlock(block, project) {
       const alt = markdownText(block.alt || block.caption || '图片');
       return url ? `![${alt}](<${url}>)` : `> 图片不可用：${alt}`;
     }
+    case 'model': {
+      const url = safeUrl(block.url, { image:true });
+      const label = markdownText(block.alt || '三维模型');
+      const link=url ? `[${label}](<${url}>)` : `> 模型不可用：${label}`;
+      return [link,...(block.modelNotes??[]).map(note=>
+        '- ['+(note.done?'x':' ')+'] '+markdownText(note.text)+(note.author?' · '+markdownText(note.author):''))].join('\n');
+    }
     case 'video': {
       const url = safeUrl(block.url, { image: true });
       const label = markdownText(block.caption || block.alt || '视频');
@@ -94,11 +105,30 @@ function exportBlock(block, project) {
       const source = doc ? (doc.mode === 'text' ? doc.source : serializeMermaid(doc.graph)) : content;
       return fenced(source, 'mermaid');
     }
+    case 'visualBoard': {
+      const elements = block.board.elements, names = new Map(elements.map(e => [e.id,(e.title || e.text || e.name || e.id).slice(0,60)]));
+      let strokes = 0;
+      const rows = [];
+      for(const e of elements){
+        if(e.kind === 'stroke'){strokes++;continue;}
+        if(e.kind === 'videoLink'){
+          const url=safeUrl(e.url,{image:true});
+          rows.push(url ? `- [视频链接](<${url}>)` : '- 视频链接不可用');
+          continue;
+        }
+        const value = e.kind === 'edge' ? [names.get(e.from), e.label, names.get(e.to)].filter(Boolean).join(e.direction === 'both' ? ' ↔ ' : e.direction === 'none' ? ' — ' : ' → ')
+          : e.title || e.text || e.name || e.id;
+        rows.push('- '+({note:'便签',frame:'框架',media:'媒体',edge:'连线'})[e.kind]+' · '+markdownText(value));
+      }
+      if(strokes)rows.push('- 笔画 · '+strokes);
+      return rows.join('\n') || '空白白板';
+    }
     case 'spreadsheet': return workbookMarkdown(block.workbook);
     case 'smartTable': return smartTableMarkdown(block.smartTable);
     case 'webgl': return fenced(content, 'wenshu-webgl');
     case 'plot': return fenced(JSON.stringify(normalizePlot(block.plot),null,2),'wenshu-plot');
-    case 'extension': return `> 扩展资料：${markdownText(block.extension?.resourceType || block.resourceId || '资料不可用')}`;
+    case 'extension': return [`> 扩展资料：${markdownText(block.extension?.resourceType || block.resourceId || '资料不可用')}`,
+      block.extension && fenced(JSON.stringify(block.extension.data,null,2),'json')].filter(Boolean).join('\n\n');
     case 'pageLink': {
       const target = (project?.pages ?? []).find(item => item.id === block.pageId);
       const label = markdownText(content || target?.title || block.pageId || '页面链接');
@@ -111,47 +141,170 @@ function exportBlock(block, project) {
   }
 }
 
-/** Export content as ordinary Markdown; comments retain block identity and layout. */
-export function pageToMarkdown(page, project = {}) {
-  const parts = [`# ${markdownText(page?.title || '未命名页面')}`];
-  if (page?.summary) parts.push(markdownText(page.summary));
-  const metadata = {};
-  for (const key of ['id', 'kind', 'resourceId', 'docId', 'title', 'summary', 'icon', 'cover', 'parentId', 'order', 'tags', 'archived', 'createdAt', 'updatedAt', 'updatedBy']) {
-    if (page?.[key] !== undefined) metadata[key] = page[key];
-  }
-  parts.push(layoutComment('page', metadata));
-  const typed = resolveTypedPage(project, page);
-  if (typed) {
-    // One snapshot preserves the canonical source without binding the imported page
-    // to a possibly unrelated resource/document in its destination project.
-    parts.push(layoutComment('source', typed.kind !== 'graph'
-      ? {kind: typed.kind, resource: typed.resource} : {kind: typed.kind, document: typed.document}));
-    parts.push(exportBlock(typed.kind !== 'graph'
-      ? {type: typed.kind, ...typed.resource} : {type: 'diagram', docId: typed.document.id}, project));
-    return `${parts.join('\n\n')}\n`;
-  }
-  const extensionSources = new Set();
-  for (const original of page?.blocks ?? []) {
-    if (original.type !== 'extension' || extensionSources.has(original.resourceId)) continue;
-    const resource = project.resources?.find(item => item.id === original.resourceId && item.type === 'extension');
-    if (!resource) continue;
-    extensionSources.add(resource.id);
-    parts.push(layoutComment('source', {kind:'extension', resource}));
-  }
-  for (const original of page?.blocks ?? []) {
-    const resource = original.resourceId && project.resources?.find(item => item.id === original.resourceId && item.type === original.type);
-    const block = resource ? withResourcePayload(original,resource) : original;
-    // A standalone Markdown file is a portable snapshot. Do not retain a resourceId
-    // that could bind to unrelated data when imported into another project.
-    const layout = {};
-    for (const key of ['id', 'type', 'span', 'height', 'caption', 'url', 'assetId', 'alt', 'docId', 'pageId', 'tone', 'language', 'level', 'workbook', 'smartTable', 'plot', 'unconfigured']) {
-      if (block[key] !== undefined) layout[key] = block[key];
+export function markdownPreview(block, project) {
+  const body = exportBlock(block,project);
+  return [body,block.caption && block.type !== 'video' && `_${markdownText(block.caption)}_`].filter(Boolean).join('\n\n');
+}
+
+// A change detector only. Validation and fresh IDs apply independently of it.
+export function previewStamp(value){
+  let hash=2166136261;
+  const content=value.replace(/\r\n?/g,'\n');
+  for(let i=0;i<content.length;i++)hash=Math.imul(hash^content.charCodeAt(i),16777619);
+  return content.length+'-'+(hash>>>0);
+}
+
+// Only explicitly portable fields belong in comments. Never serialize a
+// controller, cached draft, permissions, or the original binary spreadsheet.
+const pageKeys=['id','kind','title','summary','parentId','tags','icon','cover','archived','docId','resourceId','order','createdAt','updatedAt','updatedBy'];
+const blockKeys=['id','type','modelNotes','height','span','caption','content','docId','resourceId','viewId','url','assetId','alt','pageId','tone','language','level','unconfigured'];
+const fields=(object,keys)=>Object.fromEntries(keys.filter(key=>Object.hasOwn(object,key)).map(key=>[key,object[key]]));
+function omitOriginal(item){
+  if(!item.workbook?.sourceFile)return item;
+  const {sourceFile,...workbook}=item.workbook;
+  return {...item,workbook};
+}
+function portableBlock(item){
+  const keys=RESOURCE_PAYLOAD_FIELDS[item.type]||[];
+  const block=fields(item,[...blockKeys,...keys]);
+  if(item.resourceId)for(const key of keys)delete block[key];
+  return omitOriginal(block);
+}
+function portableCharts(charts){
+  if(!charts.size)return [];
+  const stamp='2000-01-01T00:00:00Z';
+  return validateProject({id:'export',name:'图表',createdAt:stamp,updatedAt:stamp,revision:0,
+    documents:[...charts.values()].map(item=>item.mode==='graph'?{...item,source:''}:item)
+  },{compact:true}).documents;
+}
+
+const recordDate=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+function readableTime(value){
+  const ms=Date.parse(value);
+  return Number.isFinite(ms)?recordDate.format(ms)+'（北京时间）':markdownText(value);
+}
+
+function portableMarkdown(project, mode, title, pages, resources, documents, home, {archive=false,rewriteLinks}={}) {
+  const key = makeId('md');
+  const sources = new Map(resources.map(resource=>[resource.id,resource]));
+  const charts = new Map(documents.map(document=>[document.id,document]));
+  for(const page of pages){
+    resolveTypedPage(project,page);
+    for(const link of [page,...page.blocks]){
+      if(link.resourceId && !sources.has(link.resourceId)){
+        const source = project.resources?.find(item=>item.id===link.resourceId);
+        if(!source)throw new Error('无法导出，找不到引用的资料。');
+        sources.set(source.id,source);
+      }
+      if(link.docId && !charts.has(link.docId)){
+        const doc = project.documents?.find(item=>item.id===link.docId);
+        if(doc)charts.set(doc.id,doc);
+      }
     }
-    if (block.type === 'extension' && block.resourceId) layout.resourceId = block.resourceId;
-    parts.push(layoutComment('block', layout));
-    const body = exportBlock(block, project);
-    if (body) parts.push(body);
-    if (block.caption && block.type !== 'video') parts.push(`_${markdownText(block.caption)}_`);
   }
-  return `${parts.join('\n\n')}\n`;
+  const sourceList=[...sources.values()];
+  const blocks=[...pages.flatMap(page=>page.blocks),...(home?.modules||[]).map(m=>m.block).filter(Boolean)];
+  const media=sourceList.some(r=>r.workbook?.sourceFile || r.board?.elements.some(e=>e.kind==='media') || r.extension?.assetIds.length) ||
+    blocks.some(b=>b.workbook?.sourceFile || b.assetId || b.url?.startsWith('/api/projects/') || b.content?.includes('/assets/')) ||
+    !smartTableMediaReferences({pages,resources:sourceList,home:home||{modules:[]}}).next().done;
+  const parts = ['# '+markdownText(title)];
+  let size = 0;
+  function push(part){
+    if(!part)return;
+    size += new TextEncoder().encode(part).length + 2;
+    if(!archive && size>8*1024*1024-1024)throw new Error('Markdown 超过 8 MiB，请分批导出或使用工程 ZIP。');
+    parts.push(part);
+  }
+  const origin=fields(project,['id','name','revision','createdAt','updatedAt']);
+  const record=mode==='page'?pages[0]:mode==='resource'?(resources[0]||documents[0]):origin;
+  const details=[];
+  if(origin.name)details.push('来源工程 · '+markdownText(origin.name)+(Number.isSafeInteger(origin.revision)?' · 修订 '+origin.revision:''));
+  if(record){
+    if(record.tags?.length)details.push('标签 · '+record.tags.map(markdownText).join('、'));
+    if(record.createdAt)details.push('创建时间 · '+readableTime(record.createdAt));
+    if(record.updatedAt)details.push('最后修改 · '+readableTime(record.updatedAt)+(record.updatedBy?' · '+markdownText(record.updatedBy):''));
+  }
+  const description=details.map(line=>'> '+line.trimEnd()).join('  \n');
+  push(layoutComment('transfer',{version:2,key,mode,title,projectId:project.id,origin,
+    ...(description?{description:previewStamp(description)}:{}),home:!!home,media,pages:pages.length,
+    sources:sources.size+charts.size,blocks:pages.reduce((n,page)=>n+page.blocks.length,0)}));
+  push(description);
+  if(media)push(MARKDOWN_MEDIA_WARNING);
+  function section(kind,data,body=''){
+    // Rewrite the readable ZIP links before checksumming the preview.
+    // Structured metadata must retain valid project asset references.
+    if(body&&archive&&rewriteLinks)body=rewriteLinks(body);
+    const metadata={key,...data,preview:previewStamp(body)};
+    // In particular, a dedicated page shows a table in a different section
+    // from its source. Check the stored values as well as the visible preview.
+    if(data.block?.type!=='markdown')metadata.snapshot=previewStamp(JSON.stringify(metadata));
+    push(layoutComment(kind,metadata));
+    push(body);
+  }
+  const shown = new Set();
+  function preview(block){
+    if(archive&&block.type==='diagram'&&charts.has(block.docId))
+      return '[查看图表源文件：'+block.docId+'](<../diagrams/'+block.docId+'.mmd>)';
+    const id = block.resourceId ? 'resource:'+block.resourceId : block.docId ? 'doc:'+block.docId : '';
+    if(id && shown.has(id)){
+      const name = sources.get(block.resourceId)?.name || charts.get(block.docId)?.name;
+      if(name)return '> 引用资料 · '+markdownText(name)+(block.caption?'\n\n_'+markdownText(block.caption)+'_':'');
+    }
+    if(id)shown.add(id);
+    return markdownPreview(block,project);
+  }
+  for(const item of sources.values()){
+    const resource=normalizeResource(omitOriginal(item));
+    section('source',{resource},mode==='page'?'':(mode==='project'?'## '+markdownText(resource.name)+'\n\n':'')+preview({...resource,resourceId:resource.id}));
+  }
+  for(const document of portableCharts(charts)){
+    section('source',{document},mode==='page'?'':(mode==='project'?'## '+markdownText(document.name)+'\n\n':'')+preview({type:'diagram',docId:document.id}));
+  }
+  if(home){
+    const modules=home.modules.map(module=>{
+      const copy=fields(module,['id','type','span','height','title','pageId','pageIds','limit']);
+      if(module.block)copy.block=portableBlock(module.block);
+      return copy;
+    });
+    const rows=['## '+markdownText(home.title||'项目首页')];
+    for(const module of home.modules){
+      if(module.title)rows.push('### '+markdownText(module.title));
+      const block=module.block;
+      if(block){
+        const resource=sources.get(block.resourceId);
+        rows.push(preview(resource?withResourcePayload(block,resource):block));
+      }
+    }
+    section('home',{home:{version:home.version,title:home.title,modules}},rows.filter(Boolean).join('\n\n'));
+  }
+  for(const page of pages){
+    const {blocks}=page,metadata=fields(page,pageKeys);
+    const intro=[];
+    if(mode==='project')intro.push('## '+markdownText(page.title));
+    if(page.summary)intro.push(markdownText(page.summary));
+    const typed=resolveTypedPage(project,page);
+    if(typed)intro.push(preview(typed.resource?{...typed.resource,resourceId:typed.resource.id}:{type:'diagram',docId:typed.document.id}));
+    section('page',{page:metadata},intro.join('\n\n'));
+    for(const original of blocks){
+      const resource=sources.get(original.resourceId);
+      const block=portableBlock(original);
+      if(block.type==='markdown'&&!block.content?.includes('\r'))delete block.content;
+      const body=preview(resource?withResourcePayload(original,resource):original);
+      section('block',{block},body);
+    }
+  }
+  return parts.join('\n\n')+'\n';
+}
+
+export const MARKDOWN_MEDIA_WARNING='> Markdown 仅保留媒体和附件引用，不包含原件或导入工作簿的原文件。完整迁移请使用工程 ZIP。';
+
+export function pageToMarkdown(page,project={},options={}){
+  return portableMarkdown(project,'page',page.title||'未命名页面',[{...page,blocks:page.blocks||[]}],[],[],null,options);
+}
+export function resourceToMarkdown(item,project={}){
+  const graph=!!item?.graph;
+  return portableMarkdown(graph?{...project,documents:[item]}:project,'resource',item.name,[],graph?[]:[item],graph?[item]:[]);
+}
+export function projectToMarkdown(project,{pages=project.pages,resources=project.resources||[],documents=project.documents,home=pages===project.pages && (!project.resources || resources===project.resources) && documents===project.documents ? project.home : undefined}={}){
+  return portableMarkdown(project,'project',project.name,pages,resources,documents,home);
 }

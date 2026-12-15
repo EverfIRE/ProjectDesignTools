@@ -1,11 +1,18 @@
+import {parseBoardVideo} from '../core/board-video.js';
+import {createVideoPreviews} from './board-video-preview.js';
+import {mountDirectPlayer,mountPlatformPlayer,playbackProgress} from './board-video-player.js';
 import {icon} from '../icons.js';
 import {toast} from '../wiki-ui.js';
 import {readBoardBlob} from './board-media.js';
 
-export const playable = item => item?.kind === 'media' && (item.mime === 'image/gif' || item.mime.startsWith('video/'));
+export const playable = item => item?.kind === 'videoLink' || item?.kind === 'media' && (item.mime === 'image/gif' || item.mime.startsWith('video/'));
 
 // Only one original is ever animated. Overview thumbnails stay still.
-export function createBoardViewer({session, sameSession, stage, mark}) {
+export function createBoardViewer({session, sameSession, stage, mark, resourceId}) {
+  const previews=createVideoPreviews({stage,mark,sameSession});
+  const lifetime=new AbortController();
+  document.addEventListener('visibilitychange',mark,{signal:lifetime.signal});
+  window.addEventListener('pagehide',close,{signal:lifetime.signal});
   const dialog = document.createElement('dialog');
   dialog.className = 'board-viewer';
   dialog.setAttribute('data-resource-library-disabled', '');
@@ -21,15 +28,18 @@ export function createBoardViewer({session, sameSession, stage, mark}) {
   const original = dialog.querySelector('.board-original');
   const download = dialog.querySelector('a');
   let items = [], active = null;
+  document.addEventListener('pointerdown',e=>{
+    if (active?.wrapper && !stage.contains(e.target) && !e.target.closest?.('[data-board="stop"]')) close();
+  },{capture:true,signal:lifetime.signal});
   stage.append(dialog);
 
   function stop() {
     if (!active) return;
-    const {request, node, url} = active;
+    const {request, node, url, wrapper} = active;
     active = null;
     request.abort();
     node.onerror = null;
-    node.remove();
+    node.remove(); wrapper?.remove();
     if (node.tagName === 'VIDEO') { node.pause(); node.removeAttribute('src'); node.load(); }
     if (url) URL.revokeObjectURL(url);
     download.removeAttribute('href');
@@ -44,9 +54,41 @@ export function createBoardViewer({session, sameSession, stage, mark}) {
     if (dialog.open) display.textContent = message;
     else { stop(); toast(message, 'error'); }
   }
+  function showLink(item) {
+    const source = parseBoardVideo(item.url);
+    if (!source) return;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'board-playing board-video-link';
+    const node = document.createElement(source.direct ? 'video' : 'iframe');
+    active = {item, request:new AbortController(), node, wrapper, inline:true};
+    const link = document.createElement('a'), button = document.createElement('button');
+    link.href = source.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = '原址打开';
+    button.type = 'button'; button.title = '关闭播放'; button.setAttribute('aria-label',button.title);
+    button.innerHTML = icon('close',18); button.onclick = close;
+    const progress=playbackProgress(session,resourceId,item);
+    const signal=active.request.signal;
+    const onError=()=>toast('视频无法播放，请检查链接或在原址打开。','error');
+    if (source.direct) {
+      mountDirectPlayer(node,source,progress,signal);
+      node.onerror=onError;
+    } else mountPlatformPlayer(node,source,{signal,progress,onError});
+    wrapper.append(node,link,button);
+    if (progress.prior?.time>0) {
+      const reset=document.createElement('button');
+      reset.type='button';reset.className='board-play-reset';
+      reset.textContent=progress.prior.estimated?'约 '+Math.floor(progress.prior.time)+' 秒 · 重播':'重播';
+      reset.title=(progress.prior.estimated?'续播位置为估计值。':'')+(source.start?'从链接指定的时间重播':'从头播放');
+      reset.onclick=()=>{stop();progress.update(0);progress.save();showLink(item);};
+      wrapper.append(reset);
+    }
+    stage.append(wrapper); mark();
+    // Browser autoplay policy can leave the native controls waiting for a second click.
+    if (source.direct) node.play().catch(() => {});
+  }
   async function show(item, inline) {
     stop();
     if (!sameSession()) return;
+    if (item.kind === 'videoLink') return showLink(item);
     const video = item.mime.startsWith('video/');
     const node = document.createElement(video ? 'video' : 'img');
     const request = new AbortController();
@@ -104,16 +146,18 @@ export function createBoardViewer({session, sameSession, stage, mark}) {
     open(item, elements) { items = elements.filter(el => el.kind === 'media'); show(item, false); },
     play(item) { if (playable(item)) show(item, true); },
     playing: () => active?.inline ? active.item.id : null,
+    preview:previews.preview,
     place(index, camera, width, height) {
+      previews.place(camera,width,height);
       if (!active?.inline) return;
       const item = index.get(active.item.id);
-      if (!item || !sameSession()) { stop(); return; }
+      if (!item || item.kind !== active.item.kind || item.url !== active.item.url || !sameSession()) { stop(); return; }
       const {zoom, x, y} = camera;
       const left = item.x * zoom + x, top = item.y * zoom + y, w = item.w * zoom, h = item.h * zoom;
       if (left >= width || top >= height || left + w < 0 || top + h < 0) { stop(); return; }
-      Object.assign(active.node.style, {left: left + 'px', top: top + 'px', width: w + 'px', height: h + 'px'});
+      Object.assign((active.wrapper || active.node).style, {left: left + 'px', top: top + 'px', width: w + 'px', height: h + 'px'});
     },
     close,
-    destroy() { close(); dialog.remove(); },
+    destroy() { lifetime.abort();close();previews.destroy();dialog.remove(); },
   };
 }

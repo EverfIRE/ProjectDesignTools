@@ -1,4 +1,12 @@
 const paths={
+ heading:'<path d="M5 5v14M19 5v14M5 12h14"/>',
+ quote:'<path d="M9 6H4v7h5v-2H4m5 2q0 4-4 5M20 6h-5v7h5v-2h-5m5 2q0 4-4 5"/>',
+ ul:'<path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1" stroke-width="2"/>',
+ ol:'<path d="M10 7h11M10 17h11M3 5l2-1v5m-2 6c1-2 4-2 4 0 0 1-2 3-4 4h4"/>',
+ task:'<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="m8 12 3 3 5-6"/>',
+ table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 9v11"/>',
+ outdent:'<path d="M3 5h18M3 19h18M11 10h10M11 14h10M7 9l-4 3 4 3"/>',
+ indent:'<path d="M3 5h18M3 19h18M11 10h10M11 14h10M3 9l4 3-4 3"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
  filter:'<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
  sort:'<path d="M7 3v18l-4-5m4 5 4-5m3-11h7m-7 5h5m-5 5h3"/>',

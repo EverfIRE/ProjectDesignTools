@@ -137,7 +137,7 @@ test('reading mode restores the original outline rail without exposing editing c
 test('the edit rail exposes all component types while the body renders the selected draft',()=>{
  const p=page([12]),drafts={'page_layout:block_0:content':{pageId:p.id,blockId:'block_0',field:'content',value:'正在输入的草稿'}};
  const {html}=renderArticle(p,project(p),{editing:true,selectedBlockId:'block_0',drafts});
- for(const type of ['markdown','heading','callout','image','video','diagram','spreadsheet','plot','webgl','pageLink','code','divider'])assert.ok(html.includes(`data-component-type="${type}"`),type);
+ for(const type of ['markdown','heading','callout','image','video','model','diagram','spreadsheet','plot','webgl','pageLink','code','divider'])assert.ok(html.includes(`data-component-type="${type}"`),type);
  assert.match(html,/data-editor-panel=/);assert.doesNotMatch(html,/data-block-field="content"/);
  assert.match(html,/data-block-action="edit-text"/);assert.match(html,/正在输入的草稿/);
 });

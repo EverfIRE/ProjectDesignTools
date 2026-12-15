@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {mayaASCII,mayaBinary} from './helpers/maya.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile} from 'node:fs/promises';
@@ -154,4 +156,64 @@ test('migration keeps the local source when the verified destination contains di
  await assert.rejects(migration,/目标工程或媒体校验失败.*原本地工程仍保留/);
  const saved=await repo.exportBundle(source.project.id);
  assert.equal(await saved.assets[0].blob.text(),'one');
+});
+
+test('ZIP page previews use working relative model and image links and retain the importable component settings',async()=>{
+ const {openPortableZip}=await import('../public/core/portable-archive.js');
+ const {importMarkdown}=await import('../public/wiki-import.js');
+ const source=await bundle(),id='a_'+'8'.repeat(32);
+ const mime='model/obj',data=new Blob(['v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'],{type:mime});
+ source.assets.push({id,name:'样件.obj',mime,size:data.size,blob:data});
+ source.project.pages[0].blocks.push(createBlock('model',{url:'local-asset:'+id,assetId:id,alt:'样件.obj',height:320,caption:'细节'}));
+ const {blob}=await prepareLocalBackup(source),zip=await openPortableZip(blob);
+ const page=await (await zip.read('pages/p_budget.md')).text();
+ assert.ok(page.includes('(<../media/'+id+'.obj>)'));
+ assert.ok(page.includes('(<../media/'+aid+'.png>)'));
+ assert.doesNotMatch(page,/模型不可用|图片不可用/);
+ const imported=importMarkdown(page,'预算.md',source.project);
+ assert.equal(imported.page.blocks.at(-1).type,'model');
+ assert.equal(imported.page.blocks.at(-1).height,320);
+ assert.equal(imported.page.blocks.at(-1).assetId,id);
+ const restored=await readProjectBackup(blob);
+ assert.deepEqual(restored.project,source.project);
+ assert.equal(await restored.assets.find(asset=>asset.id===id).blob.text(),await data.text());
+});
+
+test('Maya ZIP and server roundtrip preserve references, original files and review hashes',async t=>{
+ const source=await bundle(), now=new Date().toISOString();
+ const modelFiles=[['ma','model/x-maya-ascii',Buffer.from(mayaASCII)],['mb','model/x-maya-binary',mayaBinary()]];
+ for(const [ext,mime,bytes] of modelFiles){
+  const id='a_'+ext.at(-1).repeat(32), name='样件.'+ext;
+  source.assets.push({id,name,mime,size:bytes.length,blob:new Blob([bytes],{type:mime})});
+  const modelNotes=[{id:'note_'+ext,text:'这里加圆角',hash:createHash('sha256').update(bytes).digest('hex'),
+   camera:{eye:[0,0,2],target:[0,0,0],aspect:1},strokes:[{tool:'brush',width:.025,points:[[.5,.5]]}],
+   version:1,done:false,author:'张晴',updatedBy:'张晴',createdAt:now,updatedAt:now}];
+  source.project.pages[0].blocks.push(createBlock('model',{url:'local-asset:'+id,assetId:id,alt:name,modelNotes}));
+ }
+ const {blob}=await prepareLocalBackup(source);
+ assert.deepEqual((await readProjectBackup(blob)).project,source.project);
+ const dataDir = await mkdtemp(path.join(tmpdir(), 'wenshu-model-transfer-'));
+ const app = await createApp({dataDir, host:'127.0.0.1', port:0});
+ t.after(async () => {await app.close(); await rm(dataDir,{recursive:true, force:true});});
+ const origin = `http://127.0.0.1:${app.port}`, fetchImpl = (url, opts) => fetch(new URL(url, origin), opts);
+ const session = {localRepository:repository(source), activeLocalProjectId:source.project.id, project:source.project,
+  isShared:false, writable:true, pending:[], status:'local', async flushLocalWrites(){},
+  enter(result){this.project=result.project; this.room={projectId:result.project.id,token:result.token}; this.isShared=true;},
+  async openLocalProject(id){this.project=(await this.localRepository.read(id)).project; this.isShared=false;}};
+ const server = await projectTransfer.copyLocalToServer({session, fields:{name:'参考库', nickname:'迁移测试', password:'secret123'},
+  transport:transport(origin), fetchImpl});
+
+ const restored=await migrateServerToLocal({session,fetchImpl});
+ for(const [ext,mime,bytes] of modelFiles){
+  const getBlock=project=>project.pages[0].blocks.find(block=>block.alt==='样件.'+ext);
+  const original=getBlock(source.project),remote=getBlock(server.project),local=getBlock(restored.project);
+  assert.notEqual(remote.assetId,original.assetId);
+  assert.equal(remote.url,'/api/projects/'+server.project.id+'/assets/'+remote.assetId);
+  assert.equal(local.url,'local-asset:'+local.assetId);
+  assert.equal(local.modelNotes[0].hash,createHash('sha256').update(bytes).digest('hex'));
+  assert.deepEqual(local.modelNotes,original.modelNotes);
+  const asset=restored.assets.find(asset=>asset.id===local.assetId);
+  assert.equal(asset.mime,mime);
+  assert.deepEqual(Buffer.from(await asset.blob.arrayBuffer()),bytes);
+ }
 });

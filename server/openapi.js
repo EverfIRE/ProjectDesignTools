@@ -376,6 +376,9 @@ export function buildOpenAPI(schema, version) {
   paths[`${base}/pages`].get.parameters.push(query('archived', { enum: ['false', 'true', 'all'], default: 'false' }), query('parentId', text, 'Parent ID, or literal null for root pages'));
   paths[`${base}/search`].get.parameters.push(...['q', 'tag'].map(name => query(name, { ...text, maxLength: 1000 })));
   add(`${base}/pages/{pageId}/markdown`, 'get', 'Export page Markdown', { responseType: 'text/markdown', responseSchema: text });
+  add(`${base}/markdown`, 'get', 'Export project Markdown with layout and resource references', { responseType: 'text/markdown', responseSchema: text });
+  add(`${base}/resources/{resourceId}/markdown`, 'get', 'Export resource Markdown', { responseType: 'text/markdown', responseSchema: text });
+  add(`${base}/documents/{documentId}/markdown`, 'get', 'Export diagram Markdown with layout', { responseType: 'text/markdown', responseSchema: text });
   add(`${base}/documents/{documentId}/mermaid`, 'get', 'Export graph Mermaid', { responseType: 'text/plain', responseSchema: text });
   add(`${base}/operations`, 'post', 'Apply atomic native operations', { requestSchema: 'OperationRequest', responseSchema: ref('MutationResponse') });
   add(`${base}/actions`, 'post', 'Compile and apply a high-level command', { requestSchema: 'ActionRequest', responseSchema: ref('MutationResponse') });

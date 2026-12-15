@@ -1,3 +1,4 @@
+import {libraryPresence} from './peer-activity.js';
 import {mountResourceLibrary} from './resource-library.js';
 import {isResourceShortcut,resourceDeletionSnapshot} from './resource-actions.js';
 import {pagePlacementSignature} from './core/block-placement.js';
@@ -5,7 +6,7 @@ import {RESOURCE_DRAG_MIME,resourceDragRegistry} from './resource-drag.js';
 import {isEmbeddedMedia} from './core/embedded-media.js';
 
 /** One launcher follows the active top-layer editor; opening the library leaves its drafts mounted. */
-export function mountResourceAccess({getProject,getContext=()=>({}),onOpen,onInsert,onCreate,onImport,onRemove,getCanManage,getPlacementPage,onDragToPage,onError=()=>{}}){
+export function mountResourceAccess({session,getProject,getContext=()=>({}),onOpen,onInsert,onCreate,onImport,onRemove,getCanManage,getPlacementPage,onDragToPage,onError=()=>{}}){
  const button=document.createElement('button');
  button.id='resource-library-button';button.type='button';button.className='resource-launcher';
  button.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 9h18M9 9v11" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>资料</span>';
@@ -15,7 +16,7 @@ export function mountResourceAccess({getProject,getContext=()=>({}),onOpen,onIns
  dialog.setAttribute('aria-label','项目资料');
  const container=document.createElement('div');container.className='resource-library-root';dialog.append(container);
  document.body.append(button,dialog);document.body.classList.add('has-resource-access');
- let controller=null,previousFocus=null,sourceProjectId='',sourceContext=null,openInNewTab=false,disposed=false,relocating=false,savedView=null,savedProjectId='',generation=0,drag=null;
+ let presence,controller=null,previousFocus=null,previousRange=null,sourceProjectId='',sourceContext=null,openInNewTab=false,disposed=false,relocating=false,savedView=null,savedProjectId='',generation=0,drag=null;
  let clock=0,deleteDialog=null;const order=new WeakMap();
  const visibleDialogs=()=>[...document.querySelectorAll('dialog[open]')].filter(item=>item!==dialog);
  const activeDialog=()=>visibleDialogs().sort((a,b)=>(order.get(b)||0)-(order.get(a)||0))[0];
@@ -85,8 +86,9 @@ export function mountResourceAccess({getProject,getContext=()=>({}),onOpen,onIns
   // Native dialog.close also restores focus. Temporarily making that prior
   // control inert avoids refocusing an editor during the page handoff.
   focus?.setAttribute?.('inert','');
+  presence?.destroy();presence=null;
   try{dialog.close();}finally{if(focus){if(wasInert===null)focus.removeAttribute('inert');else focus.setAttribute('inert',wasInert);}}
-  previousFocus=null;
+  previousFocus=null;previousRange=null;
   try{
    const accepted=onDragToPage(current.resource,{context:{...current.context}});
    if(accepted!==true)throw new Error('当前页面暂时不能接收资料，请完成当前操作后重试。');
@@ -95,6 +97,7 @@ export function mountResourceAccess({getProject,getContext=()=>({}),onOpen,onIns
   }catch(error){resourceDragRegistry.end(current.token);onError(error);}
  }
  function close(){
+  presence?.destroy();presence=null;
   if(drag)resourceDragRegistry.end(drag.token);
   deleteDialog?.close();
   controller?.closeContextMenu();
@@ -102,7 +105,11 @@ export function mountResourceAccess({getProject,getContext=()=>({}),onOpen,onIns
   savedView=controller?.getState?.()||null;savedProjectId=sourceProjectId;
   dialog.close();relocate();
   const focus=previousFocus;previousFocus=null;
-  if(focus?.isConnected)focus.focus({preventScroll:true});
+  const range=previousRange;previousRange=null;
+  if(focus?.isConnected){
+   focus.focus({preventScroll:true});
+   if(range&&range.value===focus.value)focus.setSelectionRange(range.start,range.end,range.direction);
+  }
  }
  function confirmRemoval(resource,parent,locationCount){
   const confirm=document.createElement('dialog');
@@ -112,7 +119,7 @@ export function mountResourceAccess({getProject,getContext=()=>({}),onOpen,onIns
   confirm.innerHTML='<form method="dialog"><h2>删除资料</h2><p data-resource-delete-name></p><p data-resource-delete-note></p><footer><button type="submit" value="cancel" data-resource-delete-cancel autofocus>取消</button><button type="submit" value="delete" data-resource-delete-confirm>删除</button></footer></form>';
   confirm.querySelector('[data-resource-delete-name]').textContent=`确定删除“${resource.title}”？`;
   confirm.querySelector('[data-resource-delete-note]').textContent=isEmbeddedMedia(resource.kind)
-   ?`将从资料库列出的 ${locationCount} 处位置移除此${resource.kind==='image'?'图片':'视频'}。媒体原件保留。`
+   ?`将从资料库列出的 ${locationCount} 处位置移除此${resource.kind==='image'?'图片':resource.kind==='model'?'三维模型':'视频'}。媒体原件保留。`
    :resource.docId||resource.resourceId?'如有页面或其他资料引用，请先移除引用。':'将同时移除其来源页面或首页中的对应组件。';
   confirm.addEventListener('keydown',event=>{
    event.stopPropagation();
@@ -144,12 +151,14 @@ export function mountResourceAccess({getProject,getContext=()=>({}),onOpen,onIns
   if(disposed||!getProject()||blocksLibrary(activeDialog()))return false;
   if(drag)resourceDragRegistry.end(drag.token);
   if(dialog.open){controller?.focusSearch();return true;}
-  previousFocus=document.activeElement;sourceProjectId=getProject().id;sourceContext={...getContext()};
+  previousFocus=document.activeElement;
+  previousRange=Number.isInteger(previousFocus?.selectionStart)?{start:previousFocus.selectionStart,end:previousFocus.selectionEnd,direction:previousFocus.selectionDirection,value:previousFocus.value}:null;
+  sourceProjectId=getProject().id;sourceContext={...getContext()};
   const opening=++generation;
   openInNewTab=!!activeDialog()||!!document.querySelector('#modal.open');
   controller?.destroy();
   controller=mountResourceLibrary(container,{
-   getProject,onClose:close,getCanInsert:canInsert,getCanDrag:canDrag,getCanManage:canManage,openInNewTab,initialState:savedProjectId===sourceProjectId?savedView:undefined,
+   getProject,onResults:()=>presence?.draw(),onClose:close,getCanInsert:canInsert,getCanDrag:canDrag,getCanManage:canManage,openInNewTab,initialState:savedProjectId===sourceProjectId?savedView:undefined,
    isContextCurrent:()=>dialog.open&&opening===generation&&contextMatches(),
    onRemove:typeof onRemove==='function'&&!openInNewTab?resource=>remove(resource,{
     isCurrent:()=>dialog.open&&opening===generation&&contextMatches(),parent:dialog,
@@ -188,9 +197,10 @@ export function mountResourceAccess({getProject,getContext=()=>({}),onOpen,onIns
     }catch(error){if(!disposed&&(!dialog.open||opening!==generation))onError(error);throw error;}
    }
   });
-  dialog.showModal();relocate();controller.focusSearch();return true;
+  dialog.showModal();presence=libraryPresence(session,dialog);relocate();controller.focusSearch();return true;
  }
  const launch=()=>{try{open();}catch(error){onError(error);}};
+ button.addEventListener('mousedown',event=>{if(event.button===0&&document.activeElement?.matches('input,textarea'))event.preventDefault();});
  button.addEventListener('click',launch);
  // Capture the global shortcut outside typing controls. Other keys reach controls
  // before being stopped at the dialog, keeping background editor shortcuts inert.
@@ -213,7 +223,7 @@ export function mountResourceAccess({getProject,getContext=()=>({}),onOpen,onIns
  const containKey=event=>{event.stopPropagation();if(event.type==='keydown'&&event.key==='Escape'&&!event.isComposing){event.preventDefault();close();}};
  dialog.addEventListener('keydown',containKey);dialog.addEventListener('keyup',containKey);
  dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
- dialog.addEventListener('close',relocate);
+ dialog.addEventListener('close',()=>{if(!dialog.open){presence?.destroy();presence=null;}relocate();});
  const observer=new MutationObserver(records=>{
   for(const record of records)if(record.type==='attributes'&&record.target!==dialog&&record.target.open)order.set(record.target,++clock);
   relocate();

@@ -4,6 +4,8 @@ LinkWeave 自有源码使用根目录 [LICENSE](LICENSE) 中的 MIT 许可证。
 
 | 组件 | 本次锁定版本 | 用途 | 许可证与源码 |
 | --- | --- | --- | --- |
+| @rodeo.build/maya | 0.1.1 | 在后台线程读取 Maya ASCII 和二进制场景 | MIT，[许可证](public/vendor/licenses/_rodeo.build_maya@0.1.1/LICENSE-MIT)，[第三方声明](public/vendor/licenses/_rodeo.build_maya@0.1.1/NOTICES.md)，[上游仓库](https://github.com/rodeobuild/rodeo/tree/main/web/packages/maya) |
+| Three.js | 0.183.2 | FBX / OBJ 解析、WebGL 预览、相机控制。构建时保留 FBX 坐标轴与单位信息，并将内嵌贴图 URL 交给组件管理 | MIT，[许可证](public/vendor/licenses/three@0.183.2/LICENSE)，[上游仓库](https://github.com/mrdoob/three.js) |
 | Mermaid | 11.17.2 | 本地 Mermaid 标准预览；发行包中为独立 ESM 构建与动态加载分块 | MIT；[原始许可证](public/vendor/mermaid/LICENSE)；[上游仓库](https://github.com/mermaid-js/mermaid) |
 | Marked | 18.1.3 | 本地 GFM Markdown 解析，配合 LinkWeave 自有安全渲染规则 | MIT；[原始许可证](public/vendor/markdown/LICENSE)；[上游仓库](https://github.com/markedjs/marked) |
 | ws | 8.22.1 | Node.js 服务端 WebSocket 通信 | MIT；[原始许可证](node_modules/ws/LICENSE)；[上游仓库](https://github.com/websockets/ws) |

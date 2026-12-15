@@ -28,7 +28,7 @@
   width: var(--sd-frozen-line);
   inset-block: 0;
   right: 0;
-  background: #a8b4bf;
+  background: var(--w-border, #a8b4bf);
   pointer-events: none;
 }
 
@@ -137,7 +137,7 @@
 
 .sd-grid-field-edge:hover,
 .sd-grid-field-edge:focus-within {
-  background: #f3f4f5;
+  background: var(--w-elevated, #f3f4f5);
 }
 
 .sd-editor .sd-grid-field-edge > button {
@@ -152,8 +152,8 @@
   border: 1px solid var(--sd-line);
   border-left: 0;
   border-radius: 0 6px 0 0;
-  background: #f8f9fa;
-  color: #626c75;
+  background: var(--w-elevated, #f8f9fa);
+  color: var(--w-muted-text, #626c75);
   font-size: 0;
   line-height: 1;
 }
@@ -176,7 +176,7 @@
 }
 
 .sd-editor .sd-grid-field-edge > button:hover {
-  background: #ebedef;
+  background: var(--w-hover, #ebedef);
 }
 
 .sd-editor .sd-grid[data-stacked-field-headers] + .sd-grid-field-edge > button {

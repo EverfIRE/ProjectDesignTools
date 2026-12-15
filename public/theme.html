@@ -10,7 +10,7 @@
 </head>
 <body class="theme-studio">
   <header class="studio-header">
-    <div><h1>主题色系</h1><p>在此页调色与预览，保存后应用到当前浏览器。同一服务地址下已打开的络简页面会同步更新。</p></div>
+    <div class="studio-heading"><button type="button" id="theme-back"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>返回</button><h1>主题色系</h1></div>
     <div class="studio-actions"><button id="theme-revert" type="button">撤销本页预览</button><button id="theme-save" class="studio-primary" type="button">保存到本机</button></div>
   </header>
   <main class="studio-main">
@@ -19,7 +19,7 @@
     <div class="studio-layout">
       <section class="studio-panel studio-controls" aria-labelledby="colors-heading">
         <h2 id="colors-heading">颜色设置</h2>
-        <p class="studio-help">颜色修改只影响本页预览。图形节点、连线、图像及其他资料的自定义颜色保持原样。</p>
+        <p class="studio-help">保存后应用到当前浏览器。页面、白板和表格等资料中手动设置的颜色会保留。</p>
         <fieldset id="theme-visual-fields" class="visual-fields">
           <legend class="sr-only">可视主题设置</legend>
           <div class="studio-form-row"><label for="theme-preset">内置预设</label><select id="theme-preset"><option value="">自定义</option></select></div>
@@ -49,7 +49,7 @@
           <label class="sr-only" for="theme-source">主题 JSON 源数据</label><textarea id="theme-source" spellcheck="false" wrap="off" aria-describedby="theme-json-help"></textarea>
           <div class="studio-actions"><button id="theme-apply-source" class="studio-primary" type="button">校验并预览</button><button id="theme-discard-source" type="button">放弃 JSON 修改</button></div>
           <input id="theme-import-file" type="file" accept=".json,application/json" hidden>
-          <details class="theme-data-help"><summary>主题数据格式</summary><p>可在主题 JSON 中修改名称、控件明暗和颜色。点击「校验并预览」检查效果，再点击「保存到本机」。</p><p><a href="/themes/default.json" download>下载默认主题</a> · <a href="/themes/theme-v1.schema.json" download>下载 JSON Schema</a> · <a href="/themes/THEMES.md" download>下载完整调色说明</a></p><p>主题仅保存在当前浏览器、当前服务地址。换设备或地址时可导出再导入。它不写入项目，也不改变其他协作者的主题；清理浏览器数据会移除本机设置。</p><p>原页面仍在原标签页，直接切回即可继续编辑。关闭此页时，未保存的调色预览会丢失。</p></details>
+          <details class="theme-data-help"><summary>主题数据格式</summary><p>可在主题 JSON 中修改名称、控件明暗和颜色。点击「校验并预览」检查效果，再点击「保存到本机」。</p><p><a href="/themes/default.json" download>下载默认主题</a> · <a href="/themes/theme-v1.schema.json" download>下载 JSON Schema</a> · <a href="/themes/THEMES.md" download>下载完整调色说明</a></p><p>主题仅保存在当前浏览器、当前服务地址。换设备或地址时可导出再导入。它不写入项目，也不改变其他协作者的主题；清理浏览器数据会移除本机设置。</p><p>点击「返回」继续原来的工作。未保存的配色只在这里预览。</p></details>
         </section>
         <section class="studio-panel reset-panel"><div><h2>恢复默认</h2><p class="studio-help">清除当前服务地址的本机主题设置，并立即恢复络简绿。可先导出当前主题备份。</p></div><button id="theme-reset" type="button">恢复默认并保存</button></section>
       </div>

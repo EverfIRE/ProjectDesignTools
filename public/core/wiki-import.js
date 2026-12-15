@@ -1,3 +1,7 @@
+import { markdownPreview } from './wiki-markdown.js';
+import { isTransfer, readTransfers, transferProjectId } from './markdown-transfer.js';
+import { importExternalMarkdown } from './external-markdown.js';
+import { createWorkbook, cellAddress, normalizeWorkbook, SPREADSHEET_LIMITS } from './spreadsheet.js';
 import { Marked } from '../vendor/markdown/marked.esm.js';
 import { createPage, createBlock } from './wiki.js';
 import { emptyGraph, makeId, parseMermaid, extractMermaidBlocks } from './graph.js';
@@ -23,6 +27,7 @@ const markdownPageTypes = '.md,.markdown';
 const workbookPageTypes = '.xlsx,.xls,.et,.csv,.tsv,.ods';
 
 export function pageImportAccept(kind) {
+  if(kind==='board')return markdownPageTypes+',.txt';
   return [markdownPageTypes, ...(kind === 'smartTable' ? [] : ['.txt']), workbookPageTypes, '.json'].join(',');
 }
 
@@ -316,7 +321,7 @@ function exportedText(value) {
 function validateMetadata(kind, value, current, warnings) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('元数据必须是对象');
   if (kind === 'source') {
-    const key = ['spreadsheet','smartTable','extension'].includes(value.kind) ? 'resource' : value.kind === 'graph' ? 'document' : null;
+    const key = ['spreadsheet','smartTable','board','extension'].includes(value.kind) ? 'resource' : value.kind === 'graph' ? 'document' : null;
     if (!key || Object.keys(value).some(name => !['kind', key].includes(name)) || !value[key] || typeof value[key] !== 'object' || Array.isArray(value[key])) throw new Error('页面资料快照不合法');
     if (value.kind !== 'extension') return value;
     const resource = normalizeResource(value.resource);
@@ -329,8 +334,8 @@ function validateMetadata(kind, value, current, warnings) {
   if (kind === 'page' && value.parentId !== undefined && value.parentId !== null && !ID.test(value.parentId)) throw new Error('上级页面 ID 不合法');
   const typed = {};
   if (kind === 'page') {
-    if (value.kind !== undefined && !['document', 'spreadsheet', 'smartTable', 'graph'].includes(value.kind)) throw new Error('页面类型不受支持');
-    const sourceKey = ['spreadsheet','smartTable'].includes(value.kind) ? 'resourceId' : value.kind === 'graph' ? 'docId' : null;
+    if (value.kind !== undefined && !['document', 'spreadsheet', 'smartTable', 'board', 'graph'].includes(value.kind)) throw new Error('页面类型不受支持');
+    const sourceKey = ['spreadsheet','smartTable','board'].includes(value.kind) ? 'resourceId' : value.kind === 'graph' ? 'docId' : null;
     for (const key of ['resourceId', 'docId']) {
       if (key === sourceKey) {
         if (typeof value[key] !== 'string' || !ID.test(value[key])) throw new Error('页面资料 ID 不合法');
@@ -489,6 +494,7 @@ function importAnnotated(metadata, body, fresh, diagrams, warnings) {
       block.content = token.text.replace(/^\[![A-Z]+\]\r?\n/, '');
       break;
     case 'image':
+    case 'model':
     case 'video': {
       const media = token?.type === 'paragraph' && token.tokens?.length === 1 ? token.tokens[0] : null;
       const expected = block.type === 'image' ? 'image' : 'link';
@@ -496,7 +502,7 @@ function importAnnotated(metadata, body, fresh, diagrams, warnings) {
         const url = safeUrl(media.href, { image: true });
         if (!url) throw new Error('媒体地址不安全或不受支持');
         block.url = url;
-      } else if (body && !/^> (?:图片|视频)不可用：/.test(body)) throw new Error('媒体块包含无法对应的额外正文');
+      } else if (body && !/^> (?:图片|视频|模型)不可用：/.test(body)) throw new Error('媒体块包含无法对应的额外正文');
       break;
     }
     case 'diagram':
@@ -504,7 +510,10 @@ function importAnnotated(metadata, body, fresh, diagrams, warnings) {
       else if (metadata.docId && /^> 图表不存在：/.test(body)) block.docId = metadata.docId;
       else throw new Error('图表块没有独立、闭合的 Mermaid 代码围栏');
       break;
-    case 'spreadsheet': case 'smartTable': case 'extension': break; // Metadata retains the complete source.
+    case 'spreadsheet': case 'smartTable':
+      if(body.trim()!==markdownPreview({...block,caption:''},{}).trim())throw new Error('表格预览与旧版快照不同');
+      break;
+    case 'extension': break;
     case 'webgl':
       if(!only||token?.type!=='code'||token.lang!=='wenshu-webgl')throw new Error('渲染预览缺少 wenshu-webgl 代码块');
       block.content=token.text;break;
@@ -545,48 +554,98 @@ function prepareTypedPageSourceImport(current, target, resource, warnings) {
   return {ops, warnings, tableCount: resource[payload].tables?.length ?? resource[payload].sheets.length};
 }
 
+// A concurrent rename cancels the entire import.
+function pageTitlePlan(current,target,suggestedTitle,replaceTitle,plan){
+  if(!target)return plan;
+  const title=suggestedTitle?.trim();
+  if(!replaceTitle)return {...plan,suggestedTitle:title};
+  if(!title || title.length>LIMITS.pageTitle)throw new Error('页面标题必须为 1 到 160 个字符。');
+  if(!plan.ops.length && title===target.title)throw new Error('页面名未改变，文件没有可导入的正文。');
+  const rename={kind:'page:update',pageId:target.id,expected:{title:target.title},patch:{title}};
+  const ops=[rename,...plan.ops];
+  if(ops[1]?.kind==='page:update' && !Object.keys(ops[1].patch).length)ops.splice(1,1);
+  if(ops[1]?.kind==='resource:board-edit'){
+    // Board deltas are exclusive. A guarded full update can be committed atomically with a rename.
+    const boardOf=project=>project.resources.find(r=>r.id===target.resourceId).board;
+    ops[1]={kind:'resource:update',resourceId:target.resourceId,expected:{board:boardOf(current)},
+      patch:{board:boardOf(applyOperations(current,plan.ops))}};
+  }
+  const page=applyOperations(current,ops).pages.find(item=>item.id===target.id);
+  return {...plan,ops,page,...(plan.pages?{pages:[page]}:{}),suggestedTitle:title,titleOnly:!plan.ops.length};
+}
+
 /** Prepare a Markdown article, or import its content into an existing page. */
-export function importMarkdown(input, filename = '未命名页面.md', currentProject, {targetPageId} = {}) {
+export function importMarkdown(input, filename = '未命名页面.md', currentProject, {targetPageId,replaceTitle=false} = {}) {
   if (typeof input !== 'string') throw new Error('Markdown 导入内容必须是文本');
   if (new TextEncoder().encode(input).byteLength > LIMITS.projectBytes) throw new Error('Markdown 文件不能超过 8 MB');
   const current = validateProject(currentProject);
   const target = targetPageId === undefined ? null : current.pages.find(page => page.id === targetPageId && !page.archived);
   if (targetPageId !== undefined && (!target || target.kind === 'graph')) throw new Error('目标页面已删除、归档或改变类型。');
   const source = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if(typeof replaceTitle!=='boolean'||(replaceTitle&&!target))throw new Error('替换页面名需要指定目标页面。');
+  if(isTransfer(source))return prepareMarkdownTransfer([source],current,target,replaceTitle);
+
   const warnings = warningList(), tokens = topTokens(source);
   const { events, pageMetadata } = metadataEvents(source, tokens, current, warnings);
-  const heading = (!target || pageMetadata) ? tokens.find(entry => entry.token.type === 'heading' && entry.token.depth === 1) : null;
+  const firstHeading = tokens.find(entry => entry.token.type === 'heading' && entry.token.depth === 1);
+  const heading = (!target || pageMetadata || replaceTitle) ? firstHeading : null;
   const fallbackTitle = String(filename).split(/[\\/]/).pop().replace(/\.(?:md|markdown|txt)$/i, '').trim() || '未命名页面';
-  const title = heading ? renderMarkdown(heading.token.raw).headings[0].text : pageMetadata?.title ?? target?.title ?? fallbackTitle;
+  const suggestedTitle = (firstHeading && renderMarkdown(firstHeading.token.raw).headings[0]?.text.trim()) || pageMetadata?.title || fallbackTitle;
+  const title = target && !replaceTitle && !pageMetadata ? target.title : suggestedTitle;
+  const finish = plan => pageTitlePlan(current,target,suggestedTitle,replaceTitle,plan);
   if (title.length > LIMITS.pageTitle) throw new Error('页面标题超过 160 个字符，请缩短首个一级标题或文件名后重试');
   const fresh = allocateIds(current, [pageMetadata?.id, ...events.flatMap(event => [event.metadata?.id,event.metadata?.resource?.id])].filter(Boolean));
   const page = createPage(title, { ...(pageMetadata ?? {}), id: target?.id ?? fresh('page'), title, parentId: null, blocks: [] });
   if (pageMetadata?.parentId && !target) warnings.add('单页 Markdown 不包含上级页面，导入页面已放到项目根目录。');
-  if (['spreadsheet','smartTable','graph'].includes(page.kind)) {
+  if (['spreadsheet','smartTable','board','graph'].includes(page.kind)) {
     if (target && target.kind !== page.kind) throw new Error('这是专用页面的 Markdown，请在相应类型的页面导入。');
     const snapshots = events.filter(event => event.kind === 'source');
     if (snapshots.length !== 1 || events.some(event => !['page', 'source'].includes(event.kind))) throw new Error('专用页面需要一个有效的资料快照，导入已取消');
+    const marker=events[0];
+    if(marker.kind!=='page' || (heading && (heading.end>marker.start || source.slice(0,heading.start).trim())) ||
+      source.slice(heading?.end??0,marker.start).trim()!==exportedText(pageMetadata.summary).trim() ||
+      source.slice(marker.end,snapshots[0].start).trim()){
+      throw new Error('旧版页面的摘要或正文与快照不同，未覆盖外部修改。请将修改部分单独保存为普通 Markdown 导入。');
+    }
     const snapshot = snapshots[0].metadata;
     if (snapshot.kind !== page.kind) throw new Error('页面与资料快照类型不一致');
     const documents = [], resources = [];
-    if (['spreadsheet','smartTable'].includes(page.kind)) {
+    const body=source.slice(snapshots[0].end).trim();
+    if(page.kind==='board'){
+      if(snapshot.resource.id!==page.resourceId || snapshot.resource.type!=='visualBoard' || body)
+        throw new Error('旧版白板快照与页面不一致。');
+      const resource={...normalizeResource(snapshot.resource),id:fresh('resource')};
+      if(resource.board.elements.some(e=>e.kind==='media'))warnings.add('白板快照不包含媒体原件，请使用工程 ZIP 迁移。');
+      if(target)return finish(appendBoard(current,target,resource.board.elements,warnings.values()));
+      page.resourceId=resource.id;resources.push(resource);
+    }else if (['spreadsheet','smartTable'].includes(page.kind)) {
       if (snapshot.resource.id !== page.resourceId || snapshot.resource.type !== page.kind) throw new Error('表格页面的资料快照不匹配');
-      const resource = {...snapshot.resource, id: fresh('resource')};
+      const resource = {...normalizeResource(snapshot.resource), id: fresh('resource')};
+      if(body!==markdownPreview(resource,{}).trim())throw new Error('表格预览与旧版快照不同，未覆盖外部修改。');
       if (resource.type === 'smartTable') {
         resource.smartTable = rewriteImportedSmartRelationSources(normalizeSmartDocument(resource.smartTable), { onWarning: warnings.add });
       }
-      if (target) return prepareTypedPageSourceImport(current, target, resource, warnings.values());
+      if (target) return finish(prepareTypedPageSourceImport(current, target, resource, warnings.values()));
       page.resourceId = resource.id; resources.push(resource);
     } else {
       if (snapshot.document.id !== page.docId) throw new Error('关系图页面的资料快照不匹配');
       const document = {...snapshot.document, id: fresh('doc')};
+      const validated=validateProject({...current,documents:[document],pages:[]}).documents[0];
+      if(body!==markdownPreview({type:'diagram',docId:validated.id},{documents:[validated]}).trim())
+        throw new Error('图表预览与旧版快照不同，未覆盖外部修改。');
       page.docId = document.id; documents.push(document);
     }
     const ops = [...resources.map(resource => ({kind: 'resource:add', resource})), ...documents.map(document => ({kind: 'doc:add', document})), {kind: 'page:add', page}];
     const preview = applyOperations(current, ops);
     return {page: preview.pages.find(item => item.id === page.id), documents, resources, ops, warnings: warnings.values()};
   }
-  if (target?.kind && target.kind !== 'document') throw new Error('请选择用表格页面导出的 Markdown，或直接导入表格文件。');
+  const plainBody = heading ? source.slice(0,heading.start) + source.slice(heading.end) : source;
+  if(replaceTitle && !events.length && heading && !plainBody.trim())return finish({ops:[],warnings:[]});
+  if (target?.kind && target.kind !== 'document') {
+    if(events.length)throw new Error('请选择用对应表格页面导出的 Markdown，或直接导入表格文件。');
+    if(target.kind==='board')return finish(appendBoard(current,target,markdownNotes(plainBody),[]));
+    return finish(markdownTable(current,target,plainBody,tokens.filter(t=>t!==heading),warnings));
+  }
   const diagrams = diagramFactory(title, fresh, warnings);
   const extensionSnapshots = new Map();
   for (const event of events) {
@@ -599,7 +658,7 @@ export function importMarkdown(input, filename = '未命名页面.md', currentPr
     if (!heading || heading.start < start || heading.end > end) return source.slice(start, end);
     return source.slice(start, heading.start) + source.slice(heading.end, end);
   };
-  if (!events.length) importPlain(withoutHeading(0, source.length), page.blocks, fresh, diagrams);
+  if (!events.length) importExternalMarkdown(plainBody, page.blocks, fresh, diagrams, {topTokens,isMermaid,warnings});
   else {
     let preamble = withoutHeading(0, events[0].start).replace(/^\n+|\n+$/g, '');
     if (pageMetadata?.summary && preamble === exportedText(pageMetadata.summary)) preamble = '';
@@ -642,10 +701,10 @@ export function importMarkdown(input, filename = '未命名页面.md', currentPr
     ...(target ? page.blocks.map(block => ({kind: 'block:add', pageId: target.id, block})) : [{kind: 'page:add', page}]),
   ];
   const preview = applyOperations(current, ops);
-  return { page: preview.pages.find(item => item.id === page.id), documents, resources, ops, warnings: warnings.values(), blockCount: page.blocks.length };
+  return finish({ page: preview.pages.find(item => item.id === page.id), documents, resources, ops, warnings: warnings.values(), blockCount: page.blocks.length });
 }
 
-async function pageImportText(file) {
+export async function pageImportText(file) {
   if (file.size > LIMITS.projectBytes) throw new Error('文本文件不能超过 8 MiB。');
   const bytes = new Uint8Array(await file.arrayBuffer());
   const encoding = bytes[0] === 0xFF && bytes[1] === 0xFE ? 'utf-16le'
@@ -662,6 +721,9 @@ async function importPageWorkbook(file, kind, warnings) {
   const {workbook, warnings: workbookWarnings} = await importSpreadsheet(file);
   for (const warning of workbookWarnings) warnings.add(typeof warning === 'string' ? warning : warning.message);
   const name = file.name.replace(/\.[^.]+$/, '').trim().slice(0, 120) || '导入的表格';
+  return tableResource(workbook,kind,name,warnings);
+}
+function tableResource(workbook,kind,name,warnings){
   if (kind !== 'smartTable') return createResource('spreadsheet', {name, workbook});
   const tables = workbook.sheets.map(sheet => {
     const {document, warnings: conversionWarnings} = convertWorkbookToSmartDocument(workbook, {sheetId: sheet.id});
@@ -696,14 +758,14 @@ export function prepareWorkbookImportPlacement(project, resource, {target, pageI
 }
 
 /** Read a chosen file without writing to the target or changing its editing state. */
-export async function preparePageFileImport(file, project, pageId) {
+export async function preparePageFileImport(file, project, pageId, {replaceTitle=false}={}) {
   const target = project.pages.find(page => page.id === pageId && !page.archived);
   if (!target || target.kind === 'graph') throw new Error('目标页面已删除、归档或改变类型。');
   const kind = target.kind ?? 'document';
   const extension = /\.[^.]+$/.exec(file.name)?.[0].toLowerCase();
   if (!pageImportAccept(kind).split(',').includes(extension)) throw new Error('请选择支持的文件格式。');
   if ([...markdownPageTypes.split(','), '.txt'].includes(extension))
-    return importMarkdown(await pageImportText(file), file.name, project, {targetPageId: target.id});
+    return importMarkdown(await pageImportText(file), file.name, project, {targetPageId: target.id,replaceTitle});
   const warnings = warningList();
   const resource = extension === '.json'
     ? parseStandaloneResourceFile(file.name, await pageImportText(file), {onWarning: warnings.add})
@@ -722,11 +784,14 @@ export function prepareProjectImport(input, currentProject) {
   const rawSource = value?.project ?? value;
   const source = validateProject(rawSource); // Validate the entire source before planning changes.
   const hasHome = Object.hasOwn(rawSource, 'home'); // Normalization supplies a default even when old JSON has no layout.
-  const current = validateProject(currentProject);
-  const warnings = warningList();
+  const warnings=warningList();
   if (!boardAssetIds(source).next().done) warnings.add('项目 JSON 只保留白板媒体的引用。要同时恢复原件和缩略图，请导入完整工程 ZIP。');
+  return prepareAppend(source, validateProject(currentProject),hasHome,warnings);
+}
+
+function prepareAppend(source,current,hasHome,warnings,target){
   const fresh = allocateIds(current, [...(source.resources || []).map(item => item.id), ...source.documents.map(item => item.id), ...source.pages.flatMap(item => [item.id, ...item.blocks.map(block => block.id)]), ...source.home.modules.flatMap(item => [item.id, ...(item.block ? [item.block.id] : [])])]);
-  const pageMap = new Map(source.pages.map(item => [item.id, fresh('page')]));
+  const pageMap = new Map(source.pages.map(item => [item.id, target?.id ?? fresh('page')]));
   const docMap = new Map(source.documents.map(item => [item.id, fresh('doc')]));
   const missingRouterDocs=new Map();
   const mapRouterDocument=id=>{
@@ -739,6 +804,16 @@ export function prepareProjectImport(input, currentProject) {
   };
   const documents = source.documents.map(item=>remapDiagramRouters({...item,id:docMap.get(item.id)},mapRouterDocument));
   const resourceMap = new Map((source.resources || []).map(item => [item.id, fresh('resource')]));
+  // A floating view from a partial transfer must not silently target an
+  // unrelated workbook in the destination with the same ID.
+  const viewOwners=[...source.resources||[],...source.pages.flatMap(page=>page.blocks),
+    ...(hasHome?source.home.modules.map(module=>module.block).filter(Boolean):[])];
+  for(const item of viewOwners)for(const view of externalWorkbookViews(item.workbook)){
+    if(!resourceMap.has(view.resourceId)){
+      resourceMap.set(view.resourceId,fresh('missing_resource'));
+      warnings.add('悬浮视图的来源表格未包含在文件中，请重新选择来源。');
+    }
+  }
   const smartResourceMap = new Map((source.resources || []).filter(item => item.type === 'smartTable')
     .map(item => [item.id, resourceMap.get(item.id)]));
   const resources = (source.resources || []).map(item => {
@@ -781,12 +856,156 @@ export function prepareProjectImport(input, currentProject) {
   const ops = [
     ...resources.map(resource => ({kind: 'resource:add', resource})),
     ...documents.map(document => ({ kind: 'doc:add', document })),
-    ...ordered.map(page => ({ kind: 'page:add', page: { ...page, archived: false } })),
-    ...ordered.filter(page => page.archived && (!page.parentId || !byId.get(page.parentId).archived)).map(page => ({ kind: 'page:archive', pageId: page.id, archived: true })),
+    ...(target ? ordered[0].blocks.map(block=>({kind:'block:add',pageId:target.id,block})) : [
+      ...ordered.map(page => ({ kind: 'page:add', page: { ...page, archived: false } })),
+      ...ordered.filter(page => page.archived && (!page.parentId || !byId.get(page.parentId).archived)).map(page => ({ kind: 'page:archive', pageId: page.id, archived: true })),
+    ]),
   ];
   const preview = applyOperations(current, ops);
   const finalPages = new Map(preview.pages.map(item => [item.id, item]));
   const homeOperation = hasHome ? { kind: 'home:replace', home: remapHome(source.home, refs, current, warnings, homeModuleMap, homeBlockMap), expected: current.home } : undefined;
   if (homeOperation) applyOperations(current, [...ops, homeOperation]);
   return { ops, pages: pages.map(item => finalPages.get(item.id)), documents, resources, hasHome, homeOperation, warnings: warnings.values() };
+}
+
+function prepareMarkdownTransfer(inputs,current,target,replaceTitle=false){
+  const warnings=warningList();
+  const source=readTransfers(inputs,current,{
+    warnings,exportedText,
+    headingText:value=>renderMarkdown('# '+value).headings[0]?.text ?? value,
+    readEditedBlock:(block,body)=>importAnnotated(block,body,()=>block.id,null,warnings),
+  });
+  const title=source.pages[0]?.title || source.resources[0]?.name || source.documents[0]?.name;
+  const finish=plan=>pageTitlePlan(current,target,title,replaceTitle,plan);
+  if(target){
+    if(source.pages.length>1 || source.hasHome || source.documents.length+source.resources.length>1 && !source.pages.length)throw new Error('项目或多个页面请从工作空间一起导入。');
+    const [page]=source.pages;
+    if(target.kind && target.kind!=='document'){
+      const [resource]=source.resources;
+      if(source.resources.length!==1 || source.documents.length || (page && resource.id!==page.resourceId))
+        throw new Error('导入文件与当前页面类型不匹配。');
+      if(target.kind==='board' && resource.type==='visualBoard')
+        return finish(replaceTitle && !resource.board.elements.length ? {ops:[],warnings:warnings.values()} : appendBoard(current,target,resource.board.elements,warnings.values()));
+      if(resource.type==='spreadsheet'){
+        const missing=new Map();
+        resource.workbook=remapWorkbookViews(resource.workbook,id=>{
+          if(id===resource.id)return target.resourceId;
+          if(!missing.has(id))missing.set(id,makeId('missing_resource'));
+          warnings.add('悬浮视图的来源表格未包含在文件中，请重新选择来源。');
+          return missing.get(id);
+        });
+      }
+      if(resource.type==='smartTable')
+        resource.smartTable=rewriteImportedSmartRelationSources(resource.smartTable,{onWarning:warnings.add});
+      return finish(prepareTypedPageSourceImport(current,target,resource,warnings.values()));
+    }
+    if(!page || page.resourceId){
+      const [resource]=source.resources;
+      if(resource?.type==='visualBoard')throw new Error('白板请从工作空间或白板页面导入。');
+      const block=resource ? resourceReferenceBlock(resource) : createBlock('diagram',{docId:source.documents[0]?.id});
+      source.pages=[createPage('导入内容',{id:page?.id,blocks:[block]})];
+    }
+    if(!source.pages[0].blocks.length && replaceTitle)return finish({ops:[],warnings:warnings.values()});
+    if(!source.pages[0].blocks.length)throw new Error('文件没有可导入的正文。');
+  }
+  const plan=prepareAppend(source,current,source.hasHome && !target,warnings,target);
+  return finish({...plan,page:plan.pages[0],blockCount:source.pages.reduce((n,p)=>n+p.blocks.length,0)});
+}
+
+/** One append plan. Never rebind IDs by guessing across unrelated projects. */
+export function importMarkdownGroup(files,currentProject){
+  if(!Array.isArray(files)||!files.length||files.length>LIMITS.pages)throw new Error('请选择 1 到 500 个 Markdown 文件。');
+  let bytes=0;
+  const groups=new Map(),plain=[];
+  for(const file of files){
+    if(typeof file.text!=='string'||(bytes+=new TextEncoder().encode(file.text).length)>LIMITS.projectBytes)
+      throw new Error('Markdown 文件合计不能超过 8 MiB。');
+    const source=file.text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+    if(isTransfer(source)){
+      const id=transferProjectId(source);
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id).push(source);
+    }else plain.push(file);
+  }
+  let current=validateProject(currentProject);
+  const ops=[],pages=[],resources=[],documents=[],warnings=new Set(),homes=[];
+  function add(plan){
+    current=applyOperations(current,plan.ops);
+    ops.push(...plan.ops);
+    pages.push(...(plan.pages??[plan.page]));
+    resources.push(...plan.resources);
+    documents.push(...plan.documents);
+    plan.warnings.forEach(item=>warnings.add(item));
+    if(plan.homeOperation)homes.push(plan.homeOperation);
+  }
+  for(const sources of groups.values())add(prepareMarkdownTransfer(sources,current));
+  for(const file of plain)add(importMarkdown(file.text,file.name,current));
+  const homeOperation=homes.length===1?homes[0]:undefined;
+  if(homes.length>1)warnings.add('文件包含多个项目首页，已跳过首页替换。请分别导入以选择首页。');
+  applyOperations(currentProject,ops);
+  if(homeOperation)applyOperations(currentProject,[...ops,homeOperation]);
+  return {ops,pages,page:pages[0],resources,documents,warnings:[...warnings],hasHome:!!homeOperation,homeOperation};
+}
+
+function markdownNotes(source){
+  const notes=[];
+  for(const paragraph of source.split(/\n{2,}/)){
+    if(!paragraph.trim())continue;
+    for(let i=0;i<paragraph.length;){
+      let end=Math.min(i+4000,paragraph.length);
+      if(end<paragraph.length && /[\ud800-\udbff]/.test(paragraph[end-1]))end--;
+      const n=notes.length;
+      if(n>=1000)throw new Error('便签数量超出单次导入限制，请拆分 Markdown。');
+      notes.push({id:makeId('note'),kind:'note',text:paragraph.slice(i,end),x:(n%5)*340,y:Math.floor(n/5)*300,w:300,h:260});
+      i=end;
+    }
+  }
+  return notes;
+}
+function appendBoard(current,target,elements,warnings){
+  if(!elements.length)throw new Error('文件中没有可导入的白板内容。');
+  const original=current.resources.find(r=>r.id===target.resourceId).board.elements;
+  const ids=new Map(elements.map(e=>[e.id,makeId('element')]));
+  function bounds(items){
+    let left=Infinity,right=-Infinity;
+    for(const e of items){
+      if(e.kind==='stroke'){
+        for(const [x] of e.points){left=Math.min(left,x);right=Math.max(right,x);}
+      }else if(e.kind!=='edge'){left=Math.min(left,e.x);right=Math.max(right,e.x+e.w);}
+    }
+    return {left,right};
+  }
+  const dx=original.length?bounds(original).right+80-bounds(elements).left:0;
+  const upsert=elements.map(e=>{
+    const item={...e,id:ids.get(e.id)};
+    if(e.parentId)item.parentId=ids.get(e.parentId);
+    if(e.kind==='edge'){item.from=ids.get(e.from);item.to=ids.get(e.to);}
+    else if(e.kind==='stroke')item.points=e.points.map(([x,...rest])=>[x+dx,...rest]);
+    else item.x+=dx;
+    return item;
+  });
+  const ops=[{kind:'resource:board-edit',resourceId:target.resourceId,expectedRevision:current.revision,remove:[],upsert}];
+  applyOperations(current,ops);
+  return {ops,warnings,elementCount:elements.length};
+}
+function markdownTable(current,target,source,tokens,warnings){
+  const tables=tokens.filter(entry=>entry.token.type==='table');
+  const workbook=createWorkbook();
+  const sheets=tables.map(({token})=>[token.header,...token.rows].map(row=>row.map(cell=>cell.text)));
+  if(!tables.length){
+    if(!source.trim())throw new Error('Markdown 文件没有内容。');
+    sheets.push([['内容'],...source.trimEnd().split('\n').map(line=>[line])]);
+    warnings.add('未找到 Markdown 表格，已将正文按行导入“内容”列。');
+  }else if(tokens.some(({token})=>!['space','table'].includes(token.type)))warnings.add('仅导入 Markdown 表格，表格外的文字未写入单元格。');
+  if(sheets.length>SPREADSHEET_LIMITS.sheets)throw new Error('单次最多导入 20 张表格。');
+  workbook.sheets=sheets.map((rows,i)=>{
+    const sheet={...createWorkbook().sheets[0],id:'sheet'+(i+1),name:'工作表'+(i+1)};
+    if(rows.length>SPREADSHEET_LIMITS.rows||rows[0].length>SPREADSHEET_LIMITS.columns)throw new Error('Markdown 表格超过 5000 行或 100 列。');
+    sheet.rowCount=Math.max(sheet.rowCount,rows.length);
+    sheet.columnCount=Math.max(sheet.columnCount,rows[0].length);
+    rows.forEach((row,r)=>row.forEach((value,c)=>{if(value)sheet.cells[cellAddress(r,c)]={value};}));
+    return sheet;
+  });
+  const resource=tableResource(normalizeWorkbook(workbook),target.kind,target.title.slice(0,120),warnings);
+  return prepareTypedPageSourceImport(current,target,resource,warnings.values());
 }

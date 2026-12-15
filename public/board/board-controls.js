@@ -1,13 +1,15 @@
 import {icon} from '../icons.js';
 import {INKS, NOTE_COLORS} from './board-render.js';
+import {boardTextControls} from './board-text.js';
 
 export const TOOLS = [
   ['select', '选择', 'V', 'cursor'], ['pan', '平移', 'H', 'hand'],
-  ['note', '便签', 'N', 'note'], ['frame', '分组框', 'F', 'frame'],
+  ['text', '文字', 'T', 'text'], ['note', '便签', 'N', 'note'], ['frame', '分组框', 'F', 'frame'],
   ['edge', '连线', 'L', 'connector'], ['stroke', '画笔', 'D', 'pen'], ['eraser', '橡皮', 'E', 'eraser'],
 ];
 
 const paths = {
+  text: 'M5 7V4h14v3M12 4v16m-4 0h8',
   media: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm-2 13 5-5 4 4 4-6 5 7M8 8h.1',
   play: 'M7 4 20 12 7 20Z',
   stop: 'M5 5h14v14H5z',
@@ -15,6 +17,8 @@ const paths = {
   frame: 'M8 4H4v4m12-4h4v4m0 8v4h-4M4 16v4h4M11 4h2m-2 16h2M4 11v2m16-2v2',
   pen: 'M4 14 15 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 19l-6 2 1-7Zm9-9 5 5M4 14l5 5m5 1h7',
   eraser: 'm3 13 10-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21H8l-5-5a2 2 0 0 1 0-3ZM8 8l8 8M11 21h10',
+  swap: 'M3 7h17l-4-4m5 14H4l4 4',
+  resetLine: 'M4 18C4 6 20 18 20 6M3 14v5h5M16 5h5v5',
   connector: 'M3 19h3a6 6 0 0 0 6-6v-2a6 6 0 0 1 6-6h3m-4-4 4 4-4 4',
   expand: 'M9 4H4v5m11-5h5v5m0 6v5h-5M4 15v5h5',
   shrink: 'M4 9h5V4m6 0v5h5m0 6h-5v5M9 20v-5H4',
@@ -51,14 +55,20 @@ const starters = [['media', '导入图片或视频'], ['quick', '新建便签'],
   `<button type="button" data-board="${id}"><svg viewBox="0 0 120 84" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round">${previews[id]}</svg><span>${name}</span></button>`).join('');
 
 const shortcuts = [
-  ['选择 / 平移', 'V / H'], ['便签 / 分组框', 'N / F'], ['连线 / 画笔 / 橡皮', 'L / D / E'],
+  ['选择 / 平移', 'V / H'], ['文字 / 便签 / 分组框', 'T / N / F'], ['连线 / 画笔 / 橡皮', 'L / D / E'],
+  ['加粗 / 斜体 / 下划线', 'Ctrl B / I / U'],
   ['临时平移', '空格 + 拖动'], ['关闭吸附', 'Alt + 拖动'], ['多选', 'Shift + 点击 / 框选'], ['编辑文字', '双击 / Enter'],
-  ['查看原图或播放', '双击 / Enter'], ['粘贴图片', 'Ctrl V'],
+  ['查看原图或播放', '双击 / Enter'], ['粘贴图片或视频链接', 'Ctrl V'],
   ['复制所选', 'Ctrl D'], ['移动 1 或 10 px', '方向键 / Shift + 方向键'], ['撤销 / 重做', 'Ctrl Z / Ctrl Shift Z'],
-  ['保存', 'Ctrl S'], ['适应画布 / 原始大小', '1 / 0'], ['取消操作', 'Esc'],
+  ['调整线形 / 重连', '拖动线身 / 端点'], ['保存', 'Ctrl S'], ['聚焦所选或全部 / 原始大小', '1 / 0'], ['取消操作', 'Esc'],
 ];
 const swatches = (colors, kind, names) => colors.map((color, i) =>
   `<button type="button" class="board-swatch" data-board="color" data-color="${color}" style="--color:${color}" title="${names[i]}" aria-label="${kind}${names[i]}">${icon('check', 14)}</button>`).join('');
+
+const ports = {auto:'自动',top:'上',right:'右',bottom:'下',left:'左'};
+const edgeSelect = (key, label, choices, prefix = '') =>
+  `<select data-edge-field="${key}" aria-label="${label}" title="${label}">${Object.entries(choices).map(([key,text]) =>
+    `<option value="${key}">${prefix}${text}</option>`).join('')}</select>`;
 
 export function boardControls() {
   return `<div class="board-dock board-history" role="group" aria-label="编辑历史">
@@ -76,7 +86,7 @@ export function boardControls() {
     ${button('json', '导出白板 JSON', 'code', '', true)}
     <small hidden>JSON 只含媒体引用。迁移原件请使用完整工程 ZIP。</small>
   </div>
-  <div class="board-starters">${starters}<span>拖入图片、GIF 或视频，也可粘贴图片</span></div>
+  <div class="board-starters">${starters}<span>拖入图片、GIF 或视频，也可粘贴图片或视频链接</span></div>
   <input hidden class="board-files" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,video/mp4,video/webm,video/ogg">
   <div class="board-dropping" hidden>松开以添加到白板</div>
   <div class="board-dock board-import" hidden>
@@ -97,6 +107,17 @@ export function boardControls() {
   <div class="board-dock board-context" role="group" aria-label="元素操作" hidden>
     <span class="board-selection-count"></span>
     ${button('edit', '编辑文字', 'edit', 'Enter')}
+    ${boardTextControls()}
+    <div class="board-edge-options" hidden data-keyboard-owner>
+      ${edgeSelect('lineType','连线形状',{auto:'自动',curve:'曲线',straight:'直线',polyline:'折线'})}
+      ${edgeSelect('style','线条样式',{solid:'实线',dashed:'虚线',thick:'粗线'})}
+      ${edgeSelect('direction','箭头方向',{forward:'单向 →',both:'双向 ↔',none:'无箭头'})}
+      <input type="color" data-edge-field="stroke" aria-label="连线颜色" title="连线颜色">
+      ${edgeSelect('sourcePort','起点连接位置',ports,'起点 · ')}
+      ${edgeSelect('targetPort','终点连接位置',ports,'终点 · ')}
+      ${button('reverse-edge','交换起点与终点','swap')}
+      ${button('reset-edge','重置线形','resetLine')}
+    </div>
     ${button('view', '查看原件', 'expand', 'Enter')}
     ${button('play', '播放', 'play')}
     ${button('stop', '停止播放', 'stop')}
@@ -127,7 +148,7 @@ export function template(id, makeId) {
     const topic = note(290, 134, '核心问题', NOTE_COLORS[5]);
     ['现有发现', '新想法', '待验证', '下一步'].forEach((label, i) => {
       const to = note(i < 2 ? 0 : 580, i % 2 * 268, label, NOTE_COLORS[[0, 3, 1, 4][i]]);
-      elements.push({id: makeId(), kind: 'edge', from: topic, to});
+      elements.push({id: makeId(), kind: 'edge', from: topic, to, lineType: 'auto'});
     });
   } else {
     ['待办', '进行中', '已完成'].forEach((title, i) => {

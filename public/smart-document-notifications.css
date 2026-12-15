@@ -8,7 +8,7 @@
 }
 
 .sd-automation-status > svg { flex: none; color: var(--sd-muted); }
-.sd-automation-status:is([data-automation-availability="active"], [data-automation-status="awaiting-recipient"]) > svg { color: #b37a13; }
+.sd-automation-status:is([data-automation-availability="active"], [data-automation-status="awaiting-recipient"]) > svg { color: var(--w-warning, #b37a13); }
 .sd-automation-status > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .sd-editor .sd-automation-status:focus-visible, .sd-reader .sd-automation-status:focus-visible { outline-offset: -1px; }
 
@@ -58,7 +58,7 @@
   padding: 1px 4px;
   border-radius: 10px;
   background: var(--sd-danger);
-  color: #fff;
+  color: var(--w-surface, #fff);
   font-size: 10px;
   line-height: 1.3;
   text-align: center;

@@ -1,0 +1,51 @@
+import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
+import {lstat,readFile,rename,writeFile} from 'node:fs/promises';
+import path from 'node:path';
+import {accessMode} from './project-access.js';
+
+// Called under the storage directory's exclusive lock. Only this signing key
+// survives a process restart. Never store user passwords, tokens or a session DB.
+async function signingKey(directory) {
+  const file=path.join(directory,'.browser-session-key');
+  const info=await lstat(file).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  if (!info) {
+    const key=randomBytes(32), temp=file+'.'+randomBytes(8).toString('hex');
+    await writeFile(temp,key,{flag:'wx',mode:0o600,flush:true});
+    await rename(temp,file);
+    return key;
+  }
+  if (!info.isFile() || info.size!==32 || info.nlink!==1)
+    throw new Error('浏览器会话密钥文件无效。请将数据目录中的 .browser-session-key 移出后重启，原登录需要重新验证。');
+  return readFile(file);
+}
+
+export async function createBrowserSessions({directory,workspaceId}) {
+  const key=await signingKey(directory);
+  const processKey=randomBytes(32);
+  // Bind the proof to both the original bearer and the current disk policy.
+  // The clear part of the ticket contains only the holder's own profile and deadline.
+  function mac(record,token,clientId,payload) {
+    return createHmac('sha256',key).update(JSON.stringify([
+      'browser-v1',workspaceId,record.project.id,record.project.createdAt,record.accessRevision??0,
+      accessMode(record),record.password?.hash,record.readerPassword?.hash,token,clientId,payload,
+    ])).digest();
+  }
+  function issue(record,session) {
+    if (session.authProvider || accessMode(record)==='wps') return {};
+    const payload=Buffer.from(JSON.stringify([session.role,session.nickname,session.expiresAt])).toString('base64url');
+    return {resumeTicket:payload+'.'+mac(record,session.token,session.clientId,payload).toString('base64url')};
+  }
+  function verify(record,token,{clientId,resumeTicket}) {
+    if (accessMode(record)==='wps'||typeof token!=='string'||typeof clientId!=='string'||!/^c_[a-f0-9]{24}$/.test(clientId)
+        ||typeof resumeTicket!=='string') return null;
+    const parts=/^([A-Za-z0-9_-]{1,1024})\.([A-Za-z0-9_-]{43})$/.exec(resumeTicket);
+    if (!parts || !timingSafeEqual(Buffer.from(parts[2]),Buffer.from(mac(record,token,clientId,parts[1]).toString('base64url')))) return null;
+    const [role,nickname,expiresAt]=JSON.parse(Buffer.from(parts[1],'base64url'));
+    if (expiresAt<=Date.now()) return null;
+    // Returning the same token on retries avoids duplicate sessions if the
+    // original response was lost. The old bearer stays invalid after restart.
+    const next=createHmac('sha256',processKey).update(clientId).digest('base64url');
+    return {token:next,clientId,projectId:record.project.id,role,nickname,expiresAt,accessRevision:record.accessRevision??0};
+  }
+  return {issue,verify};
+}

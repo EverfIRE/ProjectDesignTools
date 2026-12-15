@@ -11,7 +11,7 @@ export const mcpFiles = [
 ].map(name=>'third-party/luojian-mcp/'+name);
 const source = fileURLToPath(new URL('../',import.meta.url));
 const digest = data => createHash('sha256').update(data).digest('hex');
-const pinned = 'e41c7e6792f8133521090ef5c45fba83d21f031bde1ca0f7cdb00a7bf937aaf7';
+const pinned = 'd32a4216b4e9ee737c811d9b43cb8d805995e5db3c9fb2145ccee6a1c97f920b';
 const pinnedCA = '8d6c6004ed341a0abbc5359ece2d9a46776c6eb4d03bbac2e308ed4e550f68db';
 
 export async function packagedMcp(root=source) {

@@ -1,3 +1,4 @@
+import {normalizeModelNotes,applyModelNote} from './model-notes.js';
 import {NODE_SHAPES,nodeEditPatch,normalizeNameRouter} from './graph.js';
 import {validatePageIcon} from './page-icon.js';
 import {normalizeNodeAppearance, normalizeNodeNote, noteAnchorIsValid, clearNoteAnchors, graphPaint, MINDMAP_ROUTINGS, EDGE_LINE_TYPES, normalizeEdgeBend, normalizeEdgeWaypoints, normalizeGroupFrame, normalizeCurveControls} from './graph-appearance.js';
@@ -11,7 +12,7 @@ import {smartTableMediaReferences, splitSmartTableMediaReference} from './smart-
 import {normalizeResource, RESOURCE_PAYLOAD_FIELDS, resourcePayload, resourceBlocks, compactResourceBlock, hydrateResourceBlocks, resolveResourceBlock, resourceTargetIds} from './resources.js';
 import {MATERIAL_LANGUAGE, validateMaterialContent} from './material-resource.js';
 import {normalizeExtensionResource} from './extension-resource.js';
-import {normalizeVisualBoard, VISUAL_BOARD_LIMITS} from './visual-board.js';
+import {normalizeVisualBoard, editedBoard, VISUAL_BOARD_LIMITS} from './visual-board.js';
 /** Shared validation and immutable operations for browser and server. */
 import { createDefaultHome } from './home.js';
 import { normalizeLegacyGraphPage, resolveTypedPage } from './typed-pages.js';
@@ -33,7 +34,7 @@ const DIRECTIONS = new Set(['LR', 'RL', 'TB', 'BT']);
 const PORTS = new Set(['auto', 'top', 'right', 'bottom', 'left']);
 const OPTIONAL_NODE_FIELDS = ['appearance','nameRouter','autoSize','note'];
 const OPTIONAL_EDGE_FIELDS = ['sourcePort', 'targetPort', 'routing', 'stroke', 'lineType', 'bend', 'waypoints', 'curveControls'];
-const BLOCK_TYPES = new Set(['markdown', 'heading', 'callout', 'image', 'video', 'diagram', 'pageLink', 'divider', 'code', 'spreadsheet', 'smartTable', 'plot', 'webgl','extension']);
+const BLOCK_TYPES = new Set(['markdown', 'heading', 'callout', 'image', 'video', 'model', 'diagram', 'pageLink', 'divider', 'code', 'spreadsheet', 'smartTable', 'plot', 'webgl','extension']);
 const COVERS = new Set(['sage', 'blue', 'amber', 'rose', 'violet', 'slate']);
 const SPANS = new Set(Array.from({length: 12}, (_, index) => index + 1));
 const PAGE_KINDS = new Set(['document', 'spreadsheet', 'smartTable', 'board', 'graph']);
@@ -282,6 +283,12 @@ function block(value, resources, keepReferencePayload = false) {
   const optional = ['workbook','smartTable','plot','extension','board','resourceId','height','viewId','unconfigured'];
   if (canonical) optional.push(...RESOURCE_PAYLOAD_FIELDS[canonical.type]);
   const clean = entity(source, blockValidationFields(source.type, source.language ?? canonical?.language), '内容块', optional);
+  if(clean.type==='model'&&value.modelNotes!==undefined)clean.modelNotes=normalizeModelNotes(value.modelNotes);
+  if (clean.type === 'model' && clean.url) {
+    const asset = /^(?:local-asset:|\/api\/projects\/[A-Za-z_][A-Za-z0-9_-]{0,63}\/assets\/)(a_[a-f0-9]{32})$/.exec(clean.url);
+    requireValue(asset && (!clean.assetId || clean.assetId === asset[1]), '三维模型只能使用匹配的项目附件');
+    clean.assetId = asset[1];
+  }
   if (clean.height === null) delete clean.height;
   if (clean.unconfigured===false) delete clean.unconfigured;
   return clean;
@@ -442,7 +449,7 @@ function resourceExpectedFields(resource, expected) {
 }
 
 // A revision-guarded board delta keeps a large media collection out of the operation envelope.
-function applyBoardEdit(project, resource, operation) {
+function applyBoardEdit(project, resource, operation, originals) {
   if (operation.expectedRevision !== project.revision) conflict('工程版本已改变，请核对白板后重新保存。');
   requireValue(resource?.type === 'visualBoard', '白板资料不存在或类型不符');
   requireValue(Object.keys(operation).every(key => ['kind','resourceId','expectedRevision','remove','upsert','order'].includes(key)),
@@ -473,7 +480,8 @@ function applyBoardEdit(project, resource, operation) {
       return item;
     });
   }
-  resource.board = normalizeVisualBoard({version: 1, elements: ordered ?? [...elements.values()]});
+  const result=ordered??[...elements.values()];
+  resource.board=originals?editedBoard(result,originals):normalizeVisualBoard({version:1,elements:result});
 }
 
 function applyResourceOperation(project, operation) {
@@ -862,6 +870,10 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
         applyWikiOperation(result, operation, now);
         continue;
       }
+      if (operation.kind === 'model:annotate') {
+        applyModelNote(result,operation,actor,now);
+        continue;
+      }
       if (operation.kind === 'home:replace') {
         if (operation.expectedRevision !== undefined && operation.expectedRevision !== result.revision) conflict('工程已更新，请重新确认修改');
         requireValue(operation.expected !== undefined, '保存首页需要完整的预期配置，请重新载入后编辑');
@@ -899,6 +911,7 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
         continue;
       }
       if (operation.kind === 'doc:update') {
+        if(operation.expected!==undefined)checkExpected(doc,operation.expected,documentFields);
         const values = patch(operation.patch, documentFields);
         if (doc) Object.assign(doc, values);
         continue;
@@ -963,11 +976,14 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
           const id=identifier(operation.id);
           if(operation.expected!==undefined){
             const expected=record(operation.expected,'分组原状态'),saved=current.groups.find(group=>group.id===id);
-            const frame=expected.frame===null?null:normalizeGroupFrame(expected.frame);
-            const members=groupFields.nodeIds(expected.nodeIds);
-            if(!saved||JSON.stringify(saved.frame??null)!==JSON.stringify(frame)||JSON.stringify(saved.nodeIds)!==JSON.stringify(members)||
-              Object.hasOwn(expected,'parentId')&&(saved.parentId??null)!==groupFields.parentId(expected.parentId)){
-              conflict('分组范围或成员已更新，请重新拖动');
+            if(Object.hasOwn(expected,'label'))checkExpected(saved,{label:expected.label},groupFields);
+            if(Object.keys(expected).some(key=>key!=='label') || !Object.hasOwn(expected,'label')){
+              const frame=expected.frame===null?null:normalizeGroupFrame(expected.frame);
+              const members=groupFields.nodeIds(expected.nodeIds);
+              if(!saved||JSON.stringify(saved.frame??null)!==JSON.stringify(frame)||JSON.stringify(saved.nodeIds)!==JSON.stringify(members)||
+                Object.hasOwn(expected,'parentId')&&(saved.parentId??null)!==groupFields.parentId(expected.parentId)){
+                conflict('分组范围或成员已更新，请重新拖动');
+              }
             }
           }
           update(current.groups,id,patch(operation.patch,groupFields));break;
@@ -1029,4 +1045,85 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
     return validateProject(result,{compact});
   }
   return {project:result, apply, finish};
+}
+
+// A live group starts with a validated, compact project. Validate only the
+// modified fields and any affected topology, then check the final size in
+// the committer. No binding or automation changes take this path.
+export function removeBoardItems(items,ids){
+  const removed=new Set(ids);
+  requireValue(removed.size===ids.length&&ids.length<=VISUAL_BOARD_LIMITS.elements,'白板删除列表无效');
+  const elements=[];
+  for(const item of items){
+    if(removed.has(item.id))continue;
+    if(item.kind==='edge'&&(removed.has(item.from)||removed.has(item.to)))conflict('白板连线的端点已改变');
+    if(item.parentId&&removed.has(item.parentId))conflict('白板元素的分组已改变');
+    elements.push(item);
+  }
+  requireValue(elements.length+ids.length===items.length,'要删除的白板元素不存在');
+  return {version:1,elements};
+}
+export function applyLiveEdit(project,op,actor,now,positions){
+  const changed={updatedAt:now,updatedBy:string(actor,'修改人昵称',LIMITS.nickname)};
+  if(op.kind==='resource:board-edit'){
+    const index=project.resources?.findIndex(item=>item.id===op.resourceId)??-1;
+    if(index<0||project.resources[index].type!=='visualBoard')conflict('白板不可用');
+    const resource=project.resources[index],copy={...resource};
+    const items=resource.board.elements;
+    if(!op.upsert.length&&op.remove.length&&Object.keys(op).every(key=>['kind','resourceId','expectedRevision','remove','upsert'].includes(key))){
+      if(op.expectedRevision!==project.revision)conflict('工程版本已改变，请核对白板后重新保存。');
+      copy.board=removeBoardItems(items,op.remove);
+    }
+    // A single note or stroke cannot invalidate another item's endpoints
+    // or parent chain, provided it doesn't replace a frame. The full path
+    // below still checks topology on structural edits.
+    const single=op.upsert.length===1&&!op.remove.length&&!Object.hasOwn(op,'order')&&op.upsert[0];
+    if(single&&['note','stroke'].includes(single.kind)&&single.parentId===undefined&&
+        Object.keys(op).every(key=>['kind','resourceId','expectedRevision','remove','upsert'].includes(key))){
+      if(op.expectedRevision!==project.revision)conflict('工程版本已改变，请核对白板后重新保存。');
+      const at=positions?(positions.get(single.id)??-1):items.findIndex(el=>el.id===single.id);
+      const next=normalizeVisualBoard({version:1,elements:[single]}).elements[0];
+      if(at<0||items[at].kind!=='frame'){
+        if(at>=0&&JSON.stringify(items[at])===JSON.stringify(next))return {...project};
+        const elements=items.slice();
+        elements[at<0?items.length:at]=next;
+        requireValue(elements.length<=VISUAL_BOARD_LIMITS.elements,'画布元素过多');
+        copy.board={version:1,elements};
+      }
+    }
+    if(copy.board===resource.board){
+      const originals=new Map(items.map(el=>[el.id,el]));
+      applyBoardEdit(project,copy,op,originals);
+      if(copy.board.elements.length===items.length&&copy.board.elements.every((el,i)=>
+        el===items[i]||JSON.stringify(el)===JSON.stringify(items[i])))return {...project};
+    }
+    const resources=project.resources.slice();
+    resources[index]={...copy,...changed};
+    const pages=project.pages.map(page=>page.kind==='board'&&page.resourceId===copy.id||
+      page.blocks.some(b=>b.resourceId===copy.id)?{...page,...changed}:page);
+    return {...project,resources,pages};
+  }
+  const index=project.pages.findIndex(p=>p.id===op.pageId);
+  const page=project.pages[index];
+  if(!page||page.archived)conflict('页面已被删除或归档');
+  const isBlock=op.kind==='block:update';
+  const target=isBlock?page.blocks.find(b=>b.id===op.id):page;
+  if(!target||isBlock&&(target.resourceId||!['markdown','heading','callout','code'].includes(target.type)))
+    conflict('原文本已改变，无法继续编辑');
+  const keys=Object.keys(record(op.patch,'修改'));
+  requireValue(keys.length===1&&(isBlock?keys[0]==='content':op.kind==='page:update'&&['title','summary'].includes(keys[0])),'只允许编辑单个文字字段');
+  const pages=project.pages.slice();
+  const key=keys[0];
+  const field=isBlock?blockFields[key]:pageFields[key];
+  const value=field(op.patch[key]);
+  if(!op.expected||Object.keys(op.expected).length!==1||target[key]!==op.expected[key])
+    conflict('文字内容已被其他成员修改，请核对最新内容后再保存草稿');
+  if(value===target[key])return {...project};
+  if(isBlock){
+    requireValue(!page.kind||page.kind==='document','专用页面不支持内容块操作，请编辑对应资料');
+    const blocks=page.blocks.slice();
+    blocks[blocks.indexOf(target)]={...target,content:value};
+    pages[index]={...page,blocks,...changed};
+  }else pages[index]={...page,[key]:value,...changed};
+  return {...project,pages};
 }

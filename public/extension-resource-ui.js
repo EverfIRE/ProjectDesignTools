@@ -91,7 +91,7 @@ export function readExtensionDraftMessage(message, extension, contract) {
   return draft;
 }
 
-export function openExtensionResourceEditor({title, extension, isCurrent, canEdit = () => false, onSave, onClose}) {
+export function openExtensionResourceEditor({bindPeers, title, extension, isCurrent, canEdit = () => false, onSave, onClose}) {
   const initialFocus = document.activeElement, abort = new AbortController(), dialog = document.createElement('dialog');
   dialog.className = 'extension-resource-dialog';
   dialog.setAttribute('aria-label', title);
@@ -203,5 +203,11 @@ export function openExtensionResourceEditor({title, extension, isCurrent, canEdi
   }).catch(error => {
     if (dialog.open && !abort.signal.aborted) entryStatus.textContent = error.message || '暂时无法读取插件清单。';
   });
+  bindPeers?.(dialog,{isDirty:()=>text.value!==saved,isBusy:()=>busy,draft:()=>text.value,replace(next){
+    if(next.pluginId!==extension.pluginId||next.resourceType!==extension.resourceType||next.dataVersion!==extension.dataVersion)return false;
+    assertExtensionContent(next.data,contract);
+    extension=next;saved=indent(next.data);pluginDraft=saved;text.value=saved;result.textContent='';
+    if(ready&&isCurrent())sendToPlugin(next.data);
+  }});
   return dialog;
 }

@@ -40,13 +40,14 @@ function draw(){
   if(!w||!h)return;
   chart.width=w*ratio;chart.height=h*ratio;
   const ctx=chart.getContext('2d');
-  ctx.scale(ratio,ratio);ctx.font='11px Segoe UI, sans-serif';ctx.fillStyle='#62776f';
+  const style=getComputedStyle(chart),color=name=>style.getPropertyValue('--'+name).trim();
+  ctx.scale(ratio,ratio);ctx.font='11px Segoe UI, sans-serif';ctx.fillStyle=color('mute');
   const top=12,bottom=h-26,left=74,right=w-8;
   const peak=Math.max(1024,...samples.map(p=>Math.max(p.inbound,p.outbound)));
   const limit=2**Math.ceil(Math.log2(peak));
   for(let i=0;i<5;i++){
     const y=top+(bottom-top)*i/4;
-    ctx.beginPath();ctx.strokeStyle='#e3ece8';ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
+    ctx.beginPath();ctx.strokeStyle=color('grid');ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
     ctx.fillText(size(limit*(4-i)/4),0,y+4);
   }
   for(let i=0;i<=4;i++){
@@ -58,7 +59,7 @@ function draw(){
     ctx.textAlign='center';ctx.fillText(last?'等待下一次采样':'暂无运行数据',(left+right)/2,(top+bottom)/2-10);return;
   }
   for(const key of ['inbound','outbound']){
-    ctx.lineWidth=2;ctx.strokeStyle=key==='inbound'?'#128465':'#4675c0';ctx.beginPath();
+    ctx.lineWidth=2;ctx.strokeStyle=color(key);ctx.beginPath();
     const x=t=>right-(right-left)*(last.at-t)/60000;
     let prior;
     for(const sample of samples){
@@ -69,6 +70,24 @@ function draw(){
     ctx.stroke();
   }
 }
+const theme=byId('theme'),systemDark=matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(){
+  document.documentElement.dataset.theme=theme.value==='system'?(systemDark.matches?'dark':'light'):theme.value;
+  draw();
+}
+try{
+  const saved=localStorage.getItem('admin-theme');
+  if(saved==='light'||saved==='dark')theme.value=saved;
+}catch{} // Local preferences can be disabled by the browser.
+theme.onchange=()=>{
+  applyTheme();
+  try{
+    if(theme.value==='system')localStorage.removeItem('admin-theme');
+    else localStorage.setItem('admin-theme',theme.value);
+  }catch{} // Keep the selection for this page even without storage.
+};
+systemDark.addEventListener('change',()=>{if(theme.value==='system')applyTheme();});
+applyTheme();
 new ResizeObserver(draw).observe(chart);
 function sample(r){
   if(!r||last?.startedAt!==r.startedAt||r.at-last.at>12000){samples=[];last=r;}
@@ -122,6 +141,40 @@ function populate(settings){
   }
   buttons();
 }
+// The monitor itself connects via loopback. Only share an actual service
+// endpoint, using the bound HTTPS port unless the 443 alias really started.
+function showAddresses({settings, runtime, adapters=[]}){
+  const picker=byId('address-choice'), urls=new Map();
+  const host=runtime?.listenHost??settings?.host, port=runtime?.listenPort??settings?.port;
+  const localOnly=host==='127.0.0.1'||host==='::1';
+  const https=address=>new URL('https://'+address+':'+(runtime?.lanPorts?.https?443:port)).origin;
+  if(runtime&&settings&&!localOnly){
+    const direct=runtime.lanHttp?.url;
+    const directAddress=direct&&URL.canParse(direct)?new URL(direct):null;
+    if(directAddress?.protocol==='http:'&&adapters.some(a=>a.address===directAddress.hostname))urls.set(direct,'同子网 HTTP（未加密）');
+    const origin=runtime.publicUrl, publicAddress=origin&&URL.canParse(origin)?new URL(origin):null;
+    if(publicAddress?.protocol==='https:'&&!['localhost','[::1]','0.0.0.0','[::]'].includes(publicAddress.hostname)&&!publicAddress.hostname.startsWith('127.'))
+      urls.set(origin,'服务地址');
+    for(const {address,label} of adapters){
+      if(host!=='0.0.0.0'&&host!=='::'&&host!==address)continue;
+      const url=https(address);
+      if(!urls.has(url))urls.set(url,label);
+    }
+  }
+  const signature=JSON.stringify([...urls]);
+  if(picker.dataset.options!==signature){
+    picker.dataset.options=signature;
+    picker.replaceChildren(...[...urls].map(([url,label])=>new Option(label+' · '+url,url)));
+  }
+  picker.hidden=urls.size<2;
+  const url=picker.value;
+  set('address-kind',url?.startsWith('http://')?'同子网访问地址（未加密）':'局域网访问地址');
+  set('url',url||(!runtime?'服务运行状态未确认':localOnly?'仅允许本机访问':'未找到可用的局域网网卡'));
+  byId('copy').disabled=!url;
+  byId('visit').hidden=!runtime||!settings;
+  if(!byId('visit').hidden)byId('visit').href=localAccessUrl(settings,url||https('127.0.0.1'));
+}
+byId('address-choice').onchange=()=>showAddresses(snapshot);
 function render(data){
   snapshot=data;
   byId('shell').hidden=false;byId('login').hidden=true;
@@ -135,19 +188,16 @@ function render(data){
   set('projects',r?.projects);set('listed',r?'公开工程 '+r.listed:'');
   set('uploads',r?.uploads);set('queued',r?'排队中的操作 '+r.queued:'');
   set('memory',size(r?.rss));set('pid',r?'进程 ID '+r.pid:'');
-  set('host',s?s.host+':'+s.port:null);set('room-cap',r?.maxRoomClients??s?.projectClients);
+  set('host',s?(r?.listenHost??s.host)+':'+(r?.listenPort??s.port):null);set('room-cap',r?.maxRoomClients??s?.projectClients);
   set('directory',data.dataDir);set('storage-path',data.dataDir);
   const direct=r?.lanHttp?.url;
-  const url=s?(direct||r?.publicUrl||'https://'+(s.enabled?s.domain:'127.0.0.1')+(s.port===443?'':':'+s.port)):null;
+  showAddresses(data);
   byId('lan-ip-row').hidden=!direct;
   if(direct){set('lan-ip-url',direct);byId('lan-ip-url').href=direct;}
   const hint=!s?.httpAddress?'已关闭。可在服务配置中选择网卡，允许同一子网的设备直接访问。':
     !r?'等待服务启动后确认地址。':!direct?'尚未监听。请检查服务版本、所选网卡和端口占用。':
     (r.lanHttp.standardError?'80 端口不可用，请保留链接中的备用端口。':'')+'请分享完整的 http:// 链接。无需安装客户端，传输未加密。';
   set('lan-ip-status',hint);
-  set('url',url);byId('copy').disabled=!url;
-  byId('visit').hidden=!r||(!direct&&!url?.startsWith('https://'));
-  if(!byId('visit').hidden)byId('visit').href=localAccessUrl(s,url);
   if(!dirty)populate(s);
   buttons();sample(r);showLogs();
 }
@@ -243,7 +293,7 @@ async function refreshLan(){
       choose.prepend(new Option('请选择其他电脑可访问的网卡',''));choose.value='';
     }
     byId('lan-endpoints').hidden=false;byId('lan-enroll').hidden=false;selectAddress();
-    if(plan.url)byId('visit').href=snapshot.runtime?.lanHttp?.url||localAccessUrl(snapshot.settings,plan.url);
+    showAddresses(snapshot);
   }catch(e){if(revision===lanRevision)set('lan-result',e.message);}
   finally{if(revision===lanRevision)byId('lan-refresh').disabled=false;}
 }

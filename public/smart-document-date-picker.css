@@ -31,7 +31,7 @@
 .sd-editor .sd-date-days > [data-other-month] { color: var(--sd-muted); }
 .sd-editor .sd-date-days > [data-rest-day] { background: var(--sd-soft); }
 .sd-editor .sd-date-days > [aria-current=date] { border-color: var(--sd-green); }
-.sd-editor .sd-date-days > [aria-pressed=true] { background: var(--sd-green); color: #fff; }
+.sd-editor .sd-date-days > [aria-pressed=true] { background: var(--sd-green); color: var(--w-primary-text, #fff); }
 .sd-date-calendar > [data-date-rest-scope] { display: block; margin-top: 5px; }
 .sd-date-clock { flex: 0 0 104px; padding-left: 10px; border-left: 1px solid var(--sd-line); text-align: center; }
 .sd-date-clock > output { display: block; padding: 7px 0 9px; font-weight: 600; font-variant-numeric: tabular-nums; }

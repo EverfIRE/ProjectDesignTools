@@ -70,9 +70,10 @@ export async function prepareLocalBackup(bundle,{fetchImpl=fetch,onProgress=()=>
  for(const asset of assets){total+=asset.size;if(total>PROJECT_MEDIA_BYTES)bad(`工程媒体超过 ${PROJECT_MEDIA_LIMIT_LABEL}`);await checkSignature(asset.blob,asset.mime);const path=`media/${asset.id}.${TYPES[asset.mime]}`;manifestAssets.push({id:asset.id,kind:'project',name:asset.name.trim(),mime:asset.mime,size:asset.size,sourceUrl:`/api/projects/${project.id}/assets/${asset.id}`,path});entries.push({path,blob:asset.blob});}
  const portable=new Map(manifestAssets.map(a=>[a.sourceUrl,'../'+a.path]));for(const ref of mediaReferences(project)){const path=ref.split(/[?#]/,1)[0];if(portable.has(path))portable.set(ref,portable.get(path)+ref.slice(path.length));}
  // The Markdown mirror's structured source still uses the canonical addresses in project.json.
- const exported=rewriteProjectMedia(project,portable,undefined,{richText:false});
+ for(const page of project.pages)portable.set('#/page/'+page.id,page.id+'.md');
  entries.unshift({path:'project.json',blob:new Blob([JSON.stringify(compactProject(project))+'\n'])},{path:'README.md',blob:new Blob([`# 络简工程备份\n\n${project.name}\n\n在络简的“导入工程 ZIP”中恢复。project.json 与 manifest.json 保留完整页面、图表、表格、公式及媒体；密码不在备份中。\n`])});
- for(const page of exported.pages)entries.push({path:`pages/${page.id}.md`,blob:new Blob([pageToMarkdown(page,exported)])});
+ for(const page of project.pages)entries.push({path:`pages/${page.id}.md`,blob:new Blob([pageToMarkdown(page,project,
+  {archive:true,rewriteLinks:body=>rewriteMarkdownDestinations(body,portable)})])});
  for(const doc of project.documents)entries.push({path:`diagrams/${doc.id}.mmd`,blob:new Blob([doc.mode==='text'?doc.source:serializeMermaid(doc.graph,{metadata:true})])});
  return createPortableZip(entries,{signal,maxBytes:PROJECT_BACKUP_ARCHIVE_BYTES,entryLimit:backupEntryLimit,onProgress:status=>onProgress(`正在打包 ${status.files} 个文件`),manifest:files=>({format:'linkweave-project-backup',version:1,appVersion:APP_VERSION,exportedAt:new Date().toISOString(),projectId:project.id,revision:project.revision,files,assets:manifestAssets,externalReferences:mediaReferences(project).filter(url=>/^https?:/i.test(url)).map(url=>({url,reason:'external-http'}))})});
 }
@@ -129,7 +130,7 @@ async function bundleContent(bundle){
  assets.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));const project=rewriteProjectMedia(bundle.project,mapping,ids);
  // The server importer fills this redundant cache from the media URL. Compare
  // the referenced bytes, including for bundled demo media that had no assetId.
- for(const block of contentBlocks(project))if(['image','video'].includes(block.type)&&block.url.startsWith('sha256:'))block.assetId=block.url.split(/[?#]/,1)[0];
+ for(const block of contentBlocks(project))if(['image','video','model'].includes(block.type)&&block.url.startsWith('sha256:'))block.assetId=block.url.split(/[?#]/,1)[0];
  return JSON.stringify({pages:project.pages,documents:project.documents,home:project.home,resources:project.resources||[],assets});
 }
 

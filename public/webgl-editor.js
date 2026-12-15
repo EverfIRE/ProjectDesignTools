@@ -41,7 +41,7 @@ function passControls(draft,index,editable){
  </fieldset>`;
 }
 
-export function openWebGLEditor({webgl={content:'',language:'javascript',caption:''},editable=true,onSave,onSaveAs,saveAs=false,onClose,getAssetSession}={}){
+export function openWebGLEditor({bindPeers,webgl={content:'',language:'javascript',caption:''},editable=true,onSave,onSaveAs,saveAs=false,onClose,getAssetSession}={}){
  const dialog=document.createElement('dialog');dialog.className='webgl-editor';
  let draft=readWebGLDraft(webgl),section='',busy=false,cleanup,previewed;
  let original=webgl.content??'',base=writeWebGLDraft(draft);
@@ -344,6 +344,11 @@ export function openWebGLEditor({webgl={content:'',language:'javascript',caption
  get('[data-webgl-copy-cancel]')?.addEventListener('click',hideCopyForm);
  copyForm?.addEventListener('submit',event=>{event.preventDefault();void persist({copy:true,name:copyForm.elements.name.value.trim()});});
  renderEditor();document.body.append(dialog);dialog.showModal();preview();
+ bindPeers?.(dialog,{isDirty:dirty,isBusy:()=>busy,draft:value,replace(next){
+  if(!Object.hasOwn(GPU_CASE_LABELS,next.language))return false;
+  draft=readWebGLDraft(next);original=next.content;base=writeWebGLDraft(draft);
+  section=defaultSection();renderEditor();history.reset(snapshot());preview();setStatus();
+ }});
  if(saveAs)showCopyForm();
  return {close};
 }

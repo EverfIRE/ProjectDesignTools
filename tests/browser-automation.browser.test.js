@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/app.js';
 import { launchChromium, connectCDP } from '../server/render-cdp.js';
+import { localDemoRoute } from './helpers/local-demo.js';
+import { useTestNickname } from './helpers/test-nickname.js';
 
 const executable = process.env.WENSHU_TEST_BROWSER_PATH;
 const live = (name, fn) => test(name, { skip: !executable, timeout: 60000 }, fn);
 
-async function browser(t, route = '/graph.html') {
+async function browser(t) {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'wenshu-bridge-browser-'));
   let app, child, cdp;
   t.after(async () => {
@@ -24,7 +26,7 @@ async function browser(t, route = '/graph.html') {
   const send = (name, params) => cdp.send(name, params, sessionId);
   const errors = [];
   cdp.on('Runtime.exceptionThrown', (value, id) => { if (id === sessionId) errors.push(value.exceptionDetails); });
-  await send('Runtime.enable'); await send('Page.enable');
+  await send('Runtime.enable'); await useTestNickname(send);
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   const evaluate = async expression => {
     const value = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -38,9 +40,10 @@ async function browser(t, route = '/graph.html') {
       const loaded=new Promise(resolve=>{cancel=cdp.on('Page.loadEventFired',(_value,id)=>{if(id===sessionId)resolve();});});
       try{await send('Page.reload');await loaded;}finally{cancel?.();}
     }
-    await evaluate(`new Promise((resolve,reject)=>{const start=Date.now();function check(){if(window.WenShu?.state().projectId)resolve(true);else if(Date.now()-start>10000)reject(new Error('Bridge did not become ready'));else setTimeout(check,30);}check();})`);
+    await evaluate(`new Promise((resolve,reject)=>{const start=Date.now();function check(){const state=window.WenShu?.state();if(state?.projectId&&!state.projectOperationBusy)resolve(true);else if(Date.now()-start>10000)reject(new Error('Bridge did not become ready'));else setTimeout(check,30);}check();})`);
   };
-  await navigate(route);
+  const demo = await localDemoRoute(send,evaluate,app);
+  await navigate('/graph.html' + demo.slice(1));
   const call = (action, args = {}, options = {}) => evaluate(`window.WenShu.call(${JSON.stringify(action)},${JSON.stringify(args)},${JSON.stringify(options)})`);
   return { app, cdp, send, evaluate, navigate, call, errors };
 }

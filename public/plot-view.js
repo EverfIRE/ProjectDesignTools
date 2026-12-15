@@ -110,7 +110,7 @@ export function mountPlot(root,{editable=false,onSave,onEdit,plot:input,editor=f
   let initial;
   try{initial=normalizePlot(input===undefined?JSON.parse(element.dataset.plotConfig||'null'):input);}catch{return null;}
   const document=element.ownerDocument,view=document.defaultView,events=new view.AbortController();
-  const session=createPlotSession(initial,{editable:editable===true,onSave});
+  let session=createPlotSession(initial,{editable:editable===true,onSave});
   const blockId=element.dataset.blockId||'';
   let debugOpen=editor,dirtyForm=false,destroyed=false,nextId=1,lastResult=session.evaluate();
   let camera={yaw:-.65,pitch:.55,zoom:1},drag=null,animation=null,animationFrame=0,drawFrame=0;
@@ -323,7 +323,14 @@ export function mountPlot(root,{editable=false,onSave,onEdit,plot:input,editor=f
   element.addEventListener('focusout',()=>history.separate(),{signal:events.signal});
   // Observe the stable block, because resetting replaces the canvas element.
   let observer;if(view.ResizeObserver){observer=new view.ResizeObserver(()=>graph());observer.observe(element);}
-  const controller={getPlot:()=>dirtyForm?normalizePlot(rawConfiguration(element)):session.getPlot(),getDefaultPlot:()=>session.getDefaultPlot(),isDirty:()=>dirtyForm||session.isDirty(),isSaving:()=>session.isSaving(),reset,run,save,viewReset,destroy(){if(destroyed)return;stopAnimation();view.cancelAnimationFrame(drawFrame);destroyed=true;events.abort();observer?.disconnect();mounts.delete(element);}};
+  function replaceSaved(plot){
+    if(session.isSaving())return false;
+    stopAnimation();
+    session=createPlotSession(plot,{editable:editable===true,onSave});
+    element.dataset.plotConfig=JSON.stringify(session.getPlot());
+    rebuild();history.reset(historyValue());
+  }
+  const controller={replaceSaved,getDraft:()=>dirtyForm?rawConfiguration(element):session.getPlot(),getPlot:()=>dirtyForm?normalizePlot(rawConfiguration(element)):session.getPlot(),getDefaultPlot:()=>session.getDefaultPlot(),isDirty:()=>dirtyForm||session.isDirty(),isSaving:()=>session.isSaving(),reset,run,save,viewReset,destroy(){if(destroyed)return;stopAnimation();view.cancelAnimationFrame(drawFrame);destroyed=true;events.abort();observer?.disconnect();mounts.delete(element);}};
   mounts.set(element,controller);return controller;
 }
 

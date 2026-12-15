@@ -163,3 +163,38 @@ test('ordinary view manager creates a metric without offering smart types; reado
   assert.equal(await h.evaluate('editor.isDirty()'), false);
   assert.equal(await h.evaluate('persisted.length'),1);
 });
+
+test('embedded charts recolor live without persisting a palette or replacing a chosen series color', {skip:!executable,timeout:60000}, async t=>{
+ const h=await setup(t);
+ const result=await h.evaluate(`(async()=>{
+  const {applyTheme}=await import('/theme-runtime.js'),{THEME_PRESETS}=await import('/core/theme.js');
+  const theme=structuredClone(THEME_PRESETS.find(t=>t.theme.colorScheme==='dark').theme);
+  const change=async color=>{
+   Object.assign(theme.colors,{primary:color,text:'#eeeeef',surface:'#1c2634'});
+   applyTheme(theme,document);
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  };
+  book.extensions.views.find(v=>v.id==='demo_line').options.color='#de6721';
+  const original=JSON.stringify(book);
+  showReader();
+  const show=async id=>{
+   document.querySelector('[data-ws-reader-view='+id+']').click();
+   const start=Date.now();
+   while(!document.querySelector('[data-ws-chart='+id+'] svg')){
+    if(Date.now()-start>5000)throw Error('Missing chart '+id);
+    await new Promise(resolve=>setTimeout(resolve,25));
+   }
+  };
+  const paints=()=>[...document.querySelectorAll('[data-ws-reader-preview] svg :is(text,path)')].flatMap(el=>[getComputedStyle(el).fill,getComputedStyle(el).stroke]);
+  await show('demo_bar');
+  await change('#88ccaa');
+  const first=paints();
+  await change('#eeaca0');
+  const second=paints();
+  await show('demo_line');
+  await change('#aabbcc');
+  return [first.includes('rgb(136, 204, 170)'),first.includes('rgb(238, 238, 239)'),second.includes('rgb(238, 172, 160)'),
+    paints().includes('rgb(222, 103, 33)'),original===JSON.stringify(book),persisted.length];
+ })()`);
+ assert.deepEqual(result,[true,true,true,true,true,0]);
+});

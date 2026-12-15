@@ -34,8 +34,12 @@ async function setup(t) {
   const shortcut = async (key, target) => {
     if (target) await run(`document.querySelector(${JSON.stringify(target)}).focus()`);
     const code = `Key${key.toUpperCase()}`, virtual = key.toUpperCase().charCodeAt(0);
-    const params = { key, code, windowsVirtualKeyCode:virtual, nativeVirtualKeyCode:virtual, modifiers:2 };
-    await send('Input.dispatchKeyEvent', { type:'rawKeyDown', ...params });
+    const mac = process.platform === 'darwin';
+    const params = { key, code, windowsVirtualKeyCode:virtual, nativeVirtualKeyCode:virtual, modifiers:mac ? 4 : 2 };
+    // Headless macOS has no application menu to turn ⌘C/⌘V into native
+    // editing commands. Let Chromium generate the trusted clipboard events.
+    const command = mac && ({c:'Copy',v:'Paste'})[key];
+    await send('Input.dispatchKeyEvent', { type:'rawKeyDown', ...params, ...(command ? {commands:[command]} : {}) });
     await send('Input.dispatchKeyEvent', { type:'keyUp', ...params });
   };
   const cellPadding = target => run(`(() => {
@@ -174,7 +178,7 @@ test('manual one-way association context menu copies ordered links and pastes cl
   } })`);
   await open('b');
   await choose('paste');
-  await waitFor(`${status}.includes('Ctrl+V')`);
+  await waitFor(`${status}.includes(/Mac/i.test(navigator.platform) ? '⌘V' : 'Ctrl+V')`);
   assert.equal(await links(), null);
   await shortcut('v');
   await waitFor(`${status}.includes('已粘贴关联')`);

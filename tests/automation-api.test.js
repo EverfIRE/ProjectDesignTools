@@ -147,9 +147,10 @@ test('v1 exposes public catalog, all native kinds, valid OpenAPI and authenticat
   const h = await harness(t);
   const catalog = await h.request('/api/v1/catalog');
   assert.equal(catalog.status, 200); assert.ok(catalog.data.actions.some(a => a.name === 'page.create'));
-  assert.equal(catalog.data.operations.length, 31);
-  for (const kind of ['resource:add','resource:update','resource:remove','page:purge','trash:empty','history:apply']) assert.ok(catalog.data.operations.some(operation=>operation.kind===kind));
-  const schema = await h.request('/api/v1/schema.json'); assert.equal(schema.status, 200); assert.equal(schema.data.$defs.Operation.oneOf.length, 31);
+  assert.equal(catalog.data.operations.length, 33);
+  assert.ok(catalog.data.operations.some(item=>item.kind==='model:annotate'));
+  for (const kind of ['resource:add','resource:update','resource:board-edit','resource:remove','page:purge','trash:empty','history:apply']) assert.ok(catalog.data.operations.some(operation=>operation.kind===kind));
+  const schema = await h.request('/api/v1/schema.json'); assert.equal(schema.status, 200); assert.equal(schema.data.$defs.Operation.oneOf.length, catalog.data.operations.length);
   const openapi = await h.request('/api/v1/openapi.json'); assert.equal(openapi.status, 200); assert.equal(openapi.data.openapi, '3.1.0'); assert.ok(openapi.data.paths['/api/v1/projects/{projectId}/actions']);
   assert.equal((await h.api('', { token: undefined })).status, 401);
   for (const route of ['', '/home', '/pages', '/pages/p_api', '/pages/p_api/blocks', '/pages/p_api/blocks/b_intro', '/documents', '/search?q=自动化', '/pages/p_api/backlinks', '/export.json']) {
@@ -437,4 +438,84 @@ test('AI authoring dry-runs and publishes atomically, then queries smart-table r
  assert.equal((await query({resourceId:'tasks',limit:500})).status,400);
  assert.equal((await h.api('/actions',{token:joined.data.token,body:{...payload,expectedRevision:1}})).status,403);
  const replay=await h.action(payload);assert.equal(replay.status,200);assert.equal(replay.data.deduplicated,true);assert.deepEqual(replay.data.result,saved.data.result);
+});
+
+test('Markdown actions append or transfer content, and block moves across pages are atomic',async t=>{
+ const {action,api,request,base}=await harness(t);
+ const run=(id,rev,actionName,args,dryRun=false)=>action({requestId:id,expectedRevision:rev,action:actionName,args,dryRun});
+ const setup=await run('setup_pages',0,'project.batch',{steps:[
+   {action:'page.create',args:{title:'目标页',id:'p_dest',summary:'自定义摘要',blocks:[{id:'last',type:'markdown',content:'末尾'}]}},
+   {action:'page.create',args:{title:'测试白板',id:'p_board',kind:'board'}},
+   {action:'page.create',args:{title:'电子表格',id:'p_sheet',kind:'spreadsheet'}},
+ ]});
+ assert.equal(setup.status,200,JSON.stringify(setup.data.error));
+ const movement={pageId:'p_api',targetPageId:'p_dest',blockId:'b_intro',beforeId:'last'};
+ assert.equal((await run('move_preview',1,'block.move',movement,true)).data.applied,false);
+ for(const changes of [{beforeId:'missing'},{targetPageId:'p_board',beforeId:null}]) {
+   assert.ok((await run('reject_move',1,'block.move',{...movement,...changes})).status>=400);
+   assert.equal((await api('/pages/p_api')).data.page.blocks.length,1);
+ }
+ const moved=await run('move',1,'block.move',movement);
+ assert.equal(moved.status,200);
+ assert.deepEqual((await api('/pages/p_dest')).data.page.blocks.map(b=>b.id),['b_intro','last']);
+ assert.equal((await api('/pages/p_api')).data.page.blocks.length,0);
+ const append=await run('append',2,'import.markdown',{source:'# 副标题\n\n新正文',targetPageId:'p_dest'});
+ assert.equal(append.status,200,JSON.stringify(append.data.error));
+ assert.deepEqual(append.data.result.pageIds,['p_dest']);
+ const page=(await api('/pages/p_dest')).data.page;
+ assert.equal(page.title,'目标页');assert.equal(page.summary,'自定义摘要');
+ assert.ok(JSON.stringify(page.blocks).includes('新正文'));
+ const board=await run('sticky',3,'import.markdown',{source:'一张便签',targetPageId:'p_board'});
+ assert.equal(board.status,200,JSON.stringify(board.data.error));
+ const [boardId]=board.data.result.resourceIds;
+ assert.equal((await api('/resources/'+boardId)).data.resource.board.elements[0].text,'一张便签');
+ const sheet=await run('table',4,'import.markdown',{source:'|费用|金额|\n|---|---|\n|差旅|420|',targetPageId:'p_sheet'});
+ assert.equal(sheet.status,200,JSON.stringify(sheet.data.error));
+ const doc=(await api('/documents')).data.documents[0];
+ const files=[];
+ for(const suffix of ['/markdown','/pages/p_dest/markdown','/resources/'+boardId+'/markdown','/documents/'+doc.id+'/markdown']){
+   assert.equal((await request(base+suffix)).status,401);
+   const result=await api(suffix);
+   assert.equal(result.status,200);
+   assert.equal(result.headers.get('x-wenshu-revision'),'5');
+   assert.match(result.data,/<!-- linkweave:transfer/);
+   files.push({name:files.length+'.md',text:result.data});
+ }
+ assert.ok((await run('invalid',5,'import.markdown',{source:'abc',files})).status>=400);
+ const full=await run('roundtrip',5,'import.markdown',{source:files[0].text,includeHome:true},true);
+ assert.equal(full.status,200,JSON.stringify(full.data.error));assert.equal(full.data.result.homeIncluded,true);
+ const multi=await run('multi',5,'import.markdown',{files:files.slice(1)});
+ assert.equal(multi.status,200,JSON.stringify(multi.data.error));
+ assert.equal(multi.data.result.homeIncluded,false);
+ assert.equal(multi.data.result.pageIds.length,1);
+ assert.equal(multi.data.result.resourceIds.length,1);
+ assert.equal(multi.data.result.documentIds.length,1);
+ assert.equal((await api()).data.revision,6);
+});
+
+test('model:annotate validates a reviewed asset, records the editing identity and protects note versions',async t=>{
+  const h=await harness(t);
+  const source='v 0 0 0\nv 0 1 0\nv 1 0 0\nf 1 2 3\n';
+  const response=await fetch(h.url+h.base+'/assets?name=part.obj',{method:'POST',
+    headers:{Authorization:'Bearer '+h.session.token,'Content-Type':'model/obj'},body:source});
+  assert.equal(response.status,201);
+  const {asset}=await response.json();
+  const result=await h.action({action:'block.add',requestId:'new_model',expectedRevision:0,
+    args:{pageId:'p_api',type:'model',id:'part',assetId:asset.id,url:asset.url}});
+  assert.equal(result.status,200);
+  const edit={action:'add',note:{id:'note',text:'标记该处',hash:(await import('node:crypto')).createHash('sha256').update(source).digest('hex'),
+    camera:{eye:[0,0,3],target:[0,0,0],aspect:1},strokes:[{tool:'brush',width:.05,points:[[.4,.4]]}]}};
+  const op={kind:'model:annotate',pageId:'p_api',blockId:'part',assetId:asset.id,edit};
+  const change={ops:[op],expectedRevision:1,requestId:'add_note'};
+  const reader=await h.request('/api/projects/'+h.projectId+'/join',{body:{password:readerPassword,role:'reader'}});
+  assert.equal((await h.api('/operations',{token:reader.data.token,body:change})).status,403);
+  assert.equal((await h.mutate({...change,dryRun:true})).status,200);
+  assert.equal((await h.mutate(change)).status,200);
+  assert.equal((await h.mutate(change)).data.deduplicated,true);
+  const page=(await h.api('/pages/p_api')).data.page;
+  const saved=page.blocks.find(b=>b.id==='part').modelNotes;
+  assert.equal(saved.length,1);
+  assert.equal(saved[0].author,'真实编辑者');
+  const stale={...op,edit:{action:'resolve',id:'note',done:true,version:2}};
+  assert.equal((await h.mutate({ops:[stale],expectedRevision:2,requestId:'resolve_note'})).status,409);
 });

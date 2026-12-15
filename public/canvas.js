@@ -1,24 +1,13 @@
+import {box, center, clamp, pointBounds, PORTS, explicitPort, portPoint, offsetPoint, nearestPort, cubicPath, edgeGeometry, beginEdgeRoute, edgeRoutePatch} from './edge-geometry.js';
+export {edgeGeometry};
 import {drawGraphPeers} from './graph-collaboration.js';
 import { PALETTE } from './core/graph.js';
-import { nodeAppearance, mindmapTextLayout, graphTextWidth, GRAPH_FONTS, EDGE_BEND_LIMIT, GROUP_FRAME_LIMIT, groupFrame } from './core/graph-appearance.js';
+import { nodeAppearance, mindmapTextLayout, graphTextWidth, GRAPH_FONTS, GROUP_FRAME_LIMIT, groupFrame } from './core/graph-appearance.js';
 const NS='http://www.w3.org/2000/svg';
 const element=(name,attrs={},children=[])=>{const el=document.createElementNS(NS,name);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));for(const child of children)el.append(child);return el;};
 const textEl=(text,attrs={})=>{const el=element('text',attrs);el.textContent=text;return el;};
-const box=n=>({x:n.x,y:n.y,w:n.width||180,h:n.height||72});
-const center=n=>({x:n.x+(n.width||180)/2,y:n.y+(n.height||72)/2});
-const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
 const NODE_FONT=15,GROUP_FONT=13,EDGE_FONT=12;
 const textWidth=(value,size)=>[...String(value)].reduce((width,char)=>width+size*(char.codePointAt(0)>0xffff?2:1),0);
-const pointBounds=points=>{const x=Math.min(...points.map(p=>p.x)),y=Math.min(...points.map(p=>p.y));return{x,y,w:Math.max(...points.map(p=>p.x))-x,h:Math.max(...points.map(p=>p.y))-y};};
-const PORTS={top:{x:0,y:-1},right:{x:1,y:0},bottom:{x:0,y:1},left:{x:-1,y:0}};
-const explicitPort=port=>Object.hasOwn(PORTS,port);
-const portPoint=(node,port)=>{const c=center(node),normal=PORTS[port];return{x:c.x+normal.x*(node.width||180)/2,y:node.appearance?.kind==='underline'&&normal.x?node.y+(node.height||72):c.y+normal.y*(node.height||72)/2};};
-const offsetPoint=(point,normal,distance)=>({x:point.x+normal.x*distance,y:point.y+normal.y*distance});
-const nearestPort=(node,point)=>Object.keys(PORTS).reduce((best,port)=>{const p=portPoint(node,port),b=portPoint(node,best);return Math.hypot(p.x-point.x,p.y-point.y)<Math.hypot(b.x-point.x,b.y-point.y)?port:best;},'top');
-const cubicPath=(start,c1,c2,end)=>`M ${start.x} ${start.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${end.x} ${end.y}`;
-const cubicMiddle=(start,c1,c2,end)=>({x:(start.x+3*c1.x+3*c2.x+end.x)/8,y:(start.y+3*c1.y+3*c2.y+end.y)/8});
-const nodeAt=(nodes,id)=>nodes instanceof Map?nodes.get(id):nodes.find(n=>n.id===id);
-
 function moveNodeGesture(nodes,gesture,pos,screen,release=false){
   gesture.moved=Math.abs(screen.x-gesture.screen.x)+Math.abs(screen.y-gesture.screen.y)>3;
   // A viewport change can move the world point under a stationary pointer.
@@ -121,217 +110,6 @@ export function graphExportBounds(graph,rendered={}){
   return{x:b.x-32,y:b.y-32,w:b.w+64,h:b.h+64};
 }
 
-const mixPoint=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
-function splitCubic([a,b,c,d],t=.5){
-  const ab=mixPoint(a,b,t),bc=mixPoint(b,c,t),cd=mixPoint(c,d,t),abc=mixPoint(ab,bc,t),bcd=mixPoint(bc,cd,t),middle=mixPoint(abc,bcd,t);
-  return [[a,ab,abc,middle],[middle,bcd,cd,d]];
-}
-const insideBox=(p,r)=>p.x>r.x+.01&&p.x<r.x+r.w-.01&&p.y>r.y+.01&&p.y<r.y+r.h-.01;
-const boxesOverlap=(a,b)=>a.x+a.w>b.x&&b.x+b.w>a.x&&a.y+a.h>b.y&&b.y+b.h>a.y;
-function segmentHitsBox(a,b,r){
-  let low=0,high=1;
-  for(const [value,delta,min,max]of [[a.x,b.x-a.x,r.x+.01,r.x+r.w-.01],[a.y,b.y-a.y,r.y+.01,r.y+r.h-.01]]){
-    if(Math.abs(delta)<1e-9){if(value<=min||value>=max)return false;continue;}
-    const t1=(min-value)/delta,t2=(max-value)/delta;low=Math.max(low,Math.min(t1,t2));high=Math.min(high,Math.max(t1,t2));if(low>high)return false;
-  }
-  return high>=0&&low<=1;
-}
-function flattenCubic(curve,depth=0){
-  const [a,b,c,d]=curve,dx=d.x-a.x,dy=d.y-a.y,length=dx*dx+dy*dy;
-  const distance=p=>{const t=length?clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/length,0,1):0;return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);};
-  if(depth>=12||Math.max(distance(b),distance(c))<.5)return[a,d];
-  const [left,right]=splitCubic(curve);return [...flattenCubic(left,depth+1).slice(0,-1),...flattenCubic(right,depth+1)];
-}
-function roundedRoute(points){
-  const compact=[];
-  for(const p of points){const last=compact.at(-1);if(last&&Math.abs(p.x-last.x)+Math.abs(p.y-last.y)<.001)continue;
-    while(compact.length>1){const a=compact.at(-2),b=compact.at(-1);if(Math.abs((b.x-a.x)*(p.y-b.y)-(b.y-a.y)*(p.x-b.x))>.001)break;compact.pop();}compact.push(p);}
-  let d=`M ${compact[0].x} ${compact[0].y}`;
-  for(let i=1;i<compact.length-1;i++){const a=compact[i-1],b=compact[i],c=compact[i+1],ab=Math.hypot(b.x-a.x,b.y-a.y),bc=Math.hypot(c.x-b.x,c.y-b.y),radius=Math.min(6,ab/2,bc/2),before=mixPoint(b,a,radius/ab),after=mixPoint(b,c,radius/bc);d+=` L ${before.x} ${before.y} Q ${b.x} ${b.y} ${after.x} ${after.y}`;}
-  const end=compact.at(-1);return{d:`${d} L ${end.x} ${end.y}`,points:compact};
-}
-/** Keep ordinary XMind curves intact; detour only when a topic blocks the path. */
-function avoidMindmapTopics(geometry,route,nodes,a,b){
-  const all=nodes instanceof Map?[...nodes.values()]:nodes;
-  const candidates=all.filter(n=>n.id!==a.id&&n.id!==b.id&&boxesOverlap(geometry.bounds,box(n)));
-  if(!candidates.length)return geometry;
-  const original=route.curve?flattenCubic(route.curve):route.points;
-  if(!candidates.some(n=>original.slice(1).some((p,i)=>segmentHitsBox(original[i],p,box(n)))))return geometry;
-  const obstacles=all.map(n=>({id:n.id,x:n.x-8,y:n.y-8,w:(n.width||180)+16,h:(n.height||72)+16}));
-  const start=geometry.start,end=geometry.end,s=offsetPoint(start,PORTS[geometry.sourcePort],12),t=offsetPoint(end,PORTS[geometry.targetPort],12);
-  if(obstacles.some(r=>insideBox(s,r)||insideBox(t,r)))return geometry;
-  const clear=points=>points.slice(1).every((p,i)=>!obstacles.some(r=>segmentHitsBox(points[i],p,r)));
-  const length=points=>points.slice(1).reduce((sum,p,i)=>sum+Math.hypot(p.x-points[i].x,p.y-points[i].y),0);
-  const rank=(values,a,b)=>[...new Set(values)].sort((x,y)=>Math.abs(x-a)+Math.abs(x-b)-Math.abs(y-a)-Math.abs(y-b));
-  const ys=rank([s.y,t.y,...obstacles.flatMap(r=>[r.y,r.y+r.h])],s.y,t.y),xs=rank([s.x,t.x,...obstacles.flatMap(r=>[r.x,r.x+r.w])],s.x,t.x);
-  // Bound work for manually positioned large graphs. The outer lanes remain
-  // candidates even when many nearby rows/columns fill the short-list.
-  const lanes=values=>[...new Set([...values.slice(0,64),Math.min(...values),Math.max(...values)])];
-  const yLanes=lanes(ys),xLanes=lanes(xs);let best=null,bestLength=Infinity;
-  const consider=middle=>{const distance=length(middle);if(distance>=bestLength||!clear(middle))return;best=middle;bestLength=distance;};
-  for(const y of yLanes)consider([s,{x:s.x,y},{x:t.x,y},t]);
-  for(const x of xLanes)consider([s,{x,y:s.y},{x,y:t.y},t]);
-  if(!best)for(const y of yLanes)for(const x of xLanes.slice(0,16)){
-    consider([s,{x,y:s.y},{x,y},{x:t.x,y},t]);
-    consider([s,{x:s.x,y},{x,y},{x,y:t.y},t]);
-  }
-  if(!best)return geometry;
-  const detour=roundedRoute([start,...best,end]);
-  return{...geometry,curve:null,d:detour.d,label:detour.points[Math.floor(detour.points.length/2)],bounds:pointBounds(detour.points)};
-}
-
-function mindmapEdgeGeometry(edge,a,b,nodes){
-  let sourcePort=explicitPort(edge.sourcePort)?edge.sourcePort:center(b).x>=center(a).x?'right':'left';
-  const targetPort=explicitPort(edge.targetPort)?edge.targetPort:sourcePort==='right'?'left':'right';
-  const start=portPoint(a,sourcePort),end=portPoint(b,targetPort),dx=end.x-start.x,dy=end.y-start.y;
-  const sign=sourcePort==='right'?1:-1;
-  if(edge.routing==='mindmap-branch'&&['left','right'].includes(sourcePort)&&['left','right'].includes(targetPort)&&sourcePort!==targetPort&&dx*sign>=0){
-    const middle=start.x+dx*.45,r=Math.min(6,Math.abs(dx)*.2,Math.abs(dy)/2),vertical=Math.sign(dy)||1;
-    const d=Math.abs(dy)<.01?`M ${start.x} ${start.y} L ${end.x} ${end.y}`:
-      `M ${start.x} ${start.y} L ${middle-sign*r} ${start.y} Q ${middle} ${start.y} ${middle} ${start.y+vertical*r} L ${middle} ${end.y-vertical*r} Q ${middle} ${end.y} ${middle+sign*r} ${end.y} L ${end.x} ${end.y}`;
-    const points=[start,{x:middle,y:start.y},{x:middle,y:end.y},end];
-    return avoidMindmapTopics({start,end,sourcePort,targetPort,d,label:{x:middle,y:(start.y+end.y)/2},bounds:pointBounds(points)},{points},nodes,a,b);
-  }
-  const bend=Math.max(20,Math.min(180,Math.abs(dx)*.56)),c1=offsetPoint(start,PORTS[sourcePort],bend),c2=offsetPoint(end,PORTS[targetPort],bend);
-  let curve=[start,c1,c2,end];
-  if(edge.routing==='mindmap-curve'&&!explicitPort(edge.sourcePort)&&a.appearance?.kind!=='underline'){
-    const origin=center(a),middle=(origin.x+end.x)/2,full=[origin,{x:middle,y:origin.y},{x:middle,y:end.y},end],boundary=box(a);
-    if(!insideBox(end,boundary)){
-      let low=0,high=1;for(let i=0;i<36;i++){const t=(low+high)/2,p=splitCubic(full,t)[1][0];if(insideBox(p,boundary))low=t;else high=t;}
-      curve=splitCubic(full,high)[1];const p=curve[0];
-      sourcePort=Math.abs(p.y-boundary.y)<.02?'top':Math.abs(p.y-boundary.y-boundary.h)<.02?'bottom':p.x<origin.x?'left':'right';
-    }
-  }
-  return avoidMindmapTopics({start:curve[0],end,sourcePort,targetPort,d:cubicPath(...curve),curve,label:cubicMiddle(...curve),bounds:pointBounds(curve)},{curve},nodes,a,b);
-}
-
-function automaticEdgeGeometry(edge,nodes,index) {
-  const a=nodeAt(nodes,edge.source),b=nodeAt(nodes,edge.target);
-  if(!a||!b)return null;
-  if(edge.routing&&(!edge.lineType||edge.lineType==='auto')&&a.id!==b.id)return mindmapEdgeGeometry(edge,a,b,nodes);
-  const ac=center(a),bc=center(b),aw=a.width||180,ah=a.height||72,bw=b.width||180,bh=b.height||72;
-  if(a.id===b.id) {
-    const sourcePort=explicitPort(edge.sourcePort)?edge.sourcePort:'right',targetPort=explicitPort(edge.targetPort)?edge.targetPort:'top';
-    const start=portPoint(a,sourcePort),end=portPoint(a,targetPort);
-    if(!explicitPort(edge.sourcePort)&&!explicitPort(edge.targetPort)){const {x,y}=start;return {start,end,sourcePort,targetPort,d:`M ${x} ${y} C ${x+110} ${y} ${x+110} ${a.y-80} ${ac.x} ${a.y-80} C ${ac.x-50} ${a.y-80} ${ac.x-50} ${a.y-30} ${end.x} ${end.y}`,label:{x:x+55,y:a.y-55},bounds:{x:ac.x-50,y:a.y-80,w:x+110-(ac.x-50),h:y-(a.y-80)}};}
-    const sn=PORTS[sourcePort],tn=PORTS[targetPort],reach=Math.max(80,Math.max(aw,ah)*.65)+index*18;
-    let c1=offsetPoint(start,sn,reach),c2=offsetPoint(end,tn,reach);
-    if(sourcePort===targetPort){const tangent={x:-sn.y,y:sn.x};c1=offsetPoint(c1,tangent,reach*.7);c2=offsetPoint(c2,tangent,-reach*.7);}
-    if(sn.x===-tn.x&&sn.y===-tn.y){
-      const middle=sn.x?{x:ac.x,y:a.y-reach}:{x:a.x+aw+reach,y:ac.y};
-      const approach=offsetPoint(middle,sn,reach),depart=offsetPoint(middle,tn,reach);
-      return{start,end,sourcePort,targetPort,d:`${cubicPath(start,c1,approach,middle)} C ${depart.x} ${depart.y} ${c2.x} ${c2.y} ${end.x} ${end.y}`,label:middle,bounds:pointBounds([start,c1,approach,middle,depart,c2,end])};
-    }
-    return{start,end,sourcePort,targetPort,d:cubicPath(start,c1,c2,end),curve:[start,c1,c2,end],label:cubicMiddle(start,c1,c2,end),bounds:pointBounds([start,c1,c2,end])};
-  }
-  const dx=bc.x-ac.x,dy=bc.y-ac.y;
-  const vertical=Math.abs(dy)>Math.abs(dx)*.85;
-  let start,end,c1,c2;
-  const sourcePort=explicitPort(edge.sourcePort)?edge.sourcePort:vertical?(dy>=0?'bottom':'top'):(dx>=0?'right':'left');
-  const targetPort=explicitPort(edge.targetPort)?edge.targetPort:vertical?(dy>=0?'top':'bottom'):(dx>=0?'left':'right');
-  const lane=index*18;
-  if(vertical) {
-    const sign=dy>=0?1:-1;
-    start={x:ac.x,y:ac.y+sign*ah/2}; end={x:bc.x,y:bc.y-sign*bh/2};
-    const bend=Math.max(46,Math.abs(end.y-start.y)*.48);
-    c1={x:start.x+lane,y:start.y+sign*bend};c2={x:end.x+lane,y:end.y-sign*bend};
-  } else {
-    const sign=dx>=0?1:-1;
-    start={x:ac.x+sign*aw/2,y:ac.y}; end={x:bc.x-sign*bw/2,y:bc.y};
-    const bend=Math.max(50,Math.abs(end.x-start.x)*.48);
-    c1={x:start.x+sign*bend,y:start.y+lane};c2={x:end.x-sign*bend,y:end.y+lane};
-  }
-  if(explicitPort(edge.sourcePort)||explicitPort(edge.targetPort)){
-    start=portPoint(a,sourcePort);end=portPoint(b,targetPort);
-    const bend=Math.max(50,Math.min(260,Math.hypot(end.x-start.x,end.y-start.y)*.48));
-    c1=offsetPoint(start,PORTS[sourcePort],bend+lane);c2=offsetPoint(end,PORTS[targetPort],bend+lane);
-  }
-  return {start,end,sourcePort,targetPort,d:cubicPath(start,c1,c2,end),curve:[start,c1,c2,end],label:cubicMiddle(start,c1,c2,end),bounds:pointBounds([start,c1,c2,end])};
-}
-
-function waypointCurves(points,sourcePort,targetPort){
-  const direction=(a,b)=>{const length=Math.hypot(b.x-a.x,b.y-a.y)||1;return{x:(b.x-a.x)/length,y:(b.y-a.y)/length};};
-  const tangents=points.map((point,i)=>i===0?PORTS[sourcePort]:i===points.length-1
-    ?{x:-PORTS[targetPort].x,y:-PORTS[targetPort].y}:direction(points[i-1],points[i+1]));
-  return points.slice(1).map((end,i)=>{
-    const start=points[i],reach=Math.min(140,Math.hypot(end.x-start.x,end.y-start.y)/3);
-    return [start,offsetPoint(start,tangents[i],reach),offsetPoint(end,tangents[i+1],-reach),end];
-  });
-}
-
-function globalCurve(geometry,path) {
-  if(geometry.curve)return geometry.curve;
-  const {start,end,sourcePort,targetPort}=geometry;
-  const length=path?.getTotalLength?.();
-  if(!length)return waypointCurves([start,end],sourcePort,targetPort)[0];
-  // Fit legacy multi-segment paths to one cubic, with both endpoints fixed.
-  let aa=0,ab=0,bb=0,ax=0,ay=0,bx=0,by=0;
-  for(let i=1;i<32;i++){
-    const t=i/32,u=1-t,a=3*u*u*t,b=3*u*t*t,point=path.getPointAtLength(t*length);
-    const x=point.x-u**3*start.x-t**3*end.x,y=point.y-u**3*start.y-t**3*end.y;
-    aa+=a*a;ab+=a*b;bb+=b*b;ax+=a*x;ay+=a*y;bx+=b*x;by+=b*y;
-  }
-  const det=aa*bb-ab*ab;
-  return [start,{x:(bb*ax-ab*bx)/det,y:(bb*ay-ab*by)/det},
-    {x:(aa*bx-ab*ax)/det,y:(aa*by-ab*ay)/det},end];
-}
-
-function nearestCurveParameter(curve,point){
-  let best=.5,distance=Infinity;
-  for(let i=2;i<=38;i++){
-    const t=i/40,p=splitCubic(curve,t)[0][3],next=Math.hypot(p.x-point.x,p.y-point.y);
-    if(next<distance){distance=next;best=t;}
-  }
-  return best;
-}
-
-function dragCurveControls(curve,t,point) {
-  const anchor=splitCubic(curve,t)[0][3],weight=3*t*(1-t);
-  const delta={x:(point.x-anchor.x)/weight,y:(point.y-anchor.y)/weight};
-  return [1,2].map(i=>{
-    const control=curve[i],endpoint=curve[i===1?0:3];
-    const offset=axis=>clamp(control[axis]+delta[axis]-endpoint[axis],-EDGE_BEND_LIMIT,EDGE_BEND_LIMIT);
-    return {x:offset('x'),y:offset('y')};
-  });
-}
-
-export function edgeGeometry(edge,nodes,index=0) {
-  const base=automaticEdgeGeometry(edge,nodes,index);
-  if(!base)return null;
-  const {start,end,sourcePort,targetPort}=base;
-  const center=mixPoint(start,end,.5),loop=edge.source===edge.target;
-  if(edge.lineType==='straight'&&!loop){
-    return {...base,d:`M ${start.x} ${start.y} L ${end.x} ${end.y}`,label:center,bounds:pointBounds([start,end])};
-  }
-  const bend=edge.bend?{x:center.x+edge.bend.x,y:center.y+edge.bend.y}:null;
-  if(edge.lineType==='polyline'){
-    const middle=bend||(loop?base.label:center);
-    const points=edge.waypoints?.length?[start,...edge.waypoints.map(point=>({x:center.x+point.x,y:center.y+point.y})),end]:bend||loop?[start,middle,end]:PORTS[sourcePort].x
-      ?[start,{x:middle.x,y:start.y},{x:middle.x,y:end.y},end]
-      :[start,{x:start.x,y:middle.y},{x:end.x,y:middle.y},end];
-    return {...base,d:points.map((p,i)=>`${i?'L':'M'} ${p.x} ${p.y}`).join(' '),label:middle,bounds:pointBounds(points)};
-  }
-  if(edge.curveControls&&edge.lineType!=='straight'){
-    const [first,second]=edge.curveControls;
-    const curve=[start,offsetPoint(start,first,1),offsetPoint(end,second,1),end];
-    return {...base,d:cubicPath(...curve),curve,label:cubicMiddle(...curve),bounds:pointBounds(curve)};
-  }
-  if(edge.waypoints?.length&&edge.lineType!=='straight'){
-    const points=edge.waypoints.map(point=>({x:center.x+point.x,y:center.y+point.y}));
-    const curves=waypointCurves([start,...points,end],sourcePort,targetPort);
-    const d=curves.map(([a,b,c,t],i)=>i?`C ${b.x} ${b.y} ${c.x} ${c.y} ${t.x} ${t.y}`:cubicPath(a,b,c,t)).join(' ');
-    return {...base,curve:null,d,label:points[Math.floor(points.length/2)],bounds:pointBounds(curves.flat())};
-  }
-  if(!bend||edge.lineType==='straight')return base;
-  const reach=(a,b)=>clamp(Math.hypot(b.x-a.x,b.y-a.y)*.35,12,160);
-  const c1=offsetPoint(start,PORTS[sourcePort],reach(start,bend)),c2=offsetPoint(end,PORTS[targetPort],reach(end,bend));
-  const length=Math.hypot(end.x-start.x,end.y-start.y);
-  const tangent=length?{x:(end.x-start.x)/length,y:(end.y-start.y)/length}:{x:1,y:0};
-  const before=offsetPoint(bend,tangent,-reach(start,bend)*.7),after=offsetPoint(bend,tangent,reach(end,bend)*.7);
-  return {...base,curve:null,d:`${cubicPath(start,c1,before,bend)} C ${after.x} ${after.y} ${c2.x} ${c2.y} ${end.x} ${end.y}`,
-    label:bend,bounds:pointBounds([start,c1,before,bend,after,c2,end])};
-}
-
 export class GraphCanvas {
   constructor(container,options={}) {
     this.container=container;this.options=options;this.graph={nodes:[],edges:[],groups:[]};this.selection=new Set();this.selectedEdge=null;
@@ -400,7 +178,7 @@ export class GraphCanvas {
   clear(){this.finishEditing(false);this.cancel();this.select([]);}
   paintSelection(){
     this.svg.setAttribute('data-edge-selected',!!this.selectedEdge);
-    for(const [id,g] of this.nodeElements){g.classList.toggle('selected',this.selection.has(id));g.classList.toggle('connect-source',this.connectFrom?.id===id);g.classList.toggle('editing',this.editing?.id===id);const body=g.querySelector('.node-body');body?.setAttribute('stroke-width',this.selection.has(id)?Math.max(2.2,nodeAppearance(this.nodesById.get(id))?.strokeWidth??0):(nodeAppearance(this.nodesById.get(id))?.strokeWidth??1.15));}
+    for(const [id,g] of this.nodeElements){g.classList.toggle('selected',this.selection.has(id));g.classList.toggle('connect-source',this.connectFrom?.id===id);g.classList.toggle('editing',this.editing?.kind==='node'&&this.editing.id===id);const body=g.querySelector('.node-body');body?.setAttribute('stroke-width',this.selection.has(id)?Math.max(2.2,nodeAppearance(this.nodesById.get(id))?.strokeWidth??0):(nodeAppearance(this.nodesById.get(id))?.strokeWidth??1.15));}
     for(const [id,ref] of this.edgeElements){const active=this.selectedEdge===id;ref.g.classList.toggle('selected',active);ref.g.classList.toggle('reconnecting',this.gesture?.type==='reconnect'&&this.gesture.edgeId===id);const edge=this.edgesById.get(id);if(!edge)continue;ref.path.setAttribute('stroke',active?'#258374':edge.stroke||'#87958f');ref.path.setAttribute('stroke-width',active?2.5:edge.style==='thick'?3.3:edge.routing?1.3:1.65);if(edge.direction!=='none')ref.path.setAttribute('marker-end',`url(#${active?'arrow-selected':'arrow'})`);if(edge.direction==='both')ref.path.setAttribute('marker-start',`url(#${active?'arrow-selected':'arrow'})`);}
     this.renderEndpointHandles();
   }
@@ -436,9 +214,10 @@ export class GraphCanvas {
       const g=element('g',{'data-edge':edge.id,class:'edge',role:'button','aria-label':edge.label||'关系连线'});
       const hit=element('path',{d:geom.d,class:'edge-hit',fill:'none',stroke:'transparent','stroke-width':18});
       const path=element('path',{d:geom.d,fill:'none',stroke:edge.stroke||'#87958f','stroke-width':edge.style==='thick'?3.3:edge.routing?1.3:1.65,'stroke-linecap':'round',class:'edge-line'});
+      if(!edge.stroke)path.setAttribute('data-default-edge','');
       if(edge.style==='dashed')path.setAttribute('stroke-dasharray','7 6');if(edge.direction!=='none')path.setAttribute('marker-end','url(#arrow)');if(edge.direction==='both')path.setAttribute('marker-start','url(#arrow)');
       g.append(hit,path);let label=null;
-      if(edge.label){label=element('g',{transform:`translate(${geom.label.x} ${geom.label.y})`,class:'edge-label'});const length=Math.min(300,[...edge.label].reduce((v,c)=>v+(c.charCodeAt(0)>255?12:7),0)+20);label.append(element('rect',{x:-length/2,y:-12,width:length,height:24,rx:6,fill:'#f7f8f4',stroke:'#e2e6de','stroke-width':.7}),textEl(edge.label,{x:0,y:4,'text-anchor':'middle','font-size':EDGE_FONT,fill:'#73817a','font-family':'Arial, Microsoft YaHei, Noto Sans SC, Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif'}));g.append(label);}
+      if(edge.label){label=element('g',{transform:`translate(${geom.label.x} ${geom.label.y})`,class:'edge-label','data-edge-label':''});const length=Math.min(300,[...edge.label].reduce((v,c)=>v+(c.charCodeAt(0)>255?12:7),0)+20);label.append(element('rect',{x:-length/2,y:-12,width:length,height:24,rx:6,fill:'#f7f8f4',stroke:'#e2e6de','stroke-width':.7}),textEl(edge.label,{x:0,y:4,'text-anchor':'middle','font-size':EDGE_FONT,fill:'#73817a','font-family':'Arial, Microsoft YaHei, Noto Sans SC, Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif'}));g.append(label);}
       this.edgeLayer.append(g);this.edgeElements.set(edge.id,{g,path,hit,label,lane,geometry:geom});
     }
     this.updateOccupiedPorts();
@@ -509,6 +288,12 @@ export class GraphCanvas {
     const b=box(n),appearance=nodeAppearance(n),p=appearance||PALETTE[n.color]||PALETTE.mint;
     const g=element('g',{'data-node':n.id,...(n.note?{'data-note-style':n.note.style}:{}),transform:`translate(${n.x} ${n.y})`,class:`node${appearance?' node-mindmap':''}`,tabindex:0,role:'button','aria-label':n.label});
     const attr={class:'node-body',fill:appearance?.kind==='underline'&&!n.note?'none':p.fill,stroke:p.stroke,'stroke-width':appearance?.strokeWidth??1.15};
+    if(!n.appearance?.fill && !n.appearance?.text && attr.fill !== 'none'){
+      attr['data-default-fill']='';
+      attr.style=`--graph-node-tint:${appearance ? 'var(--w-muted-text)' : p.stroke}`;
+    }
+    if(!n.appearance?.text && (!n.appearance?.fill || attr.fill==='none'))g.setAttribute('data-default-text','');
+    if(appearance && !n.appearance.stroke)attr['data-default-stroke']='';
     if(appearance?.strokeStyle==='dashed')attr['stroke-dasharray']='7 4';
     if(appearance?.strokeStyle==='dotted')Object.assign(attr,{'stroke-dasharray':'1 4','stroke-linecap':'round'});
     if(appearance?.kind==='underline'&&!n.note){
@@ -636,17 +421,34 @@ export class GraphCanvas {
       ]));
     }
   }
-  editNode(id){
+  editNode(id){this.editLabel('node',id);}
+  editEdge(id){this.editLabel('edge',id);}
+  editGroup(id){this.editLabel('group',id);}
+  labelTarget(kind,id){
+    if(kind==='node')return this.nodesById.get(id);
+    if(kind==='edge')return this.edgesById.get(id);
+    return this.graph.groups.find(group=>group.id===id) ||
+      (this.graph.nodes.some(node=>node.collectionId===id)?this.options.getGroup?.(id):null);
+  }
+  editLabel(kind,id){
     if(this.options.readOnly?.())return;
-    const node=this.nodesById.get(id);if(!node)return;
-    if(this.editing?.id===id){this.editing.input.focus({preventScroll:true});return;}
-    this.finishEditing(true);this.cancel();this.select([id]);this.space=false;this.svg.classList.remove('panning');
-    const input=document.createElement('textarea');input.className='node-inline-editor';input.value=node.label;input.maxLength=2048;input.spellcheck=false;
-    input.setAttribute('aria-label','编辑节点文字');input.setAttribute('title','Enter 保存 · Shift+Enter 换行 · Esc 取消');
-    this.editing={id,input,original:node.label,contextKey:this.contextKey};
-    this.options.onLabelEditor?.(input,node,'node:update');
+    if(this.editing?.id===id&&this.editing.kind===kind){this.editing.input.focus({preventScroll:true});return;}
+    this.finishEditing(true);
+    const target=this.labelTarget(kind,id);
+    if(!target||kind==='node'&&target.collectionId)return;
+    this.cancel();this.select(kind==='node'?[id]:[],kind==='edge'?id:null);
+    this.space=false;this.svg.classList.remove('panning');
+    const input=document.createElement('textarea');
+    input.className='node-inline-editor '+kind+'-label-editor';input.value=target.label;input.maxLength=2048;input.spellcheck=false;
+    input.setAttribute('aria-label',{node:'编辑节点文字',edge:'编辑连线说明',group:'重命名分组'}[kind]);
+    input.setAttribute('title','Enter 保存 · Shift+Enter 换行 · Esc 取消');
+    this.editing={kind,id,input,original:target.label,contextKey:this.contextKey};
+    this.options.onLabelEditor?.(input,target,kind+':update');
+    let composing=false;
+    input.addEventListener('compositionstart',()=>{composing=true;});
+    input.addEventListener('compositionend',()=>{composing=false;});
     input.addEventListener('keydown',event=>{
-      event.stopPropagation();if(event.isComposing||event.keyCode===229)return;
+      event.stopPropagation();if(composing||event.isComposing||event.keyCode===229)return;
       if(event.key==='Escape'){event.preventDefault();this.finishEditing(false,true);this.svg.focus({preventScroll:true});}
       else if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();this.finishEditing(true);this.svg.focus({preventScroll:true});}
     });
@@ -654,17 +456,36 @@ export class GraphCanvas {
     this.container.append(input);this.positionEditor();this.paintSelection();input.focus({preventScroll:true});input.select();
   }
   positionEditor(){
-    const edit=this.editing;if(!edit)return;const node=this.nodesById.get(edit.id);if(!node)return;
+    const edit=this.editing;if(!edit)return;const node=this.labelTarget(edit.kind,edit.id);if(!node)return;
+    if(edit.kind!=='node'){
+      const {x,y,zoom}=this.view,edge=edit.kind==='edge';
+      const proxy=!edge&&this.graph.nodes.find(n=>n.collectionId===edit.id);
+      const frame=edge?null:proxy||groupGeometry(node,this.nodesById);
+      const anchor=edge?this.edgeElements.get(edit.id)?.geometry.label:frame;
+      if(!anchor)return;
+      const width=Math.min(this.container.clientWidth-12,clamp((frame?.w||frame?.width||220)*zoom,160,360));
+      const fontSize=clamp((edge?EDGE_FONT:GROUP_FONT)*zoom,13,22);
+      const height=fontSize*1.4+16;
+      const left=x+anchor.x*zoom+(edge?-width/2:proxy?0:10*zoom);
+      const top=y+anchor.y*zoom+(edge?0:proxy?proxy.height*zoom/2:20*zoom)-height/2;
+      Object.assign(edit.input.style,{left:clamp(left,6,this.container.clientWidth-width-6)+'px',
+        top:clamp(top,6,this.container.clientHeight-height-6)+'px',width:width+'px',height:height+'px',
+        fontSize:fontSize+'px',padding:'6px 8px',textAlign:edge||proxy?'center':'left'});
+      return;
+    }
     const zoom=this.view.zoom,appearance=nodeAppearance(node),colors=appearance||PALETTE[node.color]||PALETTE.mint;
+    const customPaint = node.appearance?.text || (node.appearance?.fill && colors.fill !== 'none');
+    const fill = colors.fill === 'none' ? 'var(--paper,#fffefb)' : colors.fill;
     Object.assign(edit.input.style,{left:`${this.view.x+node.x*zoom}px`,top:`${this.view.y+node.y*zoom}px`,width:`${(node.width||180)*zoom}px`,height:`${(node.height||72)*zoom}px`,
       fontSize:`${Math.max(10,(appearance?.fontSize||NODE_FONT)*zoom)}px`,fontWeight:appearance?.fontWeight??550,
       fontFamily:GRAPH_FONTS[appearance?.fontFamily]||GRAPH_FONTS.sans,fontStyle:appearance?.fontStyle||'normal',
       textDecoration:appearance?.textDecoration||'none',textAlign:{start:'left',end:'right'}[appearance?.textAlign]||(node.note?'left':'center'),
-      background:colors.fill==='none'?'var(--paper,#fffefb)':colors.fill,color:colors.text,
+      background:customPaint ? fill : `var(--graph-edit-fill,${fill})`,
+      color:customPaint ? colors.text : `var(--graph-edit-text,${colors.text})`,
       padding:`${Math.max(3,8*zoom)}px ${Math.max(4,10*zoom)}px`});
   }
   reconcileEditor(){
-    const edit=this.editing;if(!edit)return;const node=this.nodesById.get(edit.id);
+    const edit=this.editing;if(!edit)return;const node=this.labelTarget(edit.kind,edit.id);
     if(!node||this.options.readOnly?.()||edit.contextKey!==this.contextKey){this.finishEditing(false);return;}
     if(edit.input.sharedGraph)edit.input.sharedGraph.sync();
     else if(edit.input.value===edit.original&&node.label!==edit.original){edit.original=node.label;edit.input.value=node.label;}
@@ -672,10 +493,13 @@ export class GraphCanvas {
   }
   finishEditing(save=true,cancel=false){
     const edit=this.editing;if(!edit)return;this.editing=null;
-    const node=this.nodesById.get(edit.id),value=edit.input.value;
+    const node=this.labelTarget(edit.kind,edit.id),value=edit.input.value;
     edit.input.sharedGraph?.finish(save,cancel);
     edit.input.remove();this.nodeElements.get(edit.id)?.classList.remove('editing');
-    if(!edit.input.sharedGraph&&save&&!this.options.readOnly?.()&&edit.contextKey===this.contextKey&&node&&value!==node.label)this.options.onRename?.(edit.id,value);
+    if(!edit.input.sharedGraph&&save&&!this.options.readOnly?.()&&edit.contextKey===this.contextKey&&node&&value!==node.label){
+      if(edit.kind==='node')this.options.onRename?.(edit.id,value);
+      else this.options.onRenameLabel?.(edit.kind,edit.id,value,edit.original);
+    }
   }
   withAttachedNotes(ids,groupIds=[]){
     const targets=new Set(ids),groups=new Set(groupIds);
@@ -755,8 +579,7 @@ export class GraphCanvas {
         const edge=this.edgesById.get(ed.dataset.edge);
         const geometry=edge&&!edge.collectionBoundary&&edgeGeometry(edge,this.nodesById,this.edgeElements.get(edge.id)?.lane||0);
         if(geometry){
-          const curve=['polyline','straight'].includes(edge.lineType)?null:globalCurve(geometry,this.edgeElements.get(edge.id)?.path);
-          this.gesture={type:'route',edgeId:edge.id,screen,curve,t:curve&&nearestCurveParameter(curve,pos),patch:null};
+          this.gesture={type:'route',edgeId:edge.id,screen,...beginEdgeRoute(edge,geometry,pos,this.edgeElements.get(edge.id)?.path),patch:null};
         }
       }
     }
@@ -778,7 +601,7 @@ export class GraphCanvas {
     }
     else if(this.tool==='node'){this.options.onAdd?.(pos);}
     else if(this.connectFrom){this.connectFrom=null;this.renderGhost();this.paintSelection();}
-    else{if(!e.shiftKey)this.select([]);this.gesture={type:'box',screen,base:new Set(this.selection)};this.selectionRect=element('rect',{x:screen.x,y:screen.y,width:0,height:0,fill:'#25837415',stroke:'#258374','stroke-width':1,rx:2});this.overlay.append(this.selectionRect);}
+    else{if(!e.shiftKey)this.select([]);this.gesture={type:'box',screen,base:new Set(this.selection)};this.selectionRect=element('rect',{class:'graph-marquee',x:screen.x,y:screen.y,width:0,height:0,fill:'#25837415',stroke:'#258374','stroke-width':1,rx:2});this.overlay.append(this.selectionRect);}
     e.preventDefault();
   }
   move(e){
@@ -809,17 +632,7 @@ export class GraphCanvas {
     const edge=this.edgesById.get(gesture.edgeId);if(!edge)return;
     if(Math.hypot(screen.x-gesture.screen.x,screen.y-gesture.screen.y)>4){
       const geometry=edgeGeometry(edge,this.nodesById,this.edgeElements.get(edge.id)?.lane||0);
-      if(geometry){
-        const center=mixPoint(geometry.start,geometry.end,.5);
-        const offset=axis=>clamp(Math.round(pos[axis]-center[axis]),-EDGE_BEND_LIMIT,EDGE_BEND_LIMIT);
-        const point={x:offset('x'),y:offset('y')};
-        if(gesture.curve){
-          const [,first,second]=gesture.curve,[start,end]=[gesture.curve[0],gesture.curve[3]];
-          const current=[geometry.start,{x:first.x+geometry.start.x-start.x,y:first.y+geometry.start.y-start.y},
-            {x:second.x+geometry.end.x-end.x,y:second.y+geometry.end.y-end.y},geometry.end];
-          gesture.patch={curveControls:dragCurveControls(current,gesture.t,pos),waypoints:[],bend:null};
-        }else gesture.patch={bend:point,waypoints:[],curveControls:null,...(edge.lineType==='straight'?{lineType:'polyline'}:{})};
-      }
+      if(geometry)gesture.patch=edgeRoutePatch(edge,geometry,gesture,pos);
     }else gesture.patch=null;
     this.svg.toggleAttribute('data-routing',!!gesture.patch);
     this.redrawEdge(edge);this.renderEndpointHandles();
@@ -913,7 +726,13 @@ export class GraphCanvas {
     if(n?.dataset.nameRouter){this.options.onFollowRouter?.(n.dataset.node);return;}
     if(this.options.readOnly?.())return;
     const edge=target.closest('[data-edge]');
-    if(n)this.editNode(n.dataset.node);else if(edge)this.options.onEdgeEdit?.(edge.dataset.edge);else this.options.onAdd?.(this.getPoint(e));
+    // The transparent header spans the whole frame for dragging. Only the
+    // actual title edits text. Double-clicking blank space still adds a node.
+    const group=target.closest('[data-group-grab="title"]')?.closest('[data-group]');
+    if(n)this.editNode(n.dataset.node);
+    else if(edge)this.editEdge(edge.dataset.edge);
+    else if(group)this.editGroup(group.dataset.group);
+    else this.options.onAdd?.(this.getPoint(e));
   }
   wheel(e){e.preventDefault();if(e.ctrlKey||e.metaKey)this.zoom(Math.exp(-e.deltaY*.006),this.getScreen(e));else{this.view.x-=e.deltaX;this.view.y-=e.deltaY;this.transform();}}
   renderGhost(){
@@ -927,7 +746,9 @@ export class GraphCanvas {
     this.world.append(element('path',{d,class:'ghost-edge',fill:'none',stroke:'#258374','stroke-width':1.7,'stroke-dasharray':'6 5','pointer-events':'none'}));
   }
   setPeers(peers,myId,docId){
-    this.peers=peers.filter(p=>p.clientId!==myId&&p.docId===docId&&(!p.surface||p.surface==='graph'));
+    const next=peers.filter(p=>p.clientId!==myId&&p.docId===docId&&(!p.surface||p.surface==='graph'));
+    if(this.peers?.length===next.length&&next.every((p,i)=>p===this.peers[i]))return;
+    this.peers=next;
     this.renderPeers();
   }
   renderPeers(){drawGraphPeers(this);}

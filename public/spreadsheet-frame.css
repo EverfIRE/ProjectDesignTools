@@ -4,3 +4,10 @@ html,body,#sheet{background:var(--w-surface,#fff);color:var(--w-text,#202632)}
 body.dark{background:var(--w-surface,#171923);color:var(--w-text,#e5e7eb)}
 body{--paper:var(--w-surface,#fff);--ink:var(--w-text,#202632);--muted:var(--w-muted-text,#68758a);--line:var(--w-border,#dce2eb);--accent:var(--w-primary,#3469d5)}
 #sheet-error{background:var(--w-warning-soft,#fff3dc);color:var(--w-warning,#713e03);border-color:var(--w-border,#d99e42)}
+.peer-layer{z-index:12}
+.peer-layer .peer-selection{border-radius:1px}
+.peer-layer .peer-selection.is-editing{border-width:3px;background:color-mix(in srgb,var(--peer) 12%,transparent)}
+
+:root[data-wenshu-theme] .peer-label{color:var(--w-text);background:var(--w-elevated);border-inline-start:4px solid var(--peer);box-shadow:0 0 0 1px var(--w-border)}
+:root[data-wenshu-theme] .peer-selection{box-shadow:0 0 0 1px var(--w-surface)}
+:root[data-wenshu-theme] :is(input,textarea,select){color-scheme:inherit;caret-color:var(--w-text);accent-color:var(--w-primary)}

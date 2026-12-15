@@ -45,6 +45,16 @@ codex plugin marketplace add EverfIRE/ProjectDesign --ref main
 
 调用 `workspace` 查找工程，`join_project` 加入后可用 `save_file` 下载附件、完整 ZIP、JSON、电子表格或截图。下载保存至 `connection` 返回的 `downloadRoot`。默认是当前用户的 `Downloads/Luojian`，已有 `fileRoot` 时沿用该目录。默认下载目录不会被用作上传来源。
 
+## 使用本机络简昵称署名
+
+普通项目默认使用运行 MCP 的电脑登录名。若在络简网页中使用了自定义昵称，点击侧栏中的昵称，选择「导出 MCP 署名」。在接入包目录执行以下命令，替换为下载文件的实际路径。
+
+```powershell
+node third-party/luojian-mcp/dist/server.cjs --import-nickname "C:/Users/你的用户名/Downloads/luojian-mcp-nickname.json"
+```
+
+导入只保存昵称。重启 MCP 后重新加入工程，即可用该昵称署名。网页改名后可重新导入。在本机配置中显式填写的个人昵称优先于导入的昵称。WPS 和现有工程会话使用服务器确认的署名。
+
 ## 本机配置
 
 将 UTF-8 JSON 放在当前用户的 `~/.config/luojian-mcp/config.json`，Windows 下为 `%USERPROFILE%\.config\luojian-mcp\config.json`。把这个文件放在仓库和交换目录之外，仅允许本人访问。不要把密码、会话值或配置文件发给 AI。修改后重启 MCP 进程或新开 Codex 任务。

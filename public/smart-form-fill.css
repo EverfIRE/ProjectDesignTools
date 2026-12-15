@@ -50,6 +50,7 @@ body { margin: 0; }
 }
 
 .sf-title h1 {
+  color: var(--w-heading-text, var(--sf-ink));
   margin: 0;
   font-size: clamp(1.65rem, 4.5vw, 2.25rem);
   line-height: 1.3;
@@ -107,6 +108,7 @@ legend { padding: 0; }
 }
 
 input, select, textarea, button { font: inherit; }
+.sf-control::placeholder { color: var(--sf-muted); opacity: 1; }
 .sf-control {
   display: block;
   width: 100%;
@@ -126,7 +128,7 @@ textarea.sf-control { min-height: 6rem; resize: vertical; line-height: 1.55; }
 .sf-sheet .sd-barcode-dialog > header { gap: 8px; }
 .sf-sheet .sd-barcode-image-button { display: flex; align-items: center; }
 input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
-  outline: 2px solid var(--sf-accent);
+  outline: 2px solid var(--w-focus, var(--sf-accent));
   outline-offset: 2px;
 }
 .sf-choice-list { display: grid; gap: 7px; }

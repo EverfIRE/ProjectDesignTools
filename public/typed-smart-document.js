@@ -1,3 +1,4 @@
+import {mergeSmartDocument} from './core/smart-document-merge.js';
 import {mountSmartDocumentEditor} from './smart-document-editor.js';
 import {applySmartDocumentOperations,normalizeSmartDocument} from './core/smart-document.js';
 import {resolveTypedPage} from './core/typed-pages.js';
@@ -18,7 +19,7 @@ const copy=value=>structuredClone(value),same=(a,b)=>JSON.stringify(a)===JSON.st
 
 /** One persistence boundary for dedicated pages, independent resources and embedded editors. */
 export function mountSmartDocumentHost(container,{session,pageId,resourceId:requestedResourceId,commit,mountEditor=mountSmartDocumentEditor,
- persist=(ops,{contactReminders}={})=>commitAutomation({session,ops,commit,contactReminders}),readSource,readConfirmed,persistDocument,contactReminderSourceId,getRelationSourceHistory,
+ persist=(ops,{contactReminders}={})=>commitAutomation({session,ops,commit,contactReminders,sharedSmartTable:true}),readSource,readConfirmed,persistDocument,contactReminderSourceId,getRelationSourceHistory,
  initialTableId,initialViewId,autosaveRichText=true,onClose=()=>{},onState=()=>{},onMessage=()=>{},confirmLeave=message=>window.confirm(message)}={}){
  const origin=captureResourceSession(session);
  const personInfoReader=createProjectSmartPersonInfoReader(session,origin);
@@ -41,6 +42,19 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
  let cellSave=null, relationSources=new Map(), cloudRelations, checkEnterpriseTemplateIdentity;
  const reminderSourceId=persistDocument?contactReminderSourceId:resourceId&&`resource:${resourceId}`;
  const {homeModule,block,page}=initial.source??{};
+ const shared=origin.shared&&(!homeModule||autosaveRichText);
+ const presence=shared&&session.claimPresence?{session,resourceId,pageId:pageId||page?.id,blockId:block?.id,homeModuleId:homeModule?.id}:undefined;
+ function discardForRemote(){
+  if(!canClose()||disposed)return;
+  if(!confirmLeave('采用最新版本会丢弃这份智能表格的所有未保存输入。需要保留时请先取消并导出草稿。继续吗？'))return;
+  const current=read();
+  base=copy(current.document);mounted.destroy();mount(current);onMessage('');
+ }
+ function showConflict(error){
+  const message=error.message||'智能表格已有新的修改。你的草稿已保留。';
+  mounted?.showConflict?.(message);
+  onMessage(message,true);
+ }
  const notificationSourceId=resourceId?`resource:${resourceId}`:homeModule&&block?`home:${homeModule.id}:${block.id}`:reminderSourceId;
  const messageSourceId=homeModule&&block&&!autosaveRichText?undefined:notificationSourceId;
  const delayWatch=new AbortController(), delayTimers=new Set();
@@ -162,7 +176,7 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
   const {requestId,value,hasContactReminders,workdayCalendarOnly,outcome}=pending;
   const queued=isQueued(requestId), rejected=outcome?.status==='rejected';
   if(hasContactReminders&&queued)return;
-  if(!rejected&&(outcome?.status==='ack'||same(confirmed(),value))){
+  if(!rejected&&(outcome?.status==='ack'||same(confirmed(),pending.submitted))){
    const contactReminder=isReminderSession()?outcome?.contactReminder:undefined;
    keepContactReminderReceipt(contactReminder);
    base=copy(value);pending=null;
@@ -182,8 +196,15 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
   const current=read();if(!session.writable)throw new Error('当前没有编辑权限，草稿可导出保存。');
   if(!mounted?.hasOpenRichText?.())reconcilePending();
   if(saving||pending)throw waitingError();
-  if(!same(current.document,base))throw new Error('这份智能表格已被其他操作修改，请导出草稿后重新打开。');
-  const document=normalizeSmartDocument(value);if(same(document,base))return;
+  const document=normalizeSmartDocument(value);
+  const changed=!same(current.document,base);
+  if(changed&&!shared)throw new Error('这份智能表格已被其他操作修改，请导出草稿后重新打开。');
+  if(same(document,base))return;
+  let submitted=document;
+  if(changed){
+   try{submitted=mergeSmartDocument(base,current.document,document);}
+   catch(error){showConflict(error);throw error;}
+  }
   let reminderOptions;
   if(contactRemindersAvailable&&contactReminders?.length){
    if(!isReminderSession())throw new Error('当前 WPS 账号或工程会话已改变，请重新打开智能表格。');
@@ -193,9 +214,9 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
   }
   saving=true;onState();
   try{
-   const result=await persistValue(document,base,reminderOptions);
+   const result=await persistValue(submitted,current.document,reminderOptions);
    if(result.status!=='saved'){
-    pending={value:copy(document),requestId:result.requestId,hasContactReminders:!!reminderOptions,workdayCalendarOnly};
+    pending={value:document,submitted,requestId:result.requestId,hasContactReminders:!!reminderOptions,workdayCalendarOnly};
     throw Object.assign(new Error('保存仍在等待确认，当前草稿已保留；收到确认前不会重复提交。'),
      reminderOptions||workdayCalendarOnly?{code:'SAVE_PENDING'}:{});
    }
@@ -460,7 +481,17 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
    if (result.fillTicket) link.hash += `/${result.fillTicket}`;
    return { ...result, shareUrl, ...(settings.action === 'ticket' ? { url: link.href } : {}) };
   } : undefined;
-  mounted=mountEditor(container,{document:base,title:current.title,initialTableId,initialViewId,editable:session.writable,actor:session.nickname||'',actorContact:smartProjectActorContact(session),readViewerContactId,onSave:save,autosave:true,beforeClose:canClose,onClose:()=>{disposed=true;stopDelayWatch();stopSaveObserver();contactReminderReceipts.clear();cloudRelations?.destroy();onClose();},onState,signatureLibraryKey,
+  // The session can rebase an in-flight save before its acknowledgement. Let
+  // the state finish committing its own snapshot, then project the latest
+  // revision onto any newer inputs and onto the undo/redo history.
+  let editorBusy=false;
+  function editorState(value){
+   const finished=editorBusy&&!value.busy;
+   editorBusy=value.busy;
+   onState(value);
+   if(shared&&finished)refreshAfterDismiss();
+  }
+  mounted=mountEditor(container,{presence,retryRemote:refreshAfterDismiss,discardForRemote,document:base,title:current.title,initialTableId,initialViewId,editable:session.writable,actor:session.nickname||'',actorContact:smartProjectActorContact(session),readViewerContactId,onSave:save,autosave:true,beforeClose:canClose,onClose:()=>{disposed=true;stopDelayWatch();stopSaveObserver();contactReminderReceipts.clear();cloudRelations?.destroy();onClose();},onState:editorState,signatureLibraryKey,
    onAddressPickerDismiss:refreshAfterDismiss,onRichTextDismiss:refreshAfterDismiss,fieldTemplateStorageKey,checkFieldTemplateAccess,...notificationOptions,...wpsOptions,
    formPublication, buttonDelays, resolveRelationSource, resolveWpsRelationSource, listRelationSources, relationSourceUrl, wpsRelationSources:cloudRelations,
    smartImportTargetId: notificationSourceId, getSmartImportProject: () => {
@@ -480,7 +511,7 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
  }
  mount(initial);
  if(session.callbacks)stopSaveObserver=observePersistenceOutcomes(session,outcome=>{
-  if((pending?.hasContactReminders||pending?.workdayCalendarOnly)&&pending.requestId===outcome.opId&&matchesResourceSession(session,origin))
+  if(pending&&pending.requestId===outcome.opId&&matchesResourceSession(session,origin))
    pending.outcome={status:outcome.status,contactReminder:outcome.contactReminder};
  });
  function refresh(){
@@ -504,7 +535,16 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
   mounted.setActorContact?.(smartProjectActorContact(session));
   if(lastTitle!==current.title){lastTitle=current.title;mounted.setTitle?.(current.title);}
   if(dialogOpen||cellSave||saving||mounted.isBusy?.()||pending)return;
-  if(same(current.document,base)){refreshRelationSources(mounted.getDocument?.()??base);return;}
+  if(same(current.document,base)){mounted.showConflict?.('');refreshRelationSources(mounted.getDocument?.()??base);return;}
+  if(shared&&mounted.receiveRemote){
+   try{
+    if(!mounted.receiveRemote(current.document))return;
+    base=copy(current.document);
+    mounted.showConflict?.('');onMessage('');
+    refreshRelationSources(mounted.getDocument?.()??base);
+   }catch(error){showConflict(error);}
+   return;
+  }
   if(mounted.isDirty()){onMessage('这份智能表格已有新的修改。你的草稿已保留；请先导出，再重新打开查看最新内容。',true);return;}
   const notificationFilter=mounted.openNotificationFilter?.();
   base=copy(current.document);mounted.destroy();mount(current);onMessage('');

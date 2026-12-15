@@ -41,7 +41,7 @@
 :is(.sd-time-picker, .sd-date-picker) [data-time-picker-part] + [data-time-picker-part] { border-inline-start: 1px solid var(--sd-line, #dbe1e5); }
 :is(.sd-time-picker, .sd-date-picker) [data-time-picker-option] { flex: 0 0 28px; padding: 0 2px; }
 :is(.sd-time-picker, .sd-date-picker) [data-time-picker-option][aria-pressed=true] {
-  background: var(--sd-active, #e8f4ed);
+  background: var(--sd-green-soft, #e8f4ed);
   color: var(--sd-green, #287f61);
   font-weight: 600;
 }

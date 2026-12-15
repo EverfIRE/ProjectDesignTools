@@ -69,7 +69,7 @@ export function rewriteProjectMedia(project, mapping, assetIds = new Map()) {
     if (['markdown', 'callout'].includes(block.type)) block.content = rewriteMarkdownDestinations(block.content, mapping);
     if (assetIds.has(block.assetId)) block.assetId = assetIds.get(block.assetId);
     const url = OWN_ASSET.exec((block.url || '').split(/[?#]/, 1)[0]);
-    if (['image', 'video'].includes(block.type) && url) block.assetId = url[2];
+    if (['image', 'video', 'model'].includes(block.type) && url) block.assetId = url[2];
   }
   return result;
 }
@@ -125,7 +125,7 @@ export async function prepareProjectBackup({ snapshot, media, publicDir, appVers
     portableMapping.set(ref.original, `../${asset.path}${ref.suffix}`); portableMapping.set(ref.url, `../${asset.path}${ref.suffix}`); portableMapping.set(ref.pathname, `../${asset.path}`);
   }
   for (const block of projectContentBlocks(project)) {
-    if (['image', 'video'].includes(block.type) && block.assetId && !block.url && !assets.some(asset => asset.id === block.assetId)) throw new BackupError(409, 'BACKUP_MEDIA_MISSING', `内容块引用的媒体 ${block.assetId} 不存在`);
+    if (['image', 'video', 'model'].includes(block.type) && block.assetId && !block.url && !assets.some(asset => asset.id === block.assetId)) throw new BackupError(409, 'BACKUP_MEDIA_MISSING', `内容块引用的媒体 ${block.assetId} 不存在`);
   }
   const boardError = boardAssetError(project, id => pinnedAssets.get(id));
   if (boardError) throw new BackupError(409, 'BACKUP_MEDIA_INVALID', boardError);
@@ -146,11 +146,9 @@ export async function prepareProjectBackup({ snapshot, media, publicDir, appVers
     await addText('project.json', `${JSON.stringify(compactProject(project))}\n`);
     for (const page of project.pages) portableMapping.set(`#/page/${page.id}`, `${page.id}.md`);
     for (const page of project.pages) {
-      const readable = { ...page, blocks: page.blocks.map(block => {
-        const doc = block.type === 'diagram' && project.documents.find(item => item.id === block.docId);
-        return doc ? { ...block, type: 'markdown', content: `[查看图表源文件：${doc.id}](<../diagrams/${doc.id}.mmd>)` } : block;
-      }) };
-      const markdown = rewriteMarkdownDestinations(pageToMarkdown(readable, project), portableMapping);
+      const markdown = pageToMarkdown(page,project,{
+        archive:true,rewriteLinks:body=>rewriteMarkdownDestinations(body,portableMapping)
+      });
       await addText(`pages/${page.id}.md`, markdown);
     }
     for (const doc of project.documents) await addText(`diagrams/${doc.id}.mmd`, doc.mode === 'text' ? doc.source : `${serializeMermaid(doc.graph)}\n`);

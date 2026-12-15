@@ -112,7 +112,7 @@ test('changing the homepage graph source refreshes its open action and blank hit
   choose('flow');
   assert.equal(retained.modules.find(item => item.id === graph.id).block.docId, 'flow');
   assert.match(h.root.innerHTML, /data-graph-link="flow"/);
-  const preview = () => /data-home-module="home_graph"[\s\S]*?<div class="home-module-preview([^>]*)>/.exec(h.root.innerHTML)?.[1];
+  const preview = () => /data-home-module="home_graph"[\s\S]*?<div class="home-module-body"([^>]*)>/.exec(h.root.innerHTML)?.[1];
   assert.doesNotMatch(preview(), /\binert\b/);
   assert.match(h.root.innerHTML, /data-home-module="home_graph"[^>]*data-home-selected="true"/);
   choose('');

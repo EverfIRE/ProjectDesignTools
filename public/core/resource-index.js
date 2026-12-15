@@ -1,4 +1,5 @@
 /** Read-only discovery of saved project resources. No rendering or formula/code execution. */
+import { BOARD_TEXT_FIELDS } from './visual-board.js';
 import { isSmartRichText, plainSmartRichText } from './smart-document-rich-text.js';
 import { embeddedMedia, isEmbeddedMedia, projectOwnedMediaId } from './embedded-media.js';
 import { safeUrl } from './wiki-url.js';
@@ -82,23 +83,37 @@ function smartTableData(document) {
     }))}};
 }
 
+function boardTextPreview(item) {
+  const style = {};
+  for (const key of BOARD_TEXT_FIELDS) if (Object.hasOwn(item,key)) style[key]=item[key];
+  if (item.kind==='note' && item.plain) style.plain=true;
+  return style;
+}
+
 function visualBoardData(board) {
   // Keep all authored text searchable, but bound the work and memory of each thumbnail.
   const search = [], elements = [];
-  const counts = {note: 0, frame: 0, edge: 0, stroke: 0, media: 0};
-  const limits = {note: 24, frame: 8, edge: 32, stroke: 16, media: 24};
-  let videos = 0;
+  const counts = {note: 0, frame: 0, edge: 0, stroke: 0, media: 0, videoLink: 0};
+  const limits = {note: 24, frame: 8, edge: 32, stroke: 16, media: 24, videoLink: 24};
+  let videos = 0, plain = 0;
   for (const item of list(board?.elements)) {
     if (!Object.hasOwn(counts, item?.kind)) continue;
     const {id, kind, x, y, w, h} = item;
+    if (kind === 'edge' && item.label) search.push(text(item.label));
     if (kind === 'note' || kind === 'frame') search.push(text(kind === 'note' ? item.text : item.title));
     if (kind === 'media') {
       search.push(text(item.name), text(item.mime));
       if (text(item.mime).startsWith('video/')) videos++;
     }
+    if (kind === 'videoLink') search.push(text(item.url));
+    if (kind==='note' && item.plain) plain++;
     if (++counts[kind] > limits[kind]) continue;
     if (kind === 'edge') {
-      elements.push({kind, id, from: item.from, to: item.to});
+      const preview = {kind, id, ...boardTextPreview(item), from: item.from, to: item.to};
+      for (const key of ['lineType','sourcePort','targetPort','style','direction','stroke','bend','waypoints','curveControls'])
+        if (Object.hasOwn(item,key)) preview[key] = structuredClone(item[key]);
+      if (item.label) preview.label = compact(item.label, 100);
+      elements.push(preview);
     } else if (kind === 'stroke') {
       const source = list(item.points), length = Math.min(64, source.length);
       const points = Array.from({length}, (_, index) => {
@@ -106,17 +121,20 @@ function visualBoardData(board) {
         return list(point).slice(0, 3);
       }).filter(point => point.length >= 2 && point.every(Number.isFinite));
       if (points.length) elements.push({kind, id, points, color: color(item.color), width: Number.isFinite(item.width) ? item.width : 3});
+    } else if (kind === 'videoLink') {
+      if ([x,y,w,h].every(Number.isFinite)) elements.push({kind,id,x,y,w,h,url:item.url});
     } else if (kind === 'media') {
       if ([x, y, w, h].every(Number.isFinite)) elements.push({kind, id, x, y, w, h, assetId: item.assetId, mime: text(item.mime),
         name: compact(item.name, 80), ...(item.previewId ? {previewId: item.previewId, previewIndex: item.previewIndex} : {})});
     } else if ([x, y, w, h].every(Number.isFinite)) {
-      elements.push({kind, id, x, y, w, h, ...(kind === 'frame' ? {title: compact(item.title, 80)}
+      elements.push({kind, id, x, y, w, h, ...boardTextPreview(item), ...(kind === 'frame' ? {title: compact(item.title, 80)}
         : {text: text(item.text).slice(0, 180), ...(item.color ? {color: color(item.color)} : {})})});
     }
   }
   const images = counts.media - videos;
+  videos += counts.videoLink;
   const summary = [images && `${images} 张图片`, videos && `${videos} 个视频`,
-    counts.note && `${counts.note} 张便签`, counts.frame && `${counts.frame} 个分组`,
+    plain && `${plain} 段文字`, counts.note > plain && `${counts.note - plain} 张便签`, counts.frame && `${counts.frame} 个分组`,
     counts.edge && `${counts.edge} 条连线`, counts.stroke && `${counts.stroke} 条笔画`].filter(Boolean).join(' · ') || '暂无元素';
   return {search, summary, preview: {type: 'visualBoard', elements}};
 }

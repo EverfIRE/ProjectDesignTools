@@ -54,7 +54,7 @@ async function launch(t,{local=false}={}) {
     try { await Promise.all([send('Page.reload'), loaded.promise]); }
     finally { unsubscribe(); clearTimeout(timer); }
   }
-  return {send, evaluate, wait, poll, reload};
+  return {send, evaluate, wait, poll, reload, cdp, sessionId};
 }
 
 // 在画布中心派发一次完整指针手势（按下→抬起），可带位移形成拖拽。
@@ -78,6 +78,16 @@ async function createBoardPage(b) {
 test('board page renders tools, adds notes, moves them and persists through resource:update', {skip: !executable, timeout: 65000}, async t => {
   const b = await launch(t);
   const pageId = await createBoardPage(b);
+
+  const title=documentTitle=>b.evaluate(`(()=>{const title=document.querySelector('.top-breadcrumb [data-resource-title=page]');
+    const canvas=document.querySelector('.board-canvas');window.sameBoard=canvas;
+    title.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+    const form=document.querySelector('#rename-resource-form');
+    if(form?.querySelector('input')!==document.activeElement)return false;
+    document.activeElement.value=${JSON.stringify(documentTitle)};form.requestSubmit();return true;})()`);
+  assert.equal(await title('更新白板标题'),true);
+  await b.poll(`(async()=>{const p=await WenShu.call('project.get');return p.pages.find(p=>p.id===${JSON.stringify(pageId)}).title==='更新白板标题'&&!document.querySelector('#rename-resource-form');})()`);
+  assert.equal(await b.evaluate("sameBoard===document.querySelector('.board-canvas')"),true);
 
   // 工具条与新建入口
   await b.wait(`document.querySelector('.board-tools .board-tool[data-tool="select"]')`);
@@ -335,11 +345,7 @@ test('read-only board permits inspection and zoom, never drawing, typing or dele
   assert.deepEqual(await b.evaluate("(async()=>{await reader.save();return [reader.isDirty(),writes]})()"), [false, 0]);
 });
 
-test('dropping a WebM and animated GIF, pasting a PNG, viewing originals and reloading retain media and aspect ratios', {skip: !executable, timeout: 60000}, async t => {
-  const b = await launch(t), page = await createBoardPage(b);
-  const {frame, tool, key, rect, drag, persisted} = boardDriver(b, page);
-  // Produce two real GIF frames and a short WebM locally without external codecs or network access.
-  const drop = async () => {
+const recordWebM = async (solidAfterFirst=false) => {
     const canvas = document.createElement('canvas');
     canvas.width = 160; canvas.height = 90;
     const ctx = canvas.getContext('2d');
@@ -352,11 +358,20 @@ test('dropping a WebM and animated GIF, pasting a PNG, viewing originals and rel
     const stopped = new Promise(resolve => { recorder.onstop = resolve; });
     await new Promise(resolve=>{recorder.onstart=resolve;recorder.start();track.requestFrame();ctx.fillRect(0,0,160,90);});
     for (let i = 0; i < 12; i++) {
-      track.requestFrame();ctx.fillStyle = i % 2 ? '#ff9922' : '#1b7562';
+      track.requestFrame();ctx.fillStyle = solidAfterFirst||i % 2 ? '#ff9922' : '#1b7562';
       ctx.fillRect(0, 0, 160, 90);
       await new Promise(resolve => setTimeout(resolve, 95));
     }
     recorder.stop(); await stopped; stream.getTracks().forEach(track => track.stop());canvas.remove();
+    return chunks;
+};
+
+test('dropping a WebM and animated GIF, pasting a PNG, viewing originals and reloading retain media and aspect ratios', {skip: !executable, timeout: 60000}, async t => {
+  const b = await launch(t), page = await createBoardPage(b);
+  const {frame, tool, key, rect, drag, persisted} = boardDriver(b, page);
+  // Produce two real GIF frames and a short WebM locally without external codecs or network access.
+  const drop = async () => {
+    const chunks = await recordWebM();
     const bytes = '47494638396101000100800000ff00000000ff21ff0b4e45545343415045322e300301000000' +
       '21f904000f0000002c000000000100010000020244010021f904000f0000002c00000000010001000002024c01003b';
     const dt = new DataTransfer();
@@ -364,7 +379,7 @@ test('dropping a WebM and animated GIF, pasting a PNG, viewing originals and rel
     dt.items.add(new File(chunks, '画面.webm', {type:'video/webm'}));
     document.querySelector('.board-canvas').dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:dt, clientX:700, clientY:440}));
   };
-  await b.evaluate('(' + drop.toString() + ')()');
+  await b.evaluate('(()=>{const recordWebM='+recordWebM.toString()+';return ('+drop.toString()+')()})()');
   const both = await persisted('els.length===2');
   assert.deepEqual(both.map(el => el.mime), ['image/gif','video/webm']);
   assert.equal(both[0].previewId, both[1].previewId);
@@ -481,3 +496,320 @@ test('board benchmark imports, pans, zooms and reopens a large local collection'
       assert.equal(await b.evaluate("document.querySelectorAll('.board-view img,.board-view video').length"), 0);
     }
   });
+
+test('board link handles, label, styles and focus on selected content survive save and reload', {skip: !executable,timeout:65000}, async t => {
+  const b = await launch(t), page = await createBoardPage(b);
+  const {tool,key,rect,drag,frame,persisted} = boardDriver(b,page);
+  const view = await rect('.board-canvas');
+  const x = Math.round(view.x+view.width/2), y = Math.round(view.y+view.height/2);
+  const left = {x:x-240,y}, right = {x:x+240,y}, other = {x:x+240,y:y+240};
+  for (const point of [left,right,other]) {await tool('note');await drag(point);}
+  await tool('edge');await drag({x:left.x+110,y},{x:left.x,y:y-79});
+  await persisted('els.length===4 && els[3].from===els[3].to && els[3].sourcePort==="right" && els[3].targetPort==="top"');
+  await tool('undo');await persisted('els.length===3');
+  await tool('edge');await drag(left,right);
+  await persisted('els.length === 4');
+  const format = async (key,value) => {
+    const input = '[data-edge-field="'+key+'"]';
+    assert.ok((await rect(input)).width>0,input);
+    await b.evaluate(`{const el=document.querySelector('${input}');el.value='${value}';el.dispatchEvent(new Event('change',{bubbles:true}));}`);
+    await frame();
+  };
+  await format('style','dashed');await format('direction','both');await format('stroke','#cc1122');
+  await format('lineType','curve');
+  await drag({x,y});await drag({x,y},{x,y},2);
+  await b.wait("document.activeElement.matches('.board-edit-input[aria-label=编辑连线说明]')");
+  await b.send('Input.insertText',{text:'依赖'});await key('Enter');
+  await drag({x,y},{x,y:y+110});
+  const curved = (await persisted('els[3].curveControls?.length === 2 && els[3].label === "依赖"'))[3];
+  assert.deepEqual([curved.style,curved.direction,curved.stroke],['dashed','both','#cc1122']);
+  await tool('reset-edge');
+  await format('lineType','straight');
+  await drag({x,y},{x,y:y+110});
+  await persisted('els[3].lineType==="polyline"&&els[3].bend?.y===110');
+  await drag({x:right.x-110,y},{x:other.x-107,y:other.y});
+  const edited = await persisted('els[3].to===els[2].id&&els[3].targetPort==="left"');
+  await tool('reverse-edge');
+  await persisted('els[3].from===els[2].id&&els[3].sourcePort==="left"');
+  await tool('undo');
+  assert.deepEqual(await persisted('els[3].from===els[0].id'),edited);
+  await drag(left);
+  await tool('fit');await frame();
+  assert.ok(parseInt(await b.evaluate("document.querySelector('.board-zoom').textContent"))>100);
+  await drag({x,y},{x,y},2);
+  assert.equal(await b.evaluate("document.activeElement.getAttribute('aria-label')"),'编辑便签文本');
+  await key('Escape');await key('Escape');await key('1');
+  assert.equal(await b.evaluate("document.querySelector('.board-zoom').textContent"),'100%');
+  await b.reload();await b.wait("document.querySelector('.board-canvas')?.height>0");
+  assert.deepEqual(await persisted('els.length===4'),edited);
+});
+
+test('board reacts to live theme changes while editing and partially enclosed notes are selectable', {skip: !executable, timeout:60000}, async t=>{
+  const b=await launch(t), page=await createBoardPage(b);
+  const {tool,drag,frame,rect,key,persisted,click}=boardDriver(b,page);
+  const view=await rect('.board-canvas'), x=Math.round(view.x+view.width/2), y=Math.round(view.y+view.height/2);
+  await tool('note');await drag({x,y});
+  const [note]=await persisted('els.length===1');
+  assert.equal(note.color,undefined);
+  const theme=async id=>{
+    await b.evaluate(`(async()=>{const {applyTheme}=await import('/theme-runtime.js'),{THEME_PRESETS}=await import('/core/theme.js');
+      applyTheme(THEME_PRESETS.find(p=>p.id==='${id}').theme,document);return true;})()`);
+    await frame();
+  };
+  const sample=()=>b.evaluate(`(()=>{const canvas=document.querySelector('.board-canvas');
+    return [...canvas.getContext('2d').getImageData(${x-view.x+40},${y-view.y+30},1,1).data]})()`);
+  assert.deepEqual(await sample(),[255,240,168,255]);
+  await key('Escape');
+  await drag({x:x+160,y:y+130},{x:x+100,y:y+68});
+  await key('Enter');
+  await b.send('Input.insertText',{text:'主题切换中的草稿'});
+  await theme('slate-dark');
+  assert.deepEqual(await sample(),[35,48,61,255]);
+  if(process.env.LUOJIAN_COLLAB_IMAGES){
+    const {writeFile}=await import('node:fs/promises');
+    await writeFile(path.join(process.env.LUOJIAN_COLLAB_IMAGES,'theme-board.png'),Buffer.from((await b.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  }
+  assert.deepEqual(await b.evaluate(`(()=>{const input=document.querySelector('.board-edit-input'),stage=getComputedStyle(document.querySelector('.board-stage'));
+    return [stage.backgroundColor,stage.backgroundImage.includes('rgb(52, 70, 86)'),input.value,input===document.activeElement,getComputedStyle(input).color]})()`),
+    ['rgb(23, 34, 45)',true,'主题切换中的草稿',true,'rgb(228, 237, 246)']);
+  await key('Escape');
+  await click('[data-color="#cde9ff"]');
+  assert.deepEqual(await sample(),[205,233,255,255]);
+  await theme('wenshu-green');
+  assert.deepEqual(await sample(),[205,233,255,255]);
+  assert.deepEqual(await persisted('els[0]?.color==="#cde9ff"'),[{...note,color:'#cde9ff'}]);
+});
+
+test('board library thumbnails repaint in place while PNG export keeps the original palette', {skip: !executable, timeout:60000}, async t=>{
+  const b=await launch(t), page=await createBoardPage(b);
+  const {tool,persisted}=boardDriver(b,page);
+  await tool('note');await canvasGesture(b);
+  await persisted('els.length===1');
+  const colors=await b.evaluate(`(async()=>{
+    const {mountResourceLibrary}=await import('/resource-library.js');
+    const {applyTheme}=await import('/theme-runtime.js'),{THEME_PRESETS}=await import('/core/theme.js');
+    const {boardPNG}=await import('/board/board-render.js');
+    const project=await WenShu.call('project.get'),container=document.createElement('div');
+    const library=mountResourceLibrary(container,{project,initialState:{view:'grid'}});
+    const canvas=container.querySelector('[data-resource-board]');
+    const sample=c=>[...c.getContext('2d').getImageData(c.width/2,c.height/2,1,1).data];
+    const light=sample(canvas);
+    applyTheme(THEME_PRESETS.find(p=>p.id==='slate-dark').theme,document);
+    const dark=sample(canvas);
+    const image=await createImageBitmap(await boardPNG(project.resources.find(r=>r.type==='visualBoard').board.elements));
+    const output=document.createElement('canvas');output.width=image.width;output.height=image.height;
+    output.getContext('2d').drawImage(image,0,0);image.close();library.destroy();
+    return [light,dark,sample(output)];
+  })()`);
+  assert.deepEqual(colors,[[255,240,168,255],[35,48,61,255],[255,240,168,255]]);
+});
+
+test('one-pixel marquee selects a note edge, Shift adds and Escape restores the former selection', {skip:!executable, timeout:60000},async t=>{
+  const b=await launch(t),page=await createBoardPage(b);
+  const {tool,drag,key,frame,rect}=boardDriver(b,page);
+  const view=await rect('.board-canvas'),x=Math.round(view.x+view.width/2),y=Math.round(view.y+view.height/2);
+  for(const dx of [-200,200]) {await tool('note');await drag({x:x+dx,y});}
+  await key('Escape');
+  await drag({x:x-89,y},{x:x-90,y});
+  const selection=()=>b.evaluate(`(()=>{const context=document.querySelector('.board-context');
+    return context.hidden?'none':context.querySelector('.board-selection-count').textContent||'single'})()`);
+  assert.equal(await selection(),'single');
+  const shift=(type,dx)=>b.send('Input.dispatchMouseEvent',{type,x:x+dx,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1,modifiers:8});
+  await shift('mousePressed',40);await shift('mouseMoved',100);
+  await key('Escape');await shift('mouseReleased',100);await frame();
+  assert.equal(await selection(),'single');
+  await shift('mousePressed',40);await shift('mouseMoved',100);await shift('mouseReleased',100);await frame();
+  assert.equal(await selection(),'已选 2');
+});
+
+test('pasted video links refresh their preview, resume privately and use restricted inline players',
+  {skip:!executable,timeout:60000},async t=>{
+  const b = await launch(t), page = await createBoardPage(b);
+  const {frame,rect,drag,click,key,persisted} = boardDriver(b,page);
+  const body = await b.evaluate('(async()=>{const chunks=await ('+recordWebM.toString()+')(true);return btoa(String.fromCharCode(...new Uint8Array(await new Blob(chunks).arrayBuffer())))})()');
+  const requests=[];
+  const untimed='https://media.example.test/abc.webm';
+  const video=untimed+'?t=0.35';
+  const player='https://www.youtube-nocookie.com/embed/abcdefghijk?autoplay=1&enablejsapi=1&origin='+
+    encodeURIComponent(await b.evaluate("location.origin"))+'&playsinline=1';
+  const unsubscribe=b.cdp.on('Fetch.requestPaused',({requestId,request},id)=>{
+    if(id!==b.sessionId) return;
+    requests.push(request.url);
+    const bytes=Buffer.from(body,'base64');
+    const start=Number(/^bytes=(\d+)/.exec(request.headers.Range)?.[1]||0);
+    const response=request.url.startsWith(untimed)?{responseCode:206,
+      responseHeaders:[{name:'Content-Type',value:'video/webm'},{name:'Accept-Ranges',value:'bytes'},
+       {name:'Content-Length',value:String(bytes.length-start)},
+       {name:'Content-Range',value:'bytes '+start+'-'+(bytes.length-1)+'/'+bytes.length}],
+      body:bytes.subarray(start).toString('base64')}:{responseCode:200,
+       responseHeaders:[{name:'Content-Type',value:'text/html'}],body:Buffer.from('<p>Player</p>').toString('base64')};
+    b.send('Fetch.fulfillRequest',{requestId,...response}).catch(()=>{});
+  });
+  t.after(unsubscribe);
+  await b.send('Fetch.enable',{patterns:[{urlPattern:'https://media.example.test/*'},{urlPattern:'https://www.youtube-nocookie.com/*'},{urlPattern:'https://i.ytimg.com/*'}]});
+  const paste=url=>b.evaluate('(()=>{const dt=new DataTransfer();dt.setData("text/plain",'+JSON.stringify(url)+');return document.querySelector(".board-canvas").dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:dt}))})()');
+  assert.equal(await paste('https://example.test/not-video'),true);
+  assert.equal(await paste(video),false);
+  const [first]=await persisted('els.length===1 && els[0].kind==="videoLink"');
+  assert.equal(first.url,video);
+  const box=await rect('.board-canvas'), center={x:box.x+box.width/2,y:box.y+box.height/2};
+  await drag(center,{x:center.x+90,y:center.y});
+  await persisted('els[0].x==='+ (first.x+90));
+  requests.length=0;
+  await b.reload();await b.wait("document.querySelector('.board-canvas')");await frame();
+  await b.wait("document.querySelector('.board-video-preview[data-status=ready] canvas')");
+  assert.ok(requests.includes(video),'the refreshed board requested the linked clip');
+  await frame();
+  const previewColor=async()=>{
+    const clip={x:Math.floor(center.x-85),y:Math.floor(center.y),width:3,height:3,scale:1};
+    const png=(await b.send('Page.captureScreenshot',{format:'png',clip})).data;
+    return b.evaluate(`(async()=>{const ctx=document.createElement('canvas').getContext('2d'),im=new Image();
+      im.src='data:image/png;base64,'+${JSON.stringify(png)};await im.decode();ctx.drawImage(im,0,0);
+      return [...ctx.getImageData(1,1,1,1).data]})()`);
+  };
+  const [red,green,blue]=await previewColor();
+  assert.ok(red>220&&green>120&&green<180&&blue<80,'the orange timestamp frame is visible, not the blue first frame or a placeholder: '+[red,green,blue]);
+  assert.equal(await b.evaluate("!!document.querySelector('.board-playing')"),false);
+  await drag(center);
+  await b.wait("document.querySelector('.board-video-link video')?.currentTime>0");
+  assert.equal(requests[0],video);
+  assert.equal(await b.evaluate("document.querySelector('.board-video-link a').href"),video);
+  await b.wait("document.querySelector('.board-video-link video')?.currentTime>.62");
+  const played=await b.evaluate("(()=>{const v=document.querySelector('.board-video-link video');v.pause();return v.currentTime;})()");
+  await drag({x:center.x-280,y:center.y});
+  assert.equal(await b.evaluate("!!document.querySelector('.board-playing')"),false);
+  await drag(center);
+  await b.wait("document.querySelector('.board-video-link video')?.readyState>1");
+  const resumed=await b.evaluate("document.querySelector('.board-video-link video').currentTime");
+  assert.ok(resumed>=played-.04,'resumed '+resumed+' vs '+played);
+  await key('Escape');
+  assert.equal(await b.evaluate("!!document.querySelector('.board-playing')"),false);
+  await paste(untimed);
+  await persisted('els.length===2');
+  await b.wait("document.querySelectorAll('.board-video-preview[data-status=ready] canvas').length===2");
+  await frame();
+  assert.ok((await previewColor())[2]>200,'untimed direct link shows its blue first frame');
+  await paste('https://youtu.be/abcdefghijk');
+  await persisted('els.length===3');
+  assert.ok(!requests.includes(player));
+  await key('Enter');
+  await b.wait("document.querySelector('.board-video-link iframe')?.sandbox.contains('allow-scripts')");
+  assert.equal(await b.evaluate("document.querySelector('.board-video-link iframe').src"),player);
+  await click('.board-video-link button[aria-label=关闭播放]');
+  assert.ok(requests.includes(player));
+  assert.equal(await b.evaluate("!!document.querySelector('.board-playing')"),false);
+  await b.evaluate(`(async()=>{
+    const {mountBoardPage}=await import('/board/board-page.js');
+    const container=document.createElement('div');
+    container.style='position:fixed;inset:0;z-index:100000';document.body.append(container);
+    const resource={id:'vb',type:'visualBoard',name:'只读',board:{version:1,elements:[${JSON.stringify(first)}]}};
+    const session={project:{id:'test',resources:[resource]},writable:false,role:'reader'};
+    window.writes=0;
+    window.reader=mountBoardPage(container,{session,resourceId:'vb',persist:async()=>{window.writes++;return {status:'saved'}}});
+  })()`);
+  await frame(); await drag({x:740,y:525});
+  await b.wait("document.querySelector('.board-video-link video')?.currentTime>0");
+  await click('.board-video-link button[aria-label=关闭播放]');
+  assert.deepEqual(await b.evaluate("(async()=>{await reader.save();return [reader.isDirty(),writes]})()"),[false,0]);
+});
+
+test('platform links display paused timestamp previews and resume from the embedded player without touching the document',
+  {skip:!executable,timeout:40000},async t=>{
+  const b=await launch(t),page=await createBoardPage(b);
+  const {frame,rect,drag,click,key,persisted}=boardDriver(b,page);
+  const origin=await b.evaluate('location.origin');
+  const providers=['https://www.youtube-nocookie.com','https://player.bilibili.com','https://player.vimeo.com'];
+  const mock=Buffer.from(`<!doctype html><style>body{background:#147428}</style>
+    <script>
+      const params=new URLSearchParams(location.search),parentOrigin=${JSON.stringify(origin)};
+      function send(message){parent.postMessage(JSON.stringify(message),parentOrigin)}
+      if(location.hostname==='www.youtube-nocookie.com')addEventListener('message',e=>{
+        const m=JSON.parse(e.data);
+        if(m.event==='listening'){
+          send({event:'onReady'});
+          if(params.get('autoplay')==='1')send({event:'infoDelivery',info:{currentTime:58.4}});
+        }
+        if(m.func==='seekTo'&&m.args[0]===21.5)send({event:'receivedPreviewSeek'});
+      });
+    </script>`).toString('base64');
+  const unsubscribe=b.cdp.on('Fetch.requestPaused',({requestId},id)=>{
+    if(id===b.sessionId)b.send('Fetch.fulfillRequest',{requestId,responseCode:200,
+      responseHeaders:[{name:'Content-Type',value:'text/html'}],body:mock}).catch(()=>{});
+  });
+  t.after(unsubscribe);
+  await b.send('Fetch.enable',{patterns:providers.map(base=>({urlPattern:base+'/*'}))});
+  const paste=async(url,count)=>{
+    await b.evaluate(`(()=>{const dt=new DataTransfer();dt.setData('text/plain',${JSON.stringify(url)});
+      document.querySelector('.board-canvas').dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:dt}))})()`);
+    await persisted('els.length==='+count);
+    await b.wait(`document.querySelectorAll('.board-video-preview[data-status=ready] iframe').length===${count}`);
+    await frame();
+    return new URL(await b.evaluate("document.querySelector('.board-video-preview:last-child iframe').src"));
+  };
+  await b.evaluate("window.addEventListener('message',e=>{if(e.origin==='https://www.youtube-nocookie.com'&&String(e.data).includes('receivedPreviewSeek'))window.testPreviewSeek=true;})");
+  const yt=await paste('https://youtu.be/abcdefghijk?t=21.5',1);
+  await b.wait("window.testPreviewSeek");
+  assert.equal(yt.searchParams.get('start'),'21');
+  assert.equal(yt.searchParams.get('autoplay'),'0');
+  assert.equal(yt.searchParams.get('mute'),'1');
+  const revision=await b.evaluate('WenShu.state().revision');
+  await b.evaluate("window.addEventListener('message',e=>{if(e.origin==='https://www.youtube-nocookie.com'&&String(e.data).includes('58.4'))window.testPosition=true;})");
+  await key('Enter');
+  await b.wait("window.testPosition");
+  const box=await rect('.board-canvas'),center={x:box.x+box.width/2,y:box.y+box.height/2};
+  await drag({x:center.x-260,y:center.y});
+  await b.wait("Object.keys(localStorage).some(k=>k.startsWith('linkweave:video-progress:')&&localStorage[k].includes('58.4'))");
+  await drag(center);
+  assert.equal(await b.evaluate("new URL(document.querySelector('.board-video-link iframe').src).searchParams.get('start')"),'58');
+  await click('.board-video-link button[aria-label=关闭播放]');
+  assert.equal(await b.evaluate('WenShu.state().revision'),revision);
+  const bili=await paste('https://www.bilibili.com/video/BV1xx411c7mD/?p=3&t=24',2);
+  assert.equal(bili.searchParams.get('poster'),'0');
+  assert.equal(bili.searchParams.get('autoplay'),'0');
+  assert.equal(bili.searchParams.get('t'),'24');
+  const vimeo=await paste('https://vimeo.com/12345#t=5m',3);
+  assert.equal(vimeo.hash,'#t=300s');
+  assert.equal(vimeo.searchParams.get('autoplay'),'0');
+  const poster=await paste('https://www.bilibili.com/video/BV1xx411c7mD/',4);
+  assert.equal(poster.searchParams.get('poster'),'1');
+  await b.reload();
+  await b.wait("document.querySelectorAll('.board-video-preview[data-status=ready] iframe').length===4");
+  assert.equal(await b.evaluate("new URL(document.querySelector('.board-video-preview iframe').src).searchParams.get('start')"),'21');
+  assert.equal(await b.evaluate("!!document.querySelector('.board-playing')"),false);
+});
+
+
+test('board text and notes retain inline styling, mixed multi-selection and keyboard undo', {skip:!executable,timeout:60000}, async t=>{
+  const b=await launch(t),page=await createBoardPage(b);
+  const {tool,click,rect,drag,key,persisted}=boardDriver(b,page);
+  const view=await rect('.board-canvas'),x=view.x+view.width/2,y=view.y+view.height/2;
+  const size='[data-text-field=fontSize]';
+  const setSize=async value=>{
+    await click(size);
+    await b.evaluate("document.activeElement.select()");
+    await b.send('Input.insertText',{text:String(value)});
+    await key('Enter');
+  };
+  const first={x:x-160,y};
+  await tool('text');await drag(first);
+  await b.wait("document.activeElement.matches('.board-edit-input')");
+  await b.send('Input.insertText',{text:'新标题'});
+  await click('[data-text-toggle=bold]');await key('i',2);await key('u',2);
+  await setSize(32);
+  assert.deepEqual(await b.evaluate(`(()=>{const e=document.activeElement,s=e.style;return [e.value,e.selectionStart,s.fontSize,s.fontWeight,s.fontStyle,s.textDecorationLine]})()`),
+    ['新标题',3,'32px','700','italic','underline']);
+  await key('Enter',2);
+  await persisted("els[0]?.plain&&els[0].text==='新标题'&&els[0].fontSize===32&&els[0].fontWeight===700");
+  await tool('note');await drag({x:x+160,y});await key('a',2);
+  assert.equal(await b.evaluate("document.querySelector('[data-text-toggle=bold]').getAttribute('aria-pressed')"),'mixed');
+  await setSize(28);
+  await persisted('els.length===2&&els.every(el=>el.fontSize===28)');
+  await key('z',2);
+  await persisted('els[0].fontSize===32&&!els[1].fontSize');
+  await key('z',10);
+  await persisted('els.every(el=>el.fontSize===28)');
+  await b.reload();await b.wait("document.querySelector('.board-canvas')?.width>500");
+  await drag(first);await drag(first,first,2);
+  await b.wait("document.activeElement.matches('.board-edit-input')");
+  assert.equal(await b.evaluate('document.activeElement.style.fontWeight'),'700');
+});

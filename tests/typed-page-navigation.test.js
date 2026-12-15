@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {captureResourceSession,matchesResourceSession} from '../public/resource-actions.js';
 import {parseWikiTarget} from '../public/core/project-link.js';
 import {createResizeRequest,prepareComponentResize,assertResizeRequest} from '../public/core/component-size.js';
 
@@ -25,7 +26,7 @@ function navigationFixture(allow=false){
  const location={get hash(){return hash;},set hash(value){hash=value.startsWith('#')?value:'#'+value;}};
  const controller={pageId:'sheet_page',sameSession:()=>true,isDirty:()=>true,isBusy:()=>false,
   canLeave:()=>{result.confirmations++;return allow;},destroy:()=>{result.disposals++;},refresh:()=>{result.refreshes++;}};
- const scope={location,session:{},project:()=>model,currentPage:()=>model.pages.find(page=>page.id===scope.state.pageId),
+ const scope={location,captureResourceSession,matchesResourceSession,session:{project:model},project:()=>model,currentPage:()=>model.pages.find(page=>page.id===scope.state.pageId),
   state:{route:'page',pageId:'sheet_page',resourceId:'',mode:'edit',selectedBlockId:'',drafts:{}},
   typedPageController:controller,activeSmartHost:null,acceptedHash:hash,graphAttempt:'',pendingPageEditId:'',editorInteraction:0,rendering:false,
   pageEditAction:()=> 'edit',editable:()=>true,flushDrafts(){},sendPresence(){},closeDiagramPreview(){},

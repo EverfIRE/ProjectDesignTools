@@ -23,7 +23,8 @@ const formQuestions = [
 ];
 
 async function setup(t, respond) {
-  const assets = new Map([['/smart-form.html', 'text/html'], ['/smart-form-fill.css', 'text/css'],
+  const assets = new Map([['/smart-form.html', 'text/html'], ['/smart-form-fill.css', 'text/css'], ['/theme.css', 'text/css'],
+    ['/smart-document-record-link-picker.css', 'text/css'], ['/smart-document-record-link-list-settings.css', 'text/css'],
     ['/smart-document-barcode.css', 'text/css'],
     ['/smart-document-date-picker.css', 'text/css'], ['/smart-document-time-picker.css', 'text/css'],
     ['/smart-document-rating.css', 'text/css'], ['/smart-document-signature.css', 'text/css'], ['/favicon.svg', 'image/svg+xml']]);
@@ -462,4 +463,28 @@ test('a published barcode decodes a local QR image and submits the original text
   await run(`document.querySelector('[data-form-submit]').click()`);
   await waitFor(`document.querySelector('h1').textContent === '提交成功'`);
   assert.deepEqual(submission.values, { barcode: code });
+});
+
+test('published smart forms follow live custom colors without clearing a response', { skip: !executable, timeout:30000 }, async t=>{
+  const {run,waitFor,open} = await setup(t, async (req,res)=>{
+    if (req.url === target) json(res,200,{title:'现场登记',schemaRevision:firstRevision,questions:formQuestions});
+    else json(res,404,{});
+  });
+  await open('#p_sample/sf_sample');
+  await waitFor("document.querySelector('input[name=topic]')");
+  const result=await run(`(async()=>{
+    const {applyTheme}=await import('/theme-runtime.js');
+    const {THEME_PRESETS}=await import('/core/theme.js');
+    const dark=THEME_PRESETS.find(item=>item.id==='slate-dark').theme;
+    const q=s=>document.querySelector(s),style=s=>getComputedStyle(q(s));
+    const field=q('input[name=topic]');
+    field.focus();
+    field.value='暂存答案';
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    applyTheme({...dark,colors:{...dark.colors,headingText:'#ffcccc',input:'#182030',surface:'#142839',primary:'#aaeeff'}},document);
+    const current=[field===document.activeElement,field.value,style('.sf-title h1').color,style('.sf-sheet').backgroundColor,style('input[name=topic]').backgroundColor,style('.sf-primary').backgroundColor];
+    q('[data-date-picker-open]').click();
+    return [...current,style('.sd-date-picker').backgroundColor];
+  })()`);
+  assert.deepEqual(result,[true,'暂存答案','rgb(255, 204, 204)','rgb(20, 40, 57)','rgb(24, 32, 48)','rgb(170, 238, 255)','rgb(20, 40, 57)']);
 });

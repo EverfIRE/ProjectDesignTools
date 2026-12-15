@@ -28,7 +28,7 @@ const runtimeScripts = new Set(['scripts/server-admin.mjs','scripts/configure-se
   'scripts/lan-access.mjs','scripts/repair-lan.mjs','scripts/LanCertificateProbe.cs','scripts/connect-browser.ps1','scripts/allow-lan.ps1',
   'scripts/lan-ip.mjs','scripts/diagnose-lan.ps1','scripts/lan-target.ps1',
   'scripts/admin/index.html','scripts/admin/admin.css','scripts/admin/admin.js','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','scripts/restore-backup.mjs', 'scripts/wps-dbsheet-snapshot.mjs',
-  'scripts/lan-client.mjs', 'scripts/export-lan-client.mjs', 'scripts/set-lan-host.ps1','scripts/lan-load-check.mjs']);
+  'scripts/lan-client.mjs', 'scripts/export-lan-client.mjs', 'scripts/set-lan-host.ps1','scripts/lan-load-check.mjs','scripts/benchmark-live.mjs','scripts/benchmark-collaboration.mjs']);
 const deploymentCertificates = /\.(?:pem|key|crt|cer|pfx|p12|p7b|jks|keystore)$/i;
 const configuredCertificateFiles = new Set([process.env.WENSHU_TLS_CERT, process.env.WENSHU_TLS_KEY].filter(Boolean).map(file => resolve(file)));
 const dataReadme = '# 项目数据\n\n首次创建共享项目后，服务端在此保存项目 JSON、备份与 assets 媒体文件。\n发行包不含任何现有项目、密码散列、登录令牌或用户数据。\n备份前停止服务并复制整个 data 目录；不要让两个服务实例同时写同一目录。\n也可使用 DATA_DIR 环境变量指定其他位置。\n';
@@ -97,6 +97,9 @@ async function validateGpuToolchains() {
 
 async function validateRelease() {
   const required = [
+    'server/browser-sessions.js',
+    'public/computer-name.js','server/local-profile.js','public/core/board-automation.js',
+    'public/core/markdown-transfer.js','public/core/external-markdown.js','docs/MARKDOWN.md',
     'examples/smart-tasks.wenshu-smart-table.json','examples/views-demo.wenshu-sheet.json','docs/V1.20_GUIDE.md','docs/WPS_DBSHEET_SNAPSHOT.md','docs/V1.19_GUIDE.md','docs/V1.18_GUIDE.md','docs/V1.17_GUIDE.md','docs/V1.16_GUIDE.md',
     'public/wps-login.js','public/wps-login.css','public/wps-members.js','public/wps-auth-complete.html','public/wps-auth-complete.js',
     'server/wps-auth.js','server/wps-policy.js','server/wps-oauth-client.js','server/wps-department-directory.js','server/wps-cloud-files.js','server/wps-cloud-dbsheet.js',
@@ -141,6 +144,14 @@ async function validateRelease() {
     'public/smart-table-editor.js','public/smart-table-editor.css','public/spreadsheet-data-view.js','public/spreadsheet-floating.js',
     'public/spreadsheet-views-editor.js','public/spreadsheet-views.css','public/spreadsheet-preview-controller.js',
     'public/core/spreadsheet-formula-preview.js','public/spreadsheet-formula-preview.js','scripts/univer-formula-runtime.js','scripts/univer-formula-preview-entry.js',
+    'scripts/benchmark-live.mjs','scripts/benchmark-collaboration.mjs','server/collaboration-updates.js','public/core/collaboration-updates.js','public/core/board-video.js',
+    'server/live-edits.js','server/live-journal.js','public/model-review.js','public/model-projection.js','public/core/model-notes.js',
+    'public/model-space.js','public/model-ruler.js','public/board/board-text.js',
+    'public/board/board-video-preview.js','public/board/board-video-player.js',
+    'scripts/maya-entry.js','public/maya-worker.js','public/maya-preview.js','public/vendor/three/maya.js',
+    'public/vendor/licenses/_rodeo.build_maya@0.1.1/LICENSE-MIT','public/vendor/licenses/_rodeo.build_maya@0.1.1/LICENSE-APACHE',
+    'public/vendor/licenses/_rodeo.build_maya@0.1.1/NOTICES.md','docs/MODEL_ANNOTATIONS.md','docs/PAGE_EDITING.md',
+    'scripts/model-entry.js','public/model-view.js','docs/MODEL_PREVIEW.md','public/vendor/three/model.js','public/vendor/licenses/three@0.183.2/LICENSE',
     'scripts/vendor-echarts.mjs','public/vendor/echarts/echarts.js','public/vendor/echarts/echarts.js.LEGAL.txt','public/vendor/echarts/NOTICE.txt','public/vendor/echarts/MANIFEST.json',
     'public/vendor/univer/formula-preview.js','public/vendor/univer/formula-preview.js.LEGAL.txt',
     'public/vendor/licenses/echarts@6.0.0/LICENSE','public/vendor/licenses/echarts@6.0.0/NOTICE','public/vendor/licenses/zrender@6.0.0/LICENSE',
@@ -223,6 +234,9 @@ async function validateRelease() {
   if(!Array.isArray(vendor.univer.plugins)||vendor.univer.plugins.length<7||vendor.univer.plugins.some(name=>metadata.dependencies?.[name]!==vendor.univer.version))throw new Error('Univer 插件版本未锁定或未完整打包');
   if(!Array.isArray(vendor.univer.packages)||vendor.univer.packages.some(item=>item.name?.startsWith('@univerjs-pro/')))throw new Error('Univer 清单包含未允许的商业插件');
   for(const asset of [vendor.univer.entry,vendor.univer.stylesheet,vendor.univer.notice,vendor.univer.formulaPreview])if(!vendor.files.some(file=>file.path===asset))throw new Error('Univer 主程序或样式缺少运行校验记录');
+  if(vendor.maya?.version!=='0.1.1'||metadata.dependencies['@rodeo.build/maya']!==vendor.maya.version||
+    vendor.maya.entry!=='three/maya.js'||!vendor.files.some(file=>file.path===vendor.maya.entry))throw new Error('Maya 预览组件缺失或版本不一致');
+  if(vendor.three?.version!=='0.183.2'||metadata.dependencies.three!==vendor.three.version||!vendor.files.some(file=>file.path==='three/model.js'))throw new Error('三维模型预览依赖缺失或版本不一致');
   if(vendor.echarts?.version!=='6.0.0'||vendor.echarts?.license!=='Apache-2.0'||metadata.dependencies?.echarts!==vendor.echarts.version)throw new Error('ECharts 开源图表清单缺失或版本不一致');
   for(const asset of [vendor.echarts.entry,vendor.echarts.notice,'echarts/MANIFEST.json'])if(!vendor.files.some(file=>file.path===asset))throw new Error('ECharts 文件缺少运行校验记录');
   if(vendor.zxing?.version!=='0.21.3'||vendor.zxing?.license!=='Apache-2.0'||metadata.dependencies?.['@zxing/library']!==vendor.zxing.version)throw new Error('ZXing 条码清单缺失或版本不一致');
@@ -232,7 +246,7 @@ async function validateRelease() {
   if(vendor.ofd?.version!=='0.3.1'||vendor.ofd?.license!=='MIT'||metadata.dependencies?.['@ofdrw/ofdrw-viewer-engine']!==vendor.ofd.version)throw new Error('OFD 阅读器清单缺失或版本不一致');
   for(const asset of ['ofd/engine.mjs','ofd/LICENSE'])if(!vendor.files.some(file=>file.path===asset))throw new Error('OFD 阅读器文件缺少运行校验记录');
   for (const file of vendor.files) {
-    if (!/^(?:(?:mermaid|markdown|spreadsheet)\/[A-Za-z0-9_./-]+\.(?:mjs|js)|(?:univer|echarts|zxing)\/[A-Za-z0-9_./-]+\.(?:js|css|txt|json)|pdfjs\/(?:[A-Za-z0-9_./-]+\.(?:mjs|js|bcmap|pfb|ttf)|(?:[A-Za-z0-9_-]+\/)?LICENSE(?:_[A-Z0-9_]+)?)|ofd\/(?:engine\.mjs|LICENSE))$/.test(file.path) || file.path.split('/').includes('..')) {
+    if (!/^(?:(?:mermaid|markdown|spreadsheet)\/[A-Za-z0-9_./-]+\.(?:mjs|js)|(?:univer|echarts|zxing|three)\/[A-Za-z0-9_./-]+\.(?:js|css|txt|json)|pdfjs\/(?:[A-Za-z0-9_./-]+\.(?:mjs|js|bcmap|pfb|ttf)|(?:[A-Za-z0-9_-]+\/)?LICENSE(?:_[A-Z0-9_]+)?)|ofd\/(?:engine\.mjs|LICENSE))$/.test(file.path) || file.path.split('/').includes('..')) {
       throw new Error('vendor 清单包含无效路径。');
     }
     if (await hash(join(root, 'public/vendor', file.path)) !== file.sha256) {
@@ -257,7 +271,7 @@ async function validateRelease() {
   const releaseFiles = await Promise.all(files.map(async name => ({ path: name, bytes: (await stat(join(root, name))).size, sha256: await hash(join(root, name)) })));
   const manifest = {
     name: prefix, profile, version: metadata.version, node: '>=22',
-    mermaid: vendor.mermaid.version, ws: ws.version,
+    three:vendor.three.version, maya:vendor.maya.version, mermaid: vendor.mermaid.version, ws: ws.version,
     marked: metadata.dependencies.marked, sheetjs: vendor.sheetjs?.version, univer: vendor.univer.version, echarts: vendor.echarts.version, zxing: vendor.zxing.version, pdfjs: vendor.pdfjs.version, addressRegions,
     note: 'Project data, local certificate stores, deployment certificate files and development scratch files are excluded. Hashes exclude this manifest and the optional generated data README.',
     files: releaseFiles,

@@ -8,6 +8,12 @@
 .sd-option-7 { --sd-option-bg: #e3e5fa; --sd-option-ink: #4c5086; }
 .sd-option-unknown { --sd-option-bg: #e8ebed; --sd-option-ink: #525c65; }
 
+/* Default category hues remain distinct against dark surfaces. A saved
+   option color sets both variables inline and keeps its own contrast. */
+:root[data-wenshu-theme] :is(.sd-editor,.sd-reader) :is(.sd-tag,option)[class*="sd-option-"]:not([style*="--sd-option-bg"]) {
+  --sd-option-ink: var(--w-text);
+  background-color: color-mix(in srgb, var(--sd-option-bg) 28%, var(--w-surface));
+}
 :is(.sd-editor, .sd-reader) .sd-tag,
 .sd-choice-control option[class] {
   background-color: var(--sd-option-bg);

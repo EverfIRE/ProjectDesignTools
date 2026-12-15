@@ -2,6 +2,7 @@ import { RESOURCE_PAYLOAD_FIELDS } from './resources.js';
 import { normalizeWorkbook } from './spreadsheet.js';
 import { normalizeSmartDocument } from './smart-document.js';
 import { normalizePlot } from './plot.js';
+import { normalizeExtensionResource } from './extension-resource.js';
 import { createDefaultHome, createHomeModule } from './home.js';
 import { createBlock, RESOURCE_BLOCK_TYPES } from './wiki.js';
 import { BLOCK_TYPES } from './block-types.js';
@@ -19,11 +20,14 @@ export const MODULE_TYPES = {
 };
 const CONTENT_TYPES = new Set(BLOCK_TYPES.map(item => item.type));
 const MODULE_FIELDS = new Set(['title', 'span', 'height', 'limit', 'pageId', 'pageIds']);
-const BLOCK_FIELDS = new Set(['workbook','smartTable','plot','content', 'caption', 'url', 'assetId', 'alt', 'docId', 'pageId', 'tone', 'language', 'level']);
+const BLOCK_FIELDS = new Set(['workbook','smartTable','plot','extension','content','caption','url','assetId','alt',
+  'docId','pageId','resourceId','viewId','unconfigured','tone','language','level']);
+const payloadReaders = new Map([['workbook',normalizeWorkbook],['smartTable',normalizeSmartDocument],
+  ['plot',normalizePlot],['extension',normalizeExtensionResource]]);
 const clone = value => structuredClone(value);
 const limitFor = value => Math.max(1, Math.min(24, Math.floor(Number(value) || 1)));
 
-export function applyHomeEdit(home, edit) {
+export function applyHomeEdit(home, edit, project) {
   const next = clone(home || createDefaultHome());
   if (edit.kind === 'title') {
     next.title = String(edit.value ?? '').slice(0, 160);
@@ -69,12 +73,37 @@ export function applyHomeEdit(home, edit) {
   } else if (edit.kind === 'block') {
     if (item.type !== 'content' || !item.block) throw new Error('这个模块没有可编辑内容。');
     const patch = edit.patch || {};
-    const sourceField = item.block.type === 'diagram' ? 'docId' : RESOURCE_PAYLOAD_FIELDS[item.block.type]?.[0];
-    if (item.block.unconfigured && sourceField && Object.hasOwn(patch, sourceField) && patch[sourceField]) delete item.block.unconfigured;
+    const payload = RESOURCE_PAYLOAD_FIELDS[item.block.type] ?? [];
+    const sourceField = item.block.type === 'diagram' ? 'docId' : payload[0];
+    const rebind = patch.resourceId && patch.resourceId !== item.block.resourceId;
+    if (rebind) {
+      if (!payload.length) throw new Error('此内容块不能绑定资料。');
+      if (payload.some(key => Object.hasOwn(patch,key))) throw new Error('请先更换引用，再单独修改资料内容。');
+      // The old source may be hydrated in a browser draft. Do not carry it
+      // into the new reference or accidentally write it to the destination.
+      for (const key of payload) delete item.block[key];
+      delete item.block.viewId;
+      if (project) {
+        const source = project.resources?.find(resource => resource.id === patch.resourceId);
+        if (!source || source.type !== item.block.type) throw new Error('引用资料不存在或类型不一致。');
+        for (const key of payload) item.block[key] = clone(source[key]);
+      }
+    }
+    if (item.block.unconfigured && (patch.resourceId || (sourceField && patch[sourceField]))) delete item.block.unconfigured;
     if (Object.hasOwn(patch, 'url') && patch.url !== item.block.url && !Object.hasOwn(patch, 'assetId')) item.block.assetId = '';
     for (const [field, value] of Object.entries(patch)) {
       if (!BLOCK_FIELDS.has(field)) continue;
-      item.block[field] = field==='smartTable'?normalizeSmartDocument(value):field==='workbook'?normalizeWorkbook(value):field==='plot'?normalizePlot(value):field === 'level' ? (Number(value) === 3 ? 3 : 2) : String(value ?? '');
+      if (field === 'unconfigured') {
+        if (value === true) item.block.unconfigured = true;
+        else delete item.block.unconfigured;
+      } else if (payloadReaders.has(field)) item.block[field] = payloadReaders.get(field)(value);
+      else item.block[field] = field === 'level' ? (Number(value) === 3 ? 3 : 2) : String(value ?? '');
+    }
+    if (patch.viewId) {
+      const {workbook,smartTable,type} = item.block;
+      const views = type === 'spreadsheet' ? workbook?.extensions?.views :
+        type === 'smartTable' ? smartTable?.tables.find(table=>table.id === smartTable.activeTableId)?.views : null;
+      if (!views?.some(view => view.id === patch.viewId)) throw new Error('指定的表格视图不存在。');
     }
   } else throw new Error('不支持的首页编辑操作。');
   return next;

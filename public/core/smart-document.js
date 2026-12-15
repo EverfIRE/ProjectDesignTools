@@ -2653,6 +2653,16 @@ function updateSmartRecordStyles(table, recordIds, styles) {
 export function applySmartDocumentOperations(input, operations, context = {}) {
   let doc = normalizeSmartDocument(input); safeJSON(operations); list(operations, 1000, 'operations');
   for (const op of operations) {
+    if (op?.type === 'table:activate') {
+      object(op, ['type', 'tableId'], 'operation');
+      doc.activeTableId = get(doc.tables, op.tableId, '数据表').id;
+      continue;
+    }
+    if (op?.type === 'formulaDashboards:update') {
+      object(op, ['type', 'formulaDashboards'], 'operation');
+      doc = normalizeSmartDocument({ ...doc, formulaDashboards: op.formulaDashboards });
+      continue;
+    }
     if (op?.type === 'workdayCalendar:update') {
       object(op, ['type', 'calendar'], 'operation');
       if (op.calendar === null) delete doc.workdayCalendar;

@@ -8,7 +8,7 @@ import {extensionAssetIds} from './extension-resource.js';
 const assetId = /^a_[a-f0-9]{32}$/;
 const sharedPath = /^\/api\/projects\/([^/]+)\/assets\/(a_[a-f0-9]{32})$/;
 const textBlocks = new Set(['markdown', 'callout']);
-export const isEmbeddedMedia = type => type === 'image' || type === 'video';
+export const isEmbeddedMedia = type => type === 'image' || type === 'video' || type === 'model';
 export const isVisualAssetMime = mime => /^(image|video)\//.test(mime) || mime === 'application/ogg';
 
 export function embeddedMedia(block) {

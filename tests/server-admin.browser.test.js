@@ -29,11 +29,56 @@ test('management console authenticates, keeps edits during refresh and confirms 
   const screenshot=async name=>{if(process.env.LUOJIAN_ADMIN_SCREENSHOTS)await writeFile(process.env.LUOJIAN_ADMIN_SCREENSHOTS+'/'+name+'.png',Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));};
   await send('Page.enable');await send('Runtime.enable');
   const viewport=(width,height)=>send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+  const systemTheme=value=>send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value}]});
+  const chooseTheme=value=>evaluate(`{const menu=document.querySelector('#theme');menu.value='${value}';menu.dispatchEvent(new Event('change'));}`);
+  await systemTheme('light');
   await viewport(1320,950);
   await send('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/#'+key});
   await wait("document.querySelector('#clients')?.textContent==='38'&&location.hash===''");
   assert.equal(await evaluate("document.querySelector('#url').textContent"),'https://sdc.project.docment');
   await screenshot('admin');
+  const palette=()=>evaluate(`[byId('theme').value,localStorage.getItem('admin-theme'),
+    getComputedStyle(document.documentElement).colorScheme,getComputedStyle(document.querySelector('.card')).backgroundColor,
+    getComputedStyle(document.querySelector('.legend span'),'::before').backgroundColor,
+    ...chart.getContext('2d').getImageData(90,103,1,1).data.slice(0,3)]`);
+  const light=['light','rgb(255, 255, 255)','rgb(18, 132, 101)',227,236,232];
+  const dark=['dark','rgb(32, 43, 46)','rgb(88, 216, 176)',66,83,86];
+  assert.deepEqual(await palette(),['system',null,...light]);
+  await systemTheme('dark');
+  await wait("document.documentElement.dataset.theme==='dark'");
+  assert.deepEqual(await palette(),['system',null,...dark]);
+  await screenshot('admin-dark');
+  await chooseTheme('light');
+  assert.deepEqual(await palette(),['light','light',...light]);
+  await systemTheme('light');
+  await chooseTheme('dark');
+  await send('Page.reload');
+  await wait("document.querySelector('#clients')?.textContent==='38'&&byId('theme').value==='dark'");
+  assert.deepEqual(await palette(),['dark','dark',...dark]);
+  await chooseTheme('system');
+  assert.deepEqual(await palette(),['system',null,...light]);
+  // Exercise the same status refresh with no LAN domain, actual HTTPS ports,
+  // two adapters, then a loopback-only or unavailable service.
+  const addresses=await evaluate(`(()=>{
+    const saved=snapshot;
+    const result=[];
+    function check(host,port,adapters=saved.adapters){
+      render({...saved,adapters,settings:{...saved.settings,enabled:false,host},runtime:{...saved.runtime,publicUrl:null,listenPort:port,lanPorts:null}});
+      result.push([byId('url').textContent,byId('copy').disabled]);
+    }
+    check('0.0.0.0',443);
+    check('0.0.0.0',3210,[...saved.adapters,{address:'10.0.0.5',label:'Wi-Fi'}]);
+    byId('address-choice').selectedIndex=1;byId('address-choice').onchange();
+    render(snapshot);result.push([byId('url').textContent,byId('copy').disabled]);
+    check('127.0.0.1',443);
+    check('0.0.0.0',443,[]);
+    render({...saved,runtime:null,state:'stopped'});
+    result.push([byId('url').textContent,byId('copy').disabled]);
+    render(saved);
+    return result;
+  })()`);
+  assert.deepEqual(addresses,[['https://192.168.10.14',false],['https://192.168.10.14:3210',false],
+    ['https://10.0.0.5:3210',false],['仅允许本机访问',true],['未找到可用的局域网网卡',true],['服务运行状态未确认',true]]);
   await evaluate("document.querySelector('[data-control=Stop]').click()");
   await wait("document.querySelector('dialog[open]')");
   await evaluate("document.querySelector('button[value=cancel]').click()");

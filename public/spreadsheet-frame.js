@@ -1,3 +1,5 @@
+import {automaticCellInk} from './spreadsheet-colors.js';
+import {mountWorkbookPeers} from './spreadsheet-peers.js';
 import { createSpreadsheetRuntime } from './vendor/univer/univer.js';
 import { SPREADSHEET_LIMITS } from './core/spreadsheet.js';
 import { workbookToNative, nativeToWorkbook } from './core/spreadsheet-adapter.js';
@@ -16,10 +18,10 @@ function mount(config) {
   const container = document.getElementById('sheet');
   const errorBox = document.getElementById('sheet-error');
   container.replaceChildren(); errorBox.textContent = '';
-  const { univer, univerAPI } = createSpreadsheetRuntime(container);
+  const { univer, univerAPI, installTheme } = createSpreadsheetRuntime(container);
   const baseTheme=univerAPI.getCurrentTheme();
   let appliedTheme='';
-  let fWorkbook, session, floating = null, refreshTimer = 0, disposed = false, busy = false, editable = config.editable !== false;
+  let fWorkbook, session, peers, floating = null, refreshTimer = 0, disposed = false, busy = false, editable = config.editable !== false;
   const floatingLayer = document.createElement('div'); floatingLayer.style.position = 'fixed'; document.body.append(floatingLayer);
   const listeners = new Set(), subscriptions = [];
   const emit = event => { if (!disposed) for (const listener of listeners) listener(event); };
@@ -51,6 +53,7 @@ function mount(config) {
   };
   try {
     fWorkbook = univerAPI.createWorkbook(snapshot);
+    if (installTheme) subscriptions.push(installTheme(automaticCellInk));
     if (workbook.activeSheet) fWorkbook.setActiveSheet(workbook.activeSheet);
     const assertLive = () => { if (disposed) throw new Error('表格编辑器已关闭。'); };
     const rangeFor = (sheetId, range) => {
@@ -86,7 +89,7 @@ function mount(config) {
       dispose() {
         if (disposed) return;
         disposed = true;
-        clearTimeout(refreshTimer); floating?.destroy(); floatingLayer.remove();
+        clearTimeout(refreshTimer); peers?.destroy(); floating?.destroy(); floatingLayer.remove();
         window.removeEventListener('keydown', onKey, true);
         for (const subscription of subscriptions) subscription.dispose();
         listeners.clear(); univer.dispose(); container.replaceChildren();
@@ -119,32 +122,45 @@ function mount(config) {
     for (const name of ['Scroll','SheetZoomChanged']) subscriptions.push(univerAPI.addEvent(univerAPI.Event[name],()=>floating?.position()));
     subscriptions.push(univerAPI.addEvent(univerAPI.Event.ActiveSheetChanged,refreshViews));
     refreshViews();
+    if (config.onSelection) peers = mountWorkbookPeers({univerAPI, book:fWorkbook, viewport:floatingViewport, publish:config.onSelection});
     const api = {
       ...session,
+      setPeers(value) { peers?.update(value); },
+      isEditing() { return fWorkbook.isCellEditing(); },
+      restoreSelection({sheetId,range}) {
+        const sheet = fWorkbook.getSheetBySheetId(sheetId);
+        if (!sheet) return;
+        fWorkbook.setActiveSheet(sheetId);
+        const target = sheet.getRange(range);
+        const {endRow,endColumn} = target.getRange();
+        if (endRow < sheet.getMaxRows() && endColumn < sheet.getMaxColumns()) sheet.setActiveRange(target);
+      },
       getSelection() { const sheet=fWorkbook.getActiveSheet(),range=sheet.getActiveRange()?.getRange();return {sheetId:sheet.getSheetId(),range:range?viewRangeAddress(range):'A1'}; },
       changeHistory(redo) { return redo?univerAPI.redo():univerAPI.undo(); },
       setTheme(dark,colors) {
         if(disposed)return;
         const signature=JSON.stringify([dark,colors]);if(signature===appliedTheme)return;appliedTheme=signature;
-        document.body.classList.toggle('dark',!!dark);univerAPI.toggleDarkMode(!!dark);
+        // Univer's built-in dark mode inverts every canvas color, including
+        // authored fills and conditional formatting. Supply a palette instead.
+        document.body.classList.toggle('dark',!!dark);
+        if (!installTheme) univerAPI.toggleDarkMode(!!dark); // Previously cached offline bundle.
         if(!colors)return;
         const root=document.documentElement;
         for(const [name,value] of Object.entries(colors))root.style.setProperty(name,value);
-        root.style.colorScheme=dark?'dark':'light';
+        root.dataset.wenshuTheme='1';
+        root.dataset.colorScheme=root.style.colorScheme=dark?'dark':'light';
         const tone=key=>colors['--w-'+key];
-        const primary={...baseTheme.primary,50:tone('primary-soft'),100:tone('primary-soft'),400:tone('focus'),500:tone('primary'),600:tone('primary'),700:tone('primary-hover')};
-        const gray={...baseTheme.gray,...(dark
-          ?{50:tone('text'),100:tone('text'),300:tone('muted-text'),500:tone('muted-text'),600:tone('border'),700:tone('border'),800:tone('elevated'),900:tone('surface'),1000:tone('background')}
-          :{0:tone('surface'),50:tone('elevated'),100:tone('hover'),200:tone('border'),500:tone('muted-text'),700:tone('text'),900:tone('text'),1000:tone('text')})};
+        const primary={...baseTheme.primary,50:tone('primary-soft'),100:tone('primary-soft'),200:tone('hover'),300:tone('focus'),400:tone('focus'),500:tone('primary'),600:tone('primary'),700:tone('primary-hover'),800:tone('primary-hover'),900:tone('primary-hover')};
+        const gray={...baseTheme.gray,0:tone('surface'),50:tone('elevated'),100:tone('hover'),200:tone('border'),300:tone('border'),400:tone('muted-text'),500:tone('muted-text'),600:tone('muted-text'),700:tone('text'),800:tone('text'),900:tone('text'),1000:tone('text')};
         univerAPI.setTheme({...baseTheme,primary,gray});
       },
       dispose() { session.dispose(); if (mounted === api) mounted = null; },
     };
-    api.setTheme(config.dark);
+    api.setTheme(config.dark,config.colors);
     mounted = api;
     return api;
   } catch (error) {
-    clearTimeout(refreshTimer); floating?.destroy(); floatingLayer.remove();
+    clearTimeout(refreshTimer); peers?.destroy(); floating?.destroy(); floatingLayer.remove();
     for (const subscription of subscriptions) subscription.dispose();
     window.removeEventListener('keydown', onKey, true);
     univer.dispose(); container.replaceChildren();

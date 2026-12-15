@@ -62,7 +62,7 @@
 }
 .sd-contact-people .sd-contact-person { gap: 8px; }
 .sd-contact-people .sd-contact-avatar { width: 24px; height: 24px; flex-basis: 24px; }
-.sd-contact-people > button[aria-pressed=true] { background: var(--sd-active, #e8f4ed); }
+.sd-contact-people > button[aria-pressed=true] { background: var(--sd-green-soft, #e8f4ed); }
 .sd-contact-people [data-contact-check] { color: var(--sd-green, #287f61); visibility: hidden; }
 .sd-contact-people [data-contact-check]::before { content: '✓'; }
 .sd-contact-people > button[aria-pressed=true] [data-contact-check] { visibility: visible; }
@@ -92,7 +92,7 @@
 .sd-contact-directory-dialog > header { border-bottom: 1px solid var(--sd-line, #dbe1e5); }
 .sd-contact-directory-dialog h3 { margin: 0; font-size: 15px; font-weight: 650; }
 .sd-contact-directory-dialog > footer { display: flex; justify-content: end; gap: 8px; border-top: 1px solid var(--sd-line, #dbe1e5); }
-.sd-contact-directory-dialog [data-contact-directory-confirm]:not(:disabled) { background: var(--sd-green, #287f61); color: #fff; }
+.sd-contact-directory-dialog [data-contact-directory-confirm]:not(:disabled) { background: var(--sd-green, #287f61); color: var(--w-primary-text, #fff); }
 .sd-contact-directory-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); min-height: 0; }
 .sd-contact-directory-browser, .sd-contact-directory-summary { min-height: 0; min-width: 0; padding: 12px; }
 .sd-contact-directory-browser { display: flex; flex-direction: column; }
@@ -135,7 +135,7 @@
 .sd-contact-directory-dialog [aria-pressed=true] [data-contact-check] { border-color: var(--sd-green, #287f61); }
 .sd-contact-directory-sources:not([hidden]) { display: flex; gap: 5px; margin-bottom: 8px; }
 .sd-contact-directory-sources > button { flex: 1 1 0; padding-inline: 5px; white-space: normal; }
-.sd-contact-directory-sources > button[aria-pressed=true] { background: var(--sd-active, #e8f4ed); }
+.sd-contact-directory-sources > button[aria-pressed=true] { background: var(--sd-green-soft, #e8f4ed); }
 .sd-contact-directory-dialog [data-contact-directory-more] { margin-top: 8px; }
 .sd-contact-directory-dialog [data-contact-directory-more][aria-disabled=true] { opacity: .65; }
 .sd-contact-directory-dialog [data-contact-partner-entry] { overflow-wrap: anywhere; }
@@ -184,7 +184,7 @@
 .sd-department-picker > input { width: 100%; }
 .sd-department-picker [data-department-options] { display: grid; margin-block: 6px; }
 .sd-department-picker [data-department-option] { text-align: start; white-space: normal; overflow-wrap: anywhere; }
-.sd-department-picker [data-department-option][aria-pressed=true] { background: var(--sd-blue-soft, #eaf1ff); }
+.sd-department-picker [data-department-option][aria-pressed=true] { background: var(--sd-green-soft, #eaf1ff); }
 .sd-department-picker [data-department-directory-status]:empty { display: none; }
 [data-department-control], [data-department-labels] { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
 [data-department-labels] > .sd-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

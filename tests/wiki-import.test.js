@@ -458,3 +458,21 @@ test('invalid explicit home layouts are rejected before any destination data cha
   }
   assert.deepEqual(current, before);
 });
+
+test('external Markdown adapts sections and GFM alerts while keeping literal examples and shared references intact',()=>{
+ const literal='~~~text\n## 示例\n\n> [!WARNING]\n> 不转换\n~~~';
+ const text='# 标题\n\n简介\n\n## 分节\n\n> [!TIP]\n> 提示\n\n---\n\n'+literal;
+ const {page}=api.importMarkdown(text,'适配.md',project());
+ assert.deepEqual(page.blocks.map(x=>x.type),['markdown','markdown','callout','divider','markdown']);
+ assert.equal(page.blocks[2].tone,'success');
+ assert.equal(page.blocks[4].content,literal);
+ const shared='简介 [注释][ref]\n\n## 分节\n\n[ref]: https://example.com';
+ assert.equal(api.importMarkdown(shared,'引用.md',project()).page.blocks[0].content,shared);
+});
+
+test('Markdown file groups accept BOM-labelled UTF-16 and reject damaged text before importing',async()=>{
+ const {readMarkdownFiles}=await import('../public/markdown-files.js');
+ const file=new File([Buffer.from('\uFEFF# 文档','utf16le')],'文档.md');
+ assert.deepEqual(await readMarkdownFiles([file]),[{name:file.name,text:'# 文档'}]);
+ await assert.rejects(readMarkdownFiles([file,new File([Uint8Array.of(255)],'bad.md')]),/编码/);
+});

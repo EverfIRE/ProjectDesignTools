@@ -4,7 +4,7 @@ export function diagramBlankTarget(target,root){
  if(!target?.closest||!root?.contains?.(target))return null;
  const block=target.closest('.wiki-block'),card=target.closest('[data-diagram-doc]')||block?.querySelector('[data-diagram-doc]');
  if(!card?.dataset.diagramDoc||!root.contains(card))return null;
- if(target.closest('button,a,input,textarea,select,summary,label,video,dialog,[contenteditable],[data-resize-handle],.block-tools,.home-module-tools,.diagram-error'))return null;
+ if(target.closest('button,a,input,textarea,select,[data-inline-caption],summary,label,video,dialog,[contenteditable],[data-resize-handle],.block-tools,.home-module-tools,.diagram-error'))return null;
  // Captions belong to this graph card. Other media content in a component is
  // not an edit shortcut, even when its container also contains a diagram.
  if(target.closest('.media-figure')&&!card.contains(target))return null;

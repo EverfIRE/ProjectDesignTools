@@ -197,7 +197,7 @@
   background: var(--sd-bg);
   text-align: start;
 }
-.sd-editor .sd-duplicate-mark-control [aria-expanded=true] { border-color: #477ee6; }
+.sd-editor .sd-duplicate-mark-control [aria-expanded=true] { border-color: var(--w-focus, #477ee6); }
 .sd-editor .sd-duplicate-mark-control [aria-invalid=true] { border-color: var(--sd-danger); }
 .sd-duplicate-mark-control [aria-expanded=true] > svg { rotate: 180deg; }
 .sd-duplicate-mark-control:has([data-duplicate-mark-clear]:not([hidden])) [data-duplicate-mark-current] { margin-inline-end: 23px; }
@@ -310,11 +310,11 @@
   min-width: 16px;
   border-radius: 50%;
   background: var(--sd-green);
-  color: white;
+  color: var(--w-primary-text, #fff);
 }
 [data-transform-source-create] { align-self: start; flex: none; }
 [data-transform-source-empty] { margin: 6px; }
-[data-duplicate-mark-option] > svg { flex: none; margin-inline-start: auto; color: #215cc7; }
+[data-duplicate-mark-option] > svg { flex: none; margin-inline-start: auto; color: var(--w-primary, #215cc7); }
 [data-duplicate-mark-option][aria-selected=false] > svg { visibility: hidden; }
 .sd-duplicate-mark-menu p { margin: 6px; }
 .sd-duplicate-mark-quick-create {
@@ -324,7 +324,7 @@
   color: var(--sd-muted);
   text-align: center;
 }
-.sd-editor .sd-duplicate-mark-quick-create button { color: #215cc7; }
+.sd-editor .sd-duplicate-mark-quick-create button { color: var(--w-primary, #215cc7); }
 .sd-duplicate-mark { display: inline-flex; align-items: baseline; gap: 4px; }
 .sd-duplicate-mark > span { color: var(--sd-danger); font-weight: 700; }
 .sd-accumulation-settings {
@@ -377,7 +377,7 @@
   background: var(--sd-bg);
   text-align: start;
 }
-.sd-editor .sd-accumulation-control [aria-expanded=true] { border-color: #477ee6; padding-inline-end: 8px; }
+.sd-editor .sd-accumulation-control [aria-expanded=true] { border-color: var(--w-focus, #477ee6); padding-inline-end: 8px; }
 .sd-accumulation-control [aria-expanded=true] > svg { rotate: 180deg; }
 .sd-editor .sd-accumulation-control [aria-invalid=true] { border-color: var(--sd-danger); }
 .sd-accumulation-control:has([data-accumulation-clear]:not([hidden])) [data-accumulation-current] { margin-inline-end: 23px; }
@@ -418,14 +418,14 @@
 }
 .sd-accumulation-menu[popover] { position: fixed; inset: auto; margin: 0; }
 .sd-editor .sd-accumulation-menu button { width: 100%; min-height: 30px; text-align: start; }
-[data-accumulation-option] > svg { flex: none; color: #215cc7; }
+[data-accumulation-option] > svg { flex: none; color: var(--w-primary, #215cc7); }
 [data-accumulation-option][aria-checked=false] > svg { visibility: hidden; }
 .sd-editor .sd-accumulation-menu [data-accumulation-create] {
   justify-content: center;
   margin-top: 3px;
   border-top: 1px solid var(--sd-line);
   border-radius: 0;
-  color: #215cc7;
+  color: var(--w-primary, #215cc7);
 }
 .sd-accumulation-menu > p { margin: 5px 8px; }
 @media (max-width: 600px) {
@@ -525,7 +525,7 @@
   white-space: normal;
 }
 .sd-type-groups button[aria-pressed=true] {
-  background: var(--sd-active, #e8f4ed);
+  background: var(--sd-green-soft, #e8f4ed);
   color: var(--sd-green);
 }
 .sd-type-groups p {
@@ -786,7 +786,7 @@
 .sd-choice-settings .sd-choice-setting-row textarea {
   padding-inline: 8px;
   border-color: transparent;
-  background: #f3f4f5;
+  background: var(--w-elevated, #f3f4f5);
   resize: none;
 }
 .sd-choice-settings .sd-choice-setting-row textarea:focus {
@@ -828,10 +828,10 @@
 .sd-choice-settings-actions [data-choice-add] { color: var(--sd-green); }
 .sd-choice-delete-impact {
   padding: 8px 10px;
-  border: 1px solid #ecd4ad;
+  border: 1px solid var(--w-warning, #ecd4ad);
   border-radius: 5px;
-  background: #fff8ee;
-  color: #684518;
+  background: var(--w-warning-soft, #fff8ee);
+  color: var(--w-warning, #684518);
 }
 .sd-choice-delete-impact p { margin: 0 0 7px; }
 .sd-editor .sd-panel[data-choice-batch-active]:not([data-field-center-open]) {
@@ -1017,7 +1017,7 @@
 .sd-lookup-create-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .sd-panel > form[data-lookup-create-open] > footer { display: none; }
 [data-lookup-settings], [data-numbering-settings] { display: grid; gap: 12px; }
-.sd-numbering-rules { background: #f4f5f7; border-radius: 6px; padding: 10px; }
+.sd-numbering-rules { background: var(--w-elevated, #f4f5f7); border-radius: 6px; padding: 10px; }
 .sd-numbering-preview { display: flex; align-items: start; gap: 8px; border-bottom: 1px solid var(--sd-line); padding: 2px 0 10px; margin-bottom: 8px; }
 .sd-numbering-preview span { flex: none; color: var(--sd-muted); }
 .sd-numbering-preview output { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
@@ -1053,7 +1053,7 @@
   gap: 5px;
   padding: 2px 7px;
   border: 0;
-  background: var(--sd-active, #e8f4ed);
+  background: var(--sd-green-soft, #e8f4ed);
   color: var(--sd-green);
   font-size: 12px;
 }
@@ -1083,7 +1083,7 @@
   background: var(--sd-bg, #fff);
 }
 .sd-metadata-options button { display: flex; align-items: center; gap: 5px; text-align: left; overflow-wrap: anywhere; }
-.sd-metadata-options button[aria-pressed=true] { background: var(--sd-active, #e8f4ed); color: var(--sd-green); }
+.sd-metadata-options button[aria-pressed=true] { background: var(--sd-green-soft, #e8f4ed); color: var(--sd-green); }
 .sd-metadata-options p { margin: 5px; font-size: 12px; color: var(--sd-muted); }
 .sd-metadata-time-switch input {
   appearance: none;
@@ -1095,10 +1095,10 @@
   padding: 2px;
   border: 0;
   border-radius: 16px;
-  background: #929b9d;
+  background: var(--w-muted-text, #929b9d);
   cursor: pointer;
 }
-.sd-metadata-time-switch input::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+.sd-metadata-time-switch input::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--w-surface, #fff); }
 .sd-metadata-time-switch input:checked { justify-content: flex-end; background: var(--sd-green); }
 .sd-automation-trigger-group { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .sd-automation-trigger-group > legend { margin-block-end: 7px; padding: 0; }

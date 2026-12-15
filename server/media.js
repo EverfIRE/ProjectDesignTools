@@ -269,12 +269,13 @@ export async function createMediaStorage(dataDir, records, {isLegacyProject = ()
     await syncDirectory(directory);
   }
 
-  async function list(projectId, {snapshot = false} = {}) {
+  async function list(projectId, {snapshot = false, ids} = {}) {
     let directory;
     try { directory = await projectDirectory(projectId); }
     catch (error) { if (error.code === 'ENOENT') return []; throw error; }
     const assets = [];
     const names = (await readdir(directory)).sort().filter(name => /^a_[a-f0-9]{32}\.json$/.test(name)
+      && (!ids || ids.has(name.slice(0,-5)))
       && !privateAssets.has(assetKey(projectId,name.slice(0,-5))));
     // Keep descriptor pressure bounded even for very large directories.
     for (let offset=0; offset<names.length; offset+=8) {
@@ -475,7 +476,7 @@ export async function createMediaStorage(dataDir, records, {isLegacyProject = ()
   async function upload(projectId, originalName, request, expected = null, uploadId, commit = publish => publish()) {
     const name = filename(originalName);
     const mime = expected ? expected.mime : projectAssetMime(name, request.headers['content-type']);
-    if (!isProjectAssetMime(mime) || (request.headers['content-encoding'] && request.headers['content-encoding'] !== 'identity')) throw new MediaError(415, 'UNSUPPORTED_MEDIA', '支持常用图片、视频、音频、PDF、Office 文档、ZIP、TXT、CSV 和原始数电发票 XML');
+    if (!isProjectAssetMime(mime) || (request.headers['content-encoding'] && request.headers['content-encoding'] !== 'identity')) throw new MediaError(415, 'UNSUPPORTED_MEDIA', '支持常用图片、视频、音频、FBX、OBJ、Maya、PDF、Office 文档、ZIP、TXT、CSV 和原始数电发票 XML');
     checkUploadSize(mime, Number(request.headers['content-length']));
     const state = receiving.get(projectId) || {count:0,bytes:0};
     if (activeUploads >= 64 || state.count >= 16) throw new MediaError(429,'UPLOAD_BUSY','并发上传已满，请稍后重试');

@@ -12,9 +12,9 @@ export { getProjectAutomationCatalog };
 const fail=(code,message)=>{throw Object.assign(new Error(message),{code});};
 function serverFields(args,name=args.name){
  const access=projectAccessValues(args);
- if(!args.nickname)fail('INVALID_ARGUMENT','服务器工程需要昵称');
+ if(!args.nickname&&access.accessMode!=='wps')fail('INVALID_ARGUMENT','服务器工程需要昵称');
  if(!['open','wps'].includes(access.accessMode)&&!access.password)fail('INVALID_ARGUMENT','当前访问方式需要编辑密码');
- return {name,nickname:args.nickname,...access};
+ return {name,...(access.accessMode==='wps'?{}:{nickname:args.nickname}),...access};
 }
 function validate(args,schema){
  if(!args||typeof args!=='object'||Array.isArray(args))fail('INVALID_ARGUMENT','参数必须为对象');
@@ -33,6 +33,10 @@ export function withProjectAutomation(base,{session,manager,isBusy=()=>false,set
  async function call(action,args={},options={}){
   if(!Object.hasOwn(definitions,action))return base.call(action,args,options);
   validate(args,definitions[action][1]);
+  if(definitions[action][1].properties.nickname && !args.nickname){
+    const nickname=session.preferredNickname||(session.room?.authProvider!=='wps'&&session.nickname);
+    if(nickname)args={...args,nickname};
+  }
   if(!options||typeof options!=='object'||Array.isArray(options))fail('INVALID_ARGUMENT','options 必须为对象');
   if(options.dryRun!==undefined)fail('UNSUPPORTED_OPTION','工程切换及临时计算不支持 dryRun');
   if(action==='ui.projects.list'){
@@ -63,10 +67,14 @@ export function withProjectAutomation(base,{session,manager,isBusy=()=>false,set
    if(action==='ui.projects.create'){
     const blank=createLocalProject();blank.name=args.name;
     if(args.storage==='server')await session.create({...serverFields(args),documents:blank.documents,pages:[]});
-    else{localStorage.setItem(session.storageKey('linkweave:nickname'),args.nickname);localStorage.setItem(session.storageKey('linkweave:wiki-nickname'),JSON.stringify(args.nickname));await session.createLocalProject({name:args.name,project:blank,kind:'local',folder:args.folder});}
+    else{
+     if(!args.nickname)fail('INVALID_ARGUMENT','创建本地工程需要昵称');
+     await session.createLocalProject({name:args.name,project:blank,kind:'local',folder:args.folder});
+     if(args.nickname!==session.preferredNickname)await session.setNickname(args.nickname);
+    }
     await manager.opened();return state();
    }
-   if(action==='ui.projects.join'){await session.join({nickname:session.nickname||'访客',...args});await manager.opened();return state();}
+   if(action==='ui.projects.join'){await session.join({...args});await manager.opened();return state();}
    if(action==='ui.projects.delete'){
     if(source.room?.access?.mode==='wps'&&source.room.access.canManageAccess!==true)fail('READ_ONLY','只有 WPS 项目所有者可以永久删除工程');
     const projectId=source.projectId;

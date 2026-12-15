@@ -1,3 +1,4 @@
+import {modelFileMime} from './core/project-asset-types.js';
 import {RESOURCE_PAYLOAD_FIELDS} from './core/resources.js';
 import {renderBlockSourcePicker} from './block-source-picker.js';
 import {renderPageIcon} from './page-icon.js';
@@ -9,6 +10,8 @@ import { createDefaultHome, createHomeModule } from './core/home.js';
 import { createBlock, listChildren, RESOURCE_BLOCK_TYPES } from './core/wiki.js';
 import { BLOCK_TYPES, renderBlock, typeInfo, hydrateMermaids } from './wiki-content.js';
 import {isInlineTextBlock} from './wiki-editor.js';
+import {editInlineCaption} from './wiki-inline-caption.js';
+import {mountInlineText, renderTextTools} from './wiki-inline-text.js';
 import { displayPageSummary } from './wiki-copy.js';
 import { esc, icon } from './wiki-ui.js';
 import {renderComponentPalette} from './component-palette.js';
@@ -50,7 +53,7 @@ function renderPageCard(page, project, featured = false) {
   return `<button type="button" class="home-page-card${featured ? ' home-featured-card' : ''}" data-open-page="${esc(page.id)}"><span class="home-page-symbol">${renderPageIcon(page.icon)}</span><span class="home-page-copy"><strong>${esc(page.title)}</strong>${summary ? `<span class="home-page-summary">${esc(summary)}</span>` : ''}<span class="home-page-meta">${dateLabel(page.updatedAt)}<span>·</span>${esc(page.updatedBy || '未记录')}${listChildren(project, page.id).length ? `<span>·</span>${listChildren(project, page.id).length} 个子页面` : ''}</span></span>${icon('arrow', 16)}</button>`;
 }
 
-function renderModuleBody(item, project) {
+function renderModuleBody(item, project, editCaption = false) {
   const pages = activePages(project), limit = limitFor(item.limit);
   switch (item.type) {
     case 'featured': case 'pages': {
@@ -73,16 +76,27 @@ function renderModuleBody(item, project) {
     }
     case 'content': {
       if (!item.block) return '';
-      const { html } = renderBlock(item.block, project, { editable: false, prefix: `home-${item.id}` });
+      const { html } = renderBlock(item.block, project, { editable: false, editCaption, inertMedia:editCaption, prefix: `home-${item.id}` });
       return `<div class="home-content-block wiki-block" data-block="${esc(item.block.id)}" data-home-block="${esc(item.block.id)}">${html.replaceAll('data-lightbox=', 'data-home-lightbox=').replaceAll('data-expand-diagram=', 'data-home-expand-diagram=')}</div>`;
     }
     default: return '';
   }
 }
 
-function moduleHeading(item) {
+function moduleHeading(item, { editing, canEdit, saving } = {}) {
   if (item.type === 'content' && !item.title) return '';
-  return `<h2 class="home-module-heading">${icon(moduleInfo(item).icon, 17)}<span>${esc(moduleName(item))}</span></h2>`;
+  const title = editing && canEdit
+    ? `<input class="home-heading-input" data-home-field="title" data-home-mutable aria-label="模块标题" maxlength="160" value="${esc(item.title)}" placeholder="${esc(moduleInfo(item).title || '')}"${disabled(saving)}>`
+    : `<span>${esc(moduleName(item))}</span>`;
+  return `<h2 class="home-module-heading">${icon(moduleInfo(item).icon, 17)}${title}</h2>`;
+}
+
+function modulePreview(item, project, options) {
+  const {editing} = options, heading = moduleHeading(item, options);
+  const graph = item.block?.type === 'diagram' && project.documents?.some(doc => doc.id === item.block.docId);
+  const editCaption = editing && options.canEdit && !options.saving && !!item.block?.caption && ['image','video','model','diagram'].includes(item.block.type);
+  const inert = editing && !editCaption && !graph && !isInlineTextBlock(item.block, project);
+  return `<div class="home-module-preview component-size-content">${heading}<div class="home-module-body"${inert ? ' inert' : ''}>${renderModuleBody(item, project, editCaption)}</div></div>`;
 }
 
 function field(label, control, className = '') {
@@ -107,6 +121,9 @@ function contentSettings(item, project, saving) {
   const blockField = (label, name, value, options = {}) => inputField(label, name, value, { block: true, saving, ...options });
   const select = (label, name, options) => field(label, `<select data-home-block-field="${name}" data-home-mutable${disabled(saving)}>${options}</select>`);
   const option = (value, label, selected) => `<option value="${esc(value)}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`;
+  if (block.type === 'model') {
+    return `<div class="home-media-edit"><label class="button outline small home-file-button">${icon('upload',15)}上传 FBX / OBJ / Maya<input type="file" data-home-upload="${esc(item.id)}" data-home-mutable accept=".fbx,.obj,.ma,.mb"${disabled(saving)}></label><span class="home-upload-status" data-home-upload-status="${esc(item.id)}" role="status"></span></div>${blockField('说明文字','caption',block.caption)}`;
+  }
   if (block.type === 'image' || block.type === 'video') {
     const isVideo = block.type === 'video';
     return `<div class="home-media-edit"><label class="button outline small home-file-button">${icon('upload', 15)}${isVideo ? '上传视频' : '上传图片 / GIF'}<input type="file" data-home-upload="${esc(item.id)}" data-home-mutable accept="${isVideo ? 'video/mp4,video/webm,video/ogg,.mp4,.webm,.ogg' : 'image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif'}"${disabled(saving)}></label><span class="home-upload-status" data-home-upload-status="${esc(item.id)}" role="status"></span></div>${blockField('媒体地址', 'url', block.url, { type: 'url', placeholder: 'https://… 或项目媒体地址' })}${isVideo ? '' : blockField('替代文字', 'alt', block.alt)}${blockField('说明文字', 'caption', block.caption)}`;
@@ -129,9 +146,8 @@ function renderModule(item, index, project, options) {
   const { editing, saving, home, openModules = new Set() } = options;
   const core = CORE_TYPES.has(item.type);
   const inline=editing&&isInlineTextBlock(item.block,project);
-  const graphPreview = item.type === 'content' && item.block?.type === 'diagram' && (project.documents || []).some(doc => doc.id === item.block.docId);
   const editor = editing ? `<div class="home-module-tools"><span class="home-module-kind">${icon(moduleInfo(item).icon, 15)}${esc(moduleInfo(item).name || moduleInfo(item).title)}${core ? '<span class="home-core-label">基础模块</span>' : ''}</span><div class="home-module-controls">${inline?`<button type="button" class="home-tool" data-home-command="edit-text" aria-label="编辑正文" title="编辑正文"${disabled(saving)}>${icon('edit',15)}</button>`:''}<button type="button" class="home-tool home-drag-handle" draggable="${!saving}" data-home-drag="${esc(item.id)}" data-home-mutable title="拖动排序" aria-label="拖动${esc(moduleName(item))}排序"${disabled(saving)}>${icon('grip', 16)}</button><button type="button" class="home-tool" data-home-command="up" data-home-mutable aria-label="上移${esc(moduleName(item))}" title="上移"${disabled(saving || index === 0)}>${icon('up', 15)}</button><button type="button" class="home-tool" data-home-command="down" data-home-mutable aria-label="下移${esc(moduleName(item))}" title="下移"${disabled(saving || index === home.modules.length - 1)}>${icon('down', 15)}</button><select class="home-width-select" data-home-field="span" data-home-mutable aria-label="${esc(moduleName(item))}的列宽"${disabled(saving)}>${Array.from({length:12},(_,i)=>i+1).map(span => `<option value="${span}"${item.span === span ? ' selected' : ''}>${span} 列</option>`).join('')}</select>${core ? '' : `<button type="button" class="home-tool home-remove" data-home-command="remove" data-home-mutable aria-label="删除${esc(moduleName(item))}" title="删除模块"${disabled(saving)}>${icon('trash', 15)}</button>`}</div></div><details class="home-module-settings"${options.withPalette?' hidden':''} data-home-settings="${esc(item.id)}"${openModules.has(item.id) ? ' open' : ''}><summary>配置模块</summary><div class="home-settings-fields">${inputField('模块标题', 'title', item.title, { saving, maxlength: 160, placeholder: item.type === 'content' ? '可不填' : moduleName(item) })}${['featured', 'pages', 'recent', 'tags', 'graphs'].includes(item.type) ? field('显示数量', `<input type="number" min="1" max="24" data-home-field="limit" data-home-mutable value="${limitFor(item.limit)}"${disabled(saving)}>`): ''}${['featured', 'pages'].includes(item.type) ? pageChoices(item, project, saving) : ''}${item.type === 'content' ? contentSettings(item, project, saving) : ''}</div></details>` : '';
-  return `<section class="home-module${editing ? ' is-editing' : ''}" data-home-module="${esc(item.id)}" data-home-type="${esc(item.type)}" ${inline?'data-inline-home':''}${editing?` tabindex="0"`:''}${(options.selectedModuleIds||[options.selectedModuleId]).includes(item.id)?' data-home-selected="true"':''} ${componentSizeAttributes(item)} data-home-span="${Number.isInteger(item.span)&&item.span>=1&&item.span<=12?item.span:12}">${editor}${editing&&!saving&&!options.conflict?renderResizeHandles({...item,label:moduleName(item)}):''}<div class="home-module-preview component-size-content"${editing && !graphPreview && !inline ? ' inert' : ''}>${moduleHeading(item)}<div class="home-module-body">${renderModuleBody(item, project)}</div></div></section>`;
+  return `<section class="home-module${editing ? ' is-editing' : ''}" data-home-module="${esc(item.id)}" data-home-type="${esc(item.type)}" ${inline?'data-inline-home':''}${editing?` tabindex="0"`:''}${(options.selectedModuleIds||[options.selectedModuleId]).includes(item.id)?' data-home-selected="true"':''} ${componentSizeAttributes(item)} data-home-span="${Number.isInteger(item.span)&&item.span>=1&&item.span<=12?item.span:12}">${editor}${editing&&!saving&&!options.conflict?renderResizeHandles({...item,label:moduleName(item)}):''}${modulePreview(item,project,options)}</section>`;
 }
 
 function statusContent({ conflict, error, saving }) {
@@ -157,7 +173,7 @@ export function renderHomePage(project, options = {}) {
     ? `<button type="button" class="button outline" data-home-command="cancel"${disabled(saving)}>取消</button><button type="button" class="button primary" data-home-command="save"${disabled(saving || options.conflict)}>${icon('save', 15)}${saving ? '正在保存…' : '保存首页'}</button>`
     : canEdit ? `<button type="button" class="button outline" data-home-command="edit">${icon('edit', 15)}编辑首页</button><button type="button" class="button primary" data-action="new-page">${icon('plus', 15)}新建页面</button>` : '';
   const palette = editing ? `<div class="home-add-bar"><label for="home-add-kind">添加模块</label><select id="home-add-kind" data-home-add-kind data-home-mutable${disabled(saving || home.modules.length >= 40)}><optgroup label="内容">${BLOCK_TYPES.map(item => `<option value="content:${item.type}">${esc(item.name)}</option>`).join('')}</optgroup><optgroup label="入口"><option value="featured">精选页面</option><option value="graphs">图表入口</option></optgroup></select><button type="button" class="button outline" data-home-command="add" data-home-mutable${disabled(saving || home.modules.length >= 40)}>${icon('plus', 15)}添加</button><span class="home-module-count">${home.modules.length} / 40</span></div>` : '';
-  return `<div class="project-home${editing ? ' home-is-editing' : ''}${options.withPalette?' home-with-palette':''}"><header class="project-home-header"><div class="project-home-title">${editing ? field('首页标题', `<input class="home-title-input" data-home-title data-home-mutable maxlength="160" value="${esc(home.title)}" placeholder="${esc(project.name || '项目首页')}"${disabled(saving)}>`) : `<h1>${esc(title)}</h1>`}</div><div class="project-home-actions">${actions}</div></header><div class="home-status" aria-live="polite">${statusContent({ ...options, saving })}</div>${options.withPalette?'':palette}<div class="home-layout"><div class="home-module-grid">${home.modules.map((item, index) => renderModule(item, index, project, renderOptions)).join('')}</div>${options.withPalette&&editing?renderHomeRail(project,home,renderOptions):''}</div></div>`;
+  return `<div class="project-home${editing ? ' home-is-editing' : ''}${options.withPalette?' home-with-palette':''}"><header class="project-home-header"><div class="project-home-title">${editing && canEdit ? `<h1><input class="home-title-input" data-home-title data-home-mutable aria-label="首页标题" maxlength="160" value="${esc(home.title)}" placeholder="${esc(project.name || '项目首页')}"${disabled(saving)}></h1>` : `<h1>${esc(title)}</h1>`}</div><div class="project-home-actions">${actions}</div></header><div class="home-status" aria-live="polite">${statusContent({ ...options, saving })}</div>${options.withPalette?'':palette}<div class="home-layout"><div class="home-module-grid">${home.modules.map((item, index) => renderModule(item, index, project, renderOptions)).join('')}</div>${options.withPalette&&editing?renderHomeRail(project,home,renderOptions):''}</div></div>`;
 }
 
 /**
@@ -188,10 +204,10 @@ export function createHomeUploadSession({ projectId, getHome, onChange, onError 
       if (!initial) return;
       let task, updatedHome, failure;
       try {
-        if (!['image', 'video'].includes(initial.type)) throw new Error('这个内容块不支持上传媒体。');
-        const mime = file.type || ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', webm: 'video/webm', ogg: 'video/ogg' }[String(file.name).split('.').at(-1).toLowerCase()]);
+        if (!['image', 'video', 'model'].includes(initial.type)) throw new Error('这个内容块不支持上传媒体。');
+        const mime = initial.type === 'model' ? modelFileMime(file) : file.type || ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', webm: 'video/webm', ogg: 'video/ogg' }[String(file.name).split('.').at(-1).toLowerCase()]);
         if (file.size > 100 * 1024 * 1024) throw new Error('文件不能超过 100 MiB。');
-        if (initial.type === 'video' ? !['video/mp4', 'video/webm', 'video/ogg', 'application/ogg'].includes(mime) : !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime)) throw new Error('请选择与内容块类型相符的图片、GIF 或视频文件。');
+        if (initial.type === 'model' ? !mime : initial.type === 'video' ? !['video/mp4', 'video/webm', 'video/ogg', 'application/ogg'].includes(mime) : !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime)) throw new Error('请选择与内容块类型相符的文件。');
         task = { moduleId, blockId: initial.id, type: initial.type, url: initial.url, assetId: initial.assetId, name: file.name || '' };
         pending.set(moduleId, task); publish({ kind: 'started', moduleId });
         if (!uploadFile) throw new Error('请先创建或加入可编辑的服务器项目，再上传媒体。');
@@ -202,7 +218,7 @@ export function createHomeUploadSession({ projectId, getHome, onChange, onError 
         if (!latest || latest.id !== task.blockId || latest.type !== task.type) throw new Error('原内容块已删除或更换；已上传的文件仍保留在项目媒体库中。');
         if (latest.url !== task.url || latest.assetId !== task.assetId) throw new Error('模块的媒体地址已更改；已上传的文件仍保留在项目媒体库中。');
         if (!asset?.url) throw new Error('上传没有返回有效的媒体地址。');
-        const next = applyHomeEdit(latestHome, { kind: 'block', id: moduleId, patch: { url: asset.url, assetId: asset.id || '', alt: latest.alt || asset.name || file.name || '' } });
+        const next = applyHomeEdit(latestHome, { kind: 'block', id: moduleId, patch: { url: asset.url, assetId: asset.id || '', alt: (latest.type === 'model' ? '' : latest.alt) || asset.name || file.name || '' } });
         onChange?.(clone(next));
         updatedHome = next;
       } catch (error) {
@@ -222,7 +238,7 @@ export function mountHomeEditor(rootElement, options = {}) {
   const settings = { ...options };
   const project = settings.project;
   let home = clone(settings.home || project.home || createDefaultHome());
-  let destroyed = false, dragId = '';
+  let destroyed = false, dragId = '', inline;
   const listeners = [];
   const findModule = id => home.modules.find(item => item.id === id);
   const owner = element => element?.closest?.('[data-home-owner]')?.dataset.homeOwner || element?.closest?.('[data-home-module]')?.dataset.homeModule;
@@ -249,6 +265,7 @@ export function mountHomeEditor(rootElement, options = {}) {
 
   function render() {
     if (destroyed) return;
+    finishInline(false);
     const openModules = new Set([...rootElement.querySelectorAll('[data-home-settings][open]')].map(element => element.dataset.homeSettings));
     if (settings.openModuleId) openModules.add(settings.openModuleId);
     rootElement.innerHTML = renderHomePage(project, { ...settings, home, openModules });
@@ -276,7 +293,7 @@ export function mountHomeEditor(rootElement, options = {}) {
     const element = [...rootElement.querySelectorAll('[data-home-module]')].find(element => element.dataset.homeModule === id);
     const item = findModule(id), target = element?.querySelector('.home-module-preview');
     if (item && target) {
-      target.innerHTML = `${moduleHeading(item)}<div class="home-module-body">${renderModuleBody(item, project)}</div>`;
+      target.outerHTML = modulePreview(item, project, settings);
       settings.onRender?.();
     }
   }
@@ -288,6 +305,7 @@ export function mountHomeEditor(rootElement, options = {}) {
 
   function select(id=''){
     if(settings.selectedModuleId===id&&settings.selectedModuleIds?.length<2)return;
+    if (inline && inline.id !== id) finishInline();
     settings.selectedModuleId=id;
     settings.selectedModuleIds=id?[id]:[];
     settings.onSelect?.(id);
@@ -305,8 +323,12 @@ export function mountHomeEditor(rootElement, options = {}) {
   }
 
   function onClick(event) {
-    if(event.target?.closest?.('[data-inline-home] .home-module-preview')&&!event.target.closest('a,button,input,textarea,select,video')){event.stopPropagation();return;}
-    if(settings.withPalette&&isMutable()&&!event.target?.closest?.('a,button,input,textarea,select,summary,video,[data-resize-handle]')){
+    if (inline?.field.contains(event.target)) {
+      if (event.target.closest('a')) event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if(settings.withPalette&&isMutable()&&!event.target?.closest?.('a,button,input,textarea,select,summary,video,[data-component-interactive],[data-resize-handle]')){
       const selected=event.target?.closest?.('[data-home-module]'),id=selected?.dataset.homeModule||'';
       if((selected||event.target?.closest?.('.home-module-grid,.project-home'))&&!event.target?.closest?.('.home-component-rail')){select(id);event.stopPropagation();return;}
     }
@@ -332,6 +354,7 @@ export function mountHomeEditor(rootElement, options = {}) {
     if (command === 'reload') { if (!settings.saving) invoke(settings.onReload); return; }
     if (!isMutable()) return;
     if (command === 'save') {
+      finishInline();
       if (!settings.conflict && !uploads.hasPendingUploads()) invoke(settings.onSave, clone(home));
       return;
     }
@@ -355,47 +378,122 @@ export function mountHomeEditor(rootElement, options = {}) {
     if (command === 'reset-pages') edit({ kind: 'module', id, patch: { pageId: '', pageIds: [] } }, true);
   }
 
-  function startInlineEdit(id) {
-    const block=findModule(id)?.block;
-    if(!isMutable()||!isInlineTextBlock(block,project))return;
-    if(settings.withPalette)select(id);
-    const item=rootElement.querySelector(`[data-home-module="${id}"]`);
-    const body=item?.querySelector('.home-module-body');
-    if(!body||body.classList.contains('is-live-preview'))return;
-    const editor=document.createElement('textarea');
-    editor.className='inline-block-editor block-textarea';
-    editor.dataset.homeBlockField='content';
-    editor.maxLength=100000;editor.spellcheck=false;
-    editor.setAttribute('aria-label',typeInfo(block.type).name+'内容');
-    editor.value=block.content||(block.type==='diagram'?project.documents.find(doc=>doc.id===block.docId)?.source||'':'');
-    editor.rows=Math.max(3,Math.min(14,editor.value.split('\n').length+1));
-    body.classList.add('is-live-preview');body.after(editor);
-    editor.addEventListener('keydown',event=>{
-      if(event.key==='Escape'&&!event.isComposing){event.stopPropagation();editor.blur();}
-    });
-    editor.addEventListener('blur',()=>{
-      if(!editor.isConnected)return;
-      editor.remove();preview(id);
-    });
-    editor.focus({preventScroll:true});editor.setSelectionRange(editor.value.length,editor.value.length);
+  function finishInline(repaint = true) {
+    if (!inline) return;
+    const {id, body, tools, cleanup} = inline;
+    inline = undefined;
+    cleanup?.();
+    tools?.remove();
+    if (!repaint || destroyed || !contained(body)) return;
+    body.innerHTML = renderModuleBody(findModule(id), project, true);
+    void hydrateMermaids(body);
   }
 
-  function editComponent(id){
+  function startInlineEdit(id, point) {
+    const block = findModule(id)?.block;
+    if (!isMutable() || !isInlineTextBlock(block, project)) return;
+    if (inline?.id === id) { inline.field.focus({preventScroll:true}); return; }
+    finishInline();
+    if (settings.withPalette) select(id);
+    const item = rootElement.querySelector(`[data-home-module="${id}"]`);
+    const body = item?.querySelector('.home-module-body');
+    if (!body) return;
+    const doc = rootElement.ownerDocument;
+    const markdown = block.type === 'markdown' || block.type === 'callout';
+    const field = doc.createElement(markdown ? 'div' : 'textarea');
+    field.className = 'inline-block-editor home-inline-text';
+    field.dataset.homeBlockField = 'content';
+    field.setAttribute('aria-label', typeInfo(block.type).name + '内容');
+    field.spellcheck = false;
+    const value = block.content || (block.type === 'diagram' ? project.documents.find(doc => doc.id === block.docId)?.source || '' : '');
+    const content = body.querySelector('.home-content-block');
+    let tools, cleanup;
+    if (markdown) {
+      // Keep the surrounding callout, including its tone and icon, untouched.
+      field.classList.add('markdown-body');
+      field.contentEditable = 'true';
+      field.textContent = value;
+      tools = doc.createElement('div');
+      tools.dataset.inlineTools = '';
+      tools.innerHTML = renderTextTools();
+      const rail = rootElement.querySelector('.home-component-rail [data-home-owner]') || item.querySelector('.home-settings-fields');
+      rail?.querySelector('[data-home-command="overview"]')?.after(tools);
+      if (!tools.isConnected) rail?.prepend(tools);
+      (content.querySelector('.markdown-body, .outline-empty') || content).replaceWith(field);
+      cleanup = mountInlineText(field, {tools});
+      field.addEventListener('compositionend', onInput);
+    } else {
+      field.value = value;
+      field.maxLength = 100000;
+      field.rows = 1;
+      if (block.type !== 'heading') field.classList.add('code-input');
+      (content.querySelector('.block-heading, .code-card pre') || content).replaceChildren(field);
+      const resize = () => { field.style.height = 'auto'; field.style.height = field.scrollHeight + 'px'; };
+      field.addEventListener('input', resize);
+      resize();
+    }
+    inline = {id, field, body, tools, cleanup};
+    field.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+        event.stopPropagation();
+        field.blur();
+      }
+    });
+    function leave(event) {
+      if (inline?.field !== field || field.contains(event.relatedTarget) || tools?.contains(event.relatedTarget)) return;
+      finishInline();
+    }
+    field.addEventListener('focusout', leave);
+    tools?.addEventListener('focusout', leave);
+    field.focus({preventScroll:true});
+    const caret = markdown && point && doc.caretPositionFromPoint?.(point.x, point.y);
+    if (caret && field.contains(caret.offsetNode)) doc.getSelection().collapse(caret.offsetNode, caret.offset);
+    else field.setSelectionRange(value.length, value.length);
+  }
+
+  function editComponent(id, point){
     if(!isMutable())return;
     const block=findModule(id)?.block;
-    if(isInlineTextBlock(block,project)&&!block.docId)startInlineEdit(id);
+    if(isInlineTextBlock(block,project)&&!block.docId)startInlineEdit(id, point);
     else{select(id);return settings.onEditComponent?.(id);}
   }
 
+  function editHomeCaption(event) {
+    if (!isMutable()) return false;
+    return editInlineCaption(event, (field, caption) => {
+      if (settings.withPalette) select(owner(caption));
+      field.dataset.homeBlockField = 'caption';
+    });
+  }
+
   function onDoubleClick(event) {
+    if (editHomeCaption(event)) return;
     const item=event.target?.closest?.('[data-home-module]');
     if(!isMutable()||event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||!contained(item)||event.target.closest('button,a,input,textarea,select,summary,label,[contenteditable],[data-resize-handle]'))return;
-    event.preventDefault();invoke(editComponent,item.dataset.homeModule);
+    event.preventDefault();invoke(editComponent,item.dataset.homeModule, {x:event.clientX,y:event.clientY});
+  }
+
+  function onFocus(event) {
+    if (settings.withPalette && isMutable() && event.target.classList.contains('home-heading-input')) select(owner(event.target));
+  }
+
+  function onKeyDown(event) {
+    if (editHomeCaption(event)) return;
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    if (event.target.matches('.home-heading-input, .home-title-input') && ['Enter', 'Escape'].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.target.blur();
+    } else if (event.key === 'Enter' && event.target.matches('[data-home-module][data-inline-home]')) {
+      event.preventDefault();
+      invoke(editComponent, owner(event.target));
+    }
   }
 
   function onInput(event) {
     const target = event.target;
     if (!contained(target) || !isMutable()) return;
+    if (event.isComposing && target === inline?.field && target.isContentEditable) return;
     if (target.hasAttribute('data-home-title')) {
       event.stopPropagation(); edit({ kind: 'title', value: target.value }); return;
     }
@@ -404,10 +502,16 @@ export function mountHomeEditor(rootElement, options = {}) {
     if (!field) return;
     event.stopPropagation();
     const id=owner(target),isBlock=target.hasAttribute('data-home-block-field');
-    if(edit({kind:isBlock?'block':'module',id,patch:{[field]:target.value}})&&target.classList.contains('inline-block-editor')){
-      const next=document.createElement('template');next.innerHTML=renderModuleBody(findModule(id),project);
-      const body=target.previousElementSibling;body.replaceChildren(next.content);
-      if(findModule(id).block.type==='diagram')void hydrateMermaids(body);
+    if (!edit({kind:isBlock?'block':'module',id,patch:{[field]:target.value}})) return;
+    if (isBlock && field === 'caption') {
+      for (const mirror of rootElement.querySelectorAll('input[data-home-block-field="caption"]')) {
+        if (mirror !== target && owner(mirror) === id) mirror.value = target.value;
+      }
+    }
+    if (!isBlock && field === 'title') {
+      for (const mirror of rootElement.querySelectorAll('[data-home-field="title"]')) {
+        if (mirror !== target && owner(mirror) === id) mirror.value = target.value;
+      }
     }
   }
 
@@ -434,7 +538,7 @@ export function mountHomeEditor(rootElement, options = {}) {
     if (target.tagName === 'SELECT') edit({ kind: target.hasAttribute('data-home-block-field') ? 'block' : 'module', id, patch: { [field]: target.value } });
     if (field === 'span'||field === 'height'||field === 'docId') {render();return;}
     if (field === 'limit') target.value = String(findModule(id).limit);
-    if(!target.classList.contains('inline-block-editor'))preview(id);
+    if (!target.matches('.inline-block-editor, .home-heading-input, .wiki-inline-caption')) preview(id);
   }
 
   function clearDrag() {
@@ -477,7 +581,7 @@ export function mountHomeEditor(rootElement, options = {}) {
     edit({ kind: 'move', id, toIndex }, true);
   }
 
-  for (const [name, listener] of Object.entries({ click: onClick, dblclick:onDoubleClick, input: onInput, change: onChange, dragstart: onDragStart, dragover: onDragOver, drop: onDrop, dragend: clearDrag })) {
+  for (const [name, listener] of Object.entries({ click: onClick, dblclick:onDoubleClick, focusin:onFocus, keydown:onKeyDown, input: onInput, change: onChange, dragstart: onDragStart, dragover: onDragOver, drop: onDrop, dragend: clearDrag })) {
     rootElement.addEventListener(name, listener); listeners.push([name, listener]);
   }
   const unsubscribeUploads = uploads.subscribe(event => {
@@ -494,6 +598,6 @@ export function mountHomeEditor(rootElement, options = {}) {
     hasPendingUploads: () => uploads.hasPendingUploads(),
     getPendingUploads: () => uploads.getPendingUploads(),
     setStatus(status = {}) { Object.assign(settings, status); render(); },
-    destroy() { destroyed = true; unsubscribeUploads(); if (ownsUploads) uploads.cancel(); clearDrag(); for (const [name, listener] of listeners) rootElement.removeEventListener(name, listener); },
+    destroy() { destroyed = true; finishInline(false); unsubscribeUploads(); if (ownsUploads) uploads.cancel(); clearDrag(); for (const [name, listener] of listeners) rootElement.removeEventListener(name, listener); },
   };
 }

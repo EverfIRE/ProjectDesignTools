@@ -62,11 +62,12 @@ function fixture({shared=false,writable=true,pageId='typed_alias',savedReturn='#
  const location={origin:'https://wenshu.example',pathname:'/graph.html',search:`?${shared?'project':'local'}=PROJECT&doc=doc_one${pageId?'&page='+pageId:''}`,href:''};
  location.href=location.origin+location.pathname+location.search;
  const nodes=Object.fromEntries(['#workspace-sidebar','#wiki-return','.brand','#menu','#code-editor','#editor-grid'].map(key=>[key,element()]));
- const events={fits:0,zooms:[],resources:0,added:0,inspector:[],copied:[],persisted:0,finished:0,closed:0,presence:0};
+ const events={fits:0,zooms:[],resources:0,added:0,inspector:[],copied:[],persisted:0,finished:0,titles:[],closed:0,presence:0};
  const state={modal:false};
  const scope={session,location,URL,URLSearchParams,projectURL,projectShareURL:(session,options)=>projectShareURL(session,options,location.origin),captureResourceSession,matchesResourceSession,renderWikiSidebar,waitForGraphNavigationWrites,readPageEditContext,pageEditState,
   activeDocId:'doc_one',currentProjectId:model.id,homeDraftDocument:null,view:'canvas',navigationCollapsed:new Set(),projectManager:{busy:false},
   clipboard:null,
+  finishTitle:save=>events.titles.push(save),
   canvas:{editing:false,gesture:null,getPoint:event=>({x:event.clientX,y:event.clientY}),view:{zoom:1},fit:()=>{events.fits++;},zoom:amount=>events.zooms.push(amount),finishEditing:()=>{events.finished++;},clear(){}},
   doc:()=>session.project.documents.find(item=>item.id===scope.activeDocId),
   graph:()=>scope.doc().graph,
@@ -136,6 +137,7 @@ test('document switching carries a matching typed page and removes obsolete page
  h.api.switchDoc('standalone');
  assert.equal(new URL(h.location.href).searchParams.has('page'),false);
  assert.equal(h.events.closed,2);
+ assert.deepEqual(h.events.titles,[true,true]);
 });
 
 test('graph shell menus execute actual view, source, clipboard and resource actions',()=>{

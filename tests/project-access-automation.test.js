@@ -51,6 +51,18 @@ test('browser create uses selected policy and keeps missing policy protected', a
   assert.equal(read.password, 'editor-secret'); assert.equal(read.accessMode, 'public-read'); assert.equal(Object.hasOwn(read, 'readerPassword'), false);
 });
 
+test('browser automation defaults to the workspace nickname without replacing WPS identity',async t=>{
+  const f=fixture(t);
+  f.session.preferredNickname='林青';
+  await f.bridge.call('ui.projects.create',{name:'项目',storage:'server',accessMode:'open'});
+  assert.equal(f.calls.find(([name])=>name==='create')[1].nickname,'林青');
+  await f.bridge.call('ui.projects.join',{projectId:'P_SHARED'});
+  assert.equal(f.calls.find(([name])=>name==='join')[1].nickname,'林青');
+  f.calls.length=0;
+  await f.bridge.call('ui.projects.create',{name:'WPS 项目',storage:'server',accessMode:'wps',wpsMembers:[]});
+  assert.equal(Object.hasOwn(f.calls.find(([name])=>name==='create')[1],'nickname'),false);
+});
+
 test('browser join omits role for policy default and allows explicit passwordless reader', async t => {
   const f = fixture(t);
   await f.bridge.call('ui.projects.join', { projectId: 'shared_project' });

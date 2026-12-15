@@ -1,25 +1,25 @@
 :root {
   color-scheme: light;
   font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif;
-  color: #263e33;
-  background: #f5f8f4;
+  color: var(--w-text,#263e33);
+  background: var(--w-background,#f5f8f4);
 }
 main { width: min(100% - 40px, 780px); margin: 44px auto; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; }
 h1 { margin: 0 0 16px; font-size: clamp(24px, 4vw, 36px); }
 h2 { margin: 28px 0 10px; font-size: 20px; }
-a { color: #176b57; text-underline-offset: 3px; }
+a { color: var(--w-primary,#176b57); text-underline-offset: 3px; }
 label { display: block; margin-bottom: 6px; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .toolbar { justify-content: flex-end; }
-input, button { min-height: 36px; max-width: 100%; padding: 6px 12px; box-sizing: border-box; font: inherit; border: 1px solid #b9cfc4; border-radius: 6px; background: white; color: inherit; }
+input, button { min-height: 36px; max-width: 100%; padding: 6px 12px; box-sizing: border-box; font: inherit; border: 1px solid var(--w-border,#b9cfc4); border-radius: 6px; background: var(--w-input,white); color: inherit; }
 button { cursor: pointer; }
-button:hover:not(:disabled) { background: #e5f3ec; }
+button:hover:not(:disabled) { background: var(--w-hover,#e5f3ec); }
 button:disabled { opacity: .6; cursor: default; }
-:focus-visible { outline: 2px solid #157269; outline-offset: 2px; }
-#notice, #catalog-notice { color: #526b60; }
-#notice[data-error] { color: #9f332a; }
+:focus-visible { outline: 2px solid var(--w-focus,#157269); outline-offset: 2px; }
+#notice, #catalog-notice { color: var(--w-warning,#526b60); }
+#notice[data-error] { color: var(--w-danger,#9f332a); }
 p:empty { display: none; }
-.plugin { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; padding: 14px; border: 1px solid #dbe6de; border-radius: 8px; background: white; }
+.plugin { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; padding: 14px; border: 1px solid var(--w-border,#dbe6de); border-radius: 8px; background: var(--w-surface,white); }
 .plugin h3 { margin: 0; font-size: 16px; }
-.plugin p { margin: 5px 0 0; color: #526b60; overflow-wrap: anywhere; }
+.plugin p { margin: 5px 0 0; color: var(--w-muted-text,#526b60); overflow-wrap: anywhere; }

@@ -1478,3 +1478,81 @@ export function openSmartRichTextEditor(host, { title, value, editable = false, 
   }
   return dialog;
 }
+
+// Reuse the advanced editor's safe node serializer in the compact cell editor.
+// Do not round-trip pasted HTML or turn attachments and mentions into plain text.
+export function editInlineRichText(cell, input, initial, {canEdit, onError}) {
+  const document = cell.ownerDocument;
+  const summary = cell.querySelector('[data-rich-text-summary]');
+  const box = document.createElement('div');
+  box.className = 'sd-rich-inline';
+  box.innerHTML = `<div role="group" aria-label="文字格式"><button type="button" data-style="bold" aria-label="加粗" title="加粗"><b>B</b></button><button type="button" data-style="italic" aria-label="斜体" title="斜体"><i>I</i></button><button type="button" data-style="underline" aria-label="下划线" title="下划线"><u>U</u></button></div><div data-rich-inline-body data-write role="textbox" aria-multiline="true" contenteditable="true"></div>`;
+  const body = box.lastElementChild;
+  body.setAttribute('aria-label', cell.dataset.richTextTitle);
+  let value = initial, composing = false;
+  const paint = () => {
+    const {nodes} = normalizeSmartRichText(value ?? '');
+    body.replaceChildren(...nodes.map(node => renderNode(document, node, true)));
+  };
+  paint();
+  const original = input.value;
+  function stage() {
+    if (composing || !input.isConnected || !canEdit()) return;
+    try {
+      const next = normalizeSmartRichText({format, nodes:extractNodes(body.childNodes)});
+      value = isSmartRichTextEmpty(next) ? null : next;
+      const raw = value === null ? '' : JSON.stringify(value);
+      if (raw === input.value) return;
+      input.value = raw;
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+    } catch (error) {
+      paint();
+      onError?.(error);
+    }
+  }
+  box.addEventListener('pointerdown', event => {
+    if (event.target.closest('button')) event.preventDefault();
+  });
+  box.addEventListener('click', event => {
+    event.stopPropagation();
+    if (event.target.closest('a')) event.preventDefault();
+    const button = event.target.closest('button[data-style]');
+    if (!button || composing || !canEdit()) return;
+    body.focus({preventScroll:true});
+    document.execCommand(button.dataset.style);
+    stage();
+  });
+  body.addEventListener('paste', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!canEdit() || composing) return;
+    const text = event.clipboardData?.getData('text/plain');
+    if (!text) return;
+    try {
+      const html = markdownPasteMarkup(document, text);
+      document.execCommand(html ? 'insertHTML' : 'insertText', false, html || text);
+    } catch (error) { onError?.(error); }
+  });
+  body.addEventListener('drop', event => { event.preventDefault(); event.stopPropagation(); });
+  body.addEventListener('beforeinput', event => { if (!canEdit()) event.preventDefault(); });
+  body.addEventListener('compositionstart', () => { composing = true; });
+  body.addEventListener('compositionend', () => { composing = false; stage(); });
+  body.addEventListener('input', stage);
+  box.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.isComposing || composing || event.key !== 'Escape' && !(event.key === 'Enter' && (event.ctrlKey || event.metaKey))) return;
+    event.preventDefault();
+    summary.focus({preventScroll:true});
+  });
+  box.addEventListener('focusout', event => {
+    if (box.contains(event.relatedTarget)) return;
+    box.remove();
+    summary.textContent = plainSmartRichText(value).replace(/\s+/g, ' ').trim() || '待添加富文本内容';
+    if (original !== input.value && input.isConnected && canEdit()) input.dispatchEvent(new Event('change', {bubbles:true}));
+  });
+  summary.after(box);
+  body.focus({preventScroll:true});
+  const selection = document.getSelection();
+  selection.selectAllChildren(body);
+  selection.collapseToEnd();
+}

@@ -1,0 +1,29 @@
+/* Only the live canvas and embedded preview opt into these overrides.
+   Standalone SVG exports keep their saved presentation attributes. */
+:root[data-color-scheme=dark] :is(.graph-svg,[data-themed-graph]) [data-default-fill] {
+  fill:color-mix(in srgb,var(--w-surface) 78%,var(--graph-node-tint));
+}
+:root[data-color-scheme=dark] :is(.graph-svg,[data-themed-graph]) [data-default-text] > text {fill:var(--w-text)}
+:root[data-color-scheme=dark] :is(.graph-svg,[data-themed-graph]) [data-default-stroke] {stroke:var(--w-muted-text)}
+:root[data-color-scheme=dark] .node-inline-editor {
+  --graph-edit-fill:var(--w-input);
+  --graph-edit-text:var(--w-text);
+}
+:root[data-wenshu-theme] :is(.graph-svg,[data-themed-graph]) :not(.selected) > [data-default-edge] {stroke:var(--w-muted-text)}
+:root[data-wenshu-theme] :is(.graph-svg,[data-themed-graph]) #arrow path {fill:var(--w-muted-text)}
+:root[data-wenshu-theme] [data-themed-graph] [data-edge-label] rect {fill:var(--w-canvas);stroke:var(--w-border)}
+:root[data-wenshu-theme] [data-themed-graph] [data-edge-label] text {fill:var(--w-text)}
+:root[data-wenshu-theme] .graph-svg :is(.node.selected,.node.connect-source) .node-body,
+:root[data-wenshu-theme] .graph-svg [data-node-add-side] path {stroke:var(--w-primary)}
+:root[data-wenshu-theme] .graph-svg :is([data-node-add-side] circle,[data-node-resize] rect:last-child,.edge-bend rect) {
+  fill:var(--w-surface);stroke:var(--w-primary);
+}
+:root[data-wenshu-theme] :is(.graph-marquee,.minimap-wrap svg > rect) {
+  fill:color-mix(in srgb,var(--w-primary) 10%,transparent);stroke:var(--w-primary);
+}
+:root[data-wenshu-theme] .minimap-wrap line {stroke:var(--w-border)}
+:root[data-wenshu-theme] :is(.canvas-caption,.canvas-status,.canvas-status i,.minimap-wrap span,.empty-canvas,.empty-canvas > div,.zoom-controls > button:not(.icon-button)) {color:var(--w-muted-text)}
+:root[data-wenshu-theme] .canvas-status {background:var(--w-surface)}
+
+:root[data-wenshu-theme] .canvas-wrap .icon-button {color:var(--w-muted-text)}
+:root[data-wenshu-theme] .canvas-wrap .icon-button:hover {background:var(--w-hover);color:var(--w-primary)}

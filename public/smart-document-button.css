@@ -26,7 +26,7 @@
 .sd-editor button.sd-record-button:disabled, .sd-reader button.sd-record-button:disabled { cursor: default; opacity: .55; }
 .sd-editor button.sd-record-button:is([data-button-unconfigured], [data-button-flow-disabled]),
 .sd-reader button.sd-record-button:is([data-button-unconfigured], [data-button-flow-disabled]) {
-  background: #edf0f3; color: #525e6b; opacity: 1;
+  background: var(--w-elevated, #edf0f3); color: var(--w-muted-text, #525e6b); opacity: 1;
 }
 .sd-detail-button { display: grid; justify-items: start; gap: 7px; margin-bottom: 17px; font-size: 12px; }
 .sd-button-settings, .sd-button-action-settings { display: grid; gap: 9px; min-width: 0; }
@@ -72,12 +72,12 @@
   text-align: start; white-space: normal; background: var(--sd-bg); border: 1px solid var(--sd-line); border-radius: 6px;
 }
 .sd-button-flow-card-icons { display: flex; align-items: center; gap: 8px; min-height: 20px; }
-.sd-button-flow-card-icons > svg:not(:last-child) { color: #3765cd; }
+.sd-button-flow-card-icons > svg:not(:last-child) { color: var(--w-primary, #3765cd); }
 .sd-button-flow-card-icons > svg:last-child { margin-inline-start: auto; }
 .sd-button-flow-inactive { color: var(--sd-muted); margin-inline-start: auto; font-size: 11px; }
 .sd-button-flow-inactive + svg:last-child { margin-inline-start: 0; }
 .sd-button-flow-dialog {
-  --sd-flow-accent: #3765cd;
+  --sd-flow-accent: var(--w-primary, #3765cd);
   width: min(940px, calc(100vw - 24px)); height: min(670px, calc(100dvh - 24px));
   max-width: none; max-height: none; padding: 0; overflow: hidden;
   border: 1px solid var(--sd-line); border-radius: 9px; background: var(--sd-bg); color: var(--sd-text);
@@ -96,7 +96,7 @@
 .sd-button-flow-save-actions { display: flex; gap: 5px; }
 .sd-editor .sd-button-flow-save-actions > button { border: 1px solid var(--sd-line); }
 .sd-editor .sd-button-flow-save-actions .sd-primary { background: var(--sd-flow-accent); }
-.sd-editor .sd-button-flow-save-actions .sd-primary:hover { background: #2b53b3; }
+.sd-editor .sd-button-flow-save-actions .sd-primary:hover { background: var(--w-primary-hover, #2b53b3); }
 .sd-button-flow-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); min-height: 0; }
 .sd-button-flow-canvas {
   display: flex; flex-direction: column; align-items: center; gap: 0; justify-content: center; min-height: 0; padding: 20px;
@@ -275,7 +275,7 @@
 }
 .sd-button-assignment-list > button > span:not(.sd-button-source-icon) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sd-button-assignment-list > button > svg:first-child { flex: none; color: var(--sd-flow-accent); }
-.sd-button-assignment-list > button > small { flex: none; opacity: 0; padding: 2px 6px; border-radius: 4px; background: var(--sd-flow-accent); color: #fff; }
+.sd-button-assignment-list > button > small { flex: none; opacity: 0; padding: 2px 6px; border-radius: 4px; background: var(--sd-flow-accent); color: var(--w-primary-text, #fff); }
 .sd-button-assignment-list > button:is(:focus-visible,:hover) > small { opacity: 1; }
 .sd-button-assignment-search { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px; padding: 2px; }
 .sd-button-assignment-search > button > svg { transform: rotate(180deg); }

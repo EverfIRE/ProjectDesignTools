@@ -10,10 +10,10 @@ import {connectCDP,launchChromium} from '../server/render-cdp.js';
 
 const repo=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const executable=process.env.WENSHU_TEST_BROWSER_PATH;
-const fixture=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/wiki.css"><link rel="stylesheet" href="/plot.css"><style>body{overflow:auto;background:#f7f8f4}main{max-width:1120px;margin:36px auto;padding:0 20px}h1{font-size:26px;margin:0 0 12px}main>p{color:#758379;margin:0 0 22px;line-height:1.7}#peer{display:none}.test-toolbar{margin:0 0 12px}.test-toolbar svg{width:16px;height:16px}</style><main><h1>函数与参数</h1><p>调整振幅，观察正弦曲线的变化。打开调试可修改公式与坐标范围。</p><div class="test-toolbar"><button aria-label="编辑区块"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L5 8 11 2 14 5 8 11Z" fill="none" stroke="currentColor"/></svg></button></div><div id="reader" class="wiki-block">${renderPlot(defaultPlot())}</div><div id="peer">${renderPlot(defaultPlot())}</div></main><script type="module">import {mountPlot} from '/plot-view.js';import {openPlotEditor} from '/plot-editor.js';window.persisted=[];window.failSave=true;const persist=async plot=>{if(window.failSave)throw Error('连接中断');window.persisted.push(structuredClone(plot));};window.reader=mountPlot(document.querySelector('#reader'),{editable:false,onSave:persist});window.peer=mountPlot(document.querySelector('#peer'),{editable:false});window.openEditor=()=>window.editor=openPlotEditor({plot:window.reader.getDefaultPlot(),editable:true,onSave:persist});window.ready=true;</script></html>`;
+const fixture=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/wiki.css"><link rel="stylesheet" href="/plot.css"><link rel="stylesheet" href="/theme.css"><style>body{overflow:auto;background:#f7f8f4}main{max-width:1120px;margin:36px auto;padding:0 20px}h1{font-size:26px;margin:0 0 12px}main>p{color:#758379;margin:0 0 22px;line-height:1.7}#peer{display:none}.test-toolbar{margin:0 0 12px}.test-toolbar svg{width:16px;height:16px}</style><main><h1>函数与参数</h1><p>调整振幅，观察正弦曲线的变化。打开调试可修改公式与坐标范围。</p><div class="test-toolbar"><button aria-label="编辑区块"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L5 8 11 2 14 5 8 11Z" fill="none" stroke="currentColor"/></svg></button></div><div id="reader" class="wiki-block">${renderPlot(defaultPlot())}</div><div id="peer">${renderPlot(defaultPlot())}</div></main><script type="module">import {mountPlot} from '/plot-view.js';import {openPlotEditor} from '/plot-editor.js';window.persisted=[];window.failSave=true;const persist=async plot=>{if(window.failSave)throw Error('连接中断');window.persisted.push(structuredClone(plot));};window.reader=mountPlot(document.querySelector('#reader'),{editable:false,onSave:persist});window.peer=mountPlot(document.querySelector('#peer'),{editable:false});window.openEditor=()=>window.editor=openPlotEditor({plot:window.reader.getDefaultPlot(),editable:true,onSave:persist});window.ready=true;</script></html>`;
 
 async function host(){
-  const allowed=new Set(['fonts.css','assets/fonts/NotoSansSC.ttf','assets/fonts/NotoColorEmoji.ttf','styles.css','wiki.css','plot.css','plot-view.js','plot-editor.js','draft-undo.js','core/plot.js','core/formula.js','core/plot-session.js']);
+  const allowed=new Set(['theme-runtime.js','theme.css','core/theme.js','core/escape-html.js','fonts.css','assets/fonts/NotoSansSC.ttf','assets/fonts/NotoColorEmoji.ttf','styles.css','wiki.css','plot.css','plot-view.js','plot-editor.js','draft-undo.js','core/plot.js','core/formula.js','core/plot-session.js']);
   const server=http.createServer(async(req,res)=>{
     try{
       const pathname=new URL(req.url,'http://127.0.0.1').pathname.slice(1);
@@ -58,6 +58,21 @@ test('plot browser: responsive charts, isolated reader drafts, explicit saves an
   const resetSize=await evaluate(`(()=>{const svg=document.querySelector('#reader .formula-plot__svg');return {chart:svg.viewBox.baseVal.width,canvas:svg.parentElement.clientWidth};})()`);
   assert.ok(Math.abs(resetSize.chart-resetSize.canvas)<2,'reset charts must keep responding to viewport changes');
   await evaluate('openEditor()');
+  const original=await evaluate('editor.getPlot()');
+  const colors=await evaluate(`(async()=>{
+    const {applyTheme}=await import('/theme-runtime.js'),{THEME_PRESETS}=await import('/core/theme.js');
+    const theme=structuredClone(THEME_PRESETS.find(t=>t.theme.colorScheme==='dark').theme);
+    Object.assign(theme.colors,{canvas:'#15234a',input:'#24264b',canvasGrid:'#435588'});
+    applyTheme(theme,document);
+    const read=(selector,property)=>getComputedStyle(document.querySelector(selector))[property];
+    return [read('#reader .formula-plot__plot-area','fill'),read('.formula-plot-dialog .formula-plot__grid','stroke'),
+       read('.formula-plot-dialog [data-curve-field=expression]','backgroundColor'),
+       document.querySelector('.formula-plot-dialog .formula-plot__curve').getAttribute('stroke')];
+  })()`);
+  assert.deepEqual(colors,['rgb(21, 35, 74)','rgb(67, 85, 136)','rgb(36, 38, 75)',original.expressions[0].color]);
+  assert.deepEqual(await evaluate('editor.getPlot()'),original);
+  await screenshot('plot-dark');
+
   await evaluate(`(()=>{const input=editor.dialog.querySelector('[data-curve-field="expression"]');input.value='a * cos(x)';input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   assert.match(await evaluate('editor.save().then(()=>"unexpected",error=>error.message)'),/连接中断/);
   const failed=await evaluate(`({draft:editor.getPlot().expressions[0].expression,base:editor.getDefaultPlot().expressions[0].expression,message:editor.dialog.querySelector('[data-plot-message]').textContent,disabled:editor.dialog.querySelector('[data-plot-action="save"]').disabled,persisted:persisted.length})`);

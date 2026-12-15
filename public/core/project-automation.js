@@ -8,7 +8,7 @@ const fields={name:text,nickname,discoverable:{type:'boolean'},accessMode:{enum:
 const folder={description:'Writable FileSystemDirectoryHandle selected in this browser. Required when creating a local directory project.'};
 export const definitions={
  'ui.projects.list':['读取当前服务和本地工程列表',object()],
- 'ui.projects.create':['创建并打开本地或服务器工程',object({storage:{enum:['local','server']},folder,...fields},['storage','name','nickname'])],
+ 'ui.projects.create':['创建并打开本地或服务器工程，默认沿用当前工作空间昵称',object({storage:{enum:['local','server']},folder,...fields},['storage','name'])],
  'ui.projects.open':['打开已有本地工程',object({projectId:id},['projectId'])],
  'ui.projects.join':['按工程访问设置加入；免密预览默认阅读身份',object({projectId:id,nickname,password:{type:'string',minLength:1,maxLength:128},role:{enum:['editor','reader']}},['projectId'])],
  'ui.projects.demo':['打开或显式恢复示例工程',object({restore:{type:'boolean'}})],

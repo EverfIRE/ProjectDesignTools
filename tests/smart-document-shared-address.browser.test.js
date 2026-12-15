@@ -80,10 +80,11 @@ test('shared smart table preserves the active address picker until dismissal', {
         },
         onMessage: (message, isError) => notices.push({ message, isError }),
       });
-      window.remoteUpdate = title => {
+      window.remoteUpdate = (title, detail) => {
         const previous = session.project.resources.find(item => item.id === resourceId).smartTable;
         const document = structuredClone(previous);
         document.tables[0].records[0].values.title = title;
+        if (detail) document.tables[0].records[0].values.address.detail = detail;
         session.project = applyOperations(session.project, [{
           kind: 'resource:update', resourceId, patch: { smartTable: document }, expected: { smartTable: previous },
         }]);
@@ -121,10 +122,21 @@ test('shared smart table preserves the active address picker until dismissal', {
     }
   });
 
-  await t.test('confirm after a collaboration update keeps a recoverable conflict', async () => {
+  await t.test('confirm after an unrelated update keeps both cells', async () => {
+    await evaluate('createShared()');
+    await editAddress('独立修改');
+    await evaluate('remoteUpdate("远端标题")');
+    await click(`${picker} [data-address-confirm]`);
+    await wait('submitted.length === 1');
+    const [op] = await evaluate('submitted[0]');
+    assert.equal(op.expected.smartTable.tables[0].records[0].values.title, '远端标题');
+    assert.equal(op.patch.smartTable.tables[0].records[0].values.address.detail, '独立修改');
+  });
+
+  await t.test('confirm after a same-cell update keeps a recoverable conflict', async () => {
     await evaluate('createShared()');
     await editAddress('本地新门牌');
-    await evaluate('remoteUpdate("协作者标题")');
+    await evaluate('remoteUpdate("协作者标题", "协作者门牌")');
     assert.equal(await evaluate(`${find(textarea)}?.value`), '本地新门牌');
     await click(`${picker} [data-address-confirm]`);
     await wait('notices.some(notice => notice.isError && notice.message.includes("你的草稿已保留"))');

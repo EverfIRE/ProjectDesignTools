@@ -10,8 +10,16 @@ data/
 .superpowers/
 *.log
 .DS_Store
+Thumbs.db
+desktop.ini
 
 .tmp-*/
+.cache/
+*.tmp
+*.swp
+*~
+/public/.vendor-build-*/
+/public/.dwg-old-*/
 /dist/
 /lan.config.json
 /RELEASE_MANIFEST.json
@@ -30,7 +38,9 @@ data/
 __pycache__/
 .venv/
 /coverage/
+/test-data/
 /test-results/
 /playwright-report/
+/docs/live-[0-9]*-[0-9]*.json
 /scripts/dwg-preview/bin/
 /scripts/dwg-preview/obj/

@@ -78,6 +78,29 @@ test('home actions retain required modules and produce a guarded whole-layout op
   assert.throws(()=>compileAction(value.project,'home.replace',{home:{...value.project.home,modules:[]}}));
 });
 
+test('homepage bindings use the selected source and drop stale view caches without editing either workbook',()=>{
+  let project=sample();
+  for(const id of ['old','next']) {
+    project=run(project,'resource.create',{type:'spreadsheet',id,name:id}).project;
+    project=run(project,'spreadsheet.edit',{resourceId:id,edit:{kind:'cells',cells:[{address:'A1',input:id}]}}).project;
+  }
+  project=run(project,'spreadsheet.edit',{resourceId:'old',edit:{kind:'view.upsert',view:{
+    id:'old_view',type:'table',title:'旧视图',source:{sheetId:'sheet1',range:'A1:A3'},
+  }}}).project;
+  project=run(project,'home.module.add',{id:'test_module',type:'content',block:{
+    id:'test_sheet',type:'spreadsheet',resourceId:'old',viewId:'old_view',
+  }}).project;
+  const args=patch=>({moduleId:'test_module',patch});
+  const result=run(project,'home.block.update',args({resourceId:'next'}));
+  const block=result.project.home.modules.at(-1).block;
+  assert.equal(block.resourceId,'next');
+  assert.equal(block.viewId,undefined);
+  assert.deepEqual(block.workbook,project.resources.find(item=>item.id==='next').workbook);
+  assert.deepEqual(result.project.resources,project.resources);
+  assert.throws(()=>compileAction(project,'home.block.update',args({resourceId:'next',viewId:'old_view'})),/视图不存在/);
+  assert.throws(()=>compileAction(project,'home.block.update',args({resourceId:'next',workbook:block.workbook})),/更换引用/);
+});
+
 test('fixed edge ports survive layout, node movement, reversal and document duplication',()=>{
   let value=run(sample(),'graph.layout',{documentId:'diagram',mode:'circle'});
   assert.equal(value.project.documents[0].graph.edges[0].sourcePort,'bottom');
@@ -229,4 +252,14 @@ test('AI batch publishes a mixed page, smart table and reciprocal graph navigati
  assert.equal(table.records[0].updatedBy,'编辑者');
  assert.equal(next.pages.find(page=>page.id==='ai_page').blocks[1].resourceId,'ai_table_resource');
  assert.equal(plan.result.steps.length,8);
+});
+
+test('Markdown title changes require a target and a single source',()=>{
+  const before=sample();
+  const args={source:'# 新名称\n\n正文',replaceTitle:true};
+  assert.throws(()=>run(before,'import.markdown',args),/目标页面/);
+  assert.throws(()=>run(before,'import.markdown',{files:[{name:'a.md',text:args.source}],replaceTitle:true}));
+  const {project}=run(before,'import.markdown',{...args,targetPageId:before.pages[0].id});
+  assert.equal(project.pages[0].title,'新名称');
+  assert.equal(project.pages[0].blocks.at(-1).content,'正文');
 });

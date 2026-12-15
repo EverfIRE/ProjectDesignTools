@@ -321,3 +321,23 @@ test('a remote snapshot during a drag keeps the local offset and final release w
   assert.match(path, /^M 310 172 C /); assert.match(path, / 780 300$/);
   assert.deepEqual(h.canvas.graph.edges[0], relation());
 });
+
+test('inline edge and group editors follow geometry, cancel on switches and never open for readers',t=>{
+ const model=graph(),saved=[];
+ model.edges.push(relation());
+ model.groups.push({id:'group',label:'第一组',nodeIds:['A','B'],color:'mint'});
+ let reader=false;
+ const h=harness(t,{readOnly:()=>reader,onRenameLabel:(...args)=>saved.push(args)},model);
+ h.canvas.editEdge('edge_1');
+ const input=h.canvas.editing.input,first=input.style.left;
+ input.value='说明';
+ input.emit('compositionstart');input.emit('keydown',{key:'Enter'});assert.equal(saved.length,0);
+ input.emit('compositionend');
+ h.canvas.view.x-=140;h.canvas.transform();assert.notEqual(first,input.style.left);
+ input.emit('keydown',{key:'Enter'});
+ assert.deepEqual(saved,[['edge','edge_1','说明','']]);
+ h.canvas.editGroup('group');h.canvas.editing.input.value='本地草稿';
+ h.canvas.setGraph(model,'doc-b');assert.equal(h.canvas.editing,null);
+ reader=true;h.canvas.editGroup('group');h.canvas.editEdge('edge_1');
+ assert.equal(h.canvas.editing,null);assert.equal(saved.length,1);
+});

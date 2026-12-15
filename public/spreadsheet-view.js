@@ -1,3 +1,6 @@
+import {automaticCellInk} from './spreadsheet-colors.js';
+import {markSheetCells,renderSheetPeers} from './spreadsheet-peers.js';
+import {sourceKey,peerSource} from './resource-presence.js';
 import { normalizeWorkbook, cellAddress, columnName } from './core/spreadsheet.js';
 import { createFormulaEngine, formatCellValue } from './core/spreadsheet-formula.js';
 import { downloadSpreadsheet } from './spreadsheet-io.js';
@@ -16,7 +19,8 @@ export function cellCss(cell) {
   if (style.italic) rules.push('font-style:italic');
   if (style.underline) rules.push('text-decoration:underline');
   if (style.wrap) rules.push('white-space:pre-wrap;overflow-wrap:anywhere');
-  if (/^#[a-f0-9]{6}$/i.test(style.textColor || '')) rules.push(`color:${style.textColor}`);
+  const ink = /^#[a-f0-9]{6}$/i.test(style.textColor || '') ? style.textColor : automaticCellInk(style.fillColor);
+  if (ink) rules.push(`color:${ink}`);
   if (/^#[a-f0-9]{6}$/i.test(style.fillColor || '')) rules.push(`background-color:${style.fillColor}`);
   if (['left','center','right'].includes(style.align)) rules.push(`text-align:${style.align}`);
   return rules.join(';');
@@ -112,7 +116,7 @@ export function renderSpreadsheet(input, { editable=false, blockId='', viewId=''
   const json=JSON.stringify(workbook).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026');
   return `<section class="ws-view" data-spreadsheet-view data-block-id="${esc(blockId)}"><script type="application/json" class="ws-workbook-data">${json}</script><div class="ws-view-toolbar"><strong class="ws-view-title" data-ws-title role="button" tabindex="0" title="打开电子表格" aria-label="打开电子表格">电子表格</strong><span class="ws-view-meta">${workbook.sheets.length} 张工作表</span>${editable?'<button type="button" data-ws-open>打开编辑</button>':''}<button type="button" data-ws-export="xlsx">导出 Excel</button><button type="button" data-ws-export="csv">导出 CSV</button></div>${hasViews?`<div class="ws-reader-workspace">${renderSpreadsheetReaderNavigation(workbook)}<div class="ws-reader-main"><div data-ws-reader-raw>`:''}<div class="ws-sheet-tabs" role="tablist" aria-label="工作表">${workbook.sheets.map(s=>`<button type="button" role="tab" aria-selected="${s.id===sheet.id}" data-sheet-id="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div><div class="ws-reader-stage"><div class="ws-reader-grid ws-scroll" tabindex="0" aria-label="表格内容，可横向和纵向滚动">${renderSheetTable(workbook,sheet)}</div><div class="ws-floating-layer" data-ws-floating></div></div>${hasViews?'</div><div class="ws-data-view-body" data-ws-reader-preview hidden></div></div></div>':''}<p class="ws-view-status" role="status" aria-live="polite"></p></section>`;
 }
-export function mountSpreadsheetViews(root, { onEdit, resolveResource }={}) {
+export function mountSpreadsheetViews(root, { onEdit, resolveResource, spreadsheetContext }={}) {
   const cleanups=[],readies=[];
   for(const host of root.querySelectorAll('[data-spreadsheet-view]')) {
     if(host.dataset.wsMounted==='true')continue;
@@ -120,7 +124,24 @@ export function mountSpreadsheetViews(root, { onEdit, resolveResource }={}) {
     let workbook;try{workbook=normalizeWorkbook(JSON.parse(host.querySelector('.ws-workbook-data').textContent));}catch{continue;}
     let sheetId=workbook.activeSheet,busy=false,opening=false,disposed=false,selectedView=host.dataset.viewId||'';
     const scroller=host.querySelector('.ws-scroll'),status=host.querySelector('.ws-view-status');
-    const viewport=scroller?mountSheetViewport(scroller,{workbook,sheetId}):null;
+    const target=spreadsheetContext?.(host.dataset.blockId),session=target?.session;
+    let peers=[];
+    const mark=()=>{if(peers.length&&scroller)markSheetCells(scroller,sheetId,peers);};
+    const viewport=scroller?mountSheetViewport(scroller,{workbook,sheetId,onRender:mark}):null;
+    if(session?.isShared&&sourceKey(target)){
+      const roster=document.createElement('div');
+      roster.className='ws-peers';
+      host.querySelector('.ws-view-toolbar')?.after(roster);
+      const draw=()=>{
+        const next=session.peers.filter(peer=>peer.clientId!==session.room?.clientId&&peer.surface==='spreadsheet'&&peerSource(peer)===sourceKey(target));
+        if(peers.length===next.length&&peers.every((peer,i)=>peer===next[i]))return;
+        peers=next;
+        if(scroller)markSheetCells(scroller,sheetId,peers);
+        renderSheetPeers(roster,workbook,peers);
+      };
+      const unsubscribe=session.observeCollaboration({onPeers:draw});
+      draw();cleanups.push(()=>{unsubscribe();roster.remove();});
+    }
     let chartCleanup=host.dataset.viewId?mountSpreadsheetCharts(host,workbook):()=>{};
     const readerPreview=host.querySelector('[data-ws-reader-preview]'),readerRaw=host.querySelector('[data-ws-reader-raw]');
     function renderSelectedView(){
@@ -136,7 +157,7 @@ export function mountSpreadsheetViews(root, { onEdit, resolveResource }={}) {
     const scrollFloat=()=>floating?.position();scroller?.addEventListener('scroll',scrollFloat,{passive:true});
     const open=async()=>{
       if(opening||disposed)return;opening=true;
-      try{if(onEdit)await onEdit(host.dataset.blockId);else{const {openSpreadsheetEditor}=await import('./spreadsheet-editor.js');if(!disposed)openSpreadsheetEditor({workbook,editable:false,resolveResource});}}
+      try{if(onEdit)await onEdit(host.dataset.blockId);else{const {openSpreadsheetEditor}=await import('./spreadsheet-editor.js');if(!disposed)openSpreadsheetEditor({...target,workbook,editable:false,resolveResource});}}
       catch(error){if(!disposed)status.textContent=`无法打开电子表格：${error.message}`;}
       finally{opening=false;}
     };

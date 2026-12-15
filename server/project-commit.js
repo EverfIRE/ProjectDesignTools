@@ -1,6 +1,6 @@
 /** Coordinates project revisions and persistence. Callers hold the project queue. */
 export function createProjectCommitter({storage, RequestError, historyLimit, checkTargets, stageEffects}) {
-  function prepare(room, project, {now, effectTime = now, origin, clientId, requestId, actor, recordChanges}) {
+  function prepare(room, project, {now, effectTime = now, origin, clientId, requestId, actor, recordChanges, grouped = false}) {
     const previous = room.record;
     if (previous.project.revision === Number.MAX_SAFE_INTEGER) {
       throw new RequestError(409,'REVISION_LIMIT','项目修订次数已达上限，请导出后创建新项目');
@@ -8,8 +8,8 @@ export function createProjectCommitter({storage, RequestError, historyLimit, che
     project.revision = previous.project.revision + 1;
     project.updatedAt = new Date(now).toISOString();
     const event = {clientId,opId:requestId,revision:project.revision,...(actor && {actor})};
-    const appliedOperations = [...previous.appliedOperations,event];
-    const trimmed = appliedOperations.length > historyLimit ? appliedOperations.shift() : null;
+    const appliedOperations = grouped ? previous.appliedOperations : [...previous.appliedOperations,event];
+    const trimmed = !grouped && appliedOperations.length > historyLimit ? appliedOperations.shift() : null;
     const next = {...previous,...recordChanges?.(project),project,appliedOperations,
       dedupeFloorRevision:trimmed?.revision ?? previous.dedupeFloorRevision};
     checkTargets?.(next);
@@ -17,10 +17,10 @@ export function createProjectCommitter({storage, RequestError, historyLimit, che
     return next;
   }
 
-  async function save(room, previous, next, {beforeCommit, backup = false, pauseOnFailure = false,
+  async function save(room, previous, next, {beforeCommit, backup = false, pauseOnFailure = false, live = false,
     message = '无法确认已保存，请检查磁盘并重启服务'} = {}) {
     try {
-      await storage.save(next,previous,{backup,beforeCommit});
+      await storage.save(next,previous,{backup,beforeCommit,...(live?{live}: {})});
     } catch (error) {
       if (error.committed) {
         room.storageError = true;

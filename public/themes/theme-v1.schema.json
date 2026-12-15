@@ -201,13 +201,13 @@
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$",
           "title": "画布底色",
-          "description": "关系图工作台的底色；不改节点与连线内容。"
+          "description": "白板、关系图和函数绘图的画布背景。"
         },
         "canvasGrid": {
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$",
           "title": "画布网点",
-          "description": "关系图工作台及主题预览中的网点颜色。"
+          "description": "白板、关系图和函数绘图的网点或网格线。"
         }
       }
     }

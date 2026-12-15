@@ -75,11 +75,11 @@ async function harness(t) {
       assert.equal(result.status, 200, JSON.stringify(result.data));
       return { ...result.data, cookie: result.headers.get('set-cookie') };
     },
-    async peer(session) {
+    async peer(session,capabilities={}) {
       const socket = new WebSocket(`${this.url.replace('http:', 'ws:')}/ws`, { origin: this.url });
       const peer = new Peer(socket);
       await once(socket, 'open');
-      peer.send({ type: 'hello', projectId: session.project.id, token: session.token, clientId: session.clientId, role: 'editor' });
+      peer.send({ type: 'hello', projectId: session.project.id, token: session.token, clientId: session.clientId, role: 'editor', ...capabilities });
       peer.snapshot = await peer.next('snapshot');
       return peer;
     },
@@ -494,4 +494,39 @@ test('stale-lock recovery never removes the live lock won by another concurrent 
     try { assert.equal(applications.length, 1, `round ${round}: stale recovery must preserve the new live writer's lock`); }
     finally { await Promise.all(applications.map(app => app.close())); }
   }
+});
+
+test('mixed clients receive compatible peer transitions and the same revision with private receipts',async t=>{
+  const h=await harness(t),initial=pages();
+  initial[0].blocks[0].content='原文'.repeat(10000);
+  const owner=await h.create({pages:initial}),other=await h.join(owner),reader=await h.join(owner,{role:'reader',password:readerPassword});
+  const current=await h.peer(owner,{projectEncoding:'compact',peerChanges:true,peerPatches:true,projectPatches:true});
+  const older=await h.peer(other,{projectEncoding:'compact',peerChanges:true});
+  const legacy=await h.peer(reader);
+  const baseline=await current.next('peers',m=>m.peers.length===3);
+  const {applyPeerPatches,applyProjectChanges}=await import('../public/core/collaboration-updates.js');
+  const presence={type:'presence',surface:'article',pageId:'p_start',blockId:'b_intro',cursor:{x:.3,y:.4},
+    range:{field:'content',start:0,end:2},selection:['b_intro']};
+  older.send(presence);
+  const first=await current.next('peer-patches');
+  const enriched=applyPeerPatches(baseline.peers,first.patches);
+  assert.deepEqual(enriched.find(p=>p.clientId===other.clientId).range,presence.range);
+  older.send({...presence,cursor:{x:.5,y:.4}});
+  const move=await current.next('peer-patches');
+  assert.deepEqual(move.patches,[[other.clientId,{cursor:{x:.5,y:.4}}]]);
+  assert.equal((await older.next('peer-changes',m=>m.peers.some(p=>p.cursor?.x===.5))).peers[0].nickname,other.nickname);
+  await legacy.next('peers',m=>m.peers.some(p=>p.cursor?.x===.5));
+  older.send({type:'presence',surface:'workspace',pageId:null});
+  const stopped=applyPeerPatches(enriched,(await current.next('peer-patches')).patches);
+  assert.equal(stopped.find(p=>p.clientId===other.clientId).range,undefined);
+  const content=initial[0].blocks[0].content+'新';
+  current.send({type:'op',baseRevision:0,opId:'mixed_op',ops:[{kind:'block:update',pageId:'p_start',id:'b_intro',patch:{content}}]});
+  const [small,whole,full]=await Promise.all([current,older,legacy].map(p=>p.next('update')));
+  assert.deepEqual(small.recentOpIds,['mixed_op']);
+  assert.deepEqual(whole.recentOpIds,[]);assert.deepEqual(full.recentOpIds,[]);
+  assert.ok(JSON.stringify(small).length<1000);
+  assert.equal(whole.changes.pages.items[0].blocks[0].content,content);
+  assert.deepEqual(applyProjectChanges(current.snapshot.project,small.changes),full.project);
+  older.socket.close();
+  await current.next('peers',m=>m.peers.length===2&&!m.peers.some(p=>p.clientId===other.clientId));
 });

@@ -35,6 +35,7 @@ export const MACRO_OFFICE_ASSET_MAIN_TYPES = Object.freeze({
   [POTM_ASSET_MIME]: 'application/vnd.ms-powerpoint.template.macroEnabled.main+xml',
 });
 export const PROJECT_ASSET_MIME_EXTENSIONS = Object.freeze({
+  'model/obj': 'obj', 'model/fbx': 'fbx', 'model/x-maya-ascii': 'ma', 'model/x-maya-binary': 'mb',
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp',
   'video/mp4': 'mp4', 'video/webm': 'webm', 'video/ogg': 'ogv', 'audio/ogg': 'ogg', 'application/ogg': 'ogg',
   'video/quicktime': 'mov', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/flac': 'flac',
@@ -110,6 +111,13 @@ export function projectAssetFileLimit(mime) {
 }
 export const isProjectAssetSize = (mime, size) => Number.isSafeInteger(size) && size > 0 && size <= projectAssetFileLimit(mime).bytes;
 
+export const isMayaMime = mime => mime === 'model/x-maya-ascii' || mime === 'model/x-maya-binary';
+export const isModelMime = mime => mime === 'model/obj' || mime === 'model/fbx' || isMayaMime(mime);
+export function modelFileMime(file) {
+  const mime = projectAssetMime(file?.name);
+  return isModelMime(mime) ? mime : '';
+}
+
 export function projectAssetMime(name, declared = '') {
   const extension = typeof name === 'string' ? /\.([A-Za-z0-9]+)$/.exec(name)?.[1].toLowerCase() : null;
   const inferred = extension && Object.hasOwn(byExtension, extension) ? byExtension[extension] : '';
@@ -117,6 +125,13 @@ export function projectAssetMime(name, declared = '') {
   const type = declared.split(';', 1)[0].trim().toLowerCase();
   const mime = Object.hasOwn(aliases, type) ? aliases[type] : type;
   if (!mime || mime === 'application/octet-stream') return inferred;
+  if (isMayaMime(inferred)) {
+    const mayaTypes = extension === 'ma' ? ['text/plain','application/x-maya-ascii'] : ['application/x-maya-binary'];
+    return mime === inferred || mime === 'application/x-maya' || mayaTypes.includes(mime) ? inferred : '';
+  }
+  if (isMayaMime(mime)) return '';
+  if (inferred === 'model/obj') return [inferred,'text/plain','application/x-obj'].includes(mime) ? inferred : '';
+  if (inferred === 'model/fbx') return [inferred,'text/plain','application/x-fbx','application/vnd.autodesk.fbx'].includes(mime) ? inferred : '';
   if (mime === 'application/kswps' && (extension === 'wps' || extension === 'wpt')) return inferred;
   if (inferred === DXF_ASSET_MIME) return mime === inferred || mime === 'text/plain' ? inferred : '';
   if (inferred === DWG_ASSET_MIME && mime !== inferred) return '';

@@ -5,8 +5,8 @@
   padding: 1px 7px;
   overflow: hidden;
   border-radius: 4px;
-  background: #edf2fa;
-  color: #375075;
+  background: var(--w-primary-soft, #edf2fa);
+  color: var(--w-text, #375075);
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: middle;

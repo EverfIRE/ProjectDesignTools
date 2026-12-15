@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Build self-contained browser dependencies without runtime network access. */
+import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { vendorSpreadsheet } from './vendor-spreadsheet.mjs';
 import { vendorUniver, univerPackages } from './vendor-univer.mjs';
@@ -17,7 +18,7 @@ const mermaidRoot = join(root, 'node_modules', 'mermaid');
 const markedRoot = join(root, 'node_modules', 'marked');
 const entry = 'mermaid.esm.min.mjs';
 const chunkDirectory = 'chunks/mermaid.esm.min';
-const licenseName = /^(?:licen[cs]e|copying|notice|copyrightnotice)(?:[._-].*)?$/i;
+const licenseName = /^(?:licen[cs]e|copying|notices?|copyrightnotice)(?:[._-].*)?$/i;
 const asPosix = value => value.split(sep).join('/');
 const digest = value => createHash('sha256').update(value).digest('hex');
 // Only this audited npm publication omits its standalone license. A changed
@@ -263,6 +264,61 @@ async function main() {
     runtimeFiles.push(...univer.runtimeFiles);
     const echarts = await vendorEcharts(staging);
     runtimeFiles.push(...echarts.runtimeFiles);
+    const three = await json(join(root,'node_modules','three','package.json'));
+    if(three.version !== '0.183.2' || three.license !== 'MIT') throw Error('Three.js 版本或许可不匹配');
+    const modelEntry = join(staging,'three','model.js');
+    await build({ entryPoints:[join(root,'scripts/model-entry.js')], bundle:true, format:'esm', outfile:modelEntry,
+      minify:true, legalComments:'inline', target:'es2022',
+      // Give embedded FBX images the lifetime of this viewer, including unreferenced images.
+      plugins:[{name:'fbx-embedded-images',setup(build){
+        build.onLoad({filter:/FBXLoader\.js$/},async ({path})=>{
+          const source = await readFile(path,'utf8');
+          if(!source.includes('window.URL.createObjectURL')) throw Error('请检查新版 FBXLoader 的纹理加载');
+          // Keep the axis system on the returned group (including collapsed
+          // scene roots). Both ASCII and binary go through this same tree.
+          const anchor='sceneGraph.animations = animations;';
+          if(source.split(anchor).length!==2)throw Error('请检查新版 FBXLoader 的全局坐标设置');
+          const settings=`
+            if(fbxTree.GlobalSettings){
+              const axes={};
+              for(const name of ['UpAxis','FrontAxis','CoordAxis','UpAxisSign','FrontAxisSign','CoordAxisSign','UnitScaleFactor']){
+                const n=fbxTree.GlobalSettings[name]?.value;
+                if(Number.isFinite(n))axes[name]=n;
+              }
+              sceneGraph.userData.fbxSpace=axes;
+            }`;
+          return {contents:source.replace('window.URL.createObjectURL','this.manager.createEmbeddedURL').replace(anchor,anchor+settings)};
+        });
+      }}] });
+    const maya = await json(join(root,'node_modules','@rodeo.build','maya','package.json'));
+    if(maya.version !== '0.1.1' || maya.license !== 'MIT OR Apache-2.0') throw Error('Maya 读取器版本或许可不匹配');
+    const mayaEntry = join(staging,'three','maya.js');
+    await build({entryPoints:[join(root,'scripts/maya-entry.js')],bundle:true,format:'esm',outfile:mayaEntry,
+      minify:true,legalComments:'inline',target:'es2022',
+      // Maya 2020 stores FOR8 groups consecutively (padding individual attributes
+      // only), appends UUIDs to CREA and keeps packed MESH data in output plugs.
+      plugins:[{name:'maya-native-scenes',setup(build){
+        build.onLoad({filter:/[\\/]@rodeo\.build[\\/]maya[\\/]dist[\\/]index\.js$/},async ({path})=>{
+          let contents=await readFile(path,'utf8');
+          for(const [needle,patch] of [
+            ['const next = data0 + this.align(size);','const next = data0 + (GROUPS.has(tag) ? size : this.align(size));'],
+            ['const parent = this.cstring(name.next, d0 + sz).text;', 'const parent = (this.bytes[d0] & 128) ? null : this.cstring(name.next, d0 + sz).text;'],
+            ['const valuesAt = name.next + 1;', `const valuesAt = name.next + 1;
+              if(tag === "MESH" && node.type === "mesh" && ["o","i","outMesh","inMesh"].includes(name.text)){
+                node.meshBytes = this.bytes.subarray(valuesAt,end);
+                return;
+              }`],
+            // Limit expansion before allocating faces for primitive instances.
+            ['const parts = [];','const parts = []; let triangles = 0;'],
+            ['list.push(flat);','if(++triangles > 1000000)throw Error("MAYA_LIMIT");list.push(flat);']
+          ]){
+            if(contents.split(needle).length!==2)throw Error('请核对新版 Maya 二进制场景格式');
+            contents=contents.replace(needle,patch);
+          }
+          return {contents};
+        });
+      }}]});
+    runtimeFiles.push(modelEntry,mayaEntry);
     const zxing = await vendorZxing(staging);
     runtimeFiles.push(...zxing.runtimeFiles);
     await validateImports(runtimeFiles, staging);
@@ -272,7 +328,7 @@ async function main() {
     runtimeFiles.push(...ofd.runtimeFiles);
     await copyFile(join(mermaidRoot, 'LICENSE'), join(staging, 'mermaid', 'LICENSE'));
     await mkdir(join(staging, 'licenses'), { recursive: true });
-    const licensePackages = await collectLicensePackages([...univer.packages, ...echarts.packages, ofdPackage]);
+    const licensePackages = await collectLicensePackages([...univer.packages, ...echarts.packages, 'three', '@rodeo.build/maya', ofdPackage]);
     const licenses = await copyLicenseFiles(licensePackages, staging);
     licenses.push(spreadsheet.license, ...zxing.licenses, pdfjs.license);
     await writeFile(join(staging,'licenses','packages.json'),JSON.stringify(licenses,null,2)+'\n');
@@ -301,6 +357,8 @@ async function main() {
       ws: { version: ws.version },
       sheetjs: spreadsheet.manifest,
       univer: univer.manifest,
+      maya: { version:maya.version, license:maya.license, entry:'three/maya.js' },
+      three: { version:three.version, license:three.license, entry:'three/model.js' },
       echarts: echarts.manifest,
       zxing: zxing.manifest,
       pdfjs: pdfjs.manifest,

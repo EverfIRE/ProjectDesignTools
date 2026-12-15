@@ -74,13 +74,14 @@ async function harness(t, { host = '127.0.0.1', media: mediaOverride, missingSty
       res.writeHead(200, { 'Content-Type': mime, 'Content-Length': data.length }); res.end(data);
     } catch { res.writeHead(404); res.end(); }
   });
+  let renderer;
+  t.after(async () => {
+    await renderer?.close();
+    await Promise.all([server, foreign].filter(s=>s.listening).map(server => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); })));
+  });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, host, resolve); });
   const baseUrl = `http://${host.includes(':') ? `[${host}]` : host}:${server.address().port}`;
-  const renderer = createPageRenderer({ baseUrl, browserPath: executable, noSandbox: process.env.WENSHU_RENDER_NO_SANDBOX === '1' });
-  t.after(async () => {
-    await renderer.close();
-    await Promise.all([server, foreign].map(server => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); })));
-  });
+  renderer = createPageRenderer({ baseUrl, browserPath: executable, noSandbox: process.env.WENSHU_RENDER_NO_SANDBOX === '1' });
   return { renderer, requests, foreignRequests, baseUrl, foreignUrl: `http://127.0.0.1:${foreign.address().port}` };
 }
 
@@ -296,7 +297,11 @@ live('actual rendering supports a server bound only to an assigned numeric LAN a
 });
 
 live('actual rendering derives the resolver allowance from an alternate fixed loopback bind', async t => {
-  const h = await harness(t, { host: '127.0.0.2' });
+  // macOS may expose only 127.0.0.1 and ::1 on its loopback interface.
+  const h = await harness(t, { host: '127.0.0.2' }).catch(error => {
+    if (error.code !== 'EADDRNOTAVAIL') throw error;
+    return harness(t, { host: '::1' });
+  });
   const captured = await h.renderer.capture({ project: renderFixture(), target: { kind: 'document', id: 'flow' } });
   assert.deepEqual(captured.warnings, []);
   assert.ok(captured.png.length > 10000);

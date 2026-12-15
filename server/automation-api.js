@@ -1,3 +1,4 @@
+import { MODEL_NOTE_EDIT_SCHEMA } from '../public/core/model-notes.js';
 import { APP_VERSION } from '../public/core/app-version.js';
 import {smartAutomationContactId} from '../public/core/smart-document-contact-actor.js';
 import {getProjectAutomationCatalog} from '../public/core/project-automation.js';
@@ -7,12 +8,13 @@ import { getActionCatalog, getEntitySchemas, querySmartTable, SMART_TABLE_QUERY_
 import { buildOpenAPI } from './openapi.js';
 import { parseMindmapRequest } from './mindmap-api.js';
 import { LIMITS } from '../public/core/operations.js';
+import { VISUAL_BOARD_SCHEMA, VISUAL_BOARD_LIMITS } from '../public/core/visual-board.js';
 import { renderContentCondition, RESOURCE_KINDS } from '../public/core/resources.js';
 import { SMART_PERSON_INFO_PARTS } from '../public/core/smart-document-person-info.js';
 import { WPS_PERSON_INFO_BATCH_LIMIT } from './wps-department-directory.js';
 import { getBreadcrumbs, searchPages, backlinks } from '../public/core/wiki.js';
 import { serializeMermaid, analyzeGraph } from '../public/core/graph.js';
-import { pageToMarkdown } from '../public/core/wiki-markdown.js';
+import { pageToMarkdown, projectToMarkdown, resourceToMarkdown } from '../public/core/wiki-markdown.js';
 import { PROJECT_ASSET_MIME_EXTENSIONS, PROJECT_ASSET_MAX_FILE_BYTES } from '../public/core/project-asset-types.js';
 
 const ID = { type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_-]{0,63}$', maxLength: 64 };
@@ -31,10 +33,18 @@ const native = [];
 function operation(kind, description, properties, required = Object.keys(properties)) {
   native.push({ kind, description, parameters: object({ kind: { const: kind }, ...properties }, ['kind', ...required]) });
 }
+operation('model:annotate','添加、修改、处理或移除单条三维模型批注。pageId 和 moduleId 需指定其中一个。编辑已有意见须提供批注的当前 version。',{
+  pageId:ID,moduleId:ID,blockId:ID,assetId:{type:'string',pattern:'^a_[a-f0-9]{32}$'},edit:MODEL_NOTE_EDIT_SCHEMA
+},['blockId','assetId','edit']);
+native.at(-1).parameters.oneOf=[{required:['pageId']},{required:['moduleId']}];
 operation('project:rename', '修改项目名称', { name: { ...str(120), minLength: 1 } });
 operation('home:replace', '以完整首页和旧值并发保护更新首页', { home: ref('Home'), expected: ref('Home'), expectedRevision: revision }, ['home', 'expected']);
 operation('resource:add', '添加独立资料或原子提升内联来源', { resource: ref('Resource'), source: ref('ResourceSource') }, ['resource']);
 operation('resource:update', '以旧值保护更新共享资料', { resourceId: ID, patch: ref('ResourcePatch'), expected: ref('ResourceExpected') });
+const boardIds = {...array(ID, VISUAL_BOARD_LIMITS.elements), uniqueItems:true};
+operation('resource:board-edit', '单独提交白板增量，内部版本与工程版本须一致。upsert 写入完整元素，order 如提供须包含全部保留的元素。', {
+  resourceId: ID, expectedRevision: revision, remove: boardIds, upsert: VISUAL_BOARD_SCHEMA.properties.elements, order: boardIds,
+}, ['resourceId','expectedRevision','remove','upsert']);
 operation('resource:remove', '移除未被引用的资料', { resourceId: ID, expected: ref('ResourceExpected'), expectedRevision: revision }, ['resourceId']);
 operation('doc:add', '添加图表资料', { document: ref('Document') });
 operation('doc:remove', '移除图表资料', { docId: ID, expectedRevision: revision }, ['docId']);
@@ -76,6 +86,7 @@ export function getAutomationSchema() {
   entities.ResourceExpected = object({...entities.ResourcePatch.properties, id: ID, type: {enum: [...RESOURCE_KINDS]}, createdAt: {type:'string',format:'date-time'}, updatedAt: {type:'string',format:'date-time'}, updatedBy: str(48)}, []);
   entities.ResourceExpected.allOf = [renderContentCondition(true)];
   entities.BlockPatch = patch(entities.Block);
+  delete entities.BlockPatch.properties.modelNotes;
   entities.BlockPatch.allOf = [renderContentCondition(true)];
   entities.Block = full(entities.Block, ['id', 'type']);
   entities.NodePatch = patch(entities.Node); entities.EdgePatch = patch(entities.Edge); entities.GroupPatch = patch(entities.Group);
@@ -230,6 +241,17 @@ export function createAutomationAPI({ getRoom, bearerSession, bodyJSON, json, mu
       return true;
     }
     method(request, 'GET');
+    const markdownTarget = /^\/(pages|resources|documents)\/([^/]+)\/markdown$/.exec(suffix);
+    if (suffix === '/markdown' || markdownTarget) {
+      const [,collection,id] = markdownTarget ?? [];
+      const item = collection && found(project[collection] || [],id,'导出对象');
+      const markdown = !item ? projectToMarkdown(project) :
+        collection==='pages' ? pageToMarkdown(item,project) : resourceToMarkdown(item,project);
+      plain(response,markdown,'text/markdown; charset=utf-8',{
+        'X-WenShu-Project-Id':projectId,'X-WenShu-Revision':String(project.revision)
+      });
+      return true;
+    }
     let result;
     if (!suffix || suffix === '/') result = { project:projected() };
     else if (suffix === '/home') result = { home:projectScope({home:project.home}).home };
@@ -251,13 +273,12 @@ export function createAutomationAPI({ getRoom, bearerSession, bodyJSON, json, mu
     } else if (suffix === '/export.json') result = { format: 'linkweave-project', version: 2, project:projected() };
     else if (suffix === '/layout') result = { home: projectScope({home:project.home}).home, pages: project.pages.map(page => ({ id: page.id, title: page.title, kind: page.kind, resourceId: page.resourceId, docId: page.docId, parentId: page.parentId, order: page.order, archived: page.archived, blocks: page.blocks.map(({ id, type, span, height, docId, pageId, resourceId, level }) => ({ id, type, span, height, docId, pageId, resourceId, level })) })), documents: project.documents.map(document => ({ id: document.id, name: document.name, mode: document.mode, graph: document.graph })) };
     else {
-      const pageMatch = /^\/pages\/([^/]+)(?:\/(blocks|backlinks|markdown)(?:\/([^/]+))?)?$/.exec(suffix);
+      const pageMatch = /^\/pages\/([^/]+)(?:\/(blocks|backlinks)(?:\/([^/]+))?)?$/.exec(suffix);
       const docMatch = /^\/documents\/([^/]+)(?:\/(analyze|mermaid))?$/.exec(suffix);
       if (pageMatch) {
         const [, pageId, part, blockId] = pageMatch;
         const page = found(project.pages,pageId,'页面');
         if (blockId && part !== 'blocks') fail(404, 'NOT_FOUND', '找不到此接口');
-        if (part === 'markdown') { plain(response, pageToMarkdown(page, project), 'text/markdown; charset=utf-8'); return true; }
         if (part === 'blocks') {
           const blocks = blockId ? [found(page.blocks,blockId,'内容块')] : page.blocks;
           const [selected] = projectScope({pages:[{...page,blocks}]}).pages;

@@ -69,10 +69,15 @@ test('a shared rich-text autosave conflict keeps both the durable cell and the e
   const trigger = '#typed-smart-document-editor [data-cell-record=shared_record][data-cell-field=notes]';
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: `${origin}/?project=${project.id}#/page/${page.id}` });
+  await wait('document.querySelector("#first-nickname input")');
+  await evaluate(`{
+    const profile = document.querySelector('#first-nickname');
+    profile.elements.nickname.value = '编辑者 A';
+    profile.requestSubmit();
+  }`);
   await wait('document.querySelector("#join-form")');
   await evaluate(`(() => {
     const form = document.querySelector('#join-form');
-    form.elements.nickname.value = '编辑者 A';
     form.elements.role.value = 'editor';
     form.elements.role.dispatchEvent(new Event('change', { bubbles: true }));
     form.elements.password.value = ${JSON.stringify(password)};

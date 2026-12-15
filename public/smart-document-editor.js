@@ -1,3 +1,4 @@
+import { bindSmartPresence } from './smart-document-presence.js';
 import { applySmartDocumentOperations, copiedFieldTitle, createSmartDocument, SMART_DOCUMENT_LIMITS, SMART_VIEW_TYPES, validateSmartRecord, isAutomaticRecordLink, isRetiredSmartField, smartPrintTemplateHasContent } from './core/smart-document.js';
 import { parseSmartFormula } from './core/smart-document-formula.js';
 import { smartDateTimeInShanghai } from './core/smart-document-temporal.js';
@@ -163,6 +164,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
   const owner = container.ownerDocument, win = owner.defaultView;
   const autosave = options.autosave === true && typeof options.onSave === 'function';
   let autosaveTimer, autosaveInFlight;
+  let presence, receiving = false, composing = false, deferred = false, deferredTimer;
   let title = options.title || '智能表格', editable = options.editable !== false, disposed = false, closePending = false;
   const notificationsAvailable = typeof options.listNotifications === 'function' && typeof options.markNotificationRead === 'function';
   const notificationsProjectInbox = notificationsAvailable && options.notificationsProjectInbox === true;
@@ -303,6 +305,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     },
   });
   const attachments = bindSmartAttachmentControls(element, {
+    saving: () => editable && !disposed && state.isBusy(),
     canEdit: () => editable && !disposed && !state.isBusy(),
     upload: options.uploadAttachment,
     listAssets: options.listAttachmentAssets,
@@ -707,6 +710,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
       if (fieldTriggerFocused) anchor.focus({ preventScroll: true });
     }
     updateStatus();
+    presence?.render(context.document);
     requestAutosave();
   }
   function toggleGridFieldPopover(anchor, context) {
@@ -1230,7 +1234,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
         closePanel();
         renderFieldChange();
         if (!field) focusAddedField(live, draftFields);
-      }, 'field', { anchor, parentDialog });
+      }, 'field', { anchor, parentDialog, fieldId:field?.id, tableId:c.table.id });
       function confirmRecordLinkReduction(form, fingerprint, changed) {
         singleConfirmation?.remove();
         const dialog = owner.createElement('dialog');
@@ -1474,7 +1478,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const fields = projection.table.fields.map(field => {
       const pending = state.input(table.id, record.id, field.id);
       const value = pending ? pending.raw : computed.values[field.id];
-      const title = `<span>${esc(field.title)}${field.required ? '<b class="sd-required">*</b>' : ''}</span>`;
+      const title = `<span data-detail-field="${esc(field.id)}">${esc(field.title)}${field.required ? '<b class="sd-required">*</b>' : ''}</span>`;
       if (field.type === 'parentRecord') return `<div>${title}${parentRecordMarkup(computed, value, table.id)}</div>`;
       if (field.type === 'automation') return `<div>${title}${automationStatusMarkup(field, computed, undefined, fieldsById, notificationsAvailable, unavailableAutomationFields.get(field.id), notificationsProjectInbox)}</div>`;
       if (field.type === 'address') {
@@ -1500,7 +1504,10 @@ export function mountSmartDocumentEditor(container, options = {}) {
           : `<span class="sd-link-cell">${recordLinkMarkup(value, link.labels, link, linkOwner)}${recordLinkPreviewButton(field, value, linkOwner, link)}</span>`;
         return `<label>${title}${control}</label>`;
       }
-      if (field.type === 'richText' && !editable) return `<div class="sd-detail-rich-text">${title}${richTextCellMarkup(field, value)}</div>`;
+      if (field.type === 'richText') {
+        const attrs = `data-cell-record="${esc(record.id)}" data-cell-field="${esc(field.id)}"`;
+        return `<div class="sd-detail-rich-text">${title}${richTextCellMarkup(field, value, attrs, editable)}</div>`;
+      }
       if (field.type === 'attachment' || isSmartLookupField(field) && isSmartAttachmentList(value)) {
         const attrs = `data-cell-record="${esc(record.id)}" data-cell-field="${esc(field.id)}"`;
         return `<div class="sd-detail-attachment">${title}${attachmentDetailMarkup(field, value, attrs, editable && field.type === 'attachment')}</div>`;
@@ -1517,11 +1524,12 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const source = relatedDetail?.source;
     const from = source ? detailSourceMarkup(table, options.relationSourceUrl?.({ table }, source.viewId)) : '';
     const title = esc(source ? linkedRecordDetailTitle(projection.table, computed) : '记录详情');
-    host.innerHTML = `<aside class="sd-record-detail" aria-label="记录详情">
+    host.innerHTML = `<aside class="sd-record-detail" aria-label="记录详情" data-detail-table="${esc(table.id)}" data-detail-view="${esc(view.id)}" data-detail-record="${esc(record.id)}">
       <header><h3 class="sd-detail-title" title="${title}">${title}</h3>${button('detail-prev','↑','aria-label="上一条记录"')}${button('detail-next','↓','aria-label="下一条记录"')}${detailFullscreenButton()}${button('detail-close',relatedDetail?.backLabel ? '‹' : '×',`aria-label="${closeLabel}"`)}</header>
       <div class="sd-detail-fields">${from}${computed.issues?.length?`<p class="sd-error" data-smart-issue>${esc(computed.issues.map(i=>i.message).join('；'))}</p>`:''}${fields}${children}<dl><dt>记录 ID</dt><dd>${esc(record.id)}</dd><dt>创建时间</dt><dd>${formatDate(record.createdAt)}</dd><dt>最后修改</dt><dd>${formatDate(record.updatedAt)}</dd><dt>创建人 / 修改人</dt><dd>${smartActorMarkup(record.createdBy) || '未记录'} / ${smartActorMarkup(record.updatedBy) || '未记录'}</dd></dl></div>
       <footer>${editable ? button('detail-apply','应用输入','class="sd-primary" data-write') : ''}${button('record-menu','记录操作',`data-record-id="${esc(record.id)}"`)}</footer>
     </aside>`;
+    presence?.schedule();
     loadSmartActorAvatars(host);
     if (relatedDetail) relatedControls.set(host.firstElementChild, relatedDetail);
     if (fullscreen) setDetailFullscreen(host.firstElementChild, true);
@@ -2048,6 +2056,8 @@ export function mountSmartDocumentEditor(container, options = {}) {
   function destroy() {
     if (disposed) return;
     win.clearTimeout(autosaveTimer);
+    win.clearTimeout(deferredTimer);
+    presence?.destroy();
     detachAutomationStatusTooltips();
     clearButtonPrompts();
     dateValueFilters.destroy();
@@ -3989,7 +3999,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     if(input.matches('[data-cell-record]')){
       try {
         state.stage(relatedScope(input)?.tableId ?? tableId,input.dataset.cellRecord,input.dataset.cellField,controlValue(input));
-        if (input.type === 'hidden' && !input.hasAttribute('data-contact-value')) finishCell(input);
+        if (input.type === 'hidden' && !input.hasAttribute('data-contact-value') && !input.closest('.sd-rich-quick')?.querySelector('.sd-rich-inline')) finishCell(input);
       } catch(error){report(error);}
     }
     if (input.matches('[data-record-search]')) {
@@ -4020,6 +4030,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     return true;
   }
   element.addEventListener('focusout', event => {
+    if (receiving) return;
     const input = event.target;
     if (!autosave || !input.matches('[data-cell-record][data-cell-field]') || discardRejectedGridInput(input)) return;
     finishCell(input);
@@ -4286,7 +4297,63 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const done=()=>{cleanup();if(width===start){restore();return;}void guard(()=>{if(!editable||tableId!==targetTableId||viewId!==targetViewId)throw Error('视图或编辑权限已改变，列宽调整未提交');state.setViewOptions(tableId,viewId,{columnWidths:{...current().options.columnWidths,[fieldId]:width}});render();},{flush:false}).then(ok=>{if(!ok)restore();});};
     activeResize={handle,cancel};handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',done);handle.addEventListener('pointercancel',cancel);handle.addEventListener('lostpointercapture',cancel);owner.addEventListener('keydown',keyCancel,true);handle.setPointerCapture(event.pointerId);
   });
+  // A popup may own an input that is not in the document draft yet. Retry the
+  // latest snapshot once the popup closes or the composition is committed.
+  function retryDeferred() {
+    if (!deferred || disposed || deferredTimer) return;
+    deferredTimer = win.setTimeout(() => {
+      deferredTimer = undefined;
+      if (!disposed && deferred) options.retryRemote?.();
+    }, 0);
+  }
+  function receiveRemote(next) {
+    if (disposed || composing || panel || gridFieldPopover || activeResize || gridCellDrag ||
+        choiceCells.isOpen() || contactPicker.isOpen() || isUploadingAttachments() || addressControls.isOpen() ||
+        element.querySelector('dialog[open],.sd-rich-inline,.sd-time-picker,.sd-date-picker,.sd-department-picker,.sd-cascade-picker,.sd-attachment-panel') ||
+        owner.activeElement?.matches('[data-nav-search],[data-form-field]')) {
+      deferred = true;
+      return false;
+    }
+    deferred = false;
+    if (!state.receiveRemote(next)) return false;
+    const scroll = element.querySelector('.sd-detail-fields')?.scrollTop;
+    receiving = true;
+    try {
+      renderWithCellFocus();
+      const detail = element.querySelector('.sd-detail-fields');
+      if (detail && scroll) detail.scrollTop = scroll;
+    } finally { receiving = false; }
+    return true;
+  }
+  function showConflict(message) {
+    const bar = element.querySelector('.sd-peer-conflict');
+    if (!message) { bar?.remove(); return; }
+    if (bar) { bar.firstElementChild.textContent = message; return; }
+    const notice = owner.createElement('div');
+    notice.className = 'sd-peer-conflict';
+    notice.setAttribute('role', 'alert');
+    notice.innerHTML = '<span></span><button type="button">导出草稿</button><button type="button">采用最新版本</button>';
+    notice.firstElementChild.textContent = message;
+    notice.children[1].addEventListener('click', exportJson);
+    notice.children[2].addEventListener('click', () => {
+      if (panel || element.querySelector('dialog[open]')) return report(Error('请先关闭当前弹窗'));
+      try { options.discardForRemote?.(); } catch (error) { report(error); }
+    });
+    element.querySelector('.sd-topbar').after(notice);
+  }
+  if (options.presence) {
+    element.addEventListener('compositionstart', () => { composing = true; });
+    element.addEventListener('compositionend', () => { composing = false; retryDeferred(); });
+    for (const name of ['focusout', 'click', 'keydown', 'pointerup', 'close']) element.addEventListener(name, retryDeferred, true);
+  }
   render();
+  if (options.presence) {
+    presence = bindSmartPresence(element, options.presence, () => ({
+      tableId, viewId, editable,
+      fieldPanel:panel?.kind === 'field' ? {fieldId:panel.fieldId, tableId:panel.tableId} : undefined,
+    }));
+    presence.render(initial);
+  }
   if (remindersAvailable) contactReminderUi = bindSmartContactReminders(element, {
     canEdit: () => editable && !disposed,
     cancel: options.cancelContactReminder,
@@ -4300,7 +4367,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
       resolveRecord: options.resolveNotificationRecord, openRecord: openNotificationRecord });
   }
   personInfo?.refresh();
-  const api={element,ready:Promise.resolve(),getDocument:state.getDocument,flush:()=>{choiceCells.commit();return state.flush();},save,saveCompletedEdits,requestClose,destroy,isDirty:()=>choiceCells.isDirty()||state.isDirty(),isBusy:()=>state.isBusy()||isUploadingAttachments(),hasOpenAddressPicker:addressControls.isOpen,hasOpenRichText,
+  const api={element,receiveRemote,showConflict,ready:Promise.resolve(),getDocument:state.getDocument,flush:()=>{choiceCells.commit();return state.flush();},save,saveCompletedEdits,requestClose,destroy,isDirty:()=>choiceCells.isDirty()||state.isDirty(),isBusy:()=>state.isBusy()||isUploadingAttachments(),hasOpenAddressPicker:addressControls.isOpen,hasOpenRichText,
     openNotifications: filter => notificationsUi?.open(filter),
     openNotificationFilter: () => notificationsUi?.openFilter(),
     showDelayedButtonPrompts(prompts) { showButtonPrompts(prompts, buttonPromptGeneration); },

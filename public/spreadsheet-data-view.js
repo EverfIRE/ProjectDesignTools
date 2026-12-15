@@ -19,7 +19,7 @@ export function renderSpreadsheetViewBody(workbook,viewId){
  let html='';
  if(view.type==='metric'){
   const value=spreadsheetMetric(data),formatted=typeof value==='number'?value.toLocaleString('zh-CN',{maximumFractionDigits:view.options.precision??2}):String(value??'—');
-  html=`<div class="ws-metric"><span>${esc(data.headers[view.options.valueColumn??Math.min(1,data.headers.length-1)]||view.title)}</span><strong style="color:${view.options.color||'#287B69'}">${esc(formatted)}<small>${esc(view.options.unit||'')}</small></strong><span>${esc(({sum:'合计',average:'平均',count:'数量',min:'最小值',max:'最大值',first:'首项',last:'末项'})[view.options.aggregate||'sum'])} · ${data.totalRows} 条记录</span></div>`;
+  html=`<div class="ws-metric"><span>${esc(data.headers[view.options.valueColumn??Math.min(1,data.headers.length-1)]||view.title)}</span><strong style="color:${view.options.color||'var(--w-primary,#287B69)'}">${esc(formatted)}<small>${esc(view.options.unit||'')}</small></strong><span>${esc(({sum:'合计',average:'平均',count:'数量',min:'最小值',max:'最大值',first:'首项',last:'末项'})[view.options.aggregate||'sum'])} · ${data.totalRows} 条记录</span></div>`;
  }else if(view.type==='table')html=`<div class="ws-range-table-scroll"><table class="ws-range-table"><thead><tr>${data.headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${data.rows.map(row=>`<tr>${row.display.map(value=>`<td>${esc(value)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
  else html=`<div class="ws-chart" data-ws-chart="${esc(viewId)}" role="img" aria-label="${esc(view.title)}"><p>正在绘制${esc(SPREADSHEET_VIEW_TYPES[view.type])}…</p></div>`;
  return `${html}${note.length?`<p class="ws-view-warning" role="status">${esc(note.slice(0,5).join('；'))}</p>`:''}`;
@@ -32,11 +32,40 @@ let echartsPromise;
 export function mountSpreadsheetCharts(root,workbook){
  loadSpreadsheetViewStyles(root.ownerDocument||document);
  let disposed=false;const charts=[],observers=[];
- const paint=({chart,target,option})=>{const styles=target.ownerDocument.defaultView?.getComputedStyle?.(target),ink=styles?.color||'#475569';option.textStyle.color=ink;option.legend={...option.legend,textStyle:{color:ink}};if(option.radar)option.radar.axisName={color:ink};for(const axis of ['xAxis','yAxis'])if(option[axis])option[axis].axisLabel={color:ink};chart.setOption(option);};
+ // Only display options are recolored. The view definition (including a
+ // specified series color) remains untouched when the theme changes.
+ const paint=({chart,target,option,sourceColor})=>{
+  const styles=target.ownerDocument.defaultView?.getComputedStyle?.(target);
+  const token=(key,fallback)=>styles?.getPropertyValue('--w-'+key)?.trim()||fallback;
+  const ink=token('text',styles?.color||'#475569'),line=token('border','#dce4d6');
+  const surface=token('surface','#fff'),panel=token('elevated','#fcfdfb');
+  const primary=sourceColor||token('primary','#287B69');
+  option.color[0]=primary;
+  option.textStyle.color=ink;
+  Object.assign(option.legend,{textStyle:{color:ink},pageTextStyle:{color:ink},pageIconColor:ink});
+  Object.assign(option.tooltip,{textStyle:{color:ink},backgroundColor:panel,borderColor:line});
+  if(option.visualMap){
+   option.visualMap.textStyle={color:ink};
+   option.visualMap.inRange.color=[surface,primary];
+  }
+  if(option.radar)option.radar.axisName={color:ink};
+  for(const axis of [option.xAxis,option.yAxis,option.radar]){
+   if(!axis)continue;
+   axis.axisLabel={color:ink};
+   axis.axisLine={lineStyle:{color:line}};
+   axis.splitLine={lineStyle:{color:line}};
+   if(axis.splitArea||axis===option.radar)axis.splitArea={show:true,areaStyle:{color:[surface,panel]}};
+   axis.nameTextStyle={color:ink};
+  }
+  for(const series of option.series){
+   if(series.label&&series.type!=='heatmap')series.label.color=ink;
+  }
+  chart.setOption(option);
+ };
  const targets=[...root.querySelectorAll('[data-ws-chart]')];
  const ready=targets.length?(echartsPromise||=import('./vendor/echarts/echarts.js')).then(echarts=>{
   if(disposed)return;
-  for(const target of targets){if(!target.isConnected)continue;try{const built=spreadsheetChartOptions(workbook,target.dataset.wsChart);if(built.error){target.textContent=built.error;continue;}target.replaceChildren();const chart=echarts.init(target,undefined,{renderer:'svg'});const entry={chart,target,option:built.option};charts.push(entry);paint(entry);if(typeof ResizeObserver!=='undefined'){const observer=new ResizeObserver(()=>{if(!disposed)chart.resize();});observer.observe(target);observers.push(observer);}}catch(error){target.textContent=`视图绘制失败：${error.message}`;}}
+  for(const target of targets){if(!target.isConnected)continue;try{const built=spreadsheetChartOptions(workbook,target.dataset.wsChart);if(built.error){target.textContent=built.error;continue;}target.replaceChildren();const chart=echarts.init(target,undefined,{renderer:'svg'});const entry={chart,target,option:built.option,sourceColor:built.data.view.options?.color};charts.push(entry);paint(entry);if(typeof ResizeObserver!=='undefined'){const observer=new ResizeObserver(()=>{if(!disposed)chart.resize();});observer.observe(target);observers.push(observer);}}catch(error){target.textContent=`视图绘制失败：${error.message}`;}}
  }).catch(error=>{if(!disposed)for(const target of targets)target.textContent=`离线图表组件未能载入：${error.message}`;}):Promise.resolve();
  if(targets.length&&typeof MutationObserver!=='undefined'){const doc=root.ownerDocument||document,observer=new MutationObserver(()=>{if(!disposed)for(const entry of charts)paint(entry);});for(const element of [doc.documentElement,doc.body])if(element)observer.observe(element,{attributes:true,attributeFilter:['style','class','data-color-scheme']});observers.push(observer);}
  const cleanup=()=>{disposed=true;for(const observer of observers)observer.disconnect();for(const entry of charts)entry.chart.dispose();};cleanup.ready=ready;return cleanup;

@@ -2,14 +2,12 @@ import {renderPageIcon,pageIconText} from './page-icon.js';
 import {pageIconImage} from './core/page-icon.js';
 import {renderBlock} from './wiki-content.js';
 import {displayPageSummary} from './wiki-copy.js';
-import {mountSmartText} from './wiki-smart-text.js';
 
 const editorPanels=new WeakMap();
 // Keep responsive panel preferences through ordinary renders; selecting a new block opens it.
 export function mountEditorPanel(root){
  const panel=root.querySelector('[data-editor-panel]');
  if(!panel){editorPanels.delete(root);return;}
- mountSmartText(panel);
  const button=panel.querySelector('.editor-panel-toggle');
  const key=JSON.stringify([panel.dataset.editorPanel,panel.dataset.editorBlock]);
  const previous=editorPanels.get(root);
@@ -47,6 +45,8 @@ function replaceBody(body,html,{keepDiagram=false}={}){
   for(const name of ['alt','aria-label','data-lightbox']){if(fresh.hasAttribute(name))old.setAttribute(name,fresh.getAttribute(name));else old.removeAttribute(name);}
   fresh.replaceWith(old);
  }
+ const model=body.querySelector('[data-model-url]'),freshModel=next.content.querySelector('[data-model-url]');
+ if(model&&freshModel&&model.dataset.modelUrl===freshModel.dataset.modelUrl)freshModel.replaceWith(model);
  if(keepDiagram){
   const old=body.querySelector('.embedded-graph,.mermaid-output');
   const fresh=next.content.querySelector('.embedded-graph,pre.wiki-mermaid');
@@ -56,18 +56,20 @@ function replaceBody(body,html,{keepDiagram=false}={}){
 }
 
 // Refresh only rendered content. Inspector inputs, their caret and composition stay mounted.
-export function refreshArticlePreview(root,page,project,drafts,target){
+export function refreshArticlePreview(root,page,project,drafts,target,section,original){
  if(!page||!target||target.pageId!==page.id)return null;
- const preview=projectPageDrafts(page,drafts);
  if(target.blockId){
-  const block=preview.blocks.find(item=>item.id===target.blockId);
-  const section=[...root.querySelectorAll('.wiki-block')].find(item=>item.dataset.block===target.blockId);
+  const source=original??page.blocks.find(item=>item.id===target.blockId);
+  if(!source)return null;
+  const [block]=projectPageDrafts({id:page.id,blocks:[source]},drafts).blocks;
+  if(!section)section=[...root.querySelectorAll('.wiki-block')].find(item=>item.dataset.block===target.blockId);
   const body=section?.querySelector(':scope > .block-content');
-  if(!block||!body)return null;
-  replaceBody(body,renderBlock(block,project,{prefix:page.id,editable:['markdown','callout','diagram'].includes(block.type)}).html,{keepDiagram:block.type==='diagram'&&!['content','docId'].includes(target.field)});
+  if(!block||!body||body.querySelector('textarea.wiki-inline-caption, .model-review[open]'))return null;
+  replaceBody(body,renderBlock(block,project,{prefix:page.id,editCaption:!!section.closest('.article-layout.editing'),editable:['markdown','callout','diagram','model'].includes(block.type)}).html,{keepDiagram:block.type==='diagram'&&!['content','docId'].includes(target.field)});
   return body;
  }
  const header=root.querySelector('.article-header');if(!header)return null;
+ const preview=projectPageDrafts(page,drafts);
  header.querySelector('.article-title').textContent=preview.title;
  const iconElement=header.querySelector('.article-icon');
  if(pageIconImage(preview.icon))iconElement.innerHTML=renderPageIcon(preview.icon);else iconElement.textContent=pageIconText(preview.icon);

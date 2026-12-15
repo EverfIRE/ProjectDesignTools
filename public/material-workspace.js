@@ -88,6 +88,7 @@ export async function openMaterialWorkspace(options) {
         await onSave(valueOf(next));record=next;
       }});
   } catch(error){dialog.remove();throw error;}
+  options.bindPeers?.(dialog,{isDirty:editor.hasUnsavedChanges,isBusy:editor.isBusy});
   return {close};
 }
 

@@ -19,7 +19,7 @@ export function createBoardScene({session, mark, sameSession}) {
     dirty = true;
   }
 
-  function prepare(elements, camera, width, height, dpr) {
+  function prepare(elements, camera, width, height, dpr, palette) {
     refresh(elements);
     const {x, y, zoom} = camera;
     if (!pictures.length) {
@@ -29,7 +29,7 @@ export function createBoardScene({session, mark, sameSession}) {
     }
     // For a dense overview, composite a slightly larger working area once.
     // Short pans and wheel zooms then cost one drawImage, including on a 20k board.
-    if (!dirty && cache && width === cache.width && height === cache.height && dpr === cache.dpr) {
+    if (!dirty && cache && cache.palette === palette && width === cache.width && height === cache.height && dpr === cache.dpr) {
       const ratio = zoom / cache.zoom;
       const left = x - cache.x * ratio, top = y - cache.y * ratio;
       if (ratio <= 1.45 && left <= 0 && top <= 0 && left + cache.w * ratio >= width && top + cache.h * ratio >= height) {
@@ -49,7 +49,7 @@ export function createBoardScene({session, mark, sameSession}) {
     if (visible.length < 240) {
       cache = null;
       return {elements: other, index, paintMedia: ctx => {
-        for (const el of visible) media.draw(ctx, el);
+        for (const el of visible) media.draw(ctx, el, palette);
       }};
     }
     clearTimeout(settle);
@@ -62,8 +62,8 @@ export function createBoardScene({session, mark, sameSession}) {
     buffer.resetTransform();
     buffer.clearRect(0, 0, canvas.width, canvas.height);
     buffer.setTransform(zoom * scale, 0, 0, zoom * scale, (x + mx) * scale, (y + my) * scale);
-    for (const el of visible) media.draw(buffer, el);
-    cache = {canvas, width, height, dpr, w, h, x: x + mx, y: y + my, zoom};
+    for (const el of visible) media.draw(buffer, el, palette);
+    cache = {palette, canvas, width, height, dpr, w, h, x: x + mx, y: y + my, zoom};
     dirty = false;
     return {elements: other, index, paintMedia: ctx => ctx.drawImage(canvas, left, top, w / zoom, h / zoom)};
   }

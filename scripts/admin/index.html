@@ -18,7 +18,7 @@
 <div class="side-bottom"><a id="visit" target="_blank" rel="noreferrer" hidden><span data-icon="external"></span>打开工作空间</a>
 <button id="logout"><span data-icon="logout"></span>退出管理</button></div></aside>
 <main class="content">
-<header><h1 id="title">运行概览</h1><div class="refresh"><span id="updated"></span><button id="refresh" aria-label="刷新状态" title="刷新状态"><span data-icon="refresh"></span></button></div></header>
+<header><h1 id="title">运行概览</h1><div class="refresh"><select id="theme" aria-label="管理页外观" title="管理页外观"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><span id="updated"></span><button id="refresh" aria-label="刷新状态" title="刷新状态"><span data-icon="refresh"></span></button></div></header>
 <div id="notice" role="status" hidden></div>
 <section id="overview" class="view">
 <div class="card service"><div class="service-title"><span class="server-icon" data-icon="server"></span><div>
@@ -38,7 +38,7 @@
 <canvas id="traffic" aria-label="最近一分钟服务接收与发送速率"></canvas>
 </section>
 <section class="card info"><div class="line between"><h2>运行环境</h2><button class="link" data-go="settings">修改配置</button></div>
-<dl><dt>访问地址</dt><dd><span id="url">—</span><button id="copy" class="icon" title="复制访问地址" aria-label="复制访问地址"><span data-icon="copy"></span></button></dd>
+<dl><dt id="address-kind">局域网访问地址</dt><dd><span id="url">—</span><button id="copy" class="icon" title="复制访问地址" aria-label="复制访问地址"><span data-icon="copy"></span></button><select id="address-choice" hidden aria-label="选择局域网访问地址"></select></dd>
 <dt>监听地址</dt><dd id="host">—</dd><dt>数据目录</dt><dd id="directory">—</dd>
 <dt>单工程连接上限</dt><dd id="room-cap">—</dd></dl>
 </section></div>

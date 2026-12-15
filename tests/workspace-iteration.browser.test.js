@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {useTestNickname} from './helpers/test-nickname.js';
+import {localDemoRoute} from './helpers/local-demo.js';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile,mkdir} from 'node:fs/promises';
 import {networkInterfaces,tmpdir} from 'node:os';
@@ -8,14 +10,24 @@ import {launchChromium,connectCDP} from '../server/render-cdp.js';
 import {GPU_BASIC_EXAMPLES} from '../public/webgl-examples.js';
 
 const executable=process.env.WENSHU_TEST_BROWSER_PATH;
-async function browser(t,{host='127.0.0.1',tls}={}){
+async function browser(t,{host='127.0.0.1',tls,local=false}={}){
  const dataDir=await mkdtemp(path.join(tmpdir(),'wenshu-iteration-')),app=await createApp({dataDir,host,tls}),child=await launchChromium({executable,selfHost:host,tlsPin:app.tlsPin,noSandbox:process.env.WENSHU_RENDER_NO_SANDBOX==='1'}),cdp=await connectCDP(child.webSocketUrl,{timeoutMs:20000});
  t.after(async()=>{try{cdp.close();await child.dispose();}finally{try{await app.close();}finally{await rm(dataDir,{recursive:true,force:true});}}});
  const {targetId}=await cdp.send('Target.createTarget',{url:'about:blank'}),{sessionId}=await cdp.send('Target.attachToTarget',{targetId,flatten:true}),send=(method,params={})=>cdp.send(method,params,sessionId),errors=[];
  cdp.on('Runtime.exceptionThrown',(event,id)=>{if(id===sessionId)errors.push(event.exceptionDetails);});await send('Runtime.enable');await send('Page.enable');await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
  const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw new Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
  const wait=condition=>evaluate(`new Promise((resolve,reject)=>{const start=Date.now();function poll(){try{if(${condition})return resolve(true);}catch{}if(Date.now()-start>15000)return reject(new Error('Timed out: '+${JSON.stringify(condition)}));setTimeout(poll,30);}poll();})`);
- const load=async route=>{const marker=Date.now()+Math.random();await evaluate(`window.browserLoadMarker=${marker}`);await send('Page.navigate',{url:`${app.protocol}://${host}:${app.port}${route}`});await wait(`window.browserLoadMarker!==${marker} && document.readyState==='complete' && window.WenShu && WenShu.state().projectId`);};
+ const load=async route=>{
+  const url=`${app.protocol}://${host}:${app.port}${route}`;
+  const loaded=Promise.withResolvers();
+  const off=cdp.on('Page.loadEventFired',(_,id)=>{if(id===sessionId)loaded.resolve();});
+  try{
+   if(await evaluate('location.href')===url)await send('Page.reload');
+   else await send('Page.navigate',{url});
+   await loaded.promise;
+  }finally{off();}
+  await wait('window.WenShu?.state().projectId && !WenShu.state().projectOperationBusy');
+ };
  const call=(action,args={},options={})=>evaluate(`WenShu.call(${JSON.stringify(action)},${JSON.stringify(args)},${JSON.stringify(options)})`),state=()=>evaluate('WenShu.state()');
  const write=async(action,args)=>call(action,args,{expectedRevision:(await state()).revision});
  const shot=async name=>{const dir=process.env.WENSHU_ITERATION_SCREENSHOT_DIR;if(!dir)return;await mkdir(dir,{recursive:true});await evaluate('document.fonts.ready');const r=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(path.join(dir,name+'.png'),Buffer.from(r.data,'base64'));};
@@ -30,7 +42,8 @@ async function browser(t,{host='127.0.0.1',tls}={}){
    return result.result.value;
   }finally{await cdp.send('Target.detachFromTarget',{sessionId:childId});}
  };
- await load('/');return {app,send,evaluate,wait,load,call,write,state,errors,shot,runtime};
+ await useTestNickname(send);
+ await load(local?await localDemoRoute(send,evaluate,app):'/');return {app,send,evaluate,wait,load,call,write,state,errors,shot,runtime};
 }
 
 test('workspace sidebar retains dimensions and actions between project and graph pages',{skip:!executable,timeout:60000},async t=>{
@@ -48,8 +61,11 @@ test('workspace sidebar retains dimensions and actions between project and graph
 });
 
 test('WebGL case creates, edits, autoplays, accepts input, isolates project data and survives reload',{skip:!executable,timeout:90000},async t=>{
- const b=await browser(t);await b.evaluate('document.querySelector("#resource-library-button").click()');await b.wait('document.querySelector("#resource-library-dialog").open');await b.evaluate('document.querySelector(".resource-library__create summary").click();document.querySelector("[data-resource-create=webgl]").click()');await b.wait('document.querySelector("#new-resource-form")');await b.evaluate('document.querySelector("#new-resource-form [type=submit]").click()');await b.wait('document.querySelector("[data-webgl-block]") && WenShu.state().status==="local"');
+ const b=await browser(t,{local:true});await b.evaluate('document.querySelector("#resource-library-button").click()');await b.wait('document.querySelector("#resource-library-dialog").open');await b.evaluate('document.querySelector(".resource-library__create summary").click();document.querySelector("[data-resource-create=webgl]").click()');await b.wait('document.querySelector("#new-resource-form")');await b.evaluate('document.querySelector("#new-resource-form [type=submit]").click()');await b.wait('document.querySelector("[data-webgl-block]") && WenShu.state().status==="local"');
  const projectId=(await b.state()).projectId,resource=(await b.call('project.get')).resources.find(item=>item.type==='webgl'),route=await b.evaluate('location.hash');assert.ok(resource);assert.match(route,/#\/resource\/resource%3A/);
+ // A saved case now starts when visible. Stop it before exercising manual run.
+ await b.wait('document.querySelector(".webgl-status")?.textContent.startsWith("运行中")');
+ await b.evaluate('document.querySelector("[data-webgl-action=stop]").click()');
  assert.equal(await b.evaluate('document.querySelector(".webgl-stage iframe")'),null);
  await b.evaluate('document.querySelector("[data-webgl-action=run]").click()');await b.wait('document.querySelector(".webgl-status").textContent.startsWith("运行中")');assert.equal(await b.evaluate('document.querySelector(".webgl-stage iframe").getAttribute("sandbox")'),'allow-scripts allow-pointer-lock');await b.shot('webgl-case');
  await b.evaluate('document.querySelector("[data-webgl-action=stop]").click()');assert.equal(await b.evaluate('document.querySelector(".webgl-stage iframe")'),null);

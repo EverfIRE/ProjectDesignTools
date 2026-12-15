@@ -195,15 +195,15 @@ export function createBoardMedia({session, mark, sameSession = () => true}) {
     queue.reverse();
     pump();
   }
-  function draw(ctx, item) {
+  function draw(ctx, item, palette) {
     const entry = cache.get(item.assetId) || cache.get(item.previewId);
     if (entry) paint(ctx, item, entry);
     else {
-      ctx.fillStyle = '#e8eeeb'; ctx.fillRect(item.x, item.y, item.w, item.h);
+      ctx.fillStyle = palette?.placeholder || '#e8eeeb'; ctx.fillRect(item.x, item.y, item.w, item.h);
       if (item.w * zoom >= 104 && item.h * zoom >= 50) {
         const missing = failed.has(item.assetId) || failed.has(item.previewId) || (!item.previewId && isVideo(item));
         ctx.save();
-        ctx.fillStyle = '#536760'; ctx.font = 12 / zoom + 'px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillStyle = palette?.muted || '#536760'; ctx.font = 12 / zoom + 'px sans-serif'; ctx.textAlign = 'center';
         ctx.fillText(missing ? '预览不可用' : '正在读取…', item.x + item.w / 2, item.y + item.h / 2);
         ctx.restore();
       }

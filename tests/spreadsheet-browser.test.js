@@ -11,11 +11,12 @@ import { connectCDP, launchChromium } from '../server/render-cdp.js';
 const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const executable = process.env.WENSHU_TEST_BROWSER_PATH;
 const workbook = createWorkbook();
-workbook.sheets[0].cells = { A1: { value: '采购清单' }, A2: { value: 10 }, B2: { value: 20 }, C2: { formula: '=SUM(A2:B2)' }, A4: { value: '<img src=x onerror="window.injected=true">' } };
-const fixture = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/wiki.css"><link rel="stylesheet" href="/spreadsheet.css"><style>body{overflow:auto;background:#f6f7f5}main{max-width:1120px;margin:28px auto;padding:0 20px}h1{font-size:24px}</style><main><h1>项目采购</h1><div id="reader">${renderSpreadsheet(workbook, { editable: false, blockId: 'b_sheet' })}</div></main><script type="module">import {openSpreadsheetEditor} from '/spreadsheet-editor.js';import {mountSpreadsheetViews} from '/spreadsheet-view.js';import {importSpreadsheet,exportSpreadsheet} from '/spreadsheet-io.js';window.WenShu=Object.freeze({version:"automation-fixture"});window.book=${JSON.stringify(workbook).replaceAll('<','\\u003c')};window.persisted=[];window.failSave=true;window.importSpreadsheet=importSpreadsheet;window.exportSpreadsheet=exportSpreadsheet;window.confirm=()=>true;window.answers=[];window.prompt=()=>answers.shift()??null;window.openEditor=(editable=true)=>window.editor=openSpreadsheetEditor({workbook:book,editable,onSave:async value=>{if(failSave)throw Error('版本冲突，请重试');persisted.push(structuredClone(value));}});mountSpreadsheetViews(document.querySelector('#reader'));window.ready=true;</script></html>`;
+workbook.sheets[0].cells = { A1: { value: '采购清单', style:{fillColor:'#FFCC05',textColor:'#422114'} }, A2: { value: 10 }, D1: {value: '深底',style:{fillColor:'#15131A'}}, E1: {value:'浅底',style:{fillColor:'#FFFCD7'}}, B2: { value: 20 }, C2: { formula: '=SUM(A2:B2)' }, A4: { value: '<img src=x onerror="window.injected=true">' } };
+const fixture = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/wiki.css"><link rel="stylesheet" href="/spreadsheet.css"><link rel="stylesheet" href="/theme.css"><style>body{overflow:auto;background:#f6f7f5}main{max-width:1120px;margin:28px auto;padding:0 20px}h1{font-size:24px}</style><main><h1>项目采购</h1><div id="reader">${renderSpreadsheet(workbook, { editable: false, blockId: 'b_sheet' })}</div></main><script type="module">import {openSpreadsheetEditor} from '/spreadsheet-editor.js';import {mountSpreadsheetViews} from '/spreadsheet-view.js';import {importSpreadsheet,exportSpreadsheet} from '/spreadsheet-io.js';window.WenShu=Object.freeze({version:"automation-fixture"});window.book=${JSON.stringify(workbook).replaceAll('<','\\u003c')};window.persisted=[];window.failSave=true;window.importSpreadsheet=importSpreadsheet;window.exportSpreadsheet=exportSpreadsheet;window.confirm=()=>true;window.answers=[];window.prompt=()=>answers.shift()??null;window.openEditor=(editable=true)=>window.editor=openSpreadsheetEditor({workbook:book,editable,onSave:async value=>{if(failSave)throw Error('版本冲突，请重试');persisted.push(structuredClone(value));}});mountSpreadsheetViews(document.querySelector('#reader'));window.ready=true;</script></html>`;
 async function host() {
-  const allowed = new Set(['fonts.css','assets/fonts/NotoSansSC.ttf','assets/fonts/NotoColorEmoji.ttf','styles.css','wiki.css','spreadsheet.css','spreadsheet-view.js','spreadsheet-editor.js','spreadsheet-editor.css','spreadsheet-basic-editor.js','spreadsheet-session.js','spreadsheet-frame.html','spreadsheet-frame.js','spreadsheet-frame.css','spreadsheet-io.js','spreadsheet-worker.js','core/spreadsheet.js','core/spreadsheet-adapter.js','core/spreadsheet-native.js','core/spreadsheet-formula.js','core/spreadsheet-edit.js','core/spreadsheet-archive.js','vendor/spreadsheet/xlsx.mjs','vendor/spreadsheet/cpexcel.full.mjs','vendor/univer/univer.js','vendor/univer/univer.css']);
-  for(const name of ['draft-undo.js','core/theme.js','core/project-asset-types.js',
+  const allowed = new Set(['spreadsheet-colors.js','theme-runtime.js','theme.css','core/theme.js','fonts.css','assets/fonts/NotoSansSC.ttf','assets/fonts/NotoColorEmoji.ttf','styles.css','wiki.css','spreadsheet.css','spreadsheet-view.js','spreadsheet-editor.js','spreadsheet-editor.css','spreadsheet-basic-editor.js','spreadsheet-session.js','spreadsheet-frame.html','spreadsheet-frame.js','spreadsheet-frame.css','spreadsheet-io.js','spreadsheet-worker.js','core/spreadsheet.js','core/spreadsheet-adapter.js','core/spreadsheet-native.js','core/spreadsheet-formula.js','core/spreadsheet-edit.js','core/spreadsheet-archive.js','vendor/spreadsheet/xlsx.mjs','vendor/spreadsheet/cpexcel.full.mjs','vendor/univer/univer.js','vendor/univer/univer.css']);
+  for(const name of ['automation-session.js','resource-presence.js','spreadsheet-collaboration.js','spreadsheet-merge.js','spreadsheet-peers.js','peer-layer.js','collaboration.css',
+   'draft-undo.js','core/theme.js','core/project-asset-types.js',
    'core/escape-html.js','core/spreadsheet-io.js','core/graph-group-hierarchy.js','core/mindmap-deflate.js','core/mindmap-limits.js','core/mindmap-markup.js',
    'core/project-asset-cfb.js','core/project-asset-doc.js','core/project-asset-dwg.js','core/project-asset-dxf.js','core/project-asset-ppt.js','core/project-asset-rtf.js','core/project-asset-validation.js','core/project-asset-xls.js','core/smart-document-invoice-xml.js','core/spreadsheet-address.js','spreadsheet-views-editor.js','vendor/echarts/echarts.js','wiki-home.css','core/graph.js','core/graph-appearance.js','core/smart-table.js','core/smart-table-schema.js','core/spreadsheet-views.js','core/spreadsheet-view-data.js','core/spreadsheet-chart-options.js','core/spreadsheet-formula-preview.js','spreadsheet-data-view.js','spreadsheet-floating.js','spreadsheet-preview-controller.js','spreadsheet-formula-preview.js','smart-table-editor.js','smart-table-editor.css','spreadsheet-views.css','spreadsheet-workspace.js','spreadsheet-smart-view.js','vendor/univer/formula-preview.js'])allowed.add(name);
   const server=http.createServer(async(req,res)=>{
@@ -60,6 +61,34 @@ test('spreadsheet browser: real iframe runtime, guarded Facade, save recovery, c
   assert.equal(await evaluate('editor.dialog.querySelector("iframe").contentWindow.location.origin===location.origin'),true);
   assert.ok(await evaluate('editor.dialog.querySelector("iframe").contentDocument.querySelectorAll("canvas").length>0'),'Univer renders its actual grid');
   assert.equal(await evaluate('editor.dialog.querySelector("iframe").contentDocument.documentElement.lang'),'zh-CN');
+  const pristine=await snapshot();
+  await evaluate(`(async()=>{
+    const {applyTheme}=await import('/theme-runtime.js'),{THEME_PRESETS}=await import('/core/theme.js');
+    window.sheetTheme=(scheme,surface)=>{
+     const theme=structuredClone(THEME_PRESETS.find(t=>t.theme.colorScheme===scheme).theme);
+     theme.colors.surface=surface;
+     applyTheme(theme,document);
+    };
+    window.sheetFrame=editor.dialog.querySelector('iframe');
+    sheetTheme('dark','#1b2c4d');
+  })()`);
+  await frame();
+  const paint=()=>evaluate(`(()=>{
+    const d=sheetFrame.contentDocument;
+    const reader=selector=>getComputedStyle(document.querySelector('#reader '+selector)).backgroundColor;
+    const canvas=[...d.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0];
+    const pixels=canvas.getContext('2d').getImageData(0,0,300,140).data;
+    let authored=0;
+    for(let i=0;i<pixels.length;i+=4)if(pixels[i]===255&&pixels[i+1]===204&&pixels[i+2]===5)authored++;
+    return [reader('[data-cell=B2]'),reader('[data-cell=A1]'),d.defaultView.getComputedStyle(d.querySelector('#sheet')).backgroundColor,d.documentElement.dataset.colorScheme,authored>100];
+  })()`);
+  assert.deepEqual(await paint(),['rgb(27, 44, 77)','rgb(255, 204, 5)','rgb(27, 44, 77)','dark',true]);
+  assert.deepEqual(await evaluate(`['A1','D1','E1'].map(id=>getComputedStyle(document.querySelector('#reader [data-cell='+id+']')).color)`),['rgb(66, 33, 20)','rgb(255, 255, 255)','rgb(0, 0, 0)']);
+  await screenshot('spreadsheet-dark');
+  await evaluate("sheetTheme('light','#f3fffd')");await frame();
+  assert.deepEqual(await paint(),['rgb(243, 255, 253)','rgb(255, 204, 5)','rgb(243, 255, 253)','light',true]);
+  assert.deepEqual(await snapshot(),pristine);
+  assert.equal(await evaluate("!editor.isDirty()&&sheetFrame===editor.dialog.querySelector('iframe')"),true);
   await evaluate("WenShuSpreadsheets.writeRange('sheet1','A2:B3',[[42,20],[2,3]])");
   let current=await snapshot();assert.equal(current.sheets[0].cells.A2.value,42);assert.equal(current.sheets[0].cells.C2.cachedValue,62);
   const workbookHistoryKey=async(redo,expected)=>{

@@ -1,6 +1,6 @@
-# 文枢项目自动化接口
+# 络简项目自动化接口
 
-文枢提供版本化 HTTP API、同页 JavaScript 接口、操作参数目录和服务器浏览器截图。脚本可以读取项目、创建内容、试运行、保存，并通过布局和截图检查修改结果。
+络简提供版本化 HTTP API、同页 JavaScript 接口、操作参数目录和服务器浏览器截图。脚本可以读取项目、创建内容、试运行、保存，并通过布局和截图检查修改结果。
 
 ## 1. 从哪里开始
 
@@ -9,7 +9,7 @@
 | 入口 | 内容 |
 | --- | --- |
 | `/api-docs.html` | 可搜索的接口参考页面 |
-| `GET /api/v1/catalog` | 47 个高层内容命令、25 个原子操作及参数、当前限制 |
+| `GET /api/v1/catalog` | 63 个高层内容命令、33 个原子操作及参数、当前限制 |
 | `GET /api/v1/schema.json` | JSON Schema 2020-12；对象、命令、操作与截图请求 |
 | `GET /api/v1/openapi.json` | OpenAPI 3.1 接口定义 |
 | `GET /api/v1/render/status` | 浏览器是否可用、当前渲染任务和限制 |
@@ -99,7 +99,10 @@ HTTP 请求既可从本机程序发出，也可由同源页面调用。应用对
 | `/search?q=关键词&tag=标签` | 未归档页面的全文搜索结果 |
 | `/layout` | 全项目可编辑布局结构，无需安装浏览器 |
 | `/export.json` | 兼容项目 JSON 导出结果 |
+| `/markdown` | 整个工程的 Markdown，含首页、归档页面、图表及独立资料 |
 | `/pages/{pageId}/markdown` | 当前页面 Markdown 文本 |
+| `/resources/{resourceId}/markdown` | 单份资料的 Markdown |
+| `/documents/{documentId}/markdown` | 图表 Markdown，保留节点、布局及连线 |
 | `/documents/{documentId}/mermaid` | 图表 Mermaid 文本 |
 
 `/layout` 返回作者设置的结构：home 配置、页面的父级/顺序/块类型/列宽/图表引用，以及图表节点坐标和连接点。这里的节点坐标是图形数据的坐标，页面列宽是 12 栅格中的 12、6、4；它们不是浏览器测量出的页面像素坐标。需要实际换行、高度和溢出信息时调用第 6 节的 `/render/layout`。
@@ -162,6 +165,8 @@ Content-Type: application/json
 试运行校验结构、引用、权限和容量。它不调用完整浏览器 Mermaid 引擎，不保证任意源码在语法层面可渲染。源码模式的错误会在真实渲染的 `warnings` 中暴露，供调用方继续调试。
 
 ### 原子操作批次
+
+模型组件支持 `model:annotate`，参数和并发处理见[三维模型批注](MODEL_ANNOTATIONS.md)。
 
 需要在一次修订中调整多个实体时调用 `/operations`：
 
@@ -256,17 +261,36 @@ const preview = await WenShu.call('project.batch', { steps }, { expectedRevision
 | 批量拖动、复制、补齐完全图、分组、取消分组 | `nodes.move/duplicate/connectAll/group/ungroup` |
 | 新增、编辑、删除、反转连线 | `edge.create/update/remove/reverse` |
 | 分组添加、调整、删除 | `group.create/update/remove` |
+| 批量编辑 | `project.batch`，按顺序预演和提交 1–64 个命令，不可嵌套 |
+| 独立资料增改、复制及移除 | `resource.create/update/duplicate/remove` |
+| 以页面或资料 ID 局部编辑白板 | `board.edit` |
+| 电子表格及其视图、悬浮组件、工作簿内的区域智能表格 | `spreadsheet.edit` |
+| 独立智能表格、数据表、记录、视图和字段 | `smartTable.create/edit`，查询用 `POST /smart-tables/query` |
+| 路由与集合 | `graph.router.create`、`graph.collection.create/remove` |
+| 函数与渲染示例 | `plot.example.create`、`webgl.example.create` |
 | Markdown / 项目 JSON 追加导入 | `import.markdown`、`import.json` |
 | 完整 ZIP 导入、导出 | 第 8 节的项目备份接口 |
 | 上传、列出、读取媒体 | 第 8 节的 assets 接口 |
 | 搜索、反向链接、图形分析、文本导出 | 第 3 节的读取接口 |
 | 收藏、最近阅读、导航、编辑/阅读、视图、草稿、撤销 | 当前标签页的 `window.WenShu`，见第 9 节 |
 
+### 服务器工程的 AI 编辑
+
+本机 MCP 使用项目会话和 `/api/v1/catalog`。远程 OAuth 客户端使用单独的 [AI 授权接口](PROJECT_AI.md)，当前编辑范围包含 48 个内容命令。两类客户端应从各自的实时目录获取参数。预演不会写入，正式提交须核对修订号，再用工程或单项读取接口核对结果。
+
+| 目标 | 用法与限制 |
+| --- | --- |
+| 白板 | 用 `page.create` 提供 `kind:"board"` 新建，或引用已有 `visualBoard` 资料。对 `board.edit` 提供 `pageId` 或 `resourceId`，以及 1–200 个 `operations`。其中 `element:add` 传 `element`，`element:update` 传 `elementId` 和 `patch`，原生会话的 `element:remove` 传 `elementId`。修改连线可保留端点，仅设置 `label`、`stroke`、`lineType`、`waypoints` 或 `curveControls` 等属性。 |
+| 跨页移动 | `block.move` 传入来源 `pageId`、`blockId` 和普通目标页 `targetPageId`，可选 `beforeId` 指定目标位置。目标 ID 已被使用或目标页面不可编辑时整次拒绝。 |
+| 电子表格 | `spreadsheet.edit` 支持 `sheet.activate`、`sheet.add`，以及 `view`、`floating`、`smartTable` 的 `.upsert` 和 `.remove`。单项格式设为 `null` 可清除。高级工作簿可追加空白表，删除、重命名工作表及增删行列仍用高级编辑器。 |
+| 智能表格 | `smartTable.edit` 支持 `table:activate`、`record:style`、`record:pasteLinks`、`workdayCalendar:update`、`formulaDashboards:update`。使用字段和记录 ID 指定目标。 |
+| Markdown | `import.markdown` 传入单个 `source`，或 `files:[{name,text}]` 批量导入。单文件可指定 `targetPageId` 追加正文或白板便签。指定目标页后，可同时传 `replaceTitle: true` 使用导入标题替换页面名，默认保留原名。**导入表格页会替换该页引用的表格，其他引用会同步变化。** 原生工程导入需要显式 `includeHome:true` 才会替换首页。导出响应头含 `X-WenShu-Revision`。请保留结构化注释，媒体仅含引用，详见 [Markdown 说明](MARKDOWN.md)。 |
+
 ### 排版与内容约束
 
-首页的 `search`、`pages`、`recent`、`tags` 各保留一个；可以移动、调整列宽，不能删除。可添加 `featured`、`graphs`、`content` 模块。内容块类型包括 `markdown`、`heading`、`callout`、`image`、`video`、`diagram`、`pageLink`、`divider`、`code`。列宽 `span` 为 12、6、4，小屏幕会按现有响应式规则重排。
+首页的 `search`、`pages`、`recent`、`tags` 各保留一个；可以移动、调整列宽，不能删除。可添加 `featured`、`graphs`、`content` 模块。内容块类型包括 `markdown`、`heading`、`callout`、`image`、`video`、`diagram`、`pageLink`、`divider`、`code`、`spreadsheet`、`smartTable`、`plot`、`webgl`、`extension`。列宽 `span` 为 12、6、4，小屏幕会按现有响应式规则重排。
 
-页面复制只复制当前一页，分配新的内容块 ID；图表和媒体继续引用原资源，不递归复制子页面。完整独立迁移使用 ZIP 导入。`import.json` 默认追加，只有显式 `includeHome:true` 才替换首页。归档与恢复继续采用原有父子页面规则；没有永久删除回收站或物理删除媒体的新接口。
+页面复制只复制当前一页，分配新的内容块 ID；图表和媒体继续引用原资源，不递归复制子页面。完整独立迁移使用 ZIP 导入。`import.json` 默认追加，只有显式 `includeHome:true` 才替换首页。归档与恢复继续采用原有父子页面规则；原生编辑会话可用 `page.purge` 和 `trash.empty` 永久移除归档页面，不删除媒体原件。
 
 图表连线可设置 `sourcePort` / `targetPort` 为 `top`、`right`、`bottom`、`left` 或 `auto`。显式 pin 在节点移动后保留；`edge.reverse` 同时交换两端 pin。`graph.source.apply` 默认保留匹配节点的手工坐标和 pin。不能可靠转成可拖拽图形的 Mermaid 保留在 text 模式，不静默丢弃语法。
 
@@ -384,7 +408,7 @@ JSON envelope 为 `{projectId, revision, layout, warnings}`；截图 JSON 再增
 ### 媒体
 
 - `GET /api/v1/projects/{id}/assets` 列出媒体。
-- `POST /api/v1/projects/{id}/assets?name=文件名` 上传**原始二进制**，Content-Type 使用真实图片/视频格式；不是 multipart，也不是 Base64 JSON。v1 入口也接受 `application/octet-stream`，根据受支持的文件扩展名检查格式，并继续验证实际二进制签名。
+- `POST /api/v1/projects/{id}/assets?name=文件名` 上传**原始二进制**，Content-Type 使用文件对应的 MIME（模型为 `model/obj`、`model/fbx`）；不是 multipart，也不是 Base64 JSON。v1 入口也接受 `application/octet-stream`，根据受支持的文件扩展名检查格式，并继续验证实际二进制签名。
 - `GET` / `HEAD /api/v1/projects/{id}/assets/{assetId}` 读取或检查文件，支持单个字节范围。已授权的 PDF 请求可使用 `?preview=1` 取得内嵌预览响应，`download=1` 优先并强制下载。
 
 返回的媒体 URL 可用于支持该格式的内容块或智能表格附件。即使入口是 v1，资源 URL 仍可能采用兼容的 `/api/projects/.../assets/...` 路径。上传要求编辑身份，阅读身份可以读取。通用单文件上限为 100 MiB，PPT、PPTX 和现代 Keynote 可达 200 MB，MP4、MOV、MP3 和 FLAC 可达 6 GB。每项目总量上限为 8 GiB。导入 JSON 后仍需上传媒体文件。
@@ -457,7 +481,7 @@ window.WenShu.state();      // 当前项目/视图/同步/草稿状态，不含�
 await window.WenShu.call(action, args, options);
 ```
 
-47 个项目内容命令及 `operations.apply` 同样可用。内容写入传 `options.expectedRevision`，支持 `options.dryRun:true`。浏览器接口不替代 HTTP 远程服务；它只作用于已经打开、已认证的这个标签页。
+63 个项目内容命令及 `operations.apply` 同样可用。内容写入传 `options.expectedRevision`，支持 `options.dryRun:true`。浏览器接口不替代 HTTP 远程服务；它只作用于已经打开、已认证的这个标签页。
 
 ```js
 const state = window.WenShu.state();

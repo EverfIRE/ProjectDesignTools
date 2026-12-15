@@ -24,5 +24,6 @@ export function openPlotEditor(options={}){
   dialog.querySelector('[data-plot-dialog-close]').addEventListener('click',requestClose);
   dialog.addEventListener('cancel',event=>{event.preventDefault();requestClose();});
   if(typeof dialog.showModal==='function')dialog.showModal();else dialog.setAttribute('open','');
+  options.bindPeers?.(dialog,{isDirty:mounted.isDirty,isBusy:mounted.isSaving,replace:mounted.replaceSaved,draft:mounted.getDraft});
   return {...mounted,dialog,close,requestClose,destroy:close};
 }

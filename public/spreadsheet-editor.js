@@ -1,3 +1,4 @@
+import {mountSpreadsheetCollaboration} from './spreadsheet-collaboration.js';
 import { createWorkbook } from './core/spreadsheet.js';
 import { stableSpreadsheetJSON } from './core/spreadsheet-native.js';
 import { escapeSpreadsheetHtml as esc } from './spreadsheet-view.js';
@@ -29,6 +30,7 @@ export function mountSpreadsheetEditor(container, options = {}) {
   let current = normalizeWorkbook(options.workbook || createWorkbook()), saved = stableSpreadsheetJSON(current);
   let editable = options.editable !== false, disposed = false, outerBusy = false, loading = true, replacementDirty = false;
   let generation = 0, runtime = null, frame = null, fallback = null, initError = null, viewManager = null, viewsOpening = false;
+  let collaboration = null, saving = false;
   let editorState = { dirty: false, busy: false }, ready, workspace = null;
   container.innerHTML = renderSpreadsheetEditor({ ...options, editable });
   const element = container.querySelector('.ws-advanced'), host = element.querySelector('.ws-frame-host');
@@ -37,22 +39,24 @@ export function mountSpreadsheetEditor(container, options = {}) {
   const live = token => !disposed && token === generation;
   const dirty = () => replacementDirty || !!runtime?.isDirty() || editorState.dirty || !!viewManager?.isDirty?.() || !!workspace?.isDirty();
   const busy = () => loading || outerBusy || !!runtime?.isBusy() || !!workspace?.isBusy();
+  const hasPendingSave = () => !!collaboration?.waiting();
   const canEdit = () => editable && !!runtime;
   const announce = (message, error = false) => { if (disposed) return; notice.textContent = message || ''; notice.classList.toggle('is-error', error); };
   function update() {
     if (disposed) return;
     const readMode = fallback ? '只读预览' : '只读';
     status.textContent = loading ? '正在载入工作簿…' : busy() ? '正在处理，请稍候…'
-      : !canEdit() ? `${readMode} · ${dirty() ? '草稿未保存，可导出' : '可查看和导出'}`
+      : hasPendingSave() ? '已提交，等待服务器确认' : !canEdit() ? `${readMode} · ${dirty() ? '草稿未保存，可导出' : '可查看和导出'}`
         : dirty() ? '有未保存的更改' : '更改已保存';
     for (const item of element.querySelectorAll('[data-ws-action]')) {
       if (item.closest('.ws-editor') !== element) continue;
       const action = item.dataset.wsAction;
-      item.disabled = busy() || (action === 'views' && !runtime) || ((action === 'save' || action === 'import' || action === 'convert-smart') && !canEdit()) || (action === 'convert-smart' && typeof options.onConvertToSmartTable !== 'function');
+      item.disabled = busy() || (hasPendingSave() && ['save','import'].includes(action)) || (action === 'views' && !runtime) || ((action === 'save' || action === 'import' || action === 'convert-smart') && !canEdit()) || (action === 'convert-smart' && typeof options.onConvertToSmartTable !== 'function');
       if (action === 'export-original') item.hidden = !current.sourceFile;
     }
     element.setAttribute('aria-busy', String(busy()));
     workspace?.updateAccess();
+    collaboration?.schedule();
     options.onState?.({ dirty: dirty(), busy: busy(), editable: canEdit(), id });
   }
   function assertLive() { if (disposed) throw new Error('表格编辑器已关闭。'); }
@@ -61,11 +65,16 @@ export function mountSpreadsheetEditor(container, options = {}) {
     if (!editable || fallback) throw new Error('当前为只读，草稿仍可导出。');
   }
   function active() { if (!disposed) activeId = id; }
-  function theme() {
+  function themeOptions() {
     const root = document.documentElement, body = document.body;
     const dark = root.dataset.colorScheme === 'dark' || root.dataset.theme === 'dark' || body.dataset.theme === 'dark' || root.classList.contains('dark') || body.classList.contains('dark');
     const colors=Object.fromEntries(Object.entries(defaultThemeTokens).map(([name,value])=>[name,root.style.getPropertyValue(name)||value]));
-    runtime?.setTheme(dark,colors);
+    return {dark,colors};
+  }
+  function theme() {
+    if (!runtime) return;
+    const {dark,colors}=themeOptions();
+    runtime.setTheme(dark,colors);
   }
   async function initialize(value, { allowFallback = true } = {}) {
     const token = ++generation;
@@ -91,15 +100,16 @@ export function mountSpreadsheetEditor(container, options = {}) {
             if (child.contentWindow.location.origin !== expected.origin || child.contentWindow.location.pathname !== expected.pathname) throw new Error('表格组件来源不匹配。');
             const bridge = child.contentWindow.WenShuSpreadsheetFrame;
             if (!bridge?.mount) throw new Error('离线表格组件不可用，请检查发行文件。');
-            const mounted = bridge.mount({ workbook: copy(value), editable,
+            const mounted = bridge.mount({ workbook: copy(value), editable, ...themeOptions(),
               onState(state) { if (live(token) && frame === child) { editorState = state; active(); update(); } },
+              onSelection:collaboration ? value => { if (live(token)) collaboration.publish(value); } : undefined,
               onError(message) { if (live(token)) announce(message, true); },
               onSaveShortcut() { if (live(token)) void save(); },
               resolveResource(resourceId) { return live(token) ? options.resolveResource?.(resourceId) : null; },
               onOpenViews(viewId) { if (live(token)) void openViews(viewId); },
             });
             if (!live(token)) { mounted.dispose(); throw new Error('表格实例已替换。'); }
-            runtime = mounted; current = normalizeWorkbook(value); theme(); resolve();
+            runtime = mounted; current = normalizeWorkbook(value); theme(); collaboration?.redraw(); resolve();
           } catch (error) { reject(error); }
         }
         child.addEventListener('load', loaded); child.addEventListener('error', failed); host.append(child);
@@ -114,7 +124,9 @@ export function mountSpreadsheetEditor(container, options = {}) {
       const { mountSpreadsheetEditor: mountBasic } = await import('./spreadsheet-basic-editor.js');
       if (!live(token)) throw error;
       current = normalizeWorkbook(value);
-      fallback = mountBasic(host, { workbook: value, title: options.title, editable: false, onClose: () => void requestClose() });
+      fallback = mountBasic(host, { workbook: value, title: options.title, editable: false, onClose: () => void requestClose(),
+        onSelection:value => collaboration?.publish(value) });
+      collaboration?.redraw();
       announce(`${error.message} 已保留只读预览；可导出完整工作簿备份。`, true);
     } finally { if (live(token)) { loading = false; update(); } }
   }
@@ -126,7 +138,21 @@ export function mountSpreadsheetEditor(container, options = {}) {
     if (runtime) current = normalizeWorkbook(await runtime.flush());
     assertLive(); return copy(current);
   }
-  async function save() {
+  async function replaceConfirmed(value) {
+    const selection = runtime?.getSelection();
+    const view = workspace?.getSelected();
+    saved = stableSpreadsheetJSON(value);
+    replacementDirty = false;
+    ready = initialize(value);
+    await ready;
+    if (disposed) return;
+    if (selection) runtime?.restoreSelection(selection);
+    if (view && value.extensions?.views.some(v=>v.id===view)) await workspace.selectView(view);
+  }
+  async function save(choice) {
+    if (hasPendingSave()) { announce('正在等待服务器确认，请勿重复提交。',true); return false; }
+    if (saving) return false;
+    saving = true;
     try {
       await waitReady(); assertWritable();
       if (outerBusy) throw new Error('表格正在处理，请等待完成。');
@@ -134,11 +160,33 @@ export function mountSpreadsheetEditor(container, options = {}) {
       const token = generation;
       if (typeof options.onSave !== 'function') throw new Error('此表格没有可用的保存目标。');
       await workspace?.flush();
-      const value = await runtime.save(async workbook => { assertWritable(); await options.onSave(copy(workbook)); });
+      let confirmed;
+      const value = await runtime.save(async workbook => {
+        assertWritable();
+        const local = copy(workbook);
+        const txn = collaboration?.prepare(local,replacementDirty,choice);
+        try {
+          const result = await options.onSave(txn?.workbook ?? local, {base:txn?.base, replace:replacementDirty});
+          confirmed = result?.workbook ?? txn?.workbook ?? local;
+        } catch (error) {
+          // A competing commit may arrive after capture, while this op is
+          // in flight. Offer the same review as a conflict known at save time.
+          if (live(token) && error.requestId) collaboration?.waitForSave(error.requestId,local);
+          if (error.code === 'SAVE_REJECTED') collaboration?.prepare(local,replacementDirty);
+          throw error;
+        }
+      });
       if (!live(token)) return false;
       current = normalizeWorkbook(value); saved = stableSpreadsheetJSON(current); replacementDirty = false;
-      announce('工作簿已保存到页面。'); update(); return true;
+      collaboration?.accept(dirty() ? current : confirmed);
+      if (collaboration && saved !== stableSpreadsheetJSON(confirmed) && !dirty()) {
+        try { await replaceConfirmed(confirmed); }
+        catch (error) { announce(`已保存合并结果，刷新工作簿失败：${error.message}`,true); return true; }
+        if (fallback) { announce(`已保存合并结果，当前为只读预览：${initError.message}`,true); return true; }
+      }
+      announce(options.homeDraft ? '工作簿已写入首页草稿，保存首页后提交。' : '工作簿已保存到页面。'); update(); return true;
     } catch (error) { announce(`保存未完成：${error.message}`, true); update(); return false; }
+    finally { saving = false; collaboration?.schedule(); }
   }
   async function exportFile(format, { download = true } = {}) {
     const value = await flush();
@@ -150,6 +198,7 @@ export function mountSpreadsheetEditor(container, options = {}) {
   }
   async function importFile(file) {
     await waitReady(); assertWritable();
+    if (hasPendingSave()) throw new Error('请等待服务器确认后再导入工作簿。');
     if (busy()) throw new Error('表格正在处理，请等待完成。');
     const previous = await flush(), oldDirty = dirty();
     if (oldDirty && !window.confirm('导入会替换当前未保存的工作簿。继续导入？')) return false;
@@ -201,6 +250,7 @@ export function mountSpreadsheetEditor(container, options = {}) {
     finally { viewsOpening = false; }
   }
   async function requestClose() {
+    if (hasPendingSave()) { announce('正在等待服务器确认，请稍后关闭。',true); return false; }
     if (viewManager?.dialog.isConnected) { await viewManager.close(); if (viewManager.dialog.isConnected) return false; }
     return closeSpreadsheetEditor({ isDisposed: () => disposed, isBusy: busy, flush,
       beforeClose: options.beforeClose, isDirty: dirty, confirmDiscard: message => window.confirm(message),
@@ -209,13 +259,13 @@ export function mountSpreadsheetEditor(container, options = {}) {
   function destroy() {
     if (disposed) return;
     disposed = true; generation++;
-    observer?.disconnect(); window.removeEventListener('beforeunload', beforeUnload);
+    collaboration?.destroy(); observer?.disconnect(); window.removeEventListener('beforeunload', beforeUnload);
     document.removeEventListener('wenshu:themechange',theme);
     viewManager?.destroy(); workspace?.destroy(); runtime?.dispose(); fallback?.destroy(); sessions.delete(id);
     if (activeId === id) activeId = [...sessions.keys()].at(-1) || null;
     element.remove();
   }
-  const beforeUnload = event => { if (dirty() || busy() && !loading || viewManager?.isBusy?.()) { event.preventDefault(); event.returnValue = ''; } };
+  const beforeUnload = event => { if (hasPendingSave() || dirty() || busy() && !loading || viewManager?.isBusy?.()) { event.preventDefault(); event.returnValue = ''; } };
   window.addEventListener('beforeunload', beforeUnload);
   document.addEventListener('wenshu:themechange',theme);
   const observer = typeof MutationObserver === 'function' ? new MutationObserver(theme) : null;
@@ -248,10 +298,11 @@ export function mountSpreadsheetEditor(container, options = {}) {
     getWorkbook: () => copy(current), flush, save, requestClose, destroy, isDirty: dirty, isBusy: busy,
     setEditable(value) { editable = value !== false; runtime?.setEditable(editable); viewManager?.setEditable?.(); workspace?.setEditable(); update(); },
     setTitle(value) { options.title = String(value); element.querySelector('h2').textContent = options.title; if (frame) frame.title = `${options.title}工作簿`; },
+    hasPendingSave, refreshRemote() { collaboration?.refresh(); },
     acknowledge(value) {
       if (disposed) return;
       const confirmed = normalizeWorkbook(value); saved = stableSpreadsheetJSON(confirmed);
-      runtime?.acknowledge(confirmed);
+      collaboration?.accept(confirmed); runtime?.acknowledge(confirmed);
       if (saved === stableSpreadsheetJSON(runtime?.getWorkbook() || current)) replacementDirty = false;
       update();
     },
@@ -264,6 +315,19 @@ export function mountSpreadsheetEditor(container, options = {}) {
   };
   workspace = mountSpreadsheetWorkspace(element, { editor: api, workbook: current, onState: update, onError: error => announce(error.message, true) });
   sessions.set(id, api); active();
+  collaboration = mountSpreadsheetCollaboration(options,{
+    notice, host, current:()=>current, save, replace:replaceConfirmed, error:error=>announce(error.message,true),
+    acknowledge(submitted) {
+      replacementDirty = false;
+      saved = stableSpreadsheetJSON(submitted);
+      runtime?.acknowledge(submitted);
+      announce(dirty() ? '已收到上次保存确认，后续编辑尚未保存。' : '已收到保存确认。');
+      update();
+    },
+    reject(message) { announce(message,true); update(); },
+    busy:()=>saving || busy(), dirty:()=>dirty() || runtime?.isEditing() || viewsOpening || viewManager?.dialog.isConnected,
+    mark:peers => { runtime?.setPeers(peers); fallback?.setPeers(peers); },
+  });
   ready = initialize(current);
   // Event handlers report initialization failure; attaching a handler also prevents detached-instance unhandled rejections.
   ready.catch(() => {});

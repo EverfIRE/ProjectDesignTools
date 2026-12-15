@@ -427,6 +427,9 @@ test('WPS relation readers can retrieve only saved sources with their own separa
   assert.equal(read.data.source.url, sourceUrl);
   assert.equal(seen.size, 2);
   assert.equal((await h.request(`${base}/read`, { ...reader, body: { ...entries, refresh:'true' } })).status, 400);
+  // The in-memory provider can serve both requests within the same clock tick.
+  // Start the manual refresh in a distinct millisecond before comparing ISO times.
+  while (Date.now() === Date.parse(read.data.source.updatedAt)) await new Promise(resolve => setTimeout(resolve, 1));
   const refreshed = await h.request(`${base}/read`, { ...reader, body: { ...entries, refresh:true } });
   assert.ok(refreshed.data.source.updatedAt > read.data.source.updatedAt);
   assert.equal((await h.request(`${base}/read`, { ...owner, body: entries })).data.source.updatedAt, ownerSync);

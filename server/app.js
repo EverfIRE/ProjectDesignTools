@@ -1,6 +1,12 @@
+import {expandTextEdit,expandBoardMove} from '../public/core/collaboration-updates.js';
+import {createLiveEdits,liveEditSize} from './live-edits.js';
+import {peerPatch,projectUpdates} from './collaboration-updates.js';
+import {resourcePresence} from './resource-presence.js';
+import {isLocalProfileRequest} from './local-profile.js';
 import {shaderToyMediaPath,shaderToyMedia} from './gpu-shadertoy-media.js';
 import { ACCESS_MODES, accessMode, projectAccess, passwordRequired } from './project-access.js';
 import {createWpsAuthentication} from './wps-auth.js';
+import {createBrowserSessions} from './browser-sessions.js';
 import { createWpsDepartmentDirectory, WPS_PERSON_INFO_BATCH_LIMIT } from './wps-department-directory.js';
 import { createWpsCloudFiles, WPS_CLOUD_SELECTION_LIMIT } from './wps-cloud-files.js';
 import { createWpsCloudDbsheet } from './wps-cloud-dbsheet.js';
@@ -35,6 +41,8 @@ import { requestBodyTimeouts, watchRequestBody } from './request-body-deadline.j
 import { derivePasswordKey } from './password.js';
 import { collectMediaReferences, prepareProjectBackup, sendProjectBackup } from './backup.js';
 import {projectMediaIds} from '../public/core/embedded-media.js';
+import {VIDEO_PLAYER_ORIGINS} from '../public/core/board-video.js';
+import {boardAssetError, boardAssetIds} from '../public/core/visual-board.js';
 import { createProjectImports } from './project-imports.js';
 import { restoreValidatedBackup } from './restore.js';
 import { compileAction } from './automation-actions.js';
@@ -110,11 +118,12 @@ function sameOrigin(request) {
   } catch { return false; }
 }
 
-function headers(response) {
+function headers(response, workspace) {
+  const players = workspace ? ' ' + Object.values(VIDEO_PLAYER_ORIGINS).join(' ') : '';
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
   response.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' blob: http: https:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'");
+  response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' blob: http: https:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:" + players + "; object-src 'none'; base-uri 'none'; frame-ancestors 'self'");
 }
 
 function json(response, status, value) {
@@ -244,7 +253,7 @@ function configuredWpsCloudDbsheet(env = process.env) {
 
 /** Start the real LAN application. Tokens remain in memory; all acknowledged edits are on disk. */
 export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '127.0.0.1', publicDir = fileURLToPath(new URL('../public/', import.meta.url)),
-  renderer: suppliedRenderer, renderOptions = {}, tls, publicUrl, standardPorts=false, httpAddress, httpPort, wpsOAuthClient,
+  renderer: suppliedRenderer, renderOptions = {}, tls, publicUrl, standardPorts=false, httpAddress, httpPort, wpsOAuthClient, desktopNickname,
   wpsDepartmentDirectory = configuredWpsDepartmentDirectory(),
   wpsEnterpriseContacts = process.env.WENSHU_WPS_ENTERPRISE_CONTACTS === '1',
   wpsPartnerContacts = process.env.WENSHU_WPS_PARTNER_CONTACTS === '1',
@@ -285,8 +294,9 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     throw error;
   });
   const storage = await createStorage(dataDir,{publicDirectory});
-  let media, imports, server, serverTls, publicOrigin, pluginCatalog;
+  let media, imports, server, serverTls, publicOrigin, pluginCatalog, browserSessions;
   try {
+    browserSessions = await createBrowserSessions(storage);
     if (tls) serverTls = await loadServerTls(storage.directory, host, tls);
     publicOrigin=publicHttpsOrigin(publicUrl,serverTls?.options.cert);
     server = serverTls ? https.createServer(serverTls.options) : http.createServer();
@@ -330,7 +340,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }
     return json(response,200,{version:VERSION,pid:process.pid,startedAt,at:Date.now(),rss:process.memoryUsage.rss(),
       clients,maxClients,maxRoomClients,connections:connections.size,queued,uploads,projects,listed,inbound,outbound,publicUrl:publicOrigin||null,lanPorts,lanHttp,
-      mcpCaFingerprint:serverTls?.caFingerprint});
+      listenHost:server.address().address,listenPort:server.address().port,mcpCaFingerprint:serverTls?.caFingerprint});
   }
   const enterpriseContactCursors = createBoundedCache({ maxEntries: 512, maxWeight: 512 });
   const partnerDirectoryHandles = createBoundedCache({ maxEntries: 4096, maxWeight: 4096 });
@@ -341,6 +351,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   let wpsSourceReadOrder = 0;
   const exportTickets = new Map();
   const deletionReceipts = new Map();
+  let desktopName;
   const rates = limiter();
   const requests = new Set();
   const receivingLargeBodies = new Set();
@@ -568,7 +579,28 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     const session = { token, clientId, nickname, projectId, role, color, accessRevision: room.record.accessRevision ?? 0, expiresAt: Math.min(Date.now() + SESSION_MS,principal?.expiresAt??Infinity),...(principal?{authProvider:'wps',wpsSessionId:principal.id,wpsIdentity:{...principal.identity}}:{}) };
     sessions.set(token, session);
     mediaCookie(projectId, token, request, response);
-    return { token, clientId, nickname, role, access: sessionAccess(room.record,session),...(principal?{authProvider:'wps',wpsIdentity:{...principal.identity}}:{}) };
+    return { token, clientId, nickname, role, access: sessionAccess(room.record,session),
+      ...(request.headers['x-wenshu-resume']==='1'?browserSessions.issue(room.record,session):{}),
+      ...(principal?{authProvider:'wps',wpsIdentity:{...principal.identity}}:{}) };
+  }
+
+  async function resumeBrowserSession(id,request,response) {
+    const input=await bodyJSON(request,4096);
+    const bearer=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization||'')?.[1];
+    const room=await openRoom(id);
+    const verified=browserSessions.verify(room.record,bearer,input);
+    if (!verified) throw new RequestError(401,'AUTH_REQUIRED','原登录已失效，请按当前访问设置重新加入。');
+    let session=sessions.get(bearer)??sessions.get(verified.token);
+    if (!session) {
+      if (sessions.size>=10000) throw new RequestError(503,'SERVER_BUSY','当前会话已满，请稍后再试');
+      const color=PEER_COLORS[parseInt(verified.clientId.slice(-4),16)%PEER_COLORS.length];
+      session={...verified,color};
+      sessions.set(session.token,session);
+    }
+    sessionFor(session.token,id,input.clientId);
+    mediaCookie(id,session.token,request,response);
+    const {token,clientId,nickname,role}=session;
+    return json(response,200,{token,clientId,nickname,role,access:sessionAccess(room.record,session),...browserSessions.issue(room.record,session)});
   }
 
   async function joinWpsProject(projectId, room, request, response) {
@@ -723,6 +755,20 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     });
   }
 
+  // Do not queue stale pointer positions behind a large transfer. A lagging
+  // socket gets one fresh roster when drained, even if everyone stopped moving.
+  function catchUpPeers(room,socket){
+    if(socket.peerCatchup)return;
+    socket.peerCatchup=setTimeout(()=>{
+      socket.peerCatchup=null;
+      if(closing||socket.readyState!==WebSocket.OPEN||room.clients.get(socket.session.clientId)!==socket)return;
+      if(socket.bufferedAmount>256*1024||room.fullPeers)return catchUpPeers(room,socket);
+      // Use the same baseline as the next delta, never a position still queued.
+      send(socket,{type:'peers',peers:[...room.clients.values()].map(client=>client.publishedPeer)});
+    },80);
+    socket.peerCatchup.unref();
+  }
+
   function publishPeers(room, changedId) {
     if (closing || !room.clients.size) return;
     if (!changedId) room.fullPeers = true;
@@ -734,19 +780,37 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       room.fullPeers = false;
       room.dirtyPeers = null;
       if (closing || !room.clients.size) return;
-      let snapshot, delta;
-      for (const socket of room.clients.values()) {
-        // Old clients still receive a full list. A modern client needs only
-        // the most recent position per member between membership changes.
-        if (!full && dirty?.size && socket.peerChanges) {
-          delta ??= JSON.stringify({type:'peer-changes',peers:[...dirty].map(id=>room.clients.get(id)?.peer).filter(Boolean)});
+      const patches=[],changed=[];
+      if(full){
+        for(const socket of room.clients.values())socket.publishedPeer={...socket.peer};
+      }else{
+        for(const id of dirty){
+          const socket=room.clients.get(id);
+          if(!socket)continue;
+          const patch=peerPatch(socket.publishedPeer,socket.peer);
+          if(!patch)continue;
+          patches.push(patch);
+          changed.push(socket.peer);
+          socket.publishedPeer={...socket.peer};
+        }
+        if(!patches.length)return;
+      }
+      let snapshot,delta,fields;
+      for(const socket of room.clients.values()){
+        if(socket.bufferedAmount>256*1024||socket.peerCatchup){
+          catchUpPeers(room,socket);
+        }else if(!full&&socket.peerPatches){
+          fields??=JSON.stringify({type:'peer-patches',patches});
+          send(socket,{type:'peer-patches'},fields);
+        }else if(!full&&socket.peerChanges){
+          delta??=JSON.stringify({type:'peer-changes',peers:changed});
           send(socket,{type:'peer-changes'},delta);
-        } else {
-          snapshot ??= JSON.stringify({type:'peers',peers:peers(room)});
+        }else{
+          snapshot??=JSON.stringify({type:'peers',peers:peers(room)});
           send(socket,{type:'peers'},snapshot);
         }
       }
-    },room.clients.size > 48 ? 80 : 30);
+    },room.clients.size>64?12:room.clients.size>16?6:3);
     room.peerTimer.unref();
   }
 
@@ -769,9 +833,16 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }
   }
 
-  function update(socket, room, opId, clientId, notificationFeedback, changes) {
-    const state = socket.compactProject && changes ? {changes} : {project:room.record.project};
-    send(socket, {type:'update',opId,clientId,...state,recentOpIds:recentOpIds(room,socket.session.clientId),...notificationFeedback});
+  function update(socket,room,opId,clientId,notificationFeedback,broadcast){
+    const recent=broadcast?broadcast.recent.get(socket.session.clientId)??[]:recentOpIds(room,socket.session.clientId);
+    const message={type:'update',opId,clientId,recentOpIds:recent,...notificationFeedback};
+    const changes=socket.compactProject&&((socket.liveDelta&&broadcast?.live)||broadcast?.[socket.projectPatches?'patches':'whole']);
+    // Only the validated project delta is shared. Receipts and notification
+    // counts belong to this specific session.
+    if(!broadcast||!socket.compactProject)return send(socket,{...message,project:room.record.project});
+    const payload=changes?'"changes":'+changes:
+      '"projectEncoding":"compact","project":'+(broadcast.snapshot??=JSON.stringify(room.record.project));
+    send(socket,message,JSON.stringify(message).slice(0,-1)+','+payload+'}');
   }
 
   function errorMessage(socket, error, opId, room) {
@@ -791,23 +862,22 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       applied, deduplicated, dryRun: Boolean(input.dryRun), result, project:compact ? project : legacyProject(project) };
   }
 
-  function publishMutation(room, requestId, clientId, sender, notificationFeedback, previous) {
+  function publishMutation(room, requestId, clientId, sender, notificationFeedback, previous, liveAuthors, live) {
     const project = room.record.project;
-    let changes;
-    if (previous && room.clients.size) {
-      const before = previous, after = project;
-      const keys = ['pages','documents','resources'];
-      changes = {baseRevision:before.revision,revision:after.revision,updatedAt:after.updatedAt,name:after.name};
-      for (const key of keys) {
-        const old = new Map((before[key] ?? []).map(item=>[item.id,JSON.stringify(item)]));
-        const order = after[key]?.map(item=>item.id) ?? null;
-        const initialOrder = before[key]?.map(item=>item.id) ?? null;
-        const items = (after[key] ?? []).filter(item=>JSON.stringify(item) !== old.get(item.id));
-        if (JSON.stringify(order) !== JSON.stringify(initialOrder)) changes[key] = {order,items};
-        else if (items.length) changes[key] = {items};
+    let broadcast;
+    if(previous&&room.clients.size){
+      const clients=[...room.clients.values()].filter(c=>!live||!c.liveDelta);
+      const whole=clients.some(c=>c.compactProject&&!c.projectPatches),patches=clients.some(c=>c.projectPatches);
+      const recent=new Map();
+      if(liveAuthors&&!clients.length){
+        for(const [socket,op] of liveAuthors)recent.set(socket.session.clientId,[op.opId]);
+      }else for(const {clientId,opId} of room.record.appliedOperations){
+        if(!room.clients.has(clientId))continue;
+        if(!recent.has(clientId))recent.set(clientId,[]);
+        recent.get(clientId).push(opId);
       }
-      if (JSON.stringify(before.home) !== JSON.stringify(after.home)) changes.home = after.home;
-      if (Buffer.byteLength(JSON.stringify(changes)) > 1024 * 1024) changes = undefined;
+      for(const [id,ids] of recent)if(ids.length>256)recent.set(id,ids.slice(-256));
+      broadcast={live,recent,...(whole||patches?projectUpdates(previous,project,{whole,patches}):{})};
     }
     updateSavedWpsSourceWatches(project);
     let peersChanged = false;
@@ -819,9 +889,32 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         if (selection.length !== client.peer.selection.length) { client.peer.selection = selection; peersChanged = true; }
       }
       const page = project.pages?.find(p => p.id === client.peer.pageId && !p.archived);
-      if (client.peer.pageId && !page) { client.peer.pageId = null; client.peer.blockId = null; peersChanged = true; }
-      else if (client.peer.blockId && !page?.blocks.some(block => block.id === client.peer.blockId)) { client.peer.blockId = null; peersChanged = true; }
-      update(client, room, requestId, clientId, client === sender ? notificationFeedback : undefined, changes);
+      const peer=client.peer;
+      if(peer.pageId&&!page||peer.surface==='board'&&!project.resources?.some(r=>r.id===peer.resourceId&&r.board)){
+        client.peer={clientId:peer.clientId,nickname:peer.nickname,role:peer.role,color:peer.color,
+          docId:peer.docId,pageId:null,blockId:null,surface:'workspace',cursor:null,selection:[]};
+        peersChanged=true;
+      }else{
+        if(peer.blockId&&!page?.blocks.some(block=>block.id===peer.blockId)){
+          peer.blockId=null;delete peer.range;delete peer.motion;peer.editing=false;peersChanged=true;
+        }
+        const anchors=peer.surface==='home'?project.home?.modules:page?.blocks;
+        if(peer.anchorId&&!anchors?.some(item=>item.id===peer.anchorId)){
+          delete peer.anchorId;peer.cursor=null;peersChanged=true;
+        }
+      }
+      // A removed source, row or field must not keep an edit indicator.
+      if(client.peer.sourceKey){
+        const peer=client.peer, next=resourcePresence(peer,project,peer.role);
+        if(next&&['surface','sourceKey','sheetId','row','tableId','viewId','recordId','fieldId'].some(k=>peer[k]!==next[k])){
+          const {clientId,nickname,role,color,docId}=peer;
+          client.peer={clientId,nickname,role,color,docId,pageId:null,blockId:null,cursor:null,selection:[],...next};
+          peersChanged=true;
+        }
+      }
+      const own=liveAuthors?.get(client);
+      const feedback=own?.skippedBoardRemovals?{skippedBoardRemovals:own.skippedBoardRemovals}:client===sender?notificationFeedback:undefined;
+      update(client, room, own?.opId??requestId, own?client.session.clientId:clientId, feedback, broadcast);
     }
     if (peersChanged) publishPeers(room);
   }
@@ -1086,6 +1179,9 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       }
       if (delegated) authenticate();
       const assertExtensionAvailability = await verifyExtensionChanges(previous.project, project);
+      if (ops.some(op => op.kind === 'resource:board-edit' || op.resource?.board || op.patch?.board)) {
+        await verifyBoardMedia(previous.project, project);
+      }
       if (delegated) {
         const previousAssets = projectMediaIds(previous.project);
         const introduced = [...projectMediaIds(project)].filter(id=>!previousAssets.has(id));
@@ -1153,8 +1249,53 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     return work;
   }
 
+  const submitLive=createLiveEdits({
+    commits,RequestError,historyLimit:DEDUPE_LIMIT,notificationTime,reply:update,
+    authenticate(room,socket,committing=false){
+      const session=socket.session;
+      sessionFor(session.token,session.projectId,session.clientId);
+      requireEditor(session);
+      if(!committing&&room.clients.get(session.clientId)!==socket)throw new RequestError(401,'AUTH_REPLACED','此客户端连接已被替代');
+    },
+    publish(room,previous,accepted,changes){
+      const last=accepted.at(-1);
+      publishMutation(room,last.message.opId,last.socket.session.clientId,null,null,previous.project,
+        new Map(accepted.map(({socket,message,skippedBoardRemovals})=>[socket,{opId:message.opId,skippedBoardRemovals}])),changes);
+      publishChangedNotificationInboxes(room,previous.smartNotifications,room.record.smartNotifications);
+    },
+    fail(socket,error,opId,room){
+      try{sessionFor(socket.session.token,socket.session.projectId,socket.session.clientId);}
+      catch(auth){errorMessage(socket,auth,opId);return;}
+      errorMessage(socket,error,opId,room);
+    },
+  });
+
   async function handleOperation(socket, message) {
     try {
+      const room=getRoom(socket.session.projectId);
+      if(socket.liveBatch&&message.liveEdit===true&&(message.textEdit!==undefined||message.boardMove!==undefined)){
+        if(message.ops!==undefined||message.boardMove!==undefined&&(!socket.liveDelta||message.textEdit!==undefined))
+          throw new RequestError(400,'INVALID_OPERATION','每次只能提交一项增量');
+        requireEditor(socket.session);
+        const base=room.record.project.revision===message.baseRevision?room.record.project:
+          room.liveThrough===room.record.project.revision&&room.liveBase?.revision===message.baseRevision?room.liveBase:null;
+        if(!base){
+          if(room.record.appliedOperations.some(item=>item.clientId===socket.session.clientId&&item.opId===message.opId)){
+            rate('live:'+socket.session.clientId,18,1000);
+            return update(socket,room,message.opId,socket.session.clientId);
+          }
+          throw new RequestError(409,'CONFLICT','修改基准已过期，请同步后重试');
+        }
+        message.ops=[message.boardMove!==undefined?expandBoardMove(base,message.boardMove):expandTextEdit(base,message.textEdit)];
+      }
+      const size=socket.liveBatch&&message.liveEdit===true&&typeof message.opId==='string'&&OP_ID.test(message.opId)
+        &&liveEditSize(room.record.project,message);
+      if(size){
+        requireEditor(socket.session);
+        rate('live:'+socket.session.clientId,18,1000);
+        const digest=()=>mutationDigest({expectedRevision:message.baseRevision,ops:message.ops});
+        return await submitLive(room,{socket,message,computeDigest:digest},size);
+      }
       await mutate(socket.session, { requestId: message.opId, expectedRevision: message.baseRevision, ops: message.ops,
         contactReminders:message.contactReminders }, { socket, legacy: true });
     } catch (error) { errorMessage(socket, error, message.opId, rooms.get(socket.session.projectId)); }
@@ -1165,6 +1306,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   function selectionFor(project,doc,peer,selection) {
     if(!selection.length)return selection;
     let sources=[doc.graph.nodes,doc.graph.edges,doc.graph.groups];
+    if(peer.surface==='home')sources=[project.home?.modules];
     if(peer.surface==='article')sources=[project.pages?.find(p=>p.id===peer.pageId)?.blocks];
     if(peer.surface==='board')sources=[project.resources?.find(r=>r.id===peer.resourceId)?.board?.elements];
     // All clients in a revision share the same immutable element arrays.
@@ -1176,30 +1318,44 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     });
     return [...new Set(selection)].filter(id=>indexes.some(index=>index.has(id)));
   }
-  function livePresence(message,project,page) {
-    if(!['article','board','graph'].includes(message.surface))return {};
-    const extra={surface:message.surface};
+  function livePresence(message,project,page,role) {
+    const resource=resourcePresence(message,project,role);
+    if(!resource&&!['article','board','graph','home','workspace'].includes(message.surface))return {};
+    const extra=resource||{surface:message.surface};
+    if(message.surface==='home'&&project.home?.modules.some(m=>m.id===message.anchorId))extra.anchorId=message.anchorId;
     if(message.surface==='board'){
       const resource=project.resources?.find(r=>r.id===message.resourceId);
       if(!resource?.board||page&&page.resourceId!==resource.id)return {};
       extra.resourceId=resource.id;
     }
+    if(message.surface==='article'&&message.header===true)extra.header=true;
     if(message.surface==='article'&&page?.blocks.some(b=>b.id===message.anchorId))extra.anchorId=message.anchorId;
     const {range,motion}=message;
     if(range&&['content','title','summary','caption','description','alt','label','text','notes','preview'].includes(range.field)
       &&[range.start,range.end].every(i=>Number.isSafeInteger(i)&&i>=0&&i<=2000000)&&range.start<=range.end){
       extra.range={field:range.field,start:range.start,end:range.end};
     }
+    if(!resource&&message.surface!=='workspace'){
+      extra.editing=role==='editor'&&!!(message.editing||message.motion||extra.range&&extra.range.field!=='preview');
+    }
+    if(resource||role==='reader')return extra;
     const coord=n=>Number.isFinite(n)&&Math.abs(n)<=LIMITS.coordinate;
-    if(motion?.kind==='move'&&coord(motion.dx)&&coord(motion.dy))extra.motion={kind:'move',dx:motion.dx,dy:motion.dy};
-    if(motion?.kind==='resize'&&[motion.x,motion.y,motion.w,motion.h].every(coord))extra.motion={kind:'resize',x:motion.x,y:motion.y,w:motion.w,h:motion.h};
+    if(motion?.kind==='move'&&coord(motion.dx)&&coord(motion.dy)){
+      extra.motion={kind:'move',dx:motion.dx,dy:motion.dy};
+      if(message.surface==='board'&&typeof motion.anchor==='string'&&message.selection?.includes(motion.anchor)
+          &&coord(motion.x)&&coord(motion.y)){
+        Object.assign(extra.motion,{anchor:motion.anchor,x:motion.x,y:motion.y});
+      }
+    }
+    if(message.surface==='board'&&motion?.kind==='erase')extra.motion={kind:'erase'};
+    if(['resize','drop'].includes(motion?.kind)&&[motion.x,motion.y,motion.w,motion.h].every(coord))extra.motion={kind:motion.kind,x:motion.x,y:motion.y,w:motion.w,h:motion.h};
     if(motion?.kind==='stroke'&&Array.isArray(motion.points)&&motion.points.length<=64&&motion.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(coord)))
       extra.motion={kind:'stroke',points:motion.points};
     return extra;
   }
   function handlePresence(socket, message) {
     const session = socket.session;
-    if (!rates.allow(`presence:${session.clientId}`, 40, 1000)) return;
+    if (!rates.allow(`presence:${session.clientId}`, 75, 1000)) return;
     const room = getRoom(session.projectId);
     const docId = message.docId === undefined ? socket.peer.docId : message.docId;
     const doc = room.record.project.documents.find(doc => doc.id === docId);
@@ -1214,7 +1370,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     const selection = message.selection ?? [];
     if (!Array.isArray(selection) || selection.length > 100 || selection.some(id => typeof id !== 'string' || !ID.test(id))) throw new RequestError(400, 'INVALID_PRESENCE', '协作选择不合法');
     const {clientId,nickname,role,color}=socket.peer;
-    const extra=livePresence(message,room.record.project,page);
+    const extra=livePresence(message,room.record.project,page,role);
     socket.peer = { clientId,nickname,role,color,docId,pageId,blockId,...extra,cursor:cursor?{x:cursor.x,y:cursor.y}:null,
       selection:extra.surface?selectionFor(room.record.project,doc,{...extra,pageId},selection):[...new Set(selection)] };
     publishPeers(room,session.clientId);
@@ -1270,6 +1426,28 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   const smartForms = createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requirePolicyManager, bodyJSON, json, rate, media,
     commits, wps, readWpsSource:wpsCloudDbsheet && (args => wpsCloudDbsheet.read(args)), wpsSourceSignal:stopWpsCloudFiles.signal,
     clock:notificationTime, publishMutation:publishCommitted });
+
+  // Check new bindings only. An old missing file must not block correcting text
+  // on the same board, and dragging a card should not open all project media.
+  async function verifyBoardMedia(previous, project) {
+    const old = new Map(previous.resources?.filter(item => item.type === 'visualBoard').map(item => [item.id,item.board]));
+    const changed = {resources:[]};
+    for (const resource of project.resources ?? []) {
+      if (resource.type !== 'visualBoard') continue;
+      const originals = new Map(old.get(resource.id)?.elements.map(item => [item.id,item]));
+      const elements = resource.board.elements.filter(item => {
+        if (item.kind !== 'media') return false;
+        const prior = originals.get(item.id);
+        return !prior || prior.assetId !== item.assetId || prior.mime !== item.mime || prior.previewId !== item.previewId;
+      });
+      if (elements.length) changed.resources.push({type:'visualBoard',board:{elements}});
+    }
+    if (!changed.resources.length) return;
+    const ids = new Set(boardAssetIds(changed));
+    const assets = new Map((await media.list(project.id,{ids})).map(item => [item.id,item]));
+    const message = boardAssetError(changed,id => assets.get(id));
+    if (message) throw new RequestError(400, assets.size < ids.size ? 'ASSET_NOT_FOUND' : 'INVALID_BOARD_MEDIA', message);
+  }
 
   async function verifyExtensionChanges(previous, project) {
     const prior = new Map(previous.resources?.filter(item=>item.type === 'extension').map(item=>[item.id,item.extension]));
@@ -2432,7 +2610,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
 
   async function route(request, response, allowLargeBody) {
     if (request.headers['x-wenshu-project-encoding'] === 'compact') response.setHeader('X-WenShu-Project-Encoding','compact');
-    headers(response);
+    headers(response, /^\/(?:index\.html)?(?:\?|$)/.test(request.url));
     if (closing) throw new RequestError(503, 'SERVER_CLOSING', '服务正在停止，请稍后重试');
     if (!sameOrigin(request)) throw new RequestError(403, 'ORIGIN_FORBIDDEN', '不允许跨来源访问此服务');
     const url = new URL(request.url, 'http://localhost');
@@ -2531,6 +2709,12 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const cloudRelationMatch = /^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/wps-cloud-relations(?:\/(status|select|read|wiki(?:\/(?:status|select))?))?$/.exec(pathname);
       if (cloudRelationMatch) return wpsCloudFileRoute(request, response, cloudRelationMatch[1], cloudRelationMatch[2], url.searchParams, true);
       if (pathname === '/api/local-runtime' && request.method === 'GET') return localRuntime(request,response);
+      if (pathname === '/api/local-profile' && request.method === 'POST') {
+        response.setHeader('Cache-Control','no-store');
+        if (!desktopNickname || !isLocalProfileRequest(request)) return json(response,200,{nickname:''});
+        desktopName ??= Promise.resolve().then(desktopNickname).catch(()=>'');
+        return json(response,200,{nickname:await desktopName});
+      }
       if (pathname === '/api/workspace' && request.method === 'GET') return json(response, 200, {
         workspaceId:storage.workspaceId,projects:await storage.listProjects(),demoOnServer:true,
         ...(publicOrigin&&(!serverTls||request.socket.encrypted)?{publicUrl:publicOrigin}:{}) });
@@ -2697,7 +2881,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           socket.peer.nickname = nickname;
           publishPeers(room);
         }
-        return json(response,200,{clientId:session.clientId,nickname});
+        return json(response,200,{clientId:session.clientId,nickname,
+          ...(request.headers['x-wenshu-resume']==='1'?browserSessions.issue(room.record,session):{})});
       }
       const assetMatch = pathname.match(/^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/assets(?:\/([A-Za-z_][A-Za-z0-9_-]{0,63}))?$/);
       if (assetMatch) {
@@ -2777,6 +2962,11 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           } finally { room.uploads.delete(upload); }
         }
         throw new RequestError(405, 'METHOD_NOT_ALLOWED', '此请求方法不受支持');
+      }
+      const resumeMatch = pathname.match(/^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/resume$/);
+      if (resumeMatch && request.method==='POST') {
+        rate('resume:'+ip,Math.max(maxRoomClients*3,180));
+        return resumeBrowserSession(resumeMatch[1],request,response);
       }
       const match = pathname.match(/^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})(\/join)?$/);
       if (match) {
@@ -2911,6 +3101,11 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           if (message.type !== 'hello') throw new RequestError(401, 'AUTH_REQUIRED', '请先进行项目认证');
           socket.compactProject = message.projectEncoding === 'compact';
           socket.peerChanges = message.peerChanges === true;
+          socket.liveBatch = message.liveBatch === true;
+          socket.liveDelta = socket.liveBatch&&message.liveDelta===true&&socket.compactProject;
+          socket.liveRemoval = socket.liveDelta&&message.liveRemoval===true;
+          socket.peerPatches = message.peerPatches === true;
+          socket.projectPatches = socket.compactProject && message.projectPatches === true;
           if (typeof message.projectId !== 'string' || !ID.test(message.projectId) || typeof message.clientId !== 'string' || !ID.test(message.clientId)) {
             throw new RequestError(401, 'AUTH_REQUIRED', '请提供完整的项目会话和客户端 ID');
           }
@@ -2935,7 +3130,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           clearTimeout(authTimer);
           const acknowledgedOps = recentOpIds(room, session.clientId);
           const contactReminderReceipts = recentContactReminderReceipts(room, session, acknowledgedOps);
-          send(socket, { type: 'snapshot', project: room.record.project, access:sessionAccess(room.record,session), clientId: session.clientId, role: session.role, nickname:session.nickname,
+          send(socket, { type: 'snapshot', ...(socket.liveBatch?{liveBatch:true}:{}),...(socket.liveDelta?{liveDelta:true}:{}),project: room.record.project, access:sessionAccess(room.record,session), clientId: session.clientId, role: session.role, nickname:session.nickname,
+            ...(message.requestResumeTicket===true?browserSessions.issue(room.record,session):{}),
             ...(session.authProvider==='wps'?{authProvider:'wps',wpsIdentity:{...session.wpsIdentity}}:{}), peers: peers(room), recentOpIds:acknowledgedOps,
             ...(contactReminderReceipts.length ? {contactReminderReceipts} : {}),
           });
@@ -2956,6 +3152,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       clearTimeout(authTimer);
       if (socket.session) {
         const room = rooms.get(socket.session.projectId);
+        clearTimeout(socket.peerCatchup);
         if (room?.clients.get(socket.session.clientId) === socket) { room.clients.delete(socket.session.clientId); publishPeers(room); }
       }
     });

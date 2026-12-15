@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {useTestNickname} from './helpers/test-nickname.js';
 import assert from 'node:assert/strict';
 import {createHash, generateKeyPairSync, sign} from 'node:crypto';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';
@@ -42,13 +43,13 @@ test('signed plugin sandbox, unavailable-source recovery and project rule settin
   const {targetId} = await cdp.send('Target.createTarget', {url:'about:blank'});
   const {sessionId} = await cdp.send('Target.attachToTarget', {targetId,flatten:true});
   const send = (method, params) => cdp.send(method,params,sessionId);
-  await send('Runtime.enable');await send('Page.enable');
+  await send('Runtime.enable');await useTestNickname(send);
   const evaluate = async (expression, contextId) => {
     const outcome = await send('Runtime.evaluate', {expression, contextId, awaitPromise:true, returnByValue:true});
     if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description || outcome.exceptionDetails.text);
     return outcome.result.value;
   };
-  const wait = expression => evaluate(`new Promise((resolve,reject)=>{const start=Date.now();function poll(){if(${expression})resolve(true);else if(Date.now()-start>10000)reject(Error('Timed out: '+document.querySelector('[data-extension-entry-status],#extension-create-form [role=alert]')?.textContent));else setTimeout(poll,25);}poll();})`);
+  const wait = expression => evaluate(`new Promise((resolve,reject)=>{const start=Date.now();function poll(){if(${expression})resolve(true);else if(Date.now()-start>10000)reject(Error('Timed out: '+${JSON.stringify(expression)}+' '+document.body.innerText.slice(-400)));else setTimeout(poll,25);}poll();})`);
   await send('Page.navigate',{url:origin+'/?action=new-extension'});
   await wait('document.querySelector("#extension-create-form")');
   await wait('!document.querySelector("#extension-create-form [type=submit]").disabled');

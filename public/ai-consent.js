@@ -1,4 +1,18 @@
 import { openWpsLogin, readWpsStatus } from './wps-login.js';
+import { cleanLoginName, localComputerName } from './computer-name.js';
+import { initializeWorkspace, storageKey } from './workspace-context.js';
+
+async function suggestNickname() {
+  let name;
+  try {
+    const workspace = await initializeWorkspace();
+    const saved = key=>localStorage.getItem(storageKey('linkweave:'+key,workspace));
+    name = cleanLoginName(JSON.parse(saved('wiki-nickname')||'null'),44) || cleanLoginName(saved('nickname'),44);
+  } catch { /* Consent also works when the workspace directory or local storage is unavailable. */ }
+  name ||= cleanLoginName(await localComputerName(),44);
+  const input = field('nickname');
+  if (name && input.value===input.defaultValue && document.activeElement!==input) input.value=name;
+}
 
 const field = name => document.getElementById(name);
 const form = field('consent');
@@ -105,10 +119,11 @@ try {
   const data = await api();
   field('client-name').textContent = data.client;
   field('scope').textContent = data.scope.includes('project:edit')
-    ? '该客户端将获得此项目的内容读取与编辑权限。授权最长有效一小时，可在项目访问设置撤销。'
-    : '该客户端将获得此项目的内容读取权限。授权最长有效一小时，可在项目访问设置撤销。';
+    ? '该客户端将获得此项目的内容读取与编辑权限。授权最长有效 24 小时，可在项目访问设置撤销。'
+    : '该客户端将获得此项目的内容读取权限。授权最长有效 24 小时，可在项目访问设置撤销。';
   field('callback').textContent = `授权结果将返回 ${data.callbackOrigin}`;
   form.hidden = false;
+  if (data.project?.accessMode !== 'wps') void suggestNickname();
   link.value = data.projectLink;
   if (data.project) {
     updateProject(data.project, data.projectLink);

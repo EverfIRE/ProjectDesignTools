@@ -68,7 +68,7 @@ function normalizeAttachmentFile(item) {
   const { url, name, mime, size, sha256 } = item;
   if (!isSmartDocumentMediaUrl(url)) throw Error('附件地址无效');
   if (typeof name !== 'string' || !name.trim() || name.length > 255 || unsafeFilename.test(name) || ['.', '..'].includes(name)) throw Error('附件文件名无效');
-  if (mime !== undefined && (typeof mime !== 'string' || !/^(?:application|audio|image|text|video)\/[a-z0-9.+-]{1,110}$/u.test(mime)
+  if (mime !== undefined && (typeof mime !== 'string' || !/^(?:application|audio|image|model|text|video)\/[a-z0-9.+-]{1,110}$/u.test(mime)
     || ['text/html', 'image/svg+xml', 'application/javascript', 'text/javascript'].includes(mime))) throw Error('附件文件类型无效');
   if (size !== undefined && !isProjectAssetSize(projectAssetMime(name, mime), size)) throw Error('附件文件大小无效');
   if (sha256 !== undefined && (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(sha256))) throw Error('附件内容摘要无效');

@@ -197,7 +197,10 @@ test('Chrome imports 1,024 local images with 16 WebP sheets and only opens non-b
       const session = new ProjectSession();
       session.workspace = {workspaceId};
       session.localRepository = repo;
-      const {id} = await session.createLocalProject({name:'白板导入'});
+      // The eager preview cache is specific to existing IndexedDB projects.
+      // Newly created directory projects load every asset on demand.
+      const {id} = await repo.create({name:'白板导入'});
+      await session.openLocalProject(id);
       const canvas = document.createElement('canvas');
       canvas.width = 96; canvas.height = 48;
       canvas.getContext('2d').fillRect(0, 0, 96, 48);

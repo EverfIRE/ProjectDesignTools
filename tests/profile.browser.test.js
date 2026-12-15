@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createApp} from '../server/app.js';
@@ -45,8 +45,25 @@ test('first visit nickname, independent rename, missing folder removal and publi
   assert.equal(await evaluate("!!document.querySelector('#profile-form input[type=password],#join-form')"),false);
   await submit('#profile-form','新署名');
   await wait("document.querySelector('[data-action=profile]')?.innerText.includes('新署名')");
-  assert.deepEqual(await room(),{...before,nickname:'新署名'});
+  const renamed=await room();
+  assert.ok(before.resumeTicket&&renamed.resumeTicket);
+  assert.notEqual(renamed.resumeTicket,before.resumeTicket,'the proof must carry the new nickname');
+  assert.deepEqual(renamed,{...before,nickname:'新署名',resumeTicket:renamed.resumeTicket});
   assert.equal(await evaluate("window.profileRequests.filter(url=>url.endsWith('/join')).length"),1);
+  await evaluate("document.querySelector('[data-action=profile]').click()");
+  await wait("document.querySelector('#profile-form [data-export-mcp-nickname]')");
+  await cdp.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dataDir,eventsEnabled:true});
+  const downloaded=new Promise(resolve=>{
+    const stop=cdp.on('Browser.downloadProgress',({state})=>{
+      if(state==='completed'||state==='canceled'){clearTimeout(timer);stop();resolve(state);}
+    });
+    const timer=setTimeout(()=>{stop();resolve('timeout');},5000);
+  });
+  await evaluate("document.querySelector('[data-export-mcp-nickname]').click()");
+  assert.equal(await downloaded,'completed');
+  assert.deepEqual(JSON.parse(await readFile(path.join(dataDir,'luojian-mcp-nickname.json'),'utf8')),
+    {format:'luojian-mcp-nickname',nickname:'新署名'});
+  await evaluate("document.querySelector('[data-modal-close]').click()");
   await evaluate('window.oldPage=true');
   await reload();
   await wait("document.querySelector('[data-action=profile]')?.innerText.includes('新署名')&&!document.querySelector('#first-nickname')&&!window.oldPage&&document.querySelector('[data-action=workspace]')");

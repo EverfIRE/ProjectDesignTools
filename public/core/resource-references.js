@@ -9,6 +9,7 @@ const definitions = [
   {kind:'extension',label:'扩展资料',payload:['extension']},
   {kind:'image',label:'图片'},
   {kind:'video',label:'视频'},
+  {kind:'model',label:'三维模型'},
 ];
 export const RESOURCE_TYPES = Object.freeze(definitions.map(({kind,label})=>Object.freeze({kind,label})));
 export const CREATABLE_RESOURCE_TYPES = Object.freeze(RESOURCE_TYPES.filter((_,index)=>definitions[index].payload || definitions[index].create));

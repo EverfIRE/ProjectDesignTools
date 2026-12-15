@@ -1,3 +1,4 @@
+import { checkSmartInputs, mergeSmartDocument } from './smart-document-merge.js';
 import { appendSmartDocumentTables, normalizeSmartDocument, normalizeSmartViewOptions, applySmartDocumentOperations, coerceSmartValue, isAutomaticRecordLink, isSmartContactViewerOperand, validateSmartRecord } from './smart-document.js';
 import { formatSmartValue, matchesSmartCondition, matchesSmartContactViewer, projectSmartRecords } from './smart-document-query.js';
 import { isSmartRichText, isSmartRichTextEmpty } from './smart-document-rich-text.js';
@@ -644,8 +645,29 @@ export function createSmartEditorSession(options = {}) {
     emit();
     return { baselineUpdated: true, workingUpdated };
   }
+  function receiveRemote(remote) {
+    if (busy || disposed || waitingSave || pendingWorkdaySave) return false;
+    const next = normalizeSmartDocument(remote);
+    checkSmartInputs(baseline, next, inputs.values());
+    const merged = mergeSmartDocument(baseline, next, document);
+    // Rebase snapshots as well as the working copy. Never undo a collaborator's
+    // edit, even if the user retained a redo chain across a remote save.
+    for (const history of [past, future]) {
+      for (let i = history.length - 1; i >= 0; i--) {
+        try { history[i] = mergeSmartDocument(baseline, next, history[i]); }
+        catch { history.splice(0, i + 1); break; }
+      }
+    }
+    const previous = document;
+    baseline = clone(next);
+    document = withSources(merged);
+    if (!isDirty()) { status = ''; error = ''; }
+    options.onDocumentChange?.(previous, document);
+    emit();
+    return true;
+  }
   return {
-    getDocument: () => withSources(clone(document)), getSavedDocument: () => clone(baseline), getState, isDirty, isBusy: () => busy, pending: () => clone([...inputs.values()]),
+    receiveRemote, getDocument: () => withSources(clone(document)), getSavedDocument: () => clone(baseline), getState, isDirty, isBusy: () => busy, pending: () => clone([...inputs.values()]),
     getWorkdayCalendar: () => document.workdayCalendar && clone(document.workdayCalendar),
     input: (tableId, recordId, fieldId) => inputs.get(key(tableId, recordId, fieldId)), stage, finishInput, hasCompletedChanges, discardRejectedGridInput, flush, apply, importTables, addChoice, runButton, prepareDelayedButton, save, saveWorkdayCalendar,
     canQueueContactReminder, queueContactReminder, pendingContactReminders, attachFormContactReminders, clearContactReminderWait, clearWorkdayCalendarWait,

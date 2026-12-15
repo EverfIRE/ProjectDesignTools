@@ -475,3 +475,81 @@ test('a workspace switch retains unpersisted old-project operations until storag
  assert.deepEqual(JSON.parse(local.getItem(oldKey)).map(item=>item.opId),[oldId]);
  assert.equal(JSON.parse(local.getItem('linkweave:recoveries')).PROJECT1.project.pages[0].blocks[0].content,'Only in A memory');
 });
+
+test('a stale pre-upgrade editor keeps unconfirmed edits for export under the old client only',async t=>{
+ const {session,local}=sharedSession(t);
+ session.commit([{kind:'block:update',pageId:'guide',id:'intro',patch:{content:'旧版未确认文字'}}]);
+ const oldKey=session.pendingKey,oldOp=session.pending[0].opId;
+ session.disconnect();
+ let offered;
+ const page=new ProjectSession({onRejoin:room=>{offered=room.projectId;}});
+ t.after(()=>page.disconnect());
+ assert.equal(page.restore(),true);
+ browserGlobals(t,{fetch:async(url,opts)=>{
+   assert.equal(url,'/api/projects/PROJECT1/access');
+   assert.equal(opts.headers.Authorization,undefined);
+   return Response.json({access:{mode:'protected'}});
+ }});
+ page.socket.connect();page.socket.receive({type:'error',code:'AUTH_REQUIRED'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(page.status,'expired');
+ assert.equal(offered,'PROJECT1');
+ assert.equal(page.pending.length,0);
+ assert.equal(JSON.parse(local.getItem(oldKey))[0].opId,oldOp);
+ page.enter({project:wikiProject(),clientId:'c_other',nickname:'Tester',role:'editor',token:'new'});
+ page.socket.connect();
+ page.socket.receive({type:'snapshot',role:'editor',clientId:'c_other',project:wikiProject()});
+ assert.equal(page.socket.messages.some(m=>m.type==='op'),false);
+ page.commit([{kind:'project:rename',name:'新修改'}]);
+ const [entry]=page.priorEdits();
+ assert.equal(entry.pending[0].opId,oldOp);
+ assert.equal(entry.project.pages[0].blocks[0].content,'旧版未确认文字');
+ assert.equal(entry.clientId,'c_test');
+ assert.equal(JSON.stringify(entry).includes('t'.repeat(43)),false);
+});
+
+test('a superseded connection does not compete for the new tab’s session',async t=>{
+ const {session}=sharedSession(t);
+ session.room.resumeTicket='proof';
+ let attempts=0;
+ session.request=async()=>{attempts++;};
+ session.callbacks.onRejoin=()=>{attempts++;};
+ session.socket.receive({type:'error',code:'AUTH_REPLACED'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(session.status,'expired');assert.equal(session.blocked,true);
+ assert.equal(attempts,0);assert.equal(session.resume(),false);
+});
+
+test('a late renewal cannot replace a different open project or its tab credentials',async t=>{
+ const {session,tab}=sharedSession(t);
+ session.disconnect();session.room.resumeTicket='proof';
+ const response=Promise.withResolvers();
+ session.request=()=>response.promise;
+ session.openSocket();session.socket.connect();
+ session.socket.receive({type:'error',code:'AUTH_REQUIRED'});
+ const other={project:{...wikiProject(),id:'PROJECT2'},clientId:'c_other',nickname:'Tester',role:'reader',token:'other'};
+ session.enter(other);
+ response.resolve({token:'renewed',clientId:'c_test',nickname:'Tester',role:'editor',resumeTicket:'renewed-proof'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(session.room.projectId,'PROJECT2');assert.equal(session.room.token,'other');
+ assert.equal(JSON.parse(tab.getItem('linkweave:session')).token,'other');
+ assert.equal(session.writable,false);
+});
+
+test('expired revision history rejects only the stale operation and continues receiving and sending edits',t=>{
+ const {session,outcomes}=sharedSession(t);
+ const ws=session.socket;
+ session.commit([{kind:'project:rename',name:'过期待处理修改'}]);
+ const opId=ws.messages.at(-1).opId;
+ ws.receive({type:'error',code:'HISTORY_EXPIRED',message:'此修改对应的历史过旧，凭据已过期',opId});
+ assert.equal(session.blocked,false);
+ assert.equal(session.status,'synced');
+ assert.equal(outcomes.at(-1).status,'rejected');
+ assert.equal(session.pending.length,0);
+ const latest={...session.authoritative,name:'伙伴的修改',revision:session.authoritative.revision+1};
+ ws.receive({type:'update',project:latest,clientId:'another'});
+ assert.equal(session.project.name,latest.name);
+ session.commit([{kind:'project:rename',name:'继续编辑'}]);
+ assert.equal(ws.messages.at(-1).baseRevision,latest.revision);
+ assert.notEqual(ws.messages.at(-1).opId,opId);
+});

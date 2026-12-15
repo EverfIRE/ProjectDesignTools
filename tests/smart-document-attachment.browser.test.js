@@ -1,3 +1,4 @@
+import {useTestNickname} from './helpers/test-nickname.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -274,6 +275,34 @@ test('Chrome accepts native file drops only in the current editable grid attachm
   await wait("q('[data-attachment-status]')?.textContent.includes('数量已达上限')");
   assert.equal(await evaluate("return names('b','files').length;"), limit);
   assert.equal(await evaluate("return sent.includes('over-limit.txt');"), false);
+
+  // Hold a real autosave open after one file succeeds and the other fails.
+  await evaluate(`
+    window.retryIds = [];
+    await reopen(true, {
+      autosave:true,
+      onSave: async () => { if (!window.resumeSave) await new Promise(resolve => window.resumeSave = resolve); },
+      uploadAttachment: async (file, check, {requestId}) => {
+        check();
+        if (file.name === 'pending.txt' && retryIds.push(requestId) === 1) throw Error('待重试');
+        return {name:file.name, mime:file.type, size:file.size, url:'local-asset:a_' + (file.name==='pending.txt'?'a':'b').repeat(32)};
+      },
+    });
+    const transfer = new DataTransfer();
+    for (const name of ['ready.txt','pending.txt']) transfer.items.add(new File(['fixture'],name,{type:'text/plain'}));
+    cell('a','files').dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
+  `);
+  await wait("window.resumeSave && q('[data-attachment-upload-retry]')?.hidden === false");
+  await evaluate("q('[data-attachment-upload-retry]').click()");
+  assert.deepEqual(await evaluate(`return [
+    q('[data-attachment-status]').textContent, q('[data-attachment-upload-retry]').hidden,
+    retryIds.length, names('a','files').includes('pending.txt'),
+  ];`), ['表格正在保存，请稍后重试', false, 1, false]);
+  await evaluate('resumeSave()');
+  await wait("!editor.isBusy()");
+  await evaluate("q('[data-attachment-upload-retry]').click()");
+  await wait("names('a','files').includes('pending.txt') && q('[data-attachment-upload-retry]').hidden");
+  assert.equal(await evaluate("return retryIds.length===2 && !!retryIds[0] && retryIds[0]===retryIds[1]"),true);
 });
 
 test('Chrome releases a document preview when its read access or record detail is lost', {
@@ -619,6 +648,7 @@ test('Chrome saves a 6 GB MP4 in a shared cell and the project backup restores i
     assert.fail(condition + ' · ' + await evaluate('return document.querySelector("[data-attachment-status]")?.textContent ?? "";'));
   };
   const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click();');
+  await useTestNickname(send, '浏览器验证');
   await send('Page.navigate', { url:origin + '/?project=' + project.id + '#/page/docs' });
   await wait('document.querySelector("#join-form")');
   await evaluate(`
@@ -626,7 +656,6 @@ test('Chrome saves a 6 GB MP4 in a shared cell and the project backup restores i
     form.elements.role.value = 'editor';
     form.elements.role.dispatchEvent(new Event('change', { bubbles:true }));
     form.elements.password.value = 'attachment-editor-123';
-    form.elements.nickname.value = '浏览器验证';
     form.requestSubmit();
   `);
   await wait('document.querySelector("[data-record-row=a] [data-attachment-open]")');
@@ -760,26 +789,19 @@ test('Chrome attachment settings and multi-file upload survive shared save, read
     const link = '[data-smart-rich-text-dialog] [data-rich-text-content] a[download]';
     assert.deepEqual(await evaluate('const link = q(' + JSON.stringify(link) + '); return [link.textContent, link.download]'), [richFilename, richFilename]);
     await click(link);
-    for (let attempt = 0; attempt < 160; attempt++) {
-      try {
-        assert.equal(await readFile(path.join(downloadPath, richFilename), 'utf8'), richFileText);
-        return;
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-      }
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    assert.fail('富文本附件没有下载：' + role);
+    const bytes = await readCompletedDownload(downloadPath, richFilename, Buffer.byteLength(richFileText));
+    assert.equal(bytes.toString('utf8'), richFileText);
   }
   async function join(role) {
     await wait('document.querySelector("#join-form")');
     await evaluate("const form=document.querySelector('#join-form');form.elements.role.value=" + JSON.stringify(role) +
       ";form.elements.role.dispatchEvent(new Event('change',{bubbles:true}));form.elements.password.value='attachment-" + role +
-      "-123';form.elements.nickname.value='浏览器验证';form.requestSubmit();");
+      "-123';form.requestSubmit();");
     await wait('!document.querySelector("#wiki-modal").open && window.WenShu?.state().projectId===' + JSON.stringify(project.project.id));
   }
 
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await useTestNickname(send, '浏览器验证');
   await send('Page.navigate', { url: baseURL + '/?project=' + project.project.id + '#/page/docs' });
   await join('editor');
   await wait('document.querySelector("[data-record-row=a] [data-cell-field=media]")');
@@ -868,6 +890,10 @@ test('Chrome attachment settings and multi-file upload survive shared save, read
   assert.deepEqual(await evaluate('return JSON.parse(q("[data-cell-field=media]").value).map(file=>file.name)'), ['样例.png']);
   const firstPdf = await evaluate('return acknowledgedPdf;');
   assert.ok(firstPdf?.id, 'the first request already committed to the project attachment library');
+  // Each successful batch entry requests an autosave. Starting the next
+  // upload during that write would target a disabled input or a stale row.
+  const savedAndIdle = 'q(".sd-editor")?.getAttribute("aria-busy")==="false" && q("[data-smart-status]")?.textContent.includes("已保存")';
+  await wait(savedAndIdle);
   await click('[data-attachment-upload-retry]');
   await wait('q(".sd-attachment-panel").getAttribute("aria-busy")==="false"');
   assert.deepEqual(await evaluate('return JSON.parse(q("[data-cell-field=media]").value).map(file=>file.name)'), ['样例.png', '项目.pdf']);
@@ -886,14 +912,17 @@ test('Chrome attachment settings and multi-file upload survive shared save, read
   await wait('q("[data-attachment-preview-host] img")?.naturalWidth === 1');
   await click('[data-attachment-preview-close]');
   assert.match(await evaluate('return q("[data-attachment-list] li:nth-child(2) a").href'), /download=1$/);
+  await wait(savedAndIdle);
   await click('[data-attachment-cloud]');
   await evaluate('q("[data-attachment-link-url]").value="https://example.invalid/demo";q("[data-attachment-link-name]").value="云端规范";');
   await click('[data-attachment-link-add]');
   await click('[data-attachment-close]');
+  await wait(savedAndIdle);
   await evaluate('dropGridFiles("camera");');
   await wait('q("[data-attachment-status]")?.textContent.includes("移动端拍摄") && q(".sd-attachment-panel").getAttribute("aria-busy")==="false"');
   assert.deepEqual(await evaluate('return JSON.parse(q("[data-cell-field=camera]").value).map(file=>file.name)'), ['项目.pdf']);
   await click('[data-attachment-close]');
+  await wait(savedAndIdle);
   await evaluate(`
     Object.defineProperty(navigator, 'userAgentData', {value:{mobile:true},configurable:true});
     navigator.mediaDevices.getUserMedia = async () => {
@@ -2781,6 +2810,21 @@ async function zoomAttachmentPreview({ evaluate, pointerClick }, selector) {
   return { before, after };
 }
 
+// Chromium can reserve an empty destination before renaming its .crdownload.
+// Wait for the expected size; the caller still compares all downloaded bytes.
+async function readCompletedDownload(directory, filename, expectedSize) {
+  const file = path.join(directory, filename);
+  let size;
+  for (let attempt = 0; attempt < 160; attempt++) {
+    try {
+      size = (await stat(file)).size;
+      if (size >= expectedSize) return await readFile(file);
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.fail(`原始文件未完成下载 ${filename} (${size ?? 0}/${expectedSize})`);
+}
+
 async function verifyWorkbookAttachment(t, { firstCell, verifySheets, ...attachment }) {
   const workbook = '[data-attachment-workbook]';
   return verifyAttachmentPreview(t, {
@@ -2856,12 +2900,7 @@ async function verifyAttachmentPreview(t, {
     await mkdir(downloadPath);
     await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath, browserContextId: activeContextId });
     await click('[data-attachment-preview-host] a[download]');
-    for (let attempt = 0; attempt < 160; attempt++) {
-      try { return await readFile(path.join(downloadPath, filename)); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    assert.fail('预览中的原始文件未下载 ' + filename);
+    return readCompletedDownload(downloadPath, filename, source.byteLength);
   }
   const previewContext = { evaluate, click, wait, pointerClick, pressKey, filename, downloadOriginal, send };
   async function openPreview(activate = click) {
@@ -2878,6 +2917,7 @@ async function verifyAttachmentPreview(t, {
   };
   async function join(role, pageId) {
     await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 690, deviceScaleFactor: 1, mobile: false });
+    await useTestNickname(send, '浏览器验证');
     await send('Page.navigate', { url: origin + '/?project=' + project.id + '#/page/' + pageId });
     await wait('document.querySelector("#join-form")');
     await evaluate(`
@@ -2885,7 +2925,6 @@ async function verifyAttachmentPreview(t, {
       form.elements.role.value = ${JSON.stringify(role)};
       form.elements.role.dispatchEvent(new Event('change', { bubbles: true }));
       form.elements.password.value = ${JSON.stringify('attachment-' + role + '-123')};
-      form.elements.nickname.value = '浏览器验证';
       form.requestSubmit();
     `);
     await wait('window.WenShu?.state().projectId === ' + JSON.stringify(project.id) + ' && WenShu.state().status === "synced"');

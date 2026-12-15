@@ -51,7 +51,7 @@ function selectedFolder(files){
  return directory(root);
 }
 /** The wiki and graph editor use the same project list, lifecycle and migration. */
-export function createProjectManager({session,show,close,getDialog,toast=()=>{},beforeSwitch=()=>{},onOpen=()=>{},onEmpty=()=>{},onImportServer,getRecovery=()=>({}),canRefresh=()=>false}){
+export function createProjectManager({session,show,close,getDialog,onExportMarkdown,onImportMarkdown,toast=()=>{},beforeSwitch=()=>{},onOpen=()=>{},onEmpty=()=>{},onImportServer,getRecovery=()=>({}),canRefresh=()=>false}){
  let busy=false,folderHandle=null,checking=false;const $=selector=>getDialog().querySelector(selector);
  const canManageCurrent=()=>session.room?.access?.mode!=='wps'||session.room.access.canManageAccess===true;
  const idle=()=>{if(busy)throw operationError('EDITOR_BUSY','工程操作正在进行，请等待完成。');};
@@ -180,7 +180,21 @@ export function createProjectManager({session,show,close,getDialog,toast=()=>{},
     const hiddenCurrent=workspace.projects.find(p=>p.access?.discoverable===false&&session.isShared&&p.id===session.room?.projectId);
     show('工作空间','',`<div class="project-manager"><h3>本地工程</h3>${localRows||'<p class="modal-note">暂无本地工程</p>'}<h3>服务器工程</h3>${hiddenCurrent?serverRow(hiddenCurrent):''}<div class="discovery-head"><strong>发现公开工程</strong><input data-discovery-query type="search" placeholder="搜索工程名称或编号" aria-label="搜索公开工程"></div>
  <div data-discovery-results>${serverRows||'<p class="modal-note">暂无公开工程，可通过工程编号加入。</p>'}</div>
- <p class="modal-note" data-discovery-empty hidden>没有匹配的工程。</p><div class="modal-actions project-manager-actions"><button class="button primary" data-manager-create>新建工程</button><button class="button outline" data-manager-join>加入工程</button><button class="button outline" data-manager-open-folder>导入工程文件夹</button><button class="button outline" data-manager-import>导入工程 ZIP</button>${session.workspace?.demoOnServer||!locals.some(p=>p.kind==='demo')?'<button class="button quiet" data-manager-demo>'+(session.workspace?.demoOnServer&&!session.demoRemoved?'打开示例工程':'恢复示例工程')+'</button>':''}</div>${session.project?`<hr><h3>当前工程：${esc(active?displayName('local',active):displayName('server',session.project))}</h3><div class="modal-actions project-manager-actions">${session.activeLocalProjectId?`<button class="button outline" data-manager-copy ${session.writable?'':'disabled'}>复制到服务器</button>`:''}<button class="button outline" data-manager-migrate ${session.writable?'':'disabled'}>${session.isShared?'迁移到本地':'迁移到服务器'}</button><button class="button outline" data-manager-download>下载完整 ZIP</button>${session.isShared&&canManageCurrent()?`<button class="button outline" data-manager-access ${session.writable?'':'disabled'}>访问设置</button>`:''}${!session.isShared?'<button class="button quiet" data-manager-folder>'+(session.isDirectoryProject?'从文件夹重新读取':'保存到本地文件夹')+'</button>':''}</div>`:''}<p data-project-error class="form-error" role="alert"></p></div>`);
+ <p class="modal-note" data-discovery-empty hidden>没有匹配的工程。</p><div class="modal-actions project-manager-actions"><button class="button primary" data-manager-create>新建工程</button><button class="button outline" data-manager-join>加入工程</button><button class="button outline" data-manager-open-folder>导入工程文件夹</button><button class="button outline" data-manager-import>导入工程 ZIP</button>${session.workspace?.demoOnServer||!locals.some(p=>p.kind==='demo')?'<button class="button quiet" data-manager-demo>'+(session.workspace?.demoOnServer&&!session.demoRemoved?'打开示例工程':'恢复示例工程')+'</button>':''}</div>${session.project?`<hr><h3>当前工程：${esc(active?displayName('local',active):displayName('server',session.project))}</h3><div class="modal-actions project-manager-actions">${session.activeLocalProjectId?`<button class="button outline" data-manager-copy ${session.writable?'':'disabled'}>复制到服务器</button>`:''}<button class="button outline" data-manager-migrate ${session.writable?'':'disabled'}>${session.isShared?'迁移到本地':'迁移到服务器'}</button><button class="button outline" data-manager-download>${session.status==='expired'?'导出恢复副本':'下载完整 ZIP'}</button>${onExportMarkdown?'<button class="button outline" data-manager-export-md>导出工程 Markdown</button>':''}${onImportMarkdown&&session.writable?'<button class="button outline" data-manager-import-md>导入 Markdown</button>':''}${session.isShared&&canManageCurrent()?`<button class="button outline" data-manager-access ${session.writable?'':'disabled'}>访问设置</button>`:''}${!session.isShared?'<button class="button quiet" data-manager-folder>'+(session.isDirectoryProject?'从文件夹重新读取':'保存到本地文件夹')+'</button>':''}</div>`:''}<p data-project-error class="form-error" role="alert"></p></div>`);
+    const priorEdits=session.priorEdits?.()||[];
+    if(priorEdits.length) {
+     const count=priorEdits.reduce((total,entry)=>total+entry.pending.length,0);
+     const button=document.createElement('button');
+     button.type='button';button.className='button outline';
+     button.textContent=`导出原登录未确认的修改（${count} 项）`;
+     button.onclick=()=>{
+      const blob=new Blob([JSON.stringify({format:'linkweave-pending-edits',version:1,entries:priorEdits},null,2)],{type:'application/json'});
+      const url=URL.createObjectURL(blob),link=document.createElement('a');
+      link.href=url;link.download=priorEdits[0].projectId+'_未确认修改.json';link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+     };
+     ($('[data-manager-download]')||$('[data-manager-join]')).after(button);
+    }
     if(active?.browserBackup){
      $('[data-manager-folder]').insertAdjacentHTML('afterend',exportBrowserButton(active.browserBackup.revision));
      bindBrowserBackup(active.id);
@@ -197,10 +211,12 @@ export function createProjectManager({session,show,close,getDialog,toast=()=>{},
     };
     for(const button of getDialog().querySelectorAll('[data-local-open]'))button.onclick=()=>openFromList(button.dataset.localOpen);
     for(const button of getDialog().querySelectorAll('[data-local-delete]'))button.onclick=()=>manager.remove('local',locals.find(p=>p.id===button.dataset.localDelete));
-    for(const button of getDialog().querySelectorAll('[data-server-open]'))button.onclick=()=>{if(session.isShared&&button.dataset.serverOpen===session.room.projectId){run(opened).catch(formError);}else manager.join(button.dataset.serverOpen,{auto:true});};
+    for(const button of getDialog().querySelectorAll('[data-server-open]'))button.onclick=()=>{if(session.isShared&&session.ready&&!session.blocked&&button.dataset.serverOpen===session.room.projectId){run(opened).catch(formError);}else manager.join(button.dataset.serverOpen,{auto:true});};
     for(const button of getDialog().querySelectorAll('[data-server-delete]'))button.onclick=()=>manager.remove('server',workspace.projects.find(p=>p.id===button.dataset.serverDelete));
     $('[data-manager-create]').onclick=()=>manager.create();$('[data-manager-join]').onclick=()=>manager.join();$('[data-manager-import]').onclick=()=>manager.import();
     $('[data-manager-demo]')?.addEventListener('click',()=>manager.openDemo(!session.workspace?.demoOnServer||session.demoRemoved===true).catch(formError));
+    $('[data-manager-export-md]')?.addEventListener('click',()=>onExportMarkdown());
+    $('[data-manager-import-md]')?.addEventListener('click',()=>onImportMarkdown());
     $('[data-manager-migrate]')?.addEventListener('click',()=>manager.migrate());$('[data-manager-download]')?.addEventListener('click',()=>manager.download());$('[data-manager-access]')?.addEventListener('click',()=>manager.access());$('[data-manager-folder]')?.addEventListener('click',()=>session.isDirectoryProject?openFromList(session.activeLocalProjectId):manager.saveFolder());$('[data-manager-copy]')?.addEventListener('click',()=>manager.migrate({copy:true}));
     const folderImportButton=$('[data-manager-open-folder]');folderImportButton.onclick=()=>manager.openFolder(folderImportButton);
     for(const el of getDialog().querySelectorAll('[data-rename-local]'))el.onclick=()=>rename('local',locals.find(p=>p.id===el.dataset.renameLocal));
@@ -270,12 +286,13 @@ export function createProjectManager({session,show,close,getDialog,toast=()=>{},
    if(!canShow())return;folderHandle=null;show('新建工程','',`<form data-project-form>${fields({server:false,storageChoice:true})}<p data-project-error class="form-error" role="alert"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button class="button primary" type="submit">创建</button></div></form>`);bindClose();folderButton();
    const form=$('[data-project-form]'),select=form.elements.storage,binding=bindAccess(form,{isServer:()=>select.value==='server'});
    select.onchange=()=>{const server=select.value==='server';$('[data-server-fields]').hidden=!server;$('[data-local-fields]').hidden=server;binding.refresh();};
-   submit(form,async data=>{const name=String(data.get('name')||'').trim(),nickname=String(data.get('nickname')||'').trim(),wps=data.get('storage')==='server'&&data.get('accessMode')==='wps',handle=folderHandle;if(!name||!wps&&!nickname)throw new Error('请输入工程名称和昵称');if(!wps){localStorage.setItem(session.storageKey('linkweave:nickname'),nickname);localStorage.setItem(session.storageKey('linkweave:wiki-nickname'),JSON.stringify(nickname));}const blank=createLocalProject();blank.name=name;
+   submit(form,async data=>{const name=String(data.get('name')||'').trim(),nickname=String(data.get('nickname')||'').trim(),wps=data.get('storage')==='server'&&data.get('accessMode')==='wps',handle=folderHandle;if(!name||!wps&&!nickname)throw new Error('请输入工程名称和昵称');const blank=createLocalProject();blank.name=name;
     if(data.get('storage')==='server')await session.create({name,...(!wps?{nickname}:{}),...projectAccessValues(data),documents:blank.documents,pages:[],home:blank.home});
     else{
      const record=await session.createLocalProject({name,project:blank,kind:'local',folder:handle});
      if(record.folderSyncError)toast('工程已保存到浏览器，文件夹同步失败：'+record.folderSyncError,'error');
     }
+    if(!wps&&nickname!==session.preferredNickname)await session.setNickname(nickname);
     await opened();
    });
   },
@@ -356,11 +373,11 @@ export function createProjectManager({session,show,close,getDialog,toast=()=>{},
    });
   },
   async download(){
-   try{await run(async()=>{const emergency=['local-unsaved','deleted','workspace-changed'].includes(session.status);if(!emergency)await guard();const id=session.project?.id;if(!id)throw new Error('请先打开工程');const title=session.project.name;show(emergency?'导出恢复副本':'下载完整工程','', '<p data-project-error role="status">正在准备备份…</p>');const onProgress=message=>{const el=$('[data-project-error]');if(el)el.textContent=message;};let blob,extension='zip';
+   try{await run(async()=>{const emergency=['local-unsaved','deleted','workspace-changed','expired'].includes(session.status);if(!emergency)await guard();const id=session.project?.id;if(!id)throw new Error('请先打开工程');const title=session.project.name;show(emergency?'导出恢复副本':'下载完整工程','', '<p data-project-error role="status">正在准备备份…</p>');const onProgress=message=>{const el=$('[data-project-error]');if(el)el.textContent=message;};let blob,extension='zip';
     if(emergency&&!session.activeLocalProjectId){extension='json';blob=new Blob([JSON.stringify({format:'linkweave-project',project:session.project,recovery:{pending:session.pending,...getRecovery()}},null,2)],{type:'application/json'});}
     else if(session.isShared)blob=await fetchServerBackup({...session.room},{onProgress});
     else({blob}=await prepareLocalBackup(await session.exportLocalProject(undefined,{includeDraft:emergency}),{onProgress}));
-    const url=URL.createObjectURL(blob);show(emergency?'导出恢复副本':'下载完整工程','',`<p>${esc(title)} · ${(blob.size/1024/1024).toFixed(2)} MiB</p>${extension==='json'?'<p class="modal-note">包含当前页面、图表和恢复草稿；已删除服务器工程的媒体文件不包含在此副本中。</p>':''}<div class="modal-actions"><a class="button primary" href="${esc(url)}" download="${esc(fileName(title))}${emergency?'_恢复副本':''}.${extension}">保存 ${extension.toUpperCase()}</a>${session.status==='deleted'?'<button class="button outline" data-leave-deleted>保留恢复记录并离开</button>':''}</div>`);$('[data-leave-deleted]')?.addEventListener('click',()=>run(async()=>{if(session.project?.id!==id||session.status!=='deleted')throw operationError('STALE_PROJECT','当前工程已改变');session.leave();await fallback();},{guarded:false}).catch(formError));setTimeout(()=>URL.revokeObjectURL(url),600000);
+    const url=URL.createObjectURL(blob);show(emergency?'导出恢复副本':'下载完整工程','',`<p>${esc(title)} · ${(blob.size/1024/1024).toFixed(2)} MiB</p>${extension==='json'?'<p class="modal-note">包含当前页面、图表和恢复草稿；不包含服务器上的媒体文件。</p>':''}<div class="modal-actions"><a class="button primary" href="${esc(url)}" download="${esc(fileName(title))}${emergency?'_恢复副本':''}.${extension}">保存 ${extension.toUpperCase()}</a>${session.status==='deleted'?'<button class="button outline" data-leave-deleted>保留恢复记录并离开</button>':''}</div>`);$('[data-leave-deleted]')?.addEventListener('click',()=>run(async()=>{if(session.project?.id!==id||session.status!=='deleted')throw operationError('STALE_PROJECT','当前工程已改变');session.leave();await fallback();},{guarded:false}).catch(formError));setTimeout(()=>URL.revokeObjectURL(url),600000);
    },{guarded:false});}catch(error){formError(error);}
   },
   localRecoveries(){

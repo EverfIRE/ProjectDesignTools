@@ -40,7 +40,7 @@ function attachmentArtwork(file, url) {
   return '<span data-attachment-badge="' + (extension || 'file') + '">' + (cloud ? '链接' : extension || '文件') + '</span>';
 }
 
-export function bindSmartAttachmentControls(host, { canEdit = () => false, upload, listAssets, wpsCloudFiles, workbookPreview, documentPreview, prepareWatermark, onError } = {}) {
+export function bindSmartAttachmentControls(host, { canEdit = () => false, saving = () => false, upload, listAssets, wpsCloudFiles, workbookPreview, documentPreview, prepareWatermark, onError } = {}) {
   const document = host.ownerDocument, win = document.defaultView;
   const listeners = new win.AbortController(), { signal } = listeners;
   const mobile = () => isSmartAttachmentMobile(win);
@@ -65,9 +65,12 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, uploa
     context.trigger.setAttribute('aria-expanded', 'false');
     if (restoreFocus && focusTarget.isConnected) focusTarget.focus({ preventScroll: true });
   }
+  const savingError = Error('表格正在保存，请稍后重试');
   function requireCurrent(context) {
     if (active !== context || !context.input?.isConnected || context.input.disabled || !context.trigger.isConnected
-      || !context.cell.contains(context.input) || !canEdit()) throw Error('输入位置或编辑权限已改变');
+      || !context.cell.contains(context.input)) throw Error('输入位置或编辑权限已改变');
+    if (saving()) throw savingError;
+    if (!canEdit()) throw Error('输入位置或编辑权限已改变');
   }
   function refreshAccess() {
     if (!active) return;
@@ -923,6 +926,7 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, uploa
     if (!upload || context.busy || context.cloudPicker || !entries.length) return;
     const retry = context.panel.querySelector('[data-attachment-upload-retry]');
     const failed = context.failedUploads;
+    let retrying;
     const failures = [];
     const hadFocus = context.panel.contains(document.activeElement);
     toggleBusy(context, true);
@@ -932,7 +936,7 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, uploa
         if (context.files.length >= SMART_ATTACHMENT_LIMIT) { failures.push('此单元格的附件数量已达上限'); break; }
         const { file, captured } = entry;
         status(context, '正在上传 ' + (index + 1) + ' / ' + entries.length + ' · ' + file.name);
-        failed.delete(entry);
+        retrying = failed.delete(entry) ? entry : undefined;
         try {
           if (file.size === 0) throw Error('附件文件为空，请重新选择');
           const mime = projectAssetMime(file.name, file.type);
@@ -955,10 +959,14 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, uploa
           requireCurrent(context);
           failures.push(file.name + ' · ' + error.message);
         }
+        retrying = undefined;
       }
       status(context, failures.join('；'), failures.length > 0);
     } catch (error) {
-      failed.clear();
+      // A save temporarily locks an otherwise valid cell. Keep the same
+      // failed requests, including upload IDs, until a retry actually applies.
+      if (error !== savingError) failed.clear();
+      else if (retrying) failed.add(retrying);
       if (active === context) status(context, error.message, true);
     } finally {
       retry.hidden = !failed.size;

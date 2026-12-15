@@ -224,6 +224,18 @@ test('page import appends to an existing article and safely fills the source of 
  assert.equal(saved.blocks.at(-1).content,markdown);
  assert.equal(await b.evaluate('!!document.querySelector("[data-page-import]")'),true);
 
+ await b.evaluate(`document.querySelector('[data-page-import]').click();setPageImport('计划.md','# 新页面名\\n\\n增加说明');`);
+ await b.wait('document.querySelector("[data-page-import-title]")?.textContent.includes("新页面名")');
+ assert.equal(await b.evaluate('document.querySelector("[name=replaceTitle]").checked'),false);
+ await b.evaluate('document.querySelector("[name=replaceTitle]").click()');
+ await b.wait('document.querySelector("[data-page-import-form] button[type=submit]")?.disabled===false');
+ await b.evaluate('document.querySelector("[data-page-import-form]").requestSubmit()');
+ await b.wait('!document.querySelector("#wiki-modal").open && document.querySelector(".article-main")?.textContent.includes("增加说明")');
+ const renamed=await b.evaluate(`WenShu.call('page.get',{pageId:${id}})`);
+ assert.equal(renamed.title,'新页面名');
+ assert.equal(renamed.summary,page.summary);
+ assert.equal(renamed.blocks.at(-1).content,'增加说明');
+
  const typed=createTypedPageOperations('smartTable','填充智能表格',{id:'table_import_target'},original);
  const snapshot=await b.evaluate('WenShu.call("project.get")');
  await b.evaluate(`WenShu.call('operations.apply',{ops:${JSON.stringify(typed.operations)}},{expectedRevision:${snapshot.revision}})`);

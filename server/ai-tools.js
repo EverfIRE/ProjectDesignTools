@@ -20,16 +20,20 @@ const revision = { type:'integer', minimum:0 };
 const EXTENSION_ID = /^[a-z][a-z0-9_.-]{0,63}$/u;
 const extensionId = { ...string(64), pattern:EXTENSION_ID.source };
 const actionInput = { expectedRevision:revision, action:{ enum:[...aiActions.keys()] }, args:{ type:'object' } };
+const readFormat = { enum:['summary','json'] };
+const tableQuery = structuredClone(SMART_TABLE_QUERY_SCHEMA);
+for (const schema of [tableQuery,...(tableQuery.anyOf ?? [])]) schema.properties.limit.maximum = 30;
 const tools = [
   { name:'project_context', description:'读取已授权项目及页面、图表和独立资料的索引', inputSchema:object({ offset:revision }) },
   { name:'resolve_link', description:'在已授权项目中查找项目链接指向的内容', inputSchema:object({ link:string(4096) }, ['link']) },
   { name:'search_pages', description:'在当前项目搜索活动页面', inputSchema:object({ query:string(200), offset:revision }, ['query']) },
-  { name:'read_page', description:'按页读取活动页面的文字及组件入口，提供 blockId 后按字符位置读取指定文字组件', inputSchema:object({ pageId:identifier, blockId:identifier, offset:revision }, ['pageId']) },
-  { name:'read_diagram', description:'按片段读取图表的 Mermaid 源码', inputSchema:object({ documentId:identifier, offset:revision }, ['documentId']) },
+  { name:'read_home', description:'分页读取项目首页模块与布局。format=json 分段读取完整首页或指定 moduleId 的模块', inputSchema:object({ moduleId:identifier, offset:revision, format:readFormat }) },
+  { name:'read_page', description:'分页读取活动页面，提供 blockId 可分段读取文字。format=json 分段读取整页或单个内容块的结构和样式', inputSchema:object({ pageId:identifier, blockId:identifier, offset:revision, format:readFormat }, ['pageId']) },
+  { name:'read_diagram', description:'分段读取 Mermaid 源码。format=json 获取包含节点、连线、样式与分组 ID 的完整文档', inputSchema:object({ documentId:identifier, offset:revision, format:{enum:['source','json']} }, ['documentId']) },
   { name:'read_resource', description:'按字符位置读取当前项目的独立资料 JSON，拼接 json 片段后解析', inputSchema:object({ resourceId:identifier, offset:revision }, ['resourceId']) },
   { name:'extension_types', description:'分页列出已启用的扩展资料。提供插件 ID、资料类型和数据版本可读取对应内容契约与初始值',
     inputSchema:object({offset:revision,pluginId:extensionId,resourceType:extensionId,dataVersion:{type:'integer',minimum:1,maximum:65535}}) },
-  { name:'query_smart_table', description:'读取当前项目内智能表格的视图和记录', inputSchema:SMART_TABLE_QUERY_SCHEMA },
+  { name:'query_smart_table', description:'读取当前项目内智能表格的视图和记录', inputSchema:tableQuery },
   { name:'action_catalog', description:'列出可用内容操作，可指定 action 获取完整参数定义', inputSchema:object({ action:{ enum:[...aiActions.keys()] },
     detail:{ enum:['compact','full'] } }) },
   { name:'preview_changes', description:'预演一次内容变更并冻结计划', inputSchema:object(actionInput, ['expectedRevision','action','args']) },
@@ -43,6 +47,14 @@ const editTools = new Set(['action_catalog','preview_changes','apply_changes','o
 const pageInfo = ({ id, title, summary, kind, parentId, resourceId, docId }) => ({ id, title, summary, kind, parentId, resourceId, docId });
 const diagramInfo = ({ id, name, mode }) => ({ id, name, mode });
 const resourceInfo = ({ id, type, name }) => ({ id, type, name });
+function blockInfo(block) {
+  const { id,type,span,height,level,language,tone,docId,resourceId,viewId,pageId,assetId,caption,alt } = block;
+  return { id,type,span,height,
+    ...(contentTypes.includes(type) && { content:block.content.slice(0,4096), truncated:block.content.length > 4096, level,language,tone }),
+    ...(docId && { documentId:docId }), ...(resourceId && { resourceId }), ...(viewId && { viewId }),
+    ...(assetId && { assetId }), ...(pageId && { pageId }),
+    ...(caption && { caption:caption.slice(0,256) }), ...(alt && { alt:alt.slice(0,256) }) };
+}
 
 export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
   prepareAction = (project, action, args, context) => compileAction(project, action, args, { ...context, validateAction:validateAiAction }) }) {
@@ -63,7 +75,8 @@ export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
     return { items:items.slice(start, start + size), nextOffset:start + size < items.length ? start + size : null };
   }
   function textPart(text, start, key) {
-    const end = start + 16_384;
+    let end = start + 16_384;
+    if (end < text.length && /[\uD800-\uDBFF]/.test(text[end-1])) end--;
     return { [key]:text.slice(start, end), nextOffset:end < text.length ? end : null };
   }
   function find(items, id) { return items.find(item => item.id === id) ?? fail(404, 'AI_TARGET_NOT_FOUND', '找不到指定内容'); }
@@ -127,13 +140,15 @@ export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
   }
 
   function resultLink(project, args, result) {
-    const documentId = result.documentId ?? args.documentId;
-    const pageId = result.pageId ?? args.pageId;
+    const moduleId = result.moduleId ?? args.moduleId;
+    const pageId = result.pageId ?? result.pageIds?.[0] ?? (moduleId ? undefined : args.pageId);
+    const documentId = result.documentId ?? args.documentId ?? (!pageId && result.documentIds?.[0]);
     const resourceId = result.resourceId ?? args.resourceId;
     const target = documentId ? { graph:true, docId:documentId } : pageId ? { pageId } : resourceId ? { resourceId:`resource:${resourceId}` } : {};
     const link = projectShareURL({ isShared:true, project }, target, origin);
-    const blockId = result.blockId ?? args.blockId;
-    if (!documentId && pageId && blockId) link.searchParams.set('focusBlock', blockId);
+    const blockId = result.blockId ?? args.blockId ?? (moduleId && project.home.modules.find(item=>item.id===moduleId)?.block?.id);
+    if (moduleId) link.searchParams.set('focusModule',moduleId);
+    if (!documentId && (pageId || moduleId) && blockId) link.searchParams.set('focusBlock', blockId);
     if (!documentId && result.tableId && !pageId) link.searchParams.set('smartTable',result.tableId);
     else if (!documentId && result.tableId && blockId) {
       link.searchParams.set('smartTable',result.tableId);
@@ -143,7 +158,18 @@ export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
   }
 
   function mutationResult(project, args, result) {
-    if (!result.steps) return { ...result, link:resultLink(project, args, result) };
+    if (!result.steps) {
+      const response = { ...result, link:resultLink(project, args, result) };
+      // Bulk graph edits and imports can produce more IDs than a durable receipt holds.
+      for (const [key,values] of Object.entries(result)) {
+        if (!Array.isArray(values)) continue;
+        if (Buffer.byteLength(JSON.stringify(response)) <= AI_RESULT_BYTES) break;
+        response[key] = values.slice(0,8);
+        if (key === 'warnings') response[key] = [];
+        if (response[key].length !== values.length) (response.omitted ??= {})[key] = values.length - response[key].length;
+      }
+      return response;
+    }
     const index = result.steps.findIndex((step, offset) => step.result.pageId || args.steps[offset].args.pageId);
     const main = index < 0 ? 0 : index;
     const link = resultLink(project, args.steps[main].args, result.steps[main].result);
@@ -220,7 +246,8 @@ export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
       case 'project_context': {
         check(input, ['offset']);
         const start = offset(input.offset);
-        result = { name:project.name, pages:paginate(project.pages.filter(page => !page.archived).map(pageInfo), start),
+        result = { name:project.name, home:{title:project.home.title,moduleCount:project.home.modules.length},
+          pages:paginate(project.pages.filter(page => !page.archived).map(pageInfo), start),
           documents:paginate(project.documents.map(diagramInfo), start), resources:paginate((project.resources ?? []).map(resourceInfo), start) };
         break;
       }
@@ -240,25 +267,49 @@ export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
         result = paginate(searchPages(project, input.query).map(({ page, excerpt, score }) => ({ page:pageInfo(page), excerpt, score })), offset(input.offset));
         break;
       }
+      case 'read_home': {
+        check(input,['moduleId','format','offset']);
+        const home = project.home;
+        const module = input.moduleId === undefined ? null : find(home.modules,identifierValue(input.moduleId));
+        const start = offset(input.offset);
+        if (input.format === 'json') {
+          result = textPart(JSON.stringify(module ?? home),start,'json');
+          break;
+        }
+        if (input.format !== undefined && input.format !== 'summary') fail(400,'AI_INVALID_INPUT','首页格式无效');
+        const items = (module ? [module] : home.modules).map(({block,...fields}) => ({
+          ...fields, ...(block && {block:blockInfo(block)}),
+        }));
+        result = {home:{version:home.version,title:home.title},modules:paginate(items,start,8)};
+        break;
+      }
       case 'read_page': {
-        check(input, ['pageId','blockId','offset']);
+        check(input, ['pageId','blockId','offset','format']);
         const page = activePage(project, input.pageId);
+        if (input.format === 'json') {
+          const value = input.blockId === undefined ? page : find(page.blocks,identifierValue(input.blockId));
+          result = textPart(JSON.stringify(value),offset(input.offset),'json');
+          break;
+        }
+        if (input.format !== undefined && input.format !== 'summary') fail(400,'AI_INVALID_INPUT','页面格式无效');
         if (input.blockId !== undefined) {
           const block = find(page.blocks, identifierValue(input.blockId));
           if (!contentTypes.includes(block.type)) fail(400, 'AI_INVALID_INPUT', '正在读取的组件没有可分段读取的文字内容');
           result = { pageId:page.id, blockId:block.id, ...textPart(block.content, offset(input.offset), 'content') };
           break;
         }
-        result = { page:pageInfo(page), blocks:paginate(page.blocks.map(block => ({ id:block.id, type:block.type,
-          ...(contentTypes.includes(block.type) ? { content:block.content.slice(0, 4096), truncated:block.content.length > 4096 } : {}),
-          ...(block.docId ? { documentId:block.docId } : {}), ...(block.resourceId ? { resourceId:block.resourceId } : {}),
-          ...(block.assetId ? { assetId:block.assetId } : {}),
-          ...(block.pageId ? { pageId:block.pageId } : {}) })), offset(input.offset), 12) };
+        result = { page:{...pageInfo(page),tags:page.tags,cover:page.cover,order:page.order},
+          blocks:paginate(page.blocks.map(blockInfo),offset(input.offset),12) };
         break;
       }
       case 'read_diagram': {
-        check(input, ['documentId','offset']);
+        check(input, ['documentId','offset','format']);
         const document = find(project.documents, identifierValue(input.documentId));
+        if (input.format === 'json') {
+          result = {document:diagramInfo(document),...textPart(JSON.stringify(document),offset(input.offset),'json')};
+          break;
+        }
+        if (input.format !== undefined && input.format !== 'source') fail(400,'AI_INVALID_INPUT','图表格式无效');
         const source = document.mode === 'text' ? document.source : serializeMermaid(document.graph);
         result = { document:diagramInfo(document), ...textPart(source, offset(input.offset), 'source') };
         break;
