@@ -41,7 +41,8 @@ import { projectAssetFileLimit, projectAssetMime } from '../public/core/project-
 import { requestBodyTimeouts, watchRequestBody } from './request-body-deadline.js';
 import { derivePasswordKey } from './password.js';
 import { collectMediaReferences, prepareProjectBackup, sendProjectBackup } from './backup.js';
-import {projectMediaIds} from '../public/core/embedded-media.js';
+import {projectMediaIds, projectOwnedMediaId} from '../public/core/embedded-media.js';
+import {projectNoteFiles} from '../public/core/model-notes.js';
 import {VIDEO_PLAYER_ORIGINS} from '../public/core/board-video.js';
 import {boardAssetError, boardAssetIds} from '../public/core/visual-board.js';
 import { createProjectImports } from './project-imports.js';
@@ -1190,6 +1191,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       }
       if (delegated) authenticate();
       const assertExtensionAvailability = await verifyExtensionChanges(previous.project, project);
+      await verifyNoteMedia(previous.project, project);
       if (ops.some(op => op.kind === 'resource:board-edit' || op.resource?.board || op.patch?.board)) {
         await verifyBoardMedia(previous.project, project);
       }
@@ -1440,6 +1442,23 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
 
   // Check new bindings only. An old missing file must not block correcting text
   // on the same board, and dragging a card should not open all project media.
+  async function verifyNoteMedia(previous, project) {
+    const key = file => file.type+' '+file.url;
+    const files = [...projectNoteFiles(project)].filter(file => !/^https?:/i.test(file.url));
+    if (!files.length) return;
+    const known = new Set(Array.from(projectNoteFiles(previous),key));
+    const added = files.filter(file => !known.has(key(file)));
+    if (!added.length) return;
+    const ids = new Set(added.map(file => projectOwnedMediaId(file.url,project.id)));
+    const assets = new Map((await media.list(project.id,{ids})).map(asset => [asset.url,asset.mime]));
+    for (const file of added) {
+      const mime = assets.get(file.url);
+      if (!mime) throw new RequestError(400,'ASSET_NOT_FOUND','模型批注引用的项目附件不存在。');
+      if (!mime.startsWith(file.type+'/') && !(mime==='application/ogg' && file.type==='video'))
+        throw new RequestError(400,'INVALID_NOTE_MEDIA','模型批注引用的附件类型不符。');
+    }
+  }
+
   async function verifyBoardMedia(previous, project) {
     const old = new Map(previous.resources?.filter(item => item.type === 'visualBoard').map(item => [item.id,item.board]));
     const changed = {resources:[]};

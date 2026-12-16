@@ -321,6 +321,55 @@ test('surface review uses real depth, brush and box, shares feedback and persist
   await b.wait(sizeVisible);
   assert.match(await b.read(output),/X 2.*Y 0.2.*Z 2 m/,'reopen with local calibration');
   await b.shot('mobile');
+  await a.send('Page.bringToFront');
+  await a.click('[data-review-mode=bubble]');
+  await a.drag(0,0,0,0);
+  await a.write('核对气泡处的尺寸');
+  await a.wait("document.querySelector('.review-bubble:not([hidden]) span')?.textContent==='核对气泡处的尺寸'");
+  await a.click('[data-review-visible]');
+  await a.wait("document.querySelector('.review-bubble')?.hidden");
+  await a.click('[data-review-visible]');
+  await a.read(`(async()=>{
+    const dt=new DataTransfer();
+    for(const name of ['knowledge-overview.png','collaboration-flow.mp4']){
+      const blob=await (await fetch('/assets/'+name)).blob();
+      dt.items.add(new File([blob],name,{type:blob.type}));
+    }
+    const input=document.querySelector('[data-review-files]');
+    input.files=dt.files;input.dispatchEvent(new Event('change'));
+  })()`);
+  await a.wait("document.querySelectorAll('.review-files button').length===2");
+  await a.click('[data-review-link]');
+  await a.read("document.querySelector('.review-link-row input').value='https://vimeo.com/12345#t=20s'");
+  await a.click('.review-link-row button');
+  await a.click('.review-form [type=submit]');
+  await a.wait("document.querySelector('.review-form').hidden&&!!document.querySelector('.review-attachments')");
+  const feedback=(await request('')).project.pages[0].blocks[0].modelNotes.at(-1);
+  assert.equal(feedback.strokes[0].tool,'bubble');
+  assert.deepEqual(feedback.attachments.map(f=>f.type),['image','video','video']);
+  await b.click('[data-note-id="'+feedback.id+'"] .review-note');
+  await b.send('Page.bringToFront');
+  await b.wait("!!document.querySelector('.review-bubble:not([hidden])')");
+  await b.wait("document.querySelector('.review-attachments img')?.naturalWidth>0");
+  await b.wait("document.querySelector('.review-attachments video')?.readyState>=1");
+  assert.match(await b.read("document.querySelector('.review-attachments [data-play-platform]').textContent"),/Vimeo/);
+  await b.shot('bubble');
+  const clip="document.querySelector('.review-attachments video')";
+  await b.read(clip+'.muted=true;'+clip+'.play()');
+  await b.wait(clip+'.currentTime>0.45');
+  await b.read(clip+'.pause()');
+  const resumeAt=await b.read(clip+'.currentTime');
+  await b.click('[data-note-action=edit]');
+  await b.click('.review-files button');
+  await b.click('.review-form [type=submit]');
+  await b.wait("document.querySelector('.review-form').hidden&&!document.querySelector('.review-attachments img')");
+  await b.click('[data-review-close]');
+  await b.reload();
+  await b.click('[data-model-review]:not(:disabled)');
+  await b.click('[data-note-id="'+feedback.id+'"] .review-note');
+  await b.wait("document.querySelector('.review-attachments video')?.readyState>=1&&!!document.querySelector('.review-bubble:not([hidden])')");
+  assert.equal(await b.read("document.querySelector('.review-attachments img')"),null);
+  await b.wait(clip+'.readyState>=2&&Math.abs('+clip+'.currentTime-'+resumeAt+')<.15');
   assert.ok(await b.read("Array.from(document.querySelectorAll('.model-review,.review-viewport,.review-tools,.review-comments')).every(el=>el.scrollWidth<=el.clientWidth+1)"));
 });
 

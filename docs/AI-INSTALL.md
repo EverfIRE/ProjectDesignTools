@@ -1,6 +1,6 @@
 # 络简 MCP 安装与服务器配对
 
-适用于络简 1.24.4 及更高版本的内置 HTTPS 和 MCP 1.0.2。使用 Node.js 24。在用户授权后，从可信渠道取得安装包和服务器地址。解压后进入客户端目录。
+适用于络简 1.24.4 及更高版本的内置 HTTPS 和 MCP 1.0.3。使用 Node.js 24。在用户授权后，从可信渠道取得安装包和服务器地址。解压后进入客户端目录。
 
 ## 已指定服务器的接入包
 
@@ -38,5 +38,6 @@ node third-party/luojian-mcp/dist/server.cjs --import-nickname "C:/Users/你的�
 
 - 程序安装在当前用户的 `~/.config/luojian-mcp`。配对配置只保存 HTTPS 地址和指纹。每次启动 MCP 时会重新下载并核对公开证书，根证书更换后需取得新地址。不要关闭 TLS 校验。
 - 默认保留已有连接。其他客户端可将 `--client codex` 改为 `--client stdio`，导入输出的连接描述文件。同名连接冲突时，使用 `--name luojian-lan` 另建连接。卸载注册可用 `codex mcp remove luojian`，另取名称时替换为实际名称。
-- 调用 `join_project` 加入目标工程后，`save_file` 可下载附件和工程备份。未配置 `fileRoot` 时保存在当前用户的 `Downloads/Luojian`。上传需要明确指定交换目录。
+- 调用 `join_project` 加入目标工程后，`save_file` 可下载附件、Markdown 和工程备份。未配置 `fileRoot` 时保存在当前用户的 `Downloads/Luojian`。上传需要明确指定交换目录。
+- 服务器支持四类 Markdown 导出时，使用 `read_project` 的 `view: "markdown"` 或 `save_file` 的 `kind: "markdown"`。用 `scope` 选择 `project`、`page`、`resource` 或 `document`。除整个工程外需传对应的 `id`。续读和下载可传 `atRevision` 校验修订。旧版单页接口可能不返回修订号。
 - 新开 Codex 任务检查 `connection` 和 `workspace`。配对不授予工程访问权。需要登录时由用户在本机配置对应工程和访问凭据。不要在对话里收集密码，也不要把原有工程密码或会话传给其他服务器。

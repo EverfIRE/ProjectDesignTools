@@ -516,3 +516,23 @@ test('column title color can be saved or cleared directly from its anchored pale
 });
 
 
+
+test('grid header drag scrolls to the last field while keeping a pending cell and column widths', {skip:!executable,timeout:60000},async t=>{
+  const h=await setup(t);
+  await h.evaluate("await openGrid({fieldCount:12,viewWidths:{f2:240}})");
+  await h.evaluate(`(()=>{const input=document.querySelector('[data-cell-record=r1][data-cell-field=f1]');input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  const {from,to}=await h.evaluate(`(()=>{
+    const grid=document.querySelector('[data-smart-grid]'), r=grid.querySelector('th[data-field-id=f2]').getBoundingClientRect();
+    const y=r.y+r.height/2;
+    return {from:{x:r.x+40,y},to:{x:grid.getBoundingClientRect().left+grid.clientWidth-14,y}};
+  })()`);
+  const drag=(type,point)=>h.send('Input.dispatchMouseEvent',{type,button:'left',buttons:1,clickCount:1,...point});
+  await drag('mousePressed',from);
+  await drag('mouseMoved',to);
+  await h.until("document.querySelector('th[data-field-id=f12]')?.dataset.columnDrop==='after'");
+  await h.release(to);
+  assert.equal(await h.evaluate('editor.getDocument().tables[0].views[0].options.fieldOrder.at(-1)'),'f2');
+  assert.equal(await h.evaluate('editor.getDocument().tables[0].views[0].options.columnWidths.f2'),240);
+  assert.equal(await h.evaluate('document.querySelector("[data-cell-record=r1][data-cell-field=f1]").value'),'');
+  assert.equal(await h.evaluate('editor.getDocument().tables[0].records[0].values.f1'),'记录1');
+});

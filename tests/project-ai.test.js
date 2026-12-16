@@ -11,6 +11,7 @@ import {projectRecordPath} from '../server/project-paths.js';
 import test from 'node:test';
 import { createApp } from '../server/app.js';
 import { createAiTools } from '../server/ai-tools.js';
+import { editingGuide } from '../public/core/editing-guide.js';
 import { loadServerTls } from '../server/local-tls.js';
 import { connectCDP, launchChromium } from '../server/render-cdp.js';
 
@@ -119,6 +120,10 @@ test('HTTPS project OAuth, protocol isolation, frozen preview, durable receipt a
     assert.equal(forbidden.status, 403);
     const preview = await api('preview_changes', { expectedRevision:0, action:'page.create', args:{ title:'AI notes' } });
     assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    const context = (await api('project_context',{})).body.editingGuide;
+    assert.match(context.types,/智能表格/);
+    assert.match(context.links,/docId/);
+    assert.equal(preview.body.editingGuide.current.activePages,context.current.activePages+1);
     const planId = preview.body.planId;
     const applied = await api('apply_changes', { requestId:'notes', planId });
     assert.equal(applied.status, 200, JSON.stringify(applied.body));
@@ -892,4 +897,23 @@ test('AI board plans freeze element edits, read back the canonical board, and re
   const read = JSON.parse((await api('read_resource',{resourceId})).body.json);
   assert.equal(read.updatedBy,'Editor（AI）');
   assert.deepEqual(read.board.elements,[elements[0],elements[1],{...elements[2],...patch}]);
+});
+
+test('editing advice checks hierarchy, section order and references without echoing authored instructions',()=>{
+  const title='未受信任的用户内容';
+  const pages=Array.from({length:6},(_,i)=>({id:'p'+i,title:i<2?title:'Page '+i,parentId:null,blocks:[]}));
+  pages.push({id:'old',archived:true});
+  pages[0].blocks=[
+    {id:'section',type:'heading',level:3,span:12},
+    {id:'link',type:'pageLink',pageId:'old',span:6},
+    {id:'chart',type:'diagram',docId:'missing',span:6},
+    {id:'mismatch',type:'smartTable',resourceId:'book',span:6},
+    {id:'correct',type:'spreadsheet',resourceId:'book',span:12}
+  ];
+  const guide=editingGuide({id:'project',pages,resources:[{id:'book',type:'spreadsheet'}]});
+  assert.deepEqual(guide.current,{activePages:6,rootPages:6,commonSpans:[6,12]});
+  assert.deepEqual(guide.checks.map(c=>c.id),['project','section','link','chart','mismatch','p1']);
+  assert.ok(!JSON.stringify(guide).includes(title));
+  pages[1].parentId='p0';
+  assert.deepEqual(editingGuide({pages}).checks.slice(0,2).map(c=>c.id),['section','link']);
 });

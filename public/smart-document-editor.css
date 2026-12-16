@@ -817,3 +817,17 @@
 :root[data-wenshu-theme] :is(.sd-editor, .sd-reader) :is(.sd-cell-value, .sd-record-card, .sd-grid-field-edge button):focus-visible { outline-color: var(--w-focus); }
 :root[data-wenshu-theme] .sd-editor .sd-formula-expression-box { background-color: var(--w-input); }
 :root[data-wenshu-theme] .sd-editor .sd-formula-expression-body textarea[data-formula-expression] { background-color: transparent; }
+
+.sd-editor .sd-grid thead th[data-move-column],
+.sd-editor .sd-grid thead th[data-move-column] > [data-action=field-edit] {
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+}
+.sd-editor .sd-grid thead th[data-column-moving] { background: var(--sd-green-soft); cursor: grabbing; }
+.sd-editor .sd-grid thead th[data-column-drop]::after {
+  content: ''; position: absolute; top: 0; bottom: 0; width: 3px;
+  background: var(--sd-green); pointer-events: none; z-index: 6;
+}
+.sd-editor .sd-grid thead th[data-column-drop=before]::after { left: 0; }
+.sd-editor .sd-grid thead th[data-column-drop=after]::after { right: 0; }

@@ -39,8 +39,9 @@ import {mountComponentPalette,preparePagePlacement} from './component-palette.js
 import {buildPlacementOperations,buildBlockMoveOperations,planBlockPlacement} from './core/block-placement.js';
 import {withProjectAutomation} from './project-automation.js';
 import {createProjectManager} from './project-manager.js';
+import {parseBoardVideo} from './core/board-video.js';
 import {activateLocalMedia,clearLocalMedia,forgetLocalMedia,registerLocalMedia,renderedMediaURL} from './local-media.js';
-import {projectURL,projectShareURL,mountGraphDragNavigation} from './project-navigation.js';
+import {projectURL,projectShareURL,mountPageTreeDrag,mountGraphDragNavigation} from './project-navigation.js';
 import {parseWikiTarget} from './core/project-link.js';
 import {renderWikiSidebar,renderWikiTopbar} from './wiki-frame.js';
 import {ProjectSession} from './session.js';
@@ -1523,14 +1524,25 @@ document.addEventListener('submit',async event=>{
  }catch(error){toast(error.message,'error');}
  finally{if(submit.isConnected)submit.disabled=false;}
 });
-function insertPageBlock(type,afterId=null){
+document.addEventListener('paste',event=>{
+ if(event.defaultPrevented||!pageEditorReady()||document.querySelector('dialog[open]'))return;
+ if(editorTargetIsControl(event.target)||event.target.closest('[data-component-interactive],.smart-document-view,.spreadsheet-view'))return;
+ const source=parseBoardVideo(event.clipboardData?.getData('text/plain')?.trim());
+ if(!source||!safeUrl(source.url,{image:true}))return;
+ event.preventDefault();
+ const after=currentPage().blocks.find(block=>block.id===state.selectedBlockId);
+ insertPageBlock('video',after?.id,source.url);
+});
+function insertPageBlock(type,afterId=null,videoUrl=''){
  const page=currentPage();
  if(!pageEditorReady()||afterId&&!page.blocks.some(block=>block.id===afterId))return false;
  flushDrafts();
  const block=paletteBlock(type,page.id);
+ if(videoUrl)block.url=videoUrl;
  if(!commit([{kind:'block:add',pageId:page.id,block,...(afterId?{afterId}:{})}]))return false;
  state.selectedBlockId=block.id;closeModal();render({force:true});sendPresence();
  $(`[data-block="${block.id}"]`)?.scrollIntoView({block:'nearest'});
+ if(videoUrl)return true;
  if(['image','video','model'].includes(type))mediaModal(page.id,block.id);
  else if(RESOURCE_BLOCK_TYPES.includes(type))setEditorPanelExpanded($('#main-content'),true);
  else beginInlineBlockEdit(block.id,null,'select');
@@ -2083,7 +2095,7 @@ function mediaModal(pageId,blockId){
  const page=project().pages.find(p=>p.id===pageId),block=page?.blocks.find(b=>b.id===blockId);if(!block||!editable())return;
  const isModel=block.type==='model';
  activeMediaTarget={projectId:project().id,pageId,blockId,type:block.type,url:block.url,assetId:block.assetId,token:session.room?.token};
- modal(isModel?'添加三维模型':block.type==='video'?'添加视频':'添加图片或 GIF','',`<div class="upload-zone">${icon(isModel?'cube':block.type==='video'?'video':'image',30)}<strong>拖入文件，或从电脑选择</strong><p>${isModel?'FBX / OBJ / Maya（.ma、.mb）':block.type==='video'?'MP4 / WebM / Ogg':'PNG / JPEG / WebP / GIF'} · 每个文件最多 100 MiB<br>${session.isShared?'保存至服务器工程':'保存至当前本地工程'}</p><button class="button primary" id="choose-media-file">${icon('upload',14)} 选择文件</button><div id="upload-progress" class="form-error" role="status"></div></div>${isModel?'':`<details><summary>使用直接媒体地址</summary><label class="field"><span>HTTP(S) 图片或视频链接</span><input id="media-url" value="${esc(block.url)}" placeholder="https://…"><small>视频需要直接文件地址；不支持任意网页或 iframe 嵌入。</small></label><button class="button quiet small" id="use-media-url">使用这个地址</button></details>`}${'<div class="section-heading" style="margin-top:23px"><h2>项目媒体库</h2><span class="badge-soft">可重复使用</span></div><div class="asset-grid" id="asset-grid"><div class="outline-empty">正在读取媒体…</div></div>'}`,{wide:true});
+ modal(isModel?'添加三维模型':block.type==='video'?'添加视频':'添加图片或 GIF','',`<div class="upload-zone">${icon(isModel?'cube':block.type==='video'?'video':'image',30)}<strong>拖入文件，或从电脑选择</strong><p>${isModel?'FBX / OBJ / Maya（.ma、.mb）':block.type==='video'?'MP4 / WebM / Ogg':'PNG / JPEG / WebP / GIF'} · 每个文件最多 100 MiB<br>${session.isShared?'保存至服务器工程':'保存至当前本地工程'}</p><button class="button primary" id="choose-media-file">${icon('upload',14)} 选择文件</button><div id="upload-progress" class="form-error" role="status"></div></div>${isModel?'':`<details${block.type==='video'?' open':''}><summary>${block.type==='video'?'使用视频链接':'使用图片地址'}</summary><label class="field"><span>HTTP(S) 图片或视频链接</span><input id="media-url" value="${esc(block.url)}" placeholder="https://…"><small>${block.type==='video'?'支持视频文件直链、哔哩哔哩、YouTube 和 Vimeo。':'请输入图片文件的直接地址。'}</small></label><button class="button quiet small" id="use-media-url">使用这个地址</button></details>`}${'<div class="section-heading" style="margin-top:23px"><h2>项目媒体库</h2><span class="badge-soft">可重复使用</span></div><div class="asset-grid" id="asset-grid"><div class="outline-empty">正在读取媒体…</div></div>'}`,{wide:true});
  $('#choose-media-file').onclick=()=>{$('#media-file').accept=isModel?'.obj,.fbx,.ma,.mb':block.type==='video'?'.mp4,.webm,.ogg,video/mp4,video/webm,video/ogg':'.png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp';$('#media-file').click();};
  if(!isModel)$('#use-media-url').onclick=()=>{const value=$('#media-url').value.trim(),url=safeUrl(value,{image:true});if(!url){toast('请输入有效的 HTTP(S) 媒体文件地址。','error');return;}applyMedia({url,id:''},activeMediaTarget);};
  const zone=document.querySelector('.upload-zone');zone.ondragover=e=>{e.preventDefault();};zone.ondrop=e=>{e.preventDefault();if(e.dataTransfer.files[0])uploadMedia(e.dataTransfer.files[0]);};
@@ -2712,15 +2724,14 @@ document.addEventListener('keydown',event=>{
  if(event.key==='/'&&event.target.matches('.block-textarea')&&event.target.value.trim()===''){event.preventDefault();addBlockModal(state.selectedBlockId);return;}
  if(event.key==='Escape'){document.body.classList.remove('sidebar-open');if(state.route==='page'&&state.mode==='edit'&&!$('#wiki-modal').open){flushDrafts();state.selectedBlockId='';event.target.blur?.();render({force:true});}}
 });
-document.addEventListener('dragstart',event=>{
- const row=event.target.closest?.('[data-tree-page]');if(row&&editable()){state.dragPage=row.dataset.treePage;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',state.dragPage);}
+mountPageTreeDrag({
+ sidebar:$('#sidebar'),getProject:project,canEdit:editable,onDrag:id=>{state.dragPage=id;},
+ onMove:op=>{
+  if(!commit([op]))return;
+  if(op.parentId&&state.collapsed.delete(op.parentId))writeStore(session.storageKey('linkweave:wiki-collapsed'),[...state.collapsed]);
+  renderSidebar();renderTopbar();
+ }
 });
-document.addEventListener('dragover',event=>{if(state.dragPage){const row=event.target.closest?.('[data-tree-page]');if(row&&row.dataset.treePage!==state.dragPage){event.preventDefault();document.querySelectorAll('.drop-page').forEach(e=>e.classList.remove('drop-page'));row.classList.add('drop-page');}}});
-document.addEventListener('drop',event=>{
- if(state.dragPage){event.preventDefault();const target=event.target.closest?.('[data-tree-page]')?.dataset.treePage,id=state.dragPage;state.dragPage=null;if(target&&target!==id){if(commit([{kind:'page:move',pageId:id,parentId:target}])){state.collapsed.delete(target);render({force:true});toast('页面已移到该主题下，可在页面设置中调整父级。');}}}
- document.querySelectorAll('.drop-page').forEach(e=>e.classList.remove('drop-page'));
-});
-document.addEventListener('dragend',()=>{state.dragPage=null;document.querySelectorAll('.drop-page').forEach(e=>e.classList.remove('drop-page'));});
 mountGraphDragNavigation({getSession:()=>session,getPageId:()=>state.route==='page'&&state.mode==='edit'?state.pageId:'',onEmbed:async(ops,pageId)=>{flushDrafts();await commitAutomation({session,ops,commit});if(currentPage()?.id===pageId){state.selectedBlockId=ops[0].block.id;render({force:true});}toast('图表已嵌入页面');},onError:error=>toast(error.message,'error')});
 mountDiagramNavigation({root:$('#main-content'),onOpen:hit=>openPageGraph(hit.docId),onError:error=>toast(error.message,'error')});
 for(const input of [$('#import-file'),$('#markdown-file')])input.onchange=e=>{const files=[...e.target.files];e.target.value='';void importFiles(files);};$('#media-file').onchange=e=>{uploadMedia(e.target.files[0]);e.target.value='';};

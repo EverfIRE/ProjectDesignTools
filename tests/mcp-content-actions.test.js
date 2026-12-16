@@ -66,7 +66,7 @@ async function client(root,profile,children){
   }
   assert.equal((await call('connection')).url,profile.url);
   const tools=(await rpc('tools/list',{})).tools.map(item=>item.name);
-  for(const name of ['catalog','preview_changes','apply_changes','read_project'])assert.ok(tools.includes(name),name);
+  for(const name of ['catalog','preview_changes','apply_changes','read_project','save_file'])assert.ok(tools.includes(name),name);
   return call;
 }
 
@@ -113,6 +113,13 @@ test('bundled MCP stdio discovers new server actions, previews, writes and reads
   ]}};
   const preview=await call('preview_changes',{...change,inspect:'/project/resources/0/board/elements/0/text'});
   assert.equal(preview.dryRun,true);
+  assert.equal(preview.editingGuide.current.activePages,1);
+  const overview=await call('read_project',{projectId});
+  assert.equal(overview.editingGuide.current.activePages,0);
+  assert.match(overview.editingGuide.layout,/12 列/);
+  assert.match(overview.editingGuide.hierarchy,/parentId/);
+  assert.match(overview.editingGuide.links,/resourceId/);
+  assert.deepEqual((await call('read_project',{projectId,view:'layout'})).editingGuide,overview.editingGuide);
   assert.equal(preview.preview.data,'待核对');
   assert.equal((await call('read_project',{projectId})).revision,joined.revision);
   const saved=await call('apply_changes',change);
@@ -135,6 +142,17 @@ test('bundled MCP stdio discovers new server actions, previews, writes and reads
   const reader=await post(url+'/api/v1/projects/'+projectId+'/join',ca,{password:readerPassword,nickname:'只读成员',role:'reader'});
   const readonly=await client(root,{...profile,sessionToken:reader.token,nickname:'只读成员'},children);
   assert.equal((await readonly('join_project',{projectId})).revision,result.revision);
+  const pageMarkdown=await readonly('read_project',{projectId,view:'markdown',id:pageId,atRevision:result.revision});
+  assert.equal(pageMarkdown.revision,result.revision);
+  assert.match(pageMarkdown.text,/已核对/);
+  const file={projectId,kind:'markdown',scope:'resource',id:board.resourceId,file:'canvas.md'};
+  const stale=await readonly('save_file',{...file,atRevision:saved.revision},true);
+  assert.equal(stale.code,'STALE_REVISION');
+  assert.equal(stale.revision,result.revision);
+  const receipt=await readonly('save_file',{...file,atRevision:result.revision});
+  assert.equal(receipt.projectId,projectId);
+  assert.equal(receipt.revision,result.revision);
+  assert.match(await readFile(receipt.path,'utf8'),/已核对/);
   const denied={...update,requestId:'stdio_reader',expectedRevision:result.revision,args:{...board,
     operations:[{type:'element:update',elementId:'note',patch:{text:'不得写入'}}]}};
   for(const method of ['preview_changes','apply_changes']){

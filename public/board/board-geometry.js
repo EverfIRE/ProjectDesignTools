@@ -1,5 +1,5 @@
 export {removeElements} from '../core/visual-board.js';
-import {edgeGeometry, routeGeometry, pointBounds, nearestPort, portPoint, flattenCubic, splitCubic} from '../edge-geometry.js';
+import {edgeGeometry, routeGeometry, routeHandles, pointBounds, nearestPort, portPoint, flattenCubic, splitCubic} from '../edge-geometry.js';
 
 // All geometry uses board coordinates. Hit tolerances are measured in screen pixels.
 export function strokeWidthAt(stroke, index) {
@@ -194,10 +194,11 @@ export function edgeBounds(edge, index) {
   return edge.label ? boundsOf([stroke,labelBox(edge,path)]) : stroke;
 }
 
-export function connectionHandles(path, zoom) {
+export function connectionHandles(path, zoom, edge) {
   const {start,end} = path;
   const pad = Math.hypot(end.x-start.x,end.y-start.y)*zoom < 16 ? 10/zoom : 0;
-  return [{endpoint:'from',x:start.x-pad,y:start.y},{endpoint:'to',x:end.x+pad,y:end.y}];
+  return [{endpoint:'from',x:start.x-pad,y:start.y},{endpoint:'to',x:end.x+pad,y:end.y},
+    ...(edge ? routeHandles(edge,path,zoom) : [])];
 }
 
 function nearConnection(point, edge, path, tolerance) {

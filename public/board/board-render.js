@@ -291,8 +291,10 @@ export function drawBoard(ctx, elements, zoom, {
           const path = connectionGeometry(item,index);
           if (!path) continue;
           ctx.lineWidth = 2/zoom;
-          for (const {x,y} of connectionHandles(path,zoom))
-            rect(ctx,{x:x-6/zoom,y:y-6/zoom,w:12/zoom,h:12/zoom},6/zoom,palette.surface,accent);
+          for (const {x,y,endpoint} of connectionHandles(path,zoom,item)) {
+            const radius = (endpoint ? 6 : 4)/zoom;
+            rect(ctx,{x:x-radius,y:y-radius,w:radius*2,h:radius*2},endpoint ? radius : 1/zoom,palette.surface,accent);
+          }
           if (item.lineType === 'polyline' && !item.label) {
             const {x,y} = path.label;
             rect(ctx,{x:x-4/zoom,y:y-4/zoom,w:8/zoom,h:8/zoom},2/zoom,palette.surface,accent);

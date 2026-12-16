@@ -42,6 +42,7 @@ void main(){
 }`;
 
 export function paintStroke(ctx,stroke,color='#fff'){
+  if(stroke.tool==='bubble')return;
   const {width:w,height:h}=ctx.canvas;
   const [[x,y],end]=stroke.points;
   ctx.fillStyle=ctx.strokeStyle=color;
@@ -59,7 +60,7 @@ export function paintStroke(ctx,stroke,color='#fff'){
   ctx.stroke();
 }
 
-export function modelProjection({T,scene,renderer,camera,radius,center,controls,draw,space}){
+export function modelProjection({T,scene,renderer,camera,radius,center,controls,draw,space,stage}){
   const size=1024;
   const mask=document.createElement('canvas'),ctx=mask.getContext('2d',{willReadFrequently:true});
   const texture=new T.CanvasTexture(mask);
@@ -144,21 +145,61 @@ export function modelProjection({T,scene,renderer,camera,radius,center,controls,
     }
     return false;
   }
+  const caster=new T.Raycaster();
+  const bubbles=[];
+  function addBubble(stroke,note){
+    const [[x,y]]=stroke.points;
+    caster.setFromCamera(new T.Vector2(x*2-1,1-y*2),reference);
+    caster.ray.applyMatrix4(convertAxes(T,note.camera.axes,space.axes));
+    space.root.updateMatrixWorld(true);
+    const hit=caster.intersectObject(space.root,true).find(hit=>hit.object.isMesh);
+    if(!hit)return;
+    const tag=document.createElement('span');
+    tag.className='review-bubble';
+    tag.classList.toggle('is-resolved',!!note.done);
+    const label=document.createElement('span');
+    label.textContent=note.text||'气泡 '+(bubbles.length+1);
+    tag.append(label);
+    stage.append(tag);
+    bubbles.push({tag,anchor:hit.point});
+  }
+  function renderBubbles(visible){
+    for(const {tag,anchor} of bubbles){
+      tag.hidden=true;
+      if(!visible)continue;
+      const p=anchor.clone().project(camera);
+      if(Math.abs(p.x)>1||Math.abs(p.y)>1||Math.abs(p.z)>1)continue;
+      caster.setFromCamera(new T.Vector2(p.x,p.y),camera);
+      const hit=caster.intersectObject(space.root,true).find(hit=>hit.object.isMesh);
+      if(!hit||hit.point.distanceTo(anchor)>radius*.001)continue;
+      tag.style.left=(p.x+1)*50+'%';
+      tag.style.top=(1-p.y)*50+'%';
+      tag.classList.toggle('to-left',p.x>0);
+      tag.classList.toggle('below',p.y>.7);
+      tag.hidden=false;
+    }
+  }
   function show(note,checkHit=false){
+    for(const {tag} of bubbles)tag.remove();
+    bubbles.length=0;
     active=false;
     if(note?.strokes.length){
       project(note.camera);
       ctx.clearRect(0,0,mask.width,mask.height);
-      for(const stroke of note.strokes)paintStroke(ctx,stroke);
-      texture.needsUpdate=true;
-      active=!checkHit||intersects(note.strokes[0]);
+      for(const stroke of note.strokes){
+        if(stroke.tool==='bubble')addBubble(stroke,note);
+        else paintStroke(ctx,stroke);
+      }
+      active=note.strokes.some(stroke=>stroke.tool!=='bubble')&&(!checkHit||intersects(note.strokes[0]));
+      if(active)texture.needsUpdate=true;
       uniforms.ink.value.set(...(note.done?[.01,.76,.57]:[1,.22,.03]));
     }
     draw();
-    return active;
+    return active||bubbles.length>0;
   }
-  function render(){
-    if(!active)return;
+  function render(visible=true){
+    renderBubbles(visible);
+    if(!active||!visible)return;
     const clear=renderer.autoClear;
     try{
       renderer.autoClear=false;
@@ -171,6 +212,7 @@ export function modelProjection({T,scene,renderer,camera,radius,center,controls,
   }
   function dispose(){
     active=false;
+    for(const {tag} of bubbles)tag.remove();
     texture.dispose();depth.dispose();overlay.dispose();target?.dispose();
   }
   return {capture,recall,show,render,dispose};

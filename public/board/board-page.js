@@ -515,7 +515,7 @@ export function mountBoardPage(container, {
     const item = single();
     if (tool === 'select' && access() && item?.kind === 'edge') {
       const path = connectionGeometry(item,byId());
-      return path && connectionHandles(path,camera.zoom).find(h => distance(h,point)*camera.zoom < 10);
+      return path && connectionHandles(path,camera.zoom,item).find(h => distance(h,point)*camera.zoom < 10);
     }
     if (tool === 'select' && access() && sizeable(item))
       return handles(item).find(h => distance(h, point) * camera.zoom < 10);
@@ -540,7 +540,7 @@ export function mountBoardPage(container, {
     const handle = handleAt(point);
     const item = ['select','edge','eraser'].includes(tool) && !space ? hit(point, tool === 'edge') : null;
     const id = tool === 'eraser' && sizeable(item) ? '' : item?.id || '';
-    canvas.style.cursor = space ? '' : handle?.endpoint ? 'crosshair' : handle ? handle.corner + '-resize' :
+    canvas.style.cursor = space ? '' : handle?.endpoint ? 'crosshair' : handle?.segment != null ? 'move' : handle ? handle.corner + '-resize' :
       tool === 'select' && id ? (access() && !onPlay(item,point) ? 'move' : 'pointer') : '';
     if (hover !== id || source || (tool === 'edge' && id)) { hover = id; pointer = point; mark(); }
   }
@@ -574,7 +574,10 @@ export function mountBoardPage(container, {
     } else if (tool === 'select') {
       const handle = handleAt(start), item = target, additive = e.shiftKey || e.ctrlKey || e.metaKey;
       if (handle?.endpoint) drag = {...gesture, mode:'reconnect', item:single(), endpoint:handle.endpoint};
-      else if (handle) drag = {...gesture, mode: 'resize', item: single(), corner: handle.corner};
+      else if (handle?.segment != null) {
+        const edge = single(), path = connectionGeometry(edge,byId());
+        drag = {...gesture, mode:'route', item:edge, path, ...beginEdgeRoute(edge,path,start,null,handle.segment)};
+      } else if (handle) drag = {...gesture, mode: 'resize', item: single(), corner: handle.corner};
       else if (item) {
         if (additive) {
           selected = new Set(selected);

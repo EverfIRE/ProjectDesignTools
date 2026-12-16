@@ -1,3 +1,4 @@
+import {modelNoteMedia} from '../public/core/model-notes.js';
 import { mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -43,6 +44,7 @@ export function collectMediaReferences(project) {
   for (const id of extensionAssetIds(project)) urls.add(`/api/projects/${project.id}/assets/${id}`);
   for (const block of projectContentBlocks(project)) {
     if (block.url) urls.add(block.url);
+    for (const file of modelNoteMedia(block)) urls.add(file.url);
     if (['markdown', 'callout'].includes(block.type)) for (const url of markdownDestinations(block.content)) urls.add(url);
   }
   const local = []; const external = [];
@@ -66,6 +68,7 @@ export function rewriteProjectMedia(project, mapping, assetIds = new Map()) {
   rewriteBoardAssetIds(result, assetIds);
   for (const block of projectContentBlocks(result)) {
     if (mapping.has(block.url)) block.url = mapping.get(block.url);
+    for (const file of modelNoteMedia(block)) if (mapping.has(file.url)) file.url = mapping.get(file.url);
     if (['markdown', 'callout'].includes(block.type)) block.content = rewriteMarkdownDestinations(block.content, mapping);
     if (assetIds.has(block.assetId)) block.assetId = assetIds.get(block.assetId);
     const url = OWN_ASSET.exec((block.url || '').split(/[?#]/, 1)[0]);

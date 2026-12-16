@@ -181,12 +181,17 @@ test('ZIP page previews use working relative model and image links and retain th
 
 test('Maya ZIP and server roundtrip preserve references, original files and review hashes',async t=>{
  const source=await bundle(), now=new Date().toISOString();
+ const clip=boardBundle().assets[1];
+ source.assets.push(clip);
+ const attachments=[{type:'image',name:'资料.png',url:'local-asset:'+aid},
+  {type:'video',name:clip.name,url:'local-asset:'+clip.id},
+  {type:'video',name:'演示',url:'https://youtu.be/abcdefghijk?t=14'}];
  const modelFiles=[['ma','model/x-maya-ascii',Buffer.from(mayaASCII)],['mb','model/x-maya-binary',mayaBinary()]];
  for(const [ext,mime,bytes] of modelFiles){
   const id='a_'+ext.at(-1).repeat(32), name='样件.'+ext;
   source.assets.push({id,name,mime,size:bytes.length,blob:new Blob([bytes],{type:mime})});
   const modelNotes=[{id:'note_'+ext,text:'这里加圆角',hash:createHash('sha256').update(bytes).digest('hex'),
-   camera:{eye:[0,0,2],target:[0,0,0],aspect:1},strokes:[{tool:'brush',width:.025,points:[[.5,.5]]}],
+   camera:{eye:[0,0,2],target:[0,0,0],aspect:1},strokes:[{tool:'bubble',width:.025,points:[[.5,.5]]}],attachments,
    version:1,done:false,author:'张晴',updatedBy:'张晴',createdAt:now,updatedAt:now}];
   source.project.pages[0].blocks.push(createBlock('model',{url:'local-asset:'+id,assetId:id,alt:name,modelNotes}));
  }
@@ -211,7 +216,15 @@ test('Maya ZIP and server roundtrip preserve references, original files and revi
   assert.equal(remote.url,'/api/projects/'+server.project.id+'/assets/'+remote.assetId);
   assert.equal(local.url,'local-asset:'+local.assetId);
   assert.equal(local.modelNotes[0].hash,createHash('sha256').update(bytes).digest('hex'));
-  assert.deepEqual(local.modelNotes,original.modelNotes);
+  const files=local.modelNotes[0].attachments, remoteFiles=remote.modelNotes[0].attachments;
+  for(const [index,mime] of ['image/png','video/webm'].entries()){
+   const id=files[index].url.slice('local-asset:'.length);
+   assert.equal(remoteFiles[index].url,'/api/projects/'+server.project.id+'/assets/'+id);
+   assert.notEqual(files[index].url,attachments[index].url);
+   assert.equal(restored.assets.find(item=>item.id===id).mime,mime);
+  }
+  assert.equal(files[2].url,attachments[2].url);
+  assert.deepEqual(local.modelNotes,[{...original.modelNotes[0],attachments:files}]);
   const asset=restored.assets.find(asset=>asset.id===local.assetId);
   assert.equal(asset.mime,mime);
   assert.deepEqual(Buffer.from(await asset.blob.arrayBuffer()),bytes);

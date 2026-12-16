@@ -507,6 +507,9 @@ test('model:annotate validates a reviewed asset, records the editing identity an
     camera:{eye:[0,0,3],target:[0,0,0],aspect:1},strokes:[{tool:'brush',width:.05,points:[[.4,.4]]}]}};
   const op={kind:'model:annotate',pageId:'p_api',blockId:'part',assetId:asset.id,edit};
   const change={ops:[op],expectedRevision:1,requestId:'add_note'};
+  const wrongFile={type:'image',name:'example.png',url:asset.url};
+  const invalid={...op,edit:{action:'add',note:{...edit.note,attachments:[wrongFile]}}};
+  assert.equal((await h.mutate({...change,ops:[invalid],dryRun:true})).status,400);
   const reader=await h.request('/api/projects/'+h.projectId+'/join',{body:{password:readerPassword,role:'reader'}});
   assert.equal((await h.api('/operations',{token:reader.data.token,body:change})).status,403);
   assert.equal((await h.mutate({...change,dryRun:true})).status,200);

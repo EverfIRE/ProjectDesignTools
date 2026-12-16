@@ -168,3 +168,87 @@ export function bindSmartFieldOrder(form, { canMove, onMove, moveLayout }) {
 
   return { cancel, refresh, destroy() { cancel(); listeners.abort(); } };
 }
+
+// Keep a short click on the title available for editing the field. Capture
+// only after the pointer moves horizontally so menus and selection still work.
+export function bindSmartColumnOrder(editor, { canMove, onMove, onEnd }) {
+  const owner = editor.ownerDocument, win = owner.defaultView;
+  let cancelPointer;
+  editor.addEventListener('pointerdown', event => {
+    const source = event.target.closest('th[data-move-column]');
+    if (!source || !event.isPrimary || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.target.closest('[data-resize-field],[data-action=field-menu],[data-field-description]') || !canMove()) return;
+    cancelPointer?.();
+    const grid = source.closest('[data-smart-grid]');
+    const { pointerId, clientX } = event;
+    const controller = new win.AbortController();
+    const listen = { signal:controller.signal, capture:true };
+    let marker, frame, x, y, moving = false;
+    function destination() {
+      const hit = owner.elementFromPoint(x,y)?.closest('thead th[data-field-id],thead th[data-grid-field-group]');
+      if (!hit || hit === source || !grid.contains(hit)) return;
+      const bounds = hit.getBoundingClientRect();
+      // Dropping on the middle of a neighbouring title swaps the columns.
+      const offset = (x-bounds.left)/bounds.width;
+      const before = Math.abs(offset-.5) < .08 ? x < clientX : offset < .5;
+      const position = before ? 'before' : 'after';
+      return { hit, position };
+    }
+    function preview() {
+      if (!canMove() || !source.isConnected) { cancelPointer(); return; }
+      marker?.removeAttribute('data-column-drop');
+      const drop = destination();
+      marker = drop?.hit;
+      if (marker) marker.dataset.columnDrop = drop.position;
+      const bounds = grid.getBoundingClientRect();
+      if (y < bounds.top || y > bounds.bottom || x < bounds.left || x > bounds.right) return;
+      const speed = x > bounds.right-36 ? 12 : x < bounds.left+90 ? -12 : 0;
+      if (speed) {
+        const previous = grid.scrollLeft;
+        grid.scrollLeft += speed;
+        if (grid.scrollLeft !== previous) frame = win.requestAnimationFrame(preview);
+      }
+    }
+    function cleanup() {
+      controller.abort();
+      win.cancelAnimationFrame(frame);
+      marker?.removeAttribute('data-column-drop');
+      source.removeAttribute('data-column-moving');
+      if (source.hasPointerCapture(pointerId)) source.releasePointerCapture(pointerId);
+      cancelPointer = undefined;
+      onEnd();
+    }
+    cancelPointer = cleanup;
+    win.addEventListener('pointermove', e => {
+      if (e.pointerId !== pointerId) return;
+      x = e.clientX; y = e.clientY;
+      if (!moving) {
+        if (Math.abs(x-clientX) < 6) return;
+        moving = true;
+        source.setPointerCapture(pointerId);
+        source.setAttribute('data-column-moving','');
+      }
+      win.cancelAnimationFrame(frame);
+      preview();
+    },listen);
+    win.addEventListener('pointerup', e => {
+      if (e.pointerId !== pointerId) return;
+      x = e.clientX; y = e.clientY;
+      const drop = moving && canMove() && destination();
+      cleanup();
+      if (!drop) return;
+      const { fieldId, gridFieldGroup:groupId } = drop.hit.dataset;
+      onMove(source.dataset.fieldId, {fieldId,groupId}, drop.position);
+    },listen);
+    win.addEventListener('pointercancel',e=>{if (e.pointerId === pointerId) cleanup();},listen);
+    source.addEventListener('lostpointercapture',e=>{
+      if (e.target === source && e.pointerId === pointerId) cleanup();
+    },listen);
+    win.addEventListener('blur',cleanup,{signal:controller.signal});
+    owner.addEventListener('keydown', e=>{
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault(); e.stopPropagation(); cleanup();
+    },listen);
+  });
+  return { cancel:()=>cancelPointer?.(), active:()=>!!cancelPointer };
+}

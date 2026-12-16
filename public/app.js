@@ -19,7 +19,7 @@ import {createGraphResourceOpener} from './graph-resource-access.js';
 import {captureResourceSession,matchesResourceSession,resourceDeletionOperations} from './resource-actions.js';
 import {withProjectAutomation} from './project-automation.js';
 import {createProjectManager} from './project-manager.js';
-import {projectURL,projectShareURL,pageTreeRows,mountGraphDragNavigation} from './project-navigation.js';
+import {projectURL,projectShareURL,pageTreeRows,mountPageTreeDrag,mountGraphDragNavigation} from './project-navigation.js';
 import {makeId,emptyGraph,createNode,nodeEditPatch,serializeMermaid,parseMermaid,extractMermaidBlocks,preserveManualLayout,autoLayout,analyzeGraph,createTemplate,PALETTE,resolveNameRouter} from './core/graph.js';
 import {applyOperations,validateProject} from './core/operations.js';
 import {groupFrame,groupUpdatesForPositions,graphPaint,nodeAppearance} from './core/graph-appearance.js';
@@ -1358,6 +1358,14 @@ resourceAccess=mountResourceAccess({session,
  onError:error=>toast(error.message,'error'),
 });
 contextMenus=mountContextMenu({root:document,allowGraphCanvas:true,resolveContext:resolveGraphContextMenu,onError:error=>toast(error.message,'error')});
+mountPageTreeDrag({
+ sidebar:$('#workspace-sidebar'),getProject:()=>session.project,canEdit:()=>session.writable,
+ onMove:op=>{
+  if(!commit([op],false))return;
+  if(op.parentId&&navigationCollapsed.has(op.parentId))toggleNavigation(op.parentId);
+  else renderProjectNavigation();
+ }
+});
 mountGraphDragNavigation({getSession:()=>session,onEmbed:async(ops)=>{await commitAutomation({session,ops,commit:commitGraphAutomation});toast('图表已嵌入页面');},onError:error=>toast(error.message,'error')});
 try{await session.initializeWorkspace();await requireNickname(session,renderNavigationFooter);try{navigationCollapsed=new Set(JSON.parse(localStorage.getItem(session.storageKey('linkweave:wiki-collapsed')))||[]);}catch{}const {missingLocalProjectId,folderIssue}=await projectManager.start(createDemoProject);if(missingLocalProjectId)location.href=`/?local=${encodeURIComponent(missingLocalProjectId)}#/home`;else if(!folderIssue&&!session.project&&!session.room)location.href='/#/home';else if(session.project)renderProject(session.project);}
 catch(error){toast(`无法读取当前工作空间：${error.message}`,'error');openModal('无法读取当前工作空间','',`<p>${esc(error.message)}</p><button class="button primary" data-action="retry-workspace">重新连接</button>`);}

@@ -46,3 +46,16 @@ test('graph embedding rejects foreign projects, removed pages and read-only acce
  const first=pageTreeRows(session.project);const closed=pageTreeRows(session.project,new Set([first[0].page.id]));
  assert.ok(closed.length<=first.length);
 });
+
+test('page tree drops anchor against visible siblings and ignore cycles, missing pages and unchanged positions',()=>{
+  const pages = [
+    ['a',null,0],['b',null,1],['c',null,2],['child','a',0],['old','a',1,true],['next','a',2],['leaf','child',0],
+  ].map(([id,parentId,order,archived=false])=>({id,parentId,order,archived}));
+  const move=(id,to,where)=>navigation.pageTreeMove({pages},id,to,where);
+  assert.deepEqual(move('leaf','child','after'),{kind:'page:move',pageId:'leaf',parentId:'a',beforeId:'next'});
+  assert.deepEqual(move('child','b','before'),{kind:'page:move',pageId:'child',parentId:null,beforeId:'b'});
+  assert.deepEqual(move('child',null,'root'),{kind:'page:move',pageId:'child',parentId:null,beforeId:null});
+  for(const args of [['a','leaf','before'],['child','leaf','inside'],['a','a','inside'],['child','old','inside'],
+    ['old','b','inside'],['a','missing','after'],['b','a','after'],['b','c','before'],['c',null,'root']])
+    assert.equal(move(...args),null);
+});

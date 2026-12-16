@@ -64,7 +64,8 @@ import { detailChildrenMarkup, detailFullscreenButton, detailSourceMarkup, linke
 import { bindSmartFieldOrder, configurationPanel, fieldPanel, objectPanel, openGridFieldPopover, ruleRow, readRules } from './smart-document-panels.js';
 import { syncSmartFormulaDateOperand, syncSmartViewFilterOperand } from './smart-document-condition-input.js';
 import { bindSmartDateValueFilters } from './smart-document-date-values.js';
-import { changeGridFieldMembership, fieldGroupingChoices, gridFieldGroupChoices, orderedSmartFields } from './smart-document-field-groups.js';
+import { bindSmartColumnOrder } from './smart-document-field-order.js';
+import { changeGridFieldMembership, dragGridFieldLayout, fieldGroupingChoices, gridFieldGroupChoices, orderedSmartFields } from './smart-document-field-groups.js';
 import { openSmartHeaderColors } from './smart-document-header-colors.js';
 import { bindSmartPersonFilters } from './smart-document-person-filter.js';
 import { bindPrintTemplateEditor, printTemplateEditor, printTemplateManager, readPrintTemplate } from './smart-document-print-settings.js';
@@ -458,6 +459,18 @@ export function mountSmartDocumentEditor(container, options = {}) {
     },
     onError: report,
   });
+  const columnDrag = bindSmartColumnOrder(element, {
+    canMove: () => editable && !disposed && !panel && !activeResize && !state.isBusy() && !isUploadingAttachments(),
+    onMove: (fieldId, target, position) => void guard(() => {
+      const { table, view, options } = current();
+      if (!editable || view.type !== 'grid') return;
+      const patch = dragGridFieldLayout(table, options, {fieldId}, target, position);
+      if (!patch) return;
+      state.setViewOptions(tableId, viewId, options.fieldGroups?.length ? patch : {fieldOrder:patch.fieldOrder});
+      render();
+    }, {flush:false}),
+    onEnd: retryDeferred,
+  });
   const parentDrag = bindSmartParentDrag(element, {
     canDrag: () => editable && !disposed && !state.isBusy() && !attachments.isBusy() && inlineChildTables.has(tableId),
     canReorder: () => editable && !disposed && !panel && !state.isBusy() && !attachments.isBusy(),
@@ -633,6 +646,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     barcodeControls.dismiss();
     addressControls.close();
     activeResize?.cancel();
+    columnDrag.cancel();
     parentDrag.cancel();
     emailControls.dismiss();
     signatureControls.close();
@@ -2070,7 +2084,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     clearButtonPrompts();
     dateValueFilters.destroy();
     for (let active = panel; active; active = active.parentPanel) active.onDismiss?.();
-    personInfo?.destroy(); notificationsUi?.destroy(); contactReminderUi?.destroy(); resetAutomationDraftReminder(); recipientLifetime.abort(); clearCellFeedback(); headerColorPopover?.close();gridFieldPopover?.close(); linkedRecords?.close({ restoreFocus: false });stopFreezing?.();stopFittingLinks?.();parentDrag.destroy();signatureControls.destroy(); emailControls.destroy(); dismissMenu?.();choiceCells.destroy();contactPicker.destroy();departmentControls.destroy();personFilters.destroy();timePicker.destroy();datePicker.destroy();detachIdCardFeedback();detachRating();detachProgress();barcodeControls.destroy();addressControls.destroy();detachRichText();hyperlinkControls.destroy();cascadeCells.destroy();attachmentBatch.close();attachments.destroy();activeResize?.cancel();disposed=true;clearTimeout(renderTimer);win.clearTimeout(formPreviewTimer);state.destroy();win.removeEventListener('beforeunload',beforeUnload);element.remove();
+    personInfo?.destroy(); notificationsUi?.destroy(); contactReminderUi?.destroy(); resetAutomationDraftReminder(); recipientLifetime.abort(); clearCellFeedback(); headerColorPopover?.close();gridFieldPopover?.close(); linkedRecords?.close({ restoreFocus: false });stopFreezing?.();stopFittingLinks?.();columnDrag.cancel();parentDrag.destroy();signatureControls.destroy(); emailControls.destroy(); dismissMenu?.();choiceCells.destroy();contactPicker.destroy();departmentControls.destroy();personFilters.destroy();timePicker.destroy();datePicker.destroy();detachIdCardFeedback();detachRating();detachProgress();barcodeControls.destroy();addressControls.destroy();detachRichText();hyperlinkControls.destroy();cascadeCells.destroy();attachmentBatch.close();attachments.destroy();activeResize?.cancel();disposed=true;clearTimeout(renderTimer);win.clearTimeout(formPreviewTimer);state.destroy();win.removeEventListener('beforeunload',beforeUnload);element.remove();
   }
   const beforeUnload=event=>{if(choiceCells.isDirty()||state.isDirty()||state.isBusy()||isUploadingAttachments()||hasPendingSettings()){event.preventDefault();event.returnValue='';}};
   win.addEventListener('beforeunload',beforeUnload);
@@ -4315,7 +4329,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     }, 0);
   }
   function receiveRemote(next) {
-    if (disposed || composing || panel || gridFieldPopover || activeResize || gridCellDrag ||
+    if (disposed || composing || panel || gridFieldPopover || activeResize || columnDrag.active() || gridCellDrag ||
         choiceCells.isOpen() || contactPicker.isOpen() || isUploadingAttachments() || addressControls.isOpen() ||
         element.querySelector('dialog[open],.sd-rich-inline,.sd-time-picker,.sd-date-picker,.sd-department-picker,.sd-cascade-picker,.sd-attachment-panel') ||
         owner.activeElement?.matches('[data-nav-search],[data-form-field]')) {

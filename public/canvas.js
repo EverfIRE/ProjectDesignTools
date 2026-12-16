@@ -1,4 +1,4 @@
-import {box, center, clamp, pointBounds, PORTS, explicitPort, portPoint, offsetPoint, nearestPort, cubicPath, edgeGeometry, beginEdgeRoute, edgeRoutePatch} from './edge-geometry.js';
+import {box, center, clamp, pointBounds, PORTS, explicitPort, portPoint, offsetPoint, nearestPort, cubicPath, edgeGeometry, routeHandles, beginEdgeRoute, edgeRoutePatch} from './edge-geometry.js';
 export {edgeGeometry};
 import {drawGraphPeers} from './graph-collaboration.js';
 import { PALETTE } from './core/graph.js';
@@ -411,11 +411,16 @@ export class GraphCanvas {
       g.append(element('circle',{cx:point.x,cy:point.y,r:16/this.view.zoom,fill:'transparent'}),element('circle',{cx:point.x,cy:point.y,r:6/this.view.zoom,fill:endpoint==='source'?'#258374':'#fff',stroke:'#258374','stroke-width':1.8/this.view.zoom}));
       const title=element('title');title.textContent=label;g.append(title);this.endpointLayer.append(g);
     }
-    if(this.options.onRoute&&!reconnect&&edge.lineType==='polyline'){
-      const {x,y}=geometry.label,zoom=this.view.zoom;
-      if([geometry.start,geometry.end].some(p=>Math.hypot(p.x-x,p.y-y)*zoom<14))return;
-      const title=element('title');title.textContent='拖动调整连线走向';
-      this.endpointLayer.append(element('g',{'data-edge':edge.id,class:'edge-bend','aria-label':title.textContent,'pointer-events':'all'},[
+    if(!this.options.onRoute||reconnect)return;
+    const zoom=this.view.zoom;
+    const handles=routeHandles(edge,geometry,zoom);
+    if(edge.lineType==='polyline')handles.push(geometry.label);
+    for(const {x,y,segment} of handles){
+      if([geometry.start,geometry.end].some(p=>Math.hypot(p.x-x,p.y-y)*zoom<14))continue;
+      const title=element('title');
+      title.textContent=segment===undefined?'拖动调整连线走向':segment?'拖动调整后半段连线':'拖动调整前半段连线';
+      const part=segment===undefined?{}:{'data-route-segment':segment};
+      this.endpointLayer.append(element('g',{'data-edge':edge.id,...part,class:'edge-bend','aria-label':title.textContent,'pointer-events':'all'},[
         element('circle',{cx:x,cy:y,r:10/zoom,fill:'transparent'}),
         element('rect',{x:x-4/zoom,y:y-4/zoom,width:8/zoom,height:8/zoom,rx:1/zoom,fill:'#fff',stroke:'#258374','stroke-width':1.5/zoom,transform:`rotate(45 ${x} ${y})`}),title,
       ]));
@@ -579,7 +584,7 @@ export class GraphCanvas {
         const edge=this.edgesById.get(ed.dataset.edge);
         const geometry=edge&&!edge.collectionBoundary&&edgeGeometry(edge,this.nodesById,this.edgeElements.get(edge.id)?.lane||0);
         if(geometry){
-          this.gesture={type:'route',edgeId:edge.id,screen,...beginEdgeRoute(edge,geometry,pos,this.edgeElements.get(edge.id)?.path),patch:null};
+          this.gesture={type:'route',edgeId:edge.id,screen,...beginEdgeRoute(edge,geometry,pos,this.edgeElements.get(edge.id)?.path,ed.dataset.routeSegment),patch:null};
         }
       }
     }

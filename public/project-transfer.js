@@ -1,3 +1,4 @@
+import {modelNoteMedia} from './core/model-notes.js';
 import { APP_VERSION } from './core/app-version.js';
 import {validateProject} from './core/operations.js';
 import {compactProject} from './core/resources.js';
@@ -25,6 +26,7 @@ function collectProjectMedia(project) {
  const rich = new Set(smartTableMediaReferences(project)), urls = new Set(rich);
  for (const block of contentBlocks(project)) {
   if (block.url) urls.add(block.url);
+  for (const file of modelNoteMedia(block)) urls.add(file.url);
   if (['markdown', 'callout'].includes(block.type)) for (const url of markdownDestinations(block.content)) urls.add(url);
  }
  return { rich, urls };
@@ -37,7 +39,12 @@ export function rewriteProjectMedia(project,mapping,ids=new Map(),{richText=true
  rewriteArchivedRenderingIds(next,ids);
  rewriteMaterialResourceIds(next,ids);
  rewriteBoardAssetIds(next,ids);
- for(const block of contentBlocks(next)){if(mapping.has(block.url))block.url=mapping.get(block.url);if(['markdown','callout'].includes(block.type))block.content=rewriteMarkdownDestinations(block.content,mapping);if(ids.has(block.assetId))block.assetId=ids.get(block.assetId);}
+ for(const block of contentBlocks(next)){
+  if (mapping.has(block.url)) block.url = mapping.get(block.url);
+  for (const file of modelNoteMedia(block)) if (mapping.has(file.url)) file.url = mapping.get(file.url);
+  if (['markdown','callout'].includes(block.type)) block.content=rewriteMarkdownDestinations(block.content,mapping);
+  if (ids.has(block.assetId)) block.assetId=ids.get(block.assetId);
+ }
  return next;
 }
 function checkAsset(asset){if(!ASSET.test(asset.id)||!isProjectAssetMime(asset.mime)||!(asset.blob instanceof Blob)||!isProjectAssetSize(asset.mime,asset.blob.size)||asset.size!==asset.blob.size)bad('媒体名称、格式或大小无效');if(typeof asset.name!=='string'||!asset.name.trim()||asset.name.length>255||/[/\\\x00-\x1f\x7f]/.test(asset.name))bad('媒体文件名无效');}

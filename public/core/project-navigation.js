@@ -83,3 +83,25 @@ export function pageTreeRows(project, collapsed=new Set()) {
   const visit=(parentId,depth)=>{for(const page of listChildren(project,parentId)){const children=listChildren(project,page.id);rows.push({page,depth,hasChildren:children.length>0,open:!collapsed.has(page.id)});if(!collapsed.has(page.id))visit(page.id,depth+1);}};
   visit(null,0);return rows;
 }
+
+// Translate a visible row into a stable sibling anchor. The server moves the
+// page once, keeping the IDs and parent links of the subtree intact.
+export function pageTreeMove(project, pageId, targetId, position) {
+  const pages = new Map(project.pages.map(page => [page.id,page]));
+  if (!['before','after','inside','root'].includes(position)) return null;
+  const source = pages.get(pageId), target = pages.get(targetId);
+  if (!source || source.archived || pageId === targetId) return null;
+  if (position !== 'root' && (!target || target.archived)) return null;
+  const parentId = position === 'root' ? null : position === 'inside' ? target.id : target.parentId;
+  for (let id = parentId; id; id = pages.get(id).parentId) {
+    if (id === pageId || !pages.has(id) || pages.get(id).archived) return null;
+  }
+  const siblings = listChildren(project, parentId);
+  const index = siblings.findIndex(item => item.id === pageId);
+  if (index >= 0) siblings.splice(index, 1);
+  let at = siblings.length;
+  if (position === 'before' || position === 'after')
+    at = siblings.findIndex(item => item.id === targetId) + Number(position === 'after');
+  if (at === index) return null;
+  return {kind:'page:move',pageId,parentId,beforeId:siblings[at]?.id ?? null};
+}

@@ -9744,3 +9744,63 @@ test('contact autosave waits for a second directory selection and then persists 
   for (let i=0; i<40 && !await evaluate('persisted.length'); i++) await new Promise(resolve=>setTimeout(resolve,30));
   assert.deepEqual(await evaluate('persisted.map(doc=>doc.tables[0].records.slice(0,2).map(record=>record.values.owner[0].id))'),[['local',id]]);
 });
+
+test('grid header drag reorders only this view, keeps hidden fields and supports undo, cancel and reload', {skip:!executable,timeout:60000},async t=>{
+  const {evaluate,send}=await setup(t);
+  await evaluate("(()=>{sample.tables[0].views[0].options.hiddenFieldIds=['start'];return reopen()})()");
+  const header=id=>'[data-smart-grid] thead th[data-field-id="'+id+'"]';
+  const point=(id,ratio)=>evaluate(`(()=>{const r=document.querySelector('${header(id)}').getBoundingClientRect();return {x:r.x+r.width*${ratio},y:r.y+r.height*.5}})()`);
+  const order=()=>evaluate("Array.from(document.querySelectorAll('[data-smart-grid] thead th[data-field-id]'),el=>el.dataset.fieldId)");
+  const mouse=(type,p)=>send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,buttons:type==='mouseReleased'?0:1,...p});
+  async function drag(id,to,ratio,interrupt){
+    const from=await point(id,.3),dest=await point(to,ratio);
+    await mouse('mousePressed',from);
+    await mouse('mouseMoved',dest);
+    if(interrupt)await interrupt();
+    await mouse('mouseReleased',dest);
+    assert.equal(await evaluate("!!document.querySelector('[data-column-drop],[data-column-moving],[data-panel-form],.smart-field-popover')"),false);
+  }
+  const original=await evaluate('editor.getDocument()');
+  await drag('status','end',.75);
+  assert.deepEqual(await order(),['title','amount','end','status']);
+  assert.equal(await evaluate('editor.isDirty()'),true);
+  await evaluate("document.querySelector('[data-action=undo]').click()");
+  assert.deepEqual(await evaluate('editor.getDocument()'),original);
+  await drag('end','title',.2,async()=>{
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',windowsVirtualKeyCode:27});
+  });
+  await drag('end','title',.2,()=>evaluate('(editor.setEditable(false),editor.setEditable(true))'));
+  assert.deepEqual(await evaluate('editor.getDocument()'),original);
+  await drag('end','title',.2);
+  assert.deepEqual(await order(),['end','title','status','amount']);
+  await evaluate('editor.save()');
+  await evaluate('reopen()');
+  assert.deepEqual(await order(),['end','title','status','amount']);
+  const table=await evaluate('editor.getDocument().tables[0]');
+  assert.deepEqual(table.fields,original.tables[0].fields);
+  assert.deepEqual(table.records,original.tables[0].records);
+  assert.deepEqual(table.views.slice(1),original.tables[0].views.slice(1));
+  assert.deepEqual(table.views[0].options.hiddenFieldIds,['start']);
+  await evaluate('editor.setEditable(false)');
+  await drag('amount','title',.2);
+  assert.deepEqual(await order(),['end','title','status','amount']);
+});
+
+test('grid header drag handles grouped columns by touch and leaves single click editing intact', {skip:!executable,timeout:60000},async t=>{
+  const {evaluate,send}=await setup(t);
+  await evaluate("(()=>{sample.tables[0].views[0].options.fieldGroups=[{id:'numbers',title:'进展',fieldIds:['status','amount']}];return reopen()})()");
+  const point=id=>evaluate(`(()=>{const r=document.querySelector('th[data-field-id="${id}"] [data-action=field-edit]').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+  await send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const from=await point('amount'), to=await point('status');
+  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[from]});
+  await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[to]});
+  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  assert.deepEqual(await evaluate('editor.getDocument().tables[0].views[0].options.fieldGroups[0].fieldIds'),['amount','status']);
+  assert.equal(await evaluate("!!document.querySelector('[data-panel-form]')"),false);
+  await send('Emulation.setTouchEmulationEnabled',{enabled:false});
+  const click=await point('amount');
+  for (const type of ['mousePressed','mouseReleased']) await send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...click});
+  assert.equal(await evaluate("!!document.querySelector('[data-panel-form]')"),true);
+});

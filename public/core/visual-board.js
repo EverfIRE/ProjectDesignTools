@@ -299,7 +299,7 @@ export const VISUAL_BOARD_SCHEMA = {type: 'object', additionalProperties: false,
         ...Object.fromEntries(Object.entries(edgeChoices).map(([key, values]) => [key, {type: 'string', enum: values}])),
         bend: {oneOf: [edgePoint, {type: 'null'}]},
         waypoints: {type: 'array', maxItems: EDGE_WAYPOINT_LIMIT, items: edgePoint},
-        curveControls: {oneOf: [{type: 'array', minItems: 2, maxItems: 2, items: edgePoint}, {type: 'null'}]}}},
+        curveControls: {oneOf: [{type: 'array', minItems: 2, maxItems: 2, items: edgePoint}, {type: 'array', minItems: 5, maxItems: 5, items: edgePoint}, {type: 'null'}]}}},
     {...boardElement(['id','kind','x','y','w','h','url']), properties: {...boardElement().properties, kind: {const:'videoLink'},
       url: {type:'string', maxLength:VIDEO_URL_LIMIT, description:'HTTP(S) 视频直链、哔哩哔哩、YouTube 或 Vimeo 视频地址'}}},
   ]}}}};

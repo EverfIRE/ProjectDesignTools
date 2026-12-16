@@ -56,7 +56,9 @@ export function changeGridFieldMembership(table, options, ids, target, create) {
 export function dragGridFieldLayout(table, options, source, target, position) {
   const layout = gridFieldGroupLayout(table, options);
   const from = locate(layout, source), to = locate(layout, target);
-  if (!from || !to || source.fieldId === table.fields[0]?.id) return null;
+  if (!from || !to) return null;
+  // The primary column can change its display position, never its membership.
+  if (source.fieldId === table.fields[0]?.id && to.id && (target.fieldId || position === 'into')) return null;
   if (source.groupId) {
     if (from === to) return null;
     layout.splice(layout.indexOf(from), 1);

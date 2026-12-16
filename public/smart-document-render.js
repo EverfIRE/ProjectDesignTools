@@ -965,7 +965,8 @@ function renderGrid(projection, context) {
     const menu = context.preview ? '' : button('field-menu', '⌄', `class="sd-field-menu-button" ${fieldAttr} aria-haspopup="menu" aria-label="${esc(field.title)}的字段操作"`);
     const handle = editable ? `<span class="sd-column-resize" data-resize-field="${esc(field.id)}" data-grid-column="${i + 1}" data-start-width="${width}" title="拖动调整列宽"></span>` : '';
     const selected = context.selectedGridFields?.has(field.id) ? ' data-field-selected' : '';
-    return `<th scope="col" ${fieldAttr}${span}${selected}${sourceDeleted ? ' data-smart-source-deleted' : ''}${color ? ' data-header-colored' : ''}${cellAttributes(i, stripeStyle(color))}>${content}${fieldDescriptionMarkup(field)}${menu}${handle}</th>`;
+    const movable = editable ? ' data-move-column' : '';
+    return `<th scope="col" ${fieldAttr}${span}${selected}${movable}${sourceDeleted ? ' data-smart-source-deleted' : ''}${color ? ' data-header-colored' : ''}${cellAttributes(i, stripeStyle(color))}>${content}${fieldDescriptionMarkup(field)}${menu}${handle}</th>`;
   };
   const firstHeaders = [], memberHeaders = [];
   for (const { group, start, end } of sections) {

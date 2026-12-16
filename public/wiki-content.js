@@ -1,3 +1,4 @@
+import {inlineVideo,mountInlineVideos} from './inline-video.js';
 import {mountModelViews} from './model-view.js';
 import {mermaidTask} from './mermaid-theme.js';
 import { BLOCK_TYPES } from './core/block-types.js';
@@ -53,7 +54,14 @@ export function renderBlock(block,project,{editable=false,prefix='page',editCapt
     </div>${caption}</figure>`:`<div class="media-placeholder">${icon('cube',28)}<strong>${editable?'添加 FBX / OBJ / Maya':'尚未添加三维模型'}</strong>${editable?`<button class="button outline small" data-media-block="${esc(block.id)}">上传或选择模型</button>`:''}</div>`;
    break;
   }
-  case 'image':case 'video':{const src=renderedMediaURL(safeUrl(block.url,{image:true}));html=src?`<figure class="media-figure">${block.type==='image'?`<img${inertMedia?' inert':''} src="${esc(src)}" alt="${esc(block.alt||block.caption||'页面图片')}" loading="lazy" data-lightbox="${esc(block.id)}">`:`<video${inertMedia?' inert':''} src="${esc(src)}" controls preload="metadata" playsinline aria-label="${esc(block.caption||'页面视频')}"></video>`}${caption}</figure>`:`<div class="media-placeholder">${icon(block.type==='image'?'image':'video',28)}<strong>${editable?'添加'+(block.type==='image'?'图片或 GIF':'视频'):'尚未添加媒体'}</strong>${editable?`<button class="button outline small" data-media-block="${esc(block.id)}">上传或选择媒体</button>`:''}</div>`;break;}
+  case 'image':case 'video':{
+   const image=block.type==='image';
+   const src=renderedMediaURL(safeUrl(block.url,{image:true}));
+   const player=image?`<img${inertMedia?' inert':''} src="${esc(src)}" alt="${esc(block.alt||block.caption||'页面图片')}" loading="lazy" data-lightbox="${esc(block.id)}">`:inlineVideo(block,inertMedia);
+   html=src?`<figure class="media-figure">${player}${caption}</figure>`
+    :`<div class="media-placeholder">${icon(block.type,28)}<strong>${editable?'添加'+(image?'图片或 GIF':'视频'):'尚未添加媒体'}</strong>${editable?`<button class="button outline small" data-media-block="${esc(block.id)}">上传或选择媒体</button>`:''}</div>`;
+   break;
+  }
   case 'diagram':{const doc=project.documents.find(d=>d.id===block.docId);const source=block.content||doc?.source;html=`<div class="diagram-card" ${doc?`data-diagram-doc="${esc(doc.id)}" title="${editCaption?'双击画布或标题栏打开关系图':'双击画布、标题栏或说明区打开关系图'}"`:''}><div class="diagram-header">${icon('nodes',15)}<strong>${esc(doc?.name||'Mermaid 图表')}</strong><span class="diagram-actions"><button data-expand-diagram="${esc(block.id)}">放大查看</button>${doc&&editable?`<a href="/graph.html?doc=${encodeURIComponent(doc.id)}" data-graph-link="${esc(doc.id)}">编辑图表 ${icon('external',11)}</a>`:''}</span></div>${doc?.mode==='graph'?`<div class="embedded-graph">${graphSVG(doc.graph)}</div>`:source?`<pre class="wiki-mermaid"><code>${esc(source)}</code></pre>`:`<div class="media-placeholder">${icon('nodes',26)}<span>请选择项目中的图表</span>${editable?`<button class="button outline small" data-diagram-block="${esc(block.id)}">选择图表</button>`:''}</div>`}${block.caption?`<div class="media-figure">${caption}</div>`:''}</div>`;break;}
   case 'spreadsheet':html=renderSpreadsheet(block.workbook,{editable,blockId:block.id,viewId:block.viewId});break;
   case 'smartTable':html=renderSmartDocument(setSmartRelationSources(block.smartTable,id=>resolveProjectSmartRelationSource(project,id)),{editable,blockId:block.id,viewId:block.viewId});break;
@@ -110,6 +118,7 @@ export function hydrateMermaids(root){
 }
 
 export function mountInteractiveBlocks(root,{editable=false,onEdit,resolveResource,spreadsheetContext,resolveRelationSource,personInfoReader,readPersonInfoDocument,resolvePersonInfoRelationSource,wpsRelationContext,workbookPreview,documentPreview,initialSelection,readSavedBlockSource,readPrintDocument,readPrintActorName,getAssetSession}={}){
+ const cleanupVideos=mountInlineVideos(root,spreadsheetContext);
  const cleanupModels=mountModelViews(root,getAssetSession,spreadsheetContext);
  const cleanupWebGL=mountWebGLViews(root,{getAssetSession});
  const cleanupSheets=mountSpreadsheetViews(root,{onEdit:editable?onEdit:undefined,resolveResource,spreadsheetContext});
@@ -144,7 +153,7 @@ export function mountInteractiveBlocks(root,{editable=false,onEdit,resolveResour
  });
  const relationsReady=relations?.refresh();
  const cleanupPlots=mountPlotViews(root,{editable,onEdit:editable?onEdit:undefined});
- const cleanup=()=>{relations?.destroy();cleanupModels();cleanupWebGL?.();cleanupSheets?.();cleanupSmart?.();cleanupPlots?.();};
+ const cleanup=()=>{relations?.destroy();cleanupVideos();cleanupModels();cleanupWebGL?.();cleanupSheets?.();cleanupSmart?.();cleanupPlots?.();};
  cleanup.refreshPersonInfo=cleanupSmart.refreshPersonInfo;
  cleanup.refreshAttachmentAccess=cleanupSmart.refreshAttachmentAccess;
  cleanup.refreshRelationSources=()=>{cleanupSmart.refreshViewer();return relations?.refresh();};

@@ -210,6 +210,16 @@ export function routeGeometry(edge,base){
     return {...base,points,d:points.map((p,i)=>`${i?'L':'M'} ${p.x} ${p.y}`).join(' '),label:middle,bounds:pointBounds(points)};
   }
   if(edge.curveControls&&edge.lineType!=='straight'){
+    if(edge.curveControls.length===5){
+      const [first,before,middle,after,last]=edge.curveControls;
+      const join=offsetPoint(center,middle,1);
+      const curves=[
+        [start,offsetPoint(start,first,1),offsetPoint(join,before,1),join],
+        [join,offsetPoint(join,after,1),offsetPoint(end,last,1),end]
+      ];
+      const d=cubicPath(...curves[0])+' C '+curves[1].slice(1).map(p=>p.x+' '+p.y).join(' ');
+      return {...base,curve:null,points:null,curves,d,label:join,bounds:pointBounds(curves.flat())};
+    }
     const [first,second]=edge.curveControls;
     const curve=[start,offsetPoint(start,first,1),offsetPoint(end,second,1),end];
     return {...base,d:cubicPath(...curve),curve,label:cubicMiddle(...curve),bounds:pointBounds(curve)};
@@ -232,15 +242,92 @@ export function routeGeometry(edge,base){
 
 export {box, center, clamp, pointBounds, PORTS, explicitPort, portPoint, offsetPoint, nearestPort, cubicPath, flattenCubic, splitCubic};
 
-export function beginEdgeRoute(edge,geometry,pos,path){
-  const curve=['polyline','straight'].includes(edge.lineType)?null:globalCurve(geometry,path);
-  return {curve,t:curve&&nearestCurveParameter(curve,pos)};
+function curveHalves(geometry){
+  if(geometry.curves?.length===2)return geometry.curves;
+  if(geometry.curve&&!geometry.points)return splitCubic(geometry.curve);
+  return null;
+}
+
+function routeKnots(edge,geometry){
+  const {start,end,label,points}=geometry;
+  if(edge.waypoints?.length>=2&&(edge.lineType==='polyline'||edge.lineType!=='straight'&&!edge.curveControls)){
+    const center=mixPoint(start,end,.5);
+    return edge.waypoints.map(p=>offsetPoint(center,p,1));
+  }
+  if(!points)return null;
+  // Keep a pre-existing elbow when the first grip is moved.
+  const elbow=(p,q)=>p&&Math.hypot(p.x-label.x,p.y-label.y)>1?p:mixPoint(q,label,.5);
+  return [elbow(points.length===4&&points[1],start),label,elbow(points.length===4&&points[2],end)];
+}
+
+export function routeHandles(edge,geometry,zoom){
+  const knots=routeKnots(edge,geometry);
+  const halves=curveHalves(geometry);
+  const grips=knots?[knots[0],knots.at(-1)]:halves?.map(curve=>cubicMiddle(...curve))??[];
+  return grips.map((point,segment)=>({...point,segment}))
+    .filter(p=>[geometry.start,geometry.end,geometry.label].every(q=>Math.hypot(p.x-q.x,p.y-q.y)*zoom>=14));
+}
+
+// The middle remains a whole-route grip. Away from it, drag only the
+// picked half. A first edit splits an existing cubic exactly at t = 1/2.
+export function beginEdgeRoute(edge,geometry,pos,path,segment){
+  const knots=routeKnots(edge,geometry);
+  if(knots&&segment!==undefined)return {knots,knot:Number(segment)===0?0:knots.length-1};
+  if(['polyline','straight'].includes(edge.lineType)){
+    if(edge.lineType==='polyline'&&edge.waypoints?.length===3&&edge.bend)return {knots,knot:1};
+    return {};
+  }
+  const halves=curveHalves(geometry);
+  if(halves){
+    const join=halves[0][3];
+    const hits=halves.map((curve,index)=>{
+      const t=nearestCurveParameter(curve,pos);
+      const point=splitCubic(curve,t)[0][3];
+      return {segment:index,t,distance:Math.hypot(point.x-pos.x,point.y-pos.y)};
+    });
+    const hit=hits[segment]??(hits[0].distance<=hits[1].distance?hits[0]:hits[1]);
+    const atJoin=hit.segment===0?hit.t>=.9:hit.t<=.1;
+    if(segment!==undefined||!atJoin)return {halves,segment:hit.segment,t:hit.t};
+    if(edge.curveControls?.length===5)return {join};
+  }
+  const curve=globalCurve(geometry,path);
+  return {curve,t:nearestCurveParameter(curve,pos)};
+}
+
+function relativePoint(p,origin){
+  const offset=axis=>clamp(p[axis]-origin[axis],-EDGE_BEND_LIMIT,EDGE_BEND_LIMIT);
+  return {x:offset('x'),y:offset('y')};
 }
 
 export function edgeRoutePatch(edge,geometry,gesture,pos){
   const center=mixPoint(geometry.start,geometry.end,.5);
   const offset=axis=>clamp(Math.round(pos[axis]-center[axis]),-EDGE_BEND_LIMIT,EDGE_BEND_LIMIT);
   const point={x:offset('x'),y:offset('y')};
+  if(gesture.knots){
+    const waypoints=gesture.knots.map(p=>relativePoint(p,center));
+    waypoints[gesture.knot]=point;
+    const lineType=edge.lineType==='straight'?'polyline':edge.lineType;
+    const bend=lineType==='polyline'&&waypoints.length===3?waypoints[1]:edge.bend??null;
+    return {waypoints,bend,curveControls:null,...(lineType&&{lineType})};
+  }
+  if(gesture.join||gesture.halves){
+    // Symmetric offsets let reversing the edge reverse the five values.
+    // The two inner controls follow the join when either endpoint moves.
+    let controls=edge.curveControls?.slice();
+    if(gesture.join)controls[2]=relativePoint(pos,center);
+    else{
+      const [left,right]=gesture.halves,join=left[3];
+      const middle=relativePoint(join,mixPoint(left[0],right[3],.5));
+      controls=[relativePoint(left[1],left[0]),relativePoint(left[2],join),middle,
+        relativePoint(right[1],join),relativePoint(right[2],right[3])];
+      const shifted=offsetPoint(center,middle,1);
+      const [start,end]=gesture.segment?[shifted,geometry.end]:[geometry.start,shifted];
+      const i=gesture.segment*3;
+      const curve=[start,offsetPoint(start,controls[i],1),offsetPoint(end,controls[i+1],1),end];
+      controls.splice(i,2,...dragCurveControls(curve,gesture.t,pos));
+    }
+    return {curveControls:controls,waypoints:[],bend:null};
+  }
   if(gesture.curve){
     const [,first,second]=gesture.curve,[start,end]=[gesture.curve[0],gesture.curve[3]];
     const current=[geometry.start,{x:first.x+geometry.start.x-start.x,y:first.y+geometry.start.y-start.y},

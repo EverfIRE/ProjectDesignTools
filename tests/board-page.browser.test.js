@@ -524,6 +524,15 @@ test('board link handles, label, styles and focus on selected content survive sa
   const curved = (await persisted('els[3].curveControls?.length === 2 && els[3].label === "依赖"'))[3];
   assert.deepEqual([curved.style,curved.direction,curved.stroke],['dashed','both','#cc1122']);
   await tool('reset-edge');
+  await drag({x:x-79,y},{x:x-79,y:y-60});
+  const firstHalf = (await persisted('els[3].curveControls?.length === 5'))[3].curveControls;
+  await drag({x:x+79,y},{x:x+79,y:y+65});
+  const secondHalf = (await persisted('els[3].curveControls?.[4]?.y > 0'))[3].curveControls;
+  assert.deepEqual(firstHalf.slice(0,3),secondHalf.slice(0,3));
+  assert.notDeepEqual(firstHalf.slice(3),secondHalf.slice(3));
+  await tool('undo');
+  assert.deepEqual((await persisted('els[3].curveControls?.[4]?.y === 0'))[3].curveControls,firstHalf);
+  await tool('reset-edge');
   await format('lineType','straight');
   await drag({x,y},{x,y:y+110});
   await persisted('els[3].lineType==="polyline"&&els[3].bend?.y===110');
@@ -812,4 +821,56 @@ test('board text and notes retain inline styling, mixed multi-selection and keyb
   await drag(first);await drag(first,first,2);
   await b.wait("document.activeElement.matches('.board-edit-input')");
   assert.equal(await b.evaluate('document.activeElement.style.fontWeight'),'700');
+});
+
+test('ordinary pages accept pasted and modal video links, save direct playback and resume a platform player',
+  {skip:!executable,timeout:60000},async t=>{
+  const b=await launch(t);
+  const media='https://media.example.test/review.webm';
+  const player='https://www.youtube-nocookie.com';
+  const body=await b.evaluate('(async()=>{const data=await ('+recordWebM.toString()+')(true);return btoa(String.fromCharCode(...new Uint8Array(await new Blob(data).arrayBuffer())))})()');
+  const mock=Buffer.from('<script>parent.postMessage({event:"infoDelivery",info:{currentTime:37}}, "*")</script>').toString('base64');
+  t.after(b.cdp.on('Fetch.requestPaused',({requestId,request},id)=>{
+    if(id!==b.sessionId)return;
+    const direct=request.url.startsWith(media);
+    const bytes=Buffer.from(body,'base64');
+    const start=Number(/^bytes=(\d+)/.exec(request.headers.Range)?.[1]||0);
+    const response=direct?{responseCode:206,body:bytes.subarray(start).toString('base64'),responseHeaders:[
+      {name:'Content-Type',value:'video/webm'},{name:'Accept-Ranges',value:'bytes'},
+      {name:'Content-Range',value:'bytes '+start+'-'+(bytes.length-1)+'/'+bytes.length},
+      {name:'Content-Length',value:String(bytes.length-start)}
+    ]}:{responseCode:200,body:mock,responseHeaders:[{name:'Content-Type',value:'text/html'}]};
+    b.send('Fetch.fulfillRequest',{requestId,...response}).catch(()=>{});
+  }));
+  await b.send('Fetch.enable',{patterns:[{urlPattern:media+'*'},{urlPattern:player+'/*'}]});
+  await b.evaluate("WenShu.call('page.create',{title:'视频',id:'clips'},{expectedRevision:WenShu.state().revision})");
+  await b.evaluate("WenShu.call('ui.navigate',{route:'page',pageId:'clips'})");
+  await b.evaluate("WenShu.call('ui.mode.set',{mode:'edit'})");
+  const paste=url=>b.evaluate('(()=>{const dt=new DataTransfer();dt.setData("text/plain",'+JSON.stringify(url)+');return document.body.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:dt}))})()');
+  assert.equal(await paste('https://example.test/unknown'),true);
+  assert.equal(await paste(media+'?t=0.2'),false);
+  const video="document.querySelector('.inline-video video')";
+  await b.wait(video+'?.readyState>=1');
+  await b.evaluate(video+'.muted=true;'+video+'.play()');
+  await b.wait(video+'.currentTime>0.55');
+  await b.evaluate(video+'.pause()');
+  const position=await b.evaluate(video+'.currentTime');
+  await b.evaluate("document.querySelector('[data-component-type=video]').click()");
+  await b.wait("document.querySelector('.media-placeholder')&&document.querySelector('[data-media-block]')");
+  await b.evaluate("if(!document.querySelector('#media-url'))Array.from(document.querySelectorAll('[data-media-block]')).at(-1).click()");
+  await b.evaluate("document.querySelector('#media-url').value='https://youtu.be/abcdefghijk?t=14';document.querySelector('#use-media-url').click()");
+  const button="document.querySelector('.inline-video [data-play-platform]')";
+  const frame="document.querySelector('.inline-video iframe')";
+  await b.wait(button);
+  assert.equal(await b.evaluate('!!'+frame),false);
+  await b.evaluate(button+'.click()');
+  await b.wait(frame+'?.src.includes("start=14")');
+  await b.wait("Object.keys(localStorage).some(k=>k.startsWith('linkweave:video-progress:')&&JSON.parse(localStorage.getItem(k)).some(r=>r.time===37))");
+  await b.reload();
+  await b.wait(video+'?.readyState>=2&&'+video+'.currentTime>0.4');
+  assert.ok(Math.abs(await b.evaluate(video+'.currentTime')-position)<.15);
+  await b.wait(button+'?.textContent.includes("0:37")');
+  await b.evaluate(button+'.click()');
+  await b.wait(frame+'?.src.includes("start=37")');
+  assert.equal(await b.evaluate(frame+'.sandbox.contains("allow-scripts")'),true);
 });

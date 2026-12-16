@@ -1,3 +1,4 @@
+import {editingGuide} from '../public/core/editing-guide.js';
 import { compileAction, querySmartTable, SMART_TABLE_QUERY_SCHEMA } from './automation-actions.js';
 import { aiActions, contentTypes, isObject, objectSchema as object, validateAiAction } from './ai-action-policy.js';
 import { parseProjectLink } from '../public/core/project-link.js';
@@ -24,7 +25,7 @@ const readFormat = { enum:['summary','json'] };
 const tableQuery = structuredClone(SMART_TABLE_QUERY_SCHEMA);
 for (const schema of [tableQuery,...(tableQuery.anyOf ?? [])]) schema.properties.limit.maximum = 30;
 const tools = [
-  { name:'project_context', description:'读取已授权项目及页面、图表和独立资料的索引', inputSchema:object({ offset:revision }) },
+  { name:'project_context', description:'编辑前读取项目层级、共享资料索引与排版建议 editingGuide', inputSchema:object({ offset:revision }) },
   { name:'resolve_link', description:'在已授权项目中查找项目链接指向的内容', inputSchema:object({ link:string(4096) }, ['link']) },
   { name:'search_pages', description:'在当前项目搜索活动页面', inputSchema:object({ query:string(200), offset:revision }, ['query']) },
   { name:'read_home', description:'分页读取项目首页模块与布局。format=json 分段读取完整首页或指定 moduleId 的模块', inputSchema:object({ moduleId:identifier, offset:revision, format:readFormat }) },
@@ -221,7 +222,7 @@ export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
     if (!preview) return result;
     const id = aiId('ap'), expiresAt = Math.min(grant.expiresAt, Date.now() + PLAN_MS);
     plans.set(id, { grantId:grant.id, revision:result.revision, expiresAt, prepared:frozen.prepared }, frozen.bytes);
-    return { projectId:result.projectId, revision:result.revision, planId:id, expiresAt:new Date(expiresAt).toISOString(), result:result.result };
+    return { projectId:result.projectId, revision:result.revision, editingGuide:result.editingGuide, planId:id, expiresAt:new Date(expiresAt).toISOString(), result:result.result };
   }
 
   function list(auth) { return tools.filter(tool => auth.grant.scope.includes(AI_EDIT) || !editTools.has(tool.name)); }
@@ -246,7 +247,7 @@ export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
       case 'project_context': {
         check(input, ['offset']);
         const start = offset(input.offset);
-        result = { name:project.name, home:{title:project.home.title,moduleCount:project.home.modules.length},
+        result = { editingGuide:editingGuide(project), name:project.name, home:{title:project.home.title,moduleCount:project.home.modules.length},
           pages:paginate(project.pages.filter(page => !page.archived).map(pageInfo), start),
           documents:paginate(project.documents.map(diagramInfo), start), resources:paginate((project.resources ?? []).map(resourceInfo), start) };
         break;

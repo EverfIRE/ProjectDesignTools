@@ -1,11 +1,14 @@
+import {parseBoardVideo} from './board-video.js';
+import {safeUrl} from './wiki-url.js';
+
 // Store vector strokes in the original projection, not screenshots or triangle
 // indices. A file digest keeps notes valid across ZIP imports and ID remapping.
-export const NOTE_LIMITS = Object.freeze({notes:80, strokes:24, points:2048, text:1000});
+export const NOTE_LIMITS = Object.freeze({notes:80, strokes:24, points:2048, text:1000, attachments:8});
 const id = {type:'string',pattern:'^[A-Za-z_][A-Za-z0-9_-]{0,63}$',maxLength:64};
 const number = (minimum,maximum)=>({type:'number',minimum,maximum});
 const vector = (n,min,max)=>({type:'array',minItems:n,maxItems:n,items:number(min,max)});
 const object = properties=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
-const stroke = object({tool:{enum:['brush','box']},width:number(.001,.5),
+const stroke = object({tool:{enum:['brush','box','bubble']},width:number(.001,.5),
   points:{type:'array',minItems:1,maxItems:NOTE_LIMITS.points,items:vector(2,0,1)}});
 const text={type:'string',minLength:1,maxLength:NOTE_LIMITS.text};
 const camera=object({eye:vector(3,-10000,10000),target:vector(3,-10000,10000),aspect:number(.001,1000)});
@@ -16,14 +19,22 @@ export const MODEL_MARK_SCHEMA=object({
   id, text, hash:{type:'string',pattern:'^[a-f0-9]{64}$'}, camera,
   strokes:{type:'array',minItems:1,maxItems:NOTE_LIMITS.strokes,items:stroke}
 });
+const attachments={type:'array',maxItems:NOTE_LIMITS.attachments,items:object({
+  type:{enum:['image','video']},url:{type:'string',maxLength:4096},name:{type:'string',minLength:1,maxLength:255}
+})};
 const actor={type:'string',maxLength:48},date={type:'string',maxLength:40,format:'date-time'};
 const version={type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER};
 export const MODEL_NOTES_SCHEMA={type:'array',maxItems:NOTE_LIMITS.notes,items:object({
   ...MODEL_MARK_SCHEMA.properties,version,done:{type:'boolean'},author:actor,createdAt:date,updatedBy:actor,updatedAt:date
 })};
+// Optional on legacy notes and edits. Omitting attachments preserves them.
+MODEL_MARK_SCHEMA.properties.attachments=attachments;
+MODEL_NOTES_SCHEMA.items.properties.attachments=attachments;
+const editNote=object({action:{const:'edit'},id,version,text});
+editNote.properties.attachments=attachments;
 export const MODEL_NOTE_EDIT_SCHEMA={oneOf:[
   object({action:{const:'add'},note:MODEL_MARK_SCHEMA}),
-  object({action:{const:'edit'},id,version,text}),
+  editNote,
   object({action:{const:'resolve'},id,version,done:{type:'boolean'}}),
   object({action:{const:'remove'},id,version})
 ]};
@@ -40,6 +51,27 @@ function message(text){
   requireValue(typeof text==='string'&&text.trim()&&text.length<=NOTE_LIMITS.text,'请填写 1–1,000 字的修改意见。');
   return text.trim();
 }
+const ownedMedia=/^(?:local-asset:|\/api\/projects\/[A-Za-z_][A-Za-z0-9_-]{0,63}\/assets\/)a_[a-f0-9]{32}$/;
+export function normalizeNoteAttachments(items){
+  requireValue(Array.isArray(items)&&items.length<=NOTE_LIMITS.attachments,'每条批注最多添加 8 个附件。');
+  return items.map(item=>{
+    const {type,url,name}=item??{};
+    requireValue(['image','video'].includes(type)&&typeof name==='string'&&name.trim()&&name.length<=255,'批注附件格式无效。');
+    requireValue(typeof url==='string'&&url&&safeUrl(url,{image:true})===url&&
+      (ownedMedia.test(url)||type==='video'&&parseBoardVideo(url)),'请使用项目图片、项目视频或受支持的视频链接。');
+    return {type,url,name:name.trim()};
+  });
+}
+
+export function* modelNoteMedia(block){
+  if(block.type==='model')for(const note of block.modelNotes??[])yield* note.attachments??[];
+}
+
+export function* projectNoteFiles(project){
+  for(const page of project.pages??[])for(const block of page.blocks??[])if(block.modelNotes)yield* modelNoteMedia(block);
+  for(const module of project.home?.modules??[])if(module.block?.modelNotes)yield* modelNoteMedia(module.block);
+}
+
 function mark(raw){
   requireValue(validId(raw?.id)&&typeof raw.hash==='string'&&/^[a-f0-9]{64}$/.test(raw.hash));
   const {eye,target,aspect}=raw.camera??{};
@@ -54,15 +86,17 @@ function mark(raw){
   requireValue(Array.isArray(raw.strokes)&&raw.strokes.length>0&&raw.strokes.length<=NOTE_LIMITS.strokes,'每条意见可标注 1–24 笔。');
   let total=0;
   const strokes=raw.strokes.map(line=>{
-    requireValue(['brush','box'].includes(line?.tool)&&isNumber(line.width,.001,.5));
+    requireValue(['brush','box','bubble'].includes(line?.tool)&&isNumber(line.width,.001,.5));
     requireValue(Array.isArray(line.points)&&line.points.length>0);
     total+=line.points.length;
     requireValue(total<=NOTE_LIMITS.points,'单条批注的轨迹过长，请拆分提交。');
     const points=line.points.map(p=>coords(p,2,0,1));
+    if(line.tool==='bubble')requireValue(points.length===1,'气泡需要一个锚点。');
     if(line.tool==='box')requireValue(points.length===2&&points[0][0]!==points[1][0]&&points[0][1]!==points[1][1],'请拖动框选出需要修改的区域。');
     return {tool:line.tool,width:line.width,points};
   });
-  return {id:raw.id,text:message(raw.text),hash:raw.hash,camera,strokes};
+  const files=raw.attachments===undefined?[]:normalizeNoteAttachments(raw.attachments);
+  return {id:raw.id,text:message(raw.text),hash:raw.hash,camera,strokes,...(files.length&&{attachments:files})};
 }
 export function normalizeModelNotes(list){
   requireValue(Array.isArray(list)&&list.length<=NOTE_LIMITS.notes,'每个模型组件最多保存 80 条批注。');
@@ -108,5 +142,11 @@ export function applyModelNote(project,operation,actor='',now){
   requireValue(edit.action==='edit'||edit.action==='resolve'&&typeof edit.done==='boolean');
   const text=edit.action==='edit'?message(edit.text):old.text;
   const done=edit.action==='resolve'?edit.done:old.done;
-  if(text!==old.text||done!==old.done)notes[index]={...old,text,done,version:old.version+1,updatedBy:actor,updatedAt:now};
+  const files=edit.action==='edit'&&edit.attachments!==undefined?normalizeNoteAttachments(edit.attachments):old.attachments??[];
+  if(text!==old.text||done!==old.done||JSON.stringify(files)!==JSON.stringify(old.attachments??[])){
+    const next={...old,text,done,version:old.version+1,updatedBy:actor,updatedAt:now};
+    if(files.length)next.attachments=files;
+    else delete next.attachments;
+    notes[index]=next;
+  }
 }

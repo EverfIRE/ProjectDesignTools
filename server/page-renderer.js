@@ -42,7 +42,7 @@ const SCRIPT_PATHS = new Set([
   '/vendor/univer/formula-preview.js',
   '/page-icon.js', '/core/page-icon.js', '/core/spreadsheet-native.js', '/core/spreadsheet-address.js',
   '/model-space.js', '/core/board-edit.js',
-  '/local-media.js', '/ai-render.js', '/wiki-content.js', '/model-view.js', '/vendor/three/model.js', '/mermaid-theme.js', '/wiki-render.js', '/core/wiki-markdown.js', '/core/external-markdown.js', '/core/markdown-transfer.js', '/wiki-inline-text.js', '/wiki-inline-caption.js', '/wiki-ui.js', '/wiki-copy.js', '/clipboard.js','/extension-resource-ui.js',
+  '/local-media.js', '/ai-render.js', '/wiki-content.js', '/inline-video.js', '/board/board-video-player.js', '/model-view.js', '/vendor/three/model.js', '/mermaid-theme.js', '/wiki-render.js', '/core/wiki-markdown.js', '/core/external-markdown.js', '/core/markdown-transfer.js', '/wiki-inline-text.js', '/wiki-inline-caption.js', '/wiki-ui.js', '/wiki-copy.js', '/clipboard.js','/extension-resource-ui.js',
   '/wiki-editor.js', '/block-source-picker.js', '/wiki-editor-preview.js', '/wiki-smart-text.js', '/wiki-home.js', '/wiki-frame.js', '/core/app-version.js', '/wiki-drafts.js', '/wiki-home-drafts.js', '/drafts.js',
   '/component-palette.js', '/core/block-placement.js', '/resource-drag.js',
   '/core/resource-index.js', '/core/embedded-media.js', '/core/media-markdown.js',

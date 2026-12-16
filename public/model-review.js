@@ -1,3 +1,4 @@
+import {feedbackControls,feedbackEditor,showFeedback} from './model-feedback.js';
 import {makeId} from './core/graph.js';
 import {NOTE_LIMITS} from './core/model-notes.js';
 import {commitAutomation} from './automation-session.js';
@@ -33,6 +34,7 @@ const html=`
     <button type="button" class="button quiet small" data-review-mode="orbit">旋转</button>
     <button type="button" class="button quiet small" data-review-mode="brush">笔刷</button>
     <button type="button" class="button quiet small" data-review-mode="box">框选</button>
+    <button type="button" class="button quiet small" data-review-mode="bubble">气泡</button>
     <label>笔刷大小 <input type="range" min="4" max="80" step="2" value="24" aria-label="笔刷大小"></label>
     <button type="button" class="button quiet small" data-review-undo aria-keyshortcuts="Control+Z Meta+Z" title="撤回一笔 (Ctrl+Z / ⌘Z)">撤回一笔</button>
     <button type="button" class="button quiet small" data-review-visible aria-keyshortcuts="H" title="显示或隐藏标记 (H)">隐藏标记</button>
@@ -44,6 +46,7 @@ const html=`
    <div class="review-message" role="status" aria-live="polite"></div>
    <form class="review-form">
     <label>修改意见<textarea maxlength="1000" rows="3" placeholder="说明选中区域需要如何修改" required></textarea></label>
+    ${feedbackControls}
     <div><button type="button" class="button quiet small" data-review-cancel>取消</button>
      <button type="submit" class="button primary small">提交批注</button></div>
    </form>
@@ -89,7 +92,12 @@ function reviewPanel(env,read,hash,onClose){
   const active=()=>notes.find(n=>n.id===focus);
   const ordered=()=>notes.slice().reverse().sort((a,b)=>Number(a.done)-Number(b.done));
   const access=()=>!!read()&&session.writable&&!view.closest('.home-module.is-editing');
-  const dirty=()=>!!draft&&(draft.strokes.length||entry.value.trim()!==draft.original);
+  let stopFeedback;
+  const feedback=feedbackEditor(form,session,{
+    current:()=>draft,writable:()=>access()&&!saving,update,info,signal:lifetime.signal
+  });
+  const dirty=()=>!!draft&&(draft.strokes.length||entry.value.trim()!==draft.original||feedback.busy()||feedback.hasLink()||
+    JSON.stringify(draft.attachments)!==JSON.stringify(draft.edit?.attachments??[]));
   const showNote=(note,restore=true)=>{
     if(note?.hash===hash){
       if(restore)projection.recall(note.camera);
@@ -111,14 +119,15 @@ function reviewPanel(env,read,hash,onClose){
     form.hidden=!draft;
     entry.readOnly=saving;
     submit.textContent=saving?'正在提交…':draft?.edit?'保存意见':'提交批注';
-    submit.disabled=!writable||!entry.value.trim()||(!draft?.edit&&!draft?.strokes.length);
+    feedback.render();
+    submit.disabled=!writable||feedback.busy()||!entry.value.trim()||(!draft?.edit&&!draft?.strokes.length);
     start.hidden=!!draft||!writable;
     undo.hidden=!draft||!!draft.edit;
     undo.disabled=!draft?.strokes.length||!writable;
     visible.disabled=!(draft&&!draft.edit?draft.strokes.length:active()?.hash===hash);
     ruler.lock(!!draft?.strokes.length||!!stroke);
     find('.review-skip').hidden=!!draft||saving||notes.length<2;
-    find('[data-review-cancel]').disabled=saving;
+    find('[data-review-cancel]').disabled=saving||feedback.busy();
     find('[data-review-reset]').disabled=mode!=='orbit';
     for(const tool of tools){
       const current=tool.dataset.reviewMode;
@@ -127,6 +136,7 @@ function reviewPanel(env,read,hash,onClose){
     }
     slider.parentElement.hidden=mode!=='brush';
     heading.textContent='待处理 '+notes.filter(n=>!n.done).length+' / 共 '+notes.length+' 条';
+    stopFeedback?.();stopFeedback=null;
     list.replaceChildren();
     for(const note of ordered()){
       const row=document.createElement('article');
@@ -144,7 +154,9 @@ function reviewPanel(env,read,hash,onClose){
       if(note.version>1)details.textContent+=' · '+(note.updatedBy||'未记录')+' 更新于 '+dateFormat.format(new Date(note.updatedAt));
       select.append(state,body,details);
       select.onclick=()=>selectNote(note);
+      if(note.attachments?.length)details.textContent+=' · '+note.attachments.length+' 个附件';
       row.append(select);
+      if(!draft&&focus===note.id&&note.attachments?.length)stopFeedback=showFeedback(row,note,context);
       if(writable&&!draft&&focus===note.id){
         const actions=document.createElement('div');
         const button=(name,label,run)=>{
@@ -155,7 +167,7 @@ function reviewPanel(env,read,hash,onClose){
           button('keep','取消',()=>{confirming='';update();});
           button('confirm-delete','确认删除',()=>save({action:'remove',id:note.id,version:note.version}));
         }else{
-          button('edit','编辑',()=>{draft={edit:note,original:note.text,strokes:[]};entry.value=note.text;info();update();entry.focus();});
+          button('edit','编辑',()=>{draft={edit:note,original:note.text,strokes:[],attachments:[...(note.attachments??[])]};entry.value=note.text;info();update();entry.focus();});
           button('resolve',note.done?'重新打开':'已处理',()=>save({action:'resolve',id:note.id,version:note.version,done:!note.done}));
           button('delete','删除',()=>{confirming=note.id;update();});
         }
@@ -163,7 +175,7 @@ function reviewPanel(env,read,hash,onClose){
       }
       list.append(row);
     }
-    if(!notes.length&&!draft)list.textContent=writable?'点击笔刷或框选标出需要修改的区域。':'暂无批注';
+    if(!notes.length&&!draft)list.textContent=writable?'选择笔刷、框选或气泡，在模型上标出修改位置。':'暂无批注';
   }
   function selectNote(note){
     ruler.stop();
@@ -184,10 +196,10 @@ function reviewPanel(env,read,hash,onClose){
     mode=next;
     if(next!=='orbit'){
       markVisibility(true);
-      if(!draft){draft={id:makeId('note'),original:'',strokes:[]};entry.value='';focus='';confirming='';}
+      if(!draft){draft={id:makeId('note'),original:'',strokes:[],attachments:[]};entry.value='';focus='';confirming='';}
       if(draft.camera)projection.recall(draft.camera);
-      projection.show(draft);
-      info('在模型表面'+(next==='box'?'拖出矩形。':'涂选，可连续画多笔。'));
+      projection.show({...draft,text:entry.value.trim()});
+      info(next==='bubble'?'点击模型表面放置气泡。':'在模型表面'+(next==='box'?'拖出矩形。':'涂选，可连续画多笔。'));
     }else info();
     update();
   }
@@ -243,6 +255,7 @@ function reviewPanel(env,read,hash,onClose){
       compact(clamp((e.clientY-box.top)/box.height))];
   };
   function sample(e){
+    if(stroke.tool==='bubble')return;
     const p=position(e);
     const last=stroke.points.at(-1);
     if(mode==='box')stroke.points[1]=p;
@@ -288,7 +301,7 @@ function reviewPanel(env,read,hash,onClose){
     }else{
       draft.strokes.push(line);info();
     }
-    projection.show(draft);update();
+    projection.show({...draft,text:entry.value.trim()});update();
   },options);
   canvas.addEventListener('lostpointercapture',e=>{if(pointer===e.pointerId)cancelStroke();},options);
   canvas.addEventListener('pointercancel',cancelStroke,options);
@@ -303,11 +316,11 @@ function reviewPanel(env,read,hash,onClose){
     if(!draft?.strokes.length||draft.edit||saving||!access())return;
     draft.strokes.pop();
     if(!draft.strokes.length)draft.camera=null;
-    markVisibility(true);projection.show(draft);update();info();
+    markVisibility(true);projection.show({...draft,text:entry.value.trim()});update();info();
   };
   dialog.addEventListener('keydown',e=>{
     if(e.defaultPrevented||e.isComposing||e.altKey||e.shiftKey||
-       e.target.closest('textarea,input:not([type=range]),select,[contenteditable]'))return;
+       e.target.closest('textarea,input:not([type=range]),select,video,[contenteditable]'))return;
     const key=e.key.toLowerCase();
     if(e.ctrlKey||e.metaKey){
       if(key!=='z')return;
@@ -323,12 +336,17 @@ function reviewPanel(env,read,hash,onClose){
     else return;
     e.preventDefault();
   },options);
-  entry.oninput=()=>{submit.disabled=saving||!access()||!entry.value.trim()||!draft?.edit&&!draft?.strokes.length;};
+  entry.oninput=()=>{
+    submit.disabled=saving||feedback.busy()||!access()||!entry.value.trim()||!draft?.edit&&!draft?.strokes.length;
+    if(draft&&!draft.edit)for(const [index,label] of stage.querySelectorAll('.review-bubble span').entries())
+      label.textContent=entry.value.trim()||'气泡 '+(index+1);
+  };
   form.onsubmit=e=>{
     e.preventDefault();
-    if(!draft||submit.disabled)return;
-    if(draft.edit)save({action:'edit',id:draft.edit.id,version:draft.edit.version,text:entry.value});
-    else save({action:'add',note:{id:draft.id,strokes:draft.strokes,camera:draft.camera,hash,text:entry.value}});
+    if(!draft||submit.disabled||!feedback.finishLink())return;
+    const feedbackFields={text:entry.value,attachments:draft.attachments};
+    if(draft.edit)save({action:'edit',id:draft.edit.id,version:draft.edit.version,...feedbackFields});
+    else save({action:'add',note:{id:draft.id,strokes:draft.strokes,camera:draft.camera,hash,...feedbackFields}});
   };
   function close(){
     if(saving){info('正在提交，请等待保存结果。');return;}
@@ -342,14 +360,14 @@ function reviewPanel(env,read,hash,onClose){
   dialog.showModal();
   fit();selectNote(notes.find(n=>!n.done&&n.hash===hash)||notes.find(n=>n.hash===hash)||notes[0]);
   function dispose(){
-    lifetime.abort();cancelStroke();
+    lifetime.abort();stopFeedback?.();cancelStroke();
     projection.dispose();
     controls.enabled=true;delete canvas.dataset.reviewMode;
     trail.remove();brush.remove();
     dialog.close();view.append(stage);dialog.remove();
     if(view.isConnected){fit();draw();}
   }
-  return {refresh,dispose,render(){if(marks)projection.render();ruler.render();}};
+  return {refresh,dispose,render(){projection.render(marks);ruler.render();}};
 }
 
 export function mountReview(env,blob,signal){

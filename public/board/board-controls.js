@@ -60,7 +60,7 @@ const shortcuts = [
   ['临时平移', '空格 + 拖动'], ['关闭吸附', 'Alt + 拖动'], ['多选', 'Shift + 点击 / 框选'], ['编辑文字', '双击 / Enter'],
   ['查看原图或播放', '双击 / Enter'], ['粘贴图片或视频链接', 'Ctrl V'],
   ['复制所选', 'Ctrl D'], ['移动 1 或 10 px', '方向键 / Shift + 方向键'], ['撤销 / 重做', 'Ctrl Z / Ctrl Shift Z'],
-  ['调整线形 / 重连', '拖动线身 / 端点'], ['保存', 'Ctrl S'], ['聚焦所选或全部 / 原始大小', '1 / 0'], ['取消操作', 'Esc'],
+  ['分段调整 / 重连', '拖动方形手柄 / 端点'], ['保存', 'Ctrl S'], ['聚焦所选或全部 / 原始大小', '1 / 0'], ['取消操作', 'Esc'],
 ];
 const swatches = (colors, kind, names) => colors.map((color, i) =>
   `<button type="button" class="board-swatch" data-board="color" data-color="${color}" style="--color:${color}" title="${names[i]}" aria-label="${kind}${names[i]}">${icon('check', 14)}</button>`).join('');

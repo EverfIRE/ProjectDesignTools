@@ -93,3 +93,23 @@ test('old and calibrated cameras coexist and survive the Markdown extension',()=
   const md=pageToMarkdown(model.pages[0],model);
   assert.deepEqual(importMarkdown(md,'评审.md',model).page.blocks[0].modelNotes,notes(model));
 });
+
+test('bubble and video feedback survives Markdown, text-only edits and resolution, with explicit removal',()=>{
+  const attachments=[{name:'演示',type:'video',url:'https://vimeo.com/12345#t=30s'}];
+  const bubble={tool:'bubble',width:.01,points:[[.4,.5]]};
+  const p=write(fixture(),add({strokes:[bubble],attachments}));
+  const md=pageToMarkdown(p.pages[0],p);
+  assert.ok(md.includes(attachments[0].url));
+  assert.deepEqual(importMarkdown(md,'评审.md',p).page.blocks[0].modelNotes,notes(p));
+  const edited=write(p,action({action:'edit',id:'noteA',version:1,text:'已核对'}));
+  assert.deepEqual(notes(edited)[0].attachments,attachments);
+  const closed=write(edited,action({action:'resolve',id:'noteA',version:2,done:true}));
+  assert.deepEqual(notes(closed)[0].attachments,attachments);
+  const clean=write(closed,action({action:'edit',id:'noteA',version:3,text:'已核对',attachments:[]}));
+  assert.equal(notes(clean)[0].attachments,undefined);
+  assert.equal(notes(clean)[0].version,4);
+  assert.throws(()=>write(fixture(),add({strokes:[{...bubble,points:[[.1,.1],[.2,.3]]}]})));
+  for(const url of ['javascript:alert(1)','https://unknown.example/iframe','/api/projects/other/assets/'+assetId])
+    assert.throws(()=>write(fixture(),add({attachments:[{...attachments[0],url}]})));
+  assert.throws(()=>write(fixture(),add({attachments:Array(9).fill(attachments[0])})));
+});

@@ -1,3 +1,4 @@
+import {editingGuide} from '../public/core/editing-guide.js';
 import { MODEL_NOTE_EDIT_SCHEMA } from '../public/core/model-notes.js';
 import { APP_VERSION } from '../public/core/app-version.js';
 import {smartAutomationContactId} from '../public/core/smart-document-contact-actor.js';
@@ -103,7 +104,8 @@ export function getAutomationSchema() {
   const envelope = { requestId: REQUEST_ID, expectedRevision: revision, dryRun: { ...bool, default: false } };
   entities.OperationRequest = object({ ...envelope, ops: { ...array(ref('Operation'), LIMITS.operations), minItems: 1 } }, ['requestId', 'expectedRevision', 'ops']);
   entities.ActionRequest = { oneOf: getActionCatalog().map(item => object({ ...envelope, action: { const: item.name }, args: item.parameters }, ['requestId', 'expectedRevision', 'action', ...(item.parameters.required?.length ? ['args'] : [])])) };
-  entities.MutationResponse = object({ projectId: ID, revision, requestId: REQUEST_ID, applied: bool, deduplicated: bool, dryRun: bool, result: { type: 'object' }, project: { type: 'object' } });
+  entities.MutationResponse = object({ projectId: ID, revision, requestId: REQUEST_ID, applied: bool, deduplicated: bool, dryRun: bool, result: { type: 'object' }, project: { type: 'object' }, editingGuide: {type:'object',description:'预演后的层级、排版与引用检查建议'} },
+    ['projectId','revision','requestId','applied','deduplicated','dryRun','result','project']);
   entities.Error = object({ error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' }, revision }, ['error', 'message', 'code']);
   entities.RenderRequest = object({ target: { oneOf: [object({ kind: { const: 'home' } }), object({ kind: { enum: ['page', 'document'] }, id: ID })] }, viewport: object({ width: { type: 'integer', minimum: 320, maximum: 1920, default: 1280 }, height: { type: 'integer', minimum: 240, maximum: 1440, default: 900 }, deviceScaleFactor: { type: 'integer', minimum: 1, maximum: 2, default: 1 } }, []), fullPage: { ...bool, default: true }, format: { const: 'png' }, expectedRevision: revision }, ['target']);
   const timestamp = { type: 'string', format: 'date-time' };
@@ -214,7 +216,9 @@ export function createAutomationAPI({ getRoom, bearerSession, bodyJSON, json, mu
     if (suffix === '/operations' || suffix === '/actions') {
       method(request, 'POST');
       const input = mutationInput(await bodyJSON(request), suffix === '/actions');
-      json(response, 200, await mutate(session, input, {compact})); return true;
+      const result = await mutate(session, input, {compact});
+      if (input.dryRun) result.editingGuide = editingGuide(result.project);
+      json(response, 200, result); return true;
     }
     if (['/render/layout', '/render/screenshot', '/render/screenshot.png'].includes(suffix)) {
       method(request, 'POST');
@@ -253,7 +257,7 @@ export function createAutomationAPI({ getRoom, bearerSession, bodyJSON, json, mu
       return true;
     }
     let result;
-    if (!suffix || suffix === '/') result = { project:projected() };
+    if (!suffix || suffix === '/') result = { editingGuide:editingGuide(project), project:projected() };
     else if (suffix === '/home') result = { home:projectScope({home:project.home}).home };
     else if (suffix === '/pages') {
       const archived = url.searchParams.get('archived') ?? 'false';
@@ -271,7 +275,7 @@ export function createAutomationAPI({ getRoom, bearerSession, bodyJSON, json, mu
       const pages = projectScope({pages:results.map(item=>item.page)}).pages;
       result = {query,tag,results:results.map((item,index)=>({...item,page:pages[index]}))};
     } else if (suffix === '/export.json') result = { format: 'linkweave-project', version: 2, project:projected() };
-    else if (suffix === '/layout') result = { home: projectScope({home:project.home}).home, pages: project.pages.map(page => ({ id: page.id, title: page.title, kind: page.kind, resourceId: page.resourceId, docId: page.docId, parentId: page.parentId, order: page.order, archived: page.archived, blocks: page.blocks.map(({ id, type, span, height, docId, pageId, resourceId, level }) => ({ id, type, span, height, docId, pageId, resourceId, level })) })), documents: project.documents.map(document => ({ id: document.id, name: document.name, mode: document.mode, graph: document.graph })) };
+    else if (suffix === '/layout') result = { editingGuide:editingGuide(project), home: projectScope({home:project.home}).home, pages: project.pages.map(page => ({ id: page.id, title: page.title, kind: page.kind, resourceId: page.resourceId, docId: page.docId, parentId: page.parentId, order: page.order, archived: page.archived, blocks: page.blocks.map(({ id, type, span, height, docId, pageId, resourceId, level }) => ({ id, type, span, height, docId, pageId, resourceId, level })) })), documents: project.documents.map(document => ({ id: document.id, name: document.name, mode: document.mode, graph: document.graph })) };
     else {
       const pageMatch = /^\/pages\/([^/]+)(?:\/(blocks|backlinks)(?:\/([^/]+))?)?$/.exec(suffix);
       const docMatch = /^\/documents\/([^/]+)(?:\/(analyze|mermaid))?$/.exec(suffix);

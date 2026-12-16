@@ -1,3 +1,4 @@
+import {editingGuide} from '../public/core/editing-guide.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 
@@ -132,5 +133,5 @@ export function aiMutationReceipt(record, input, delegated, RequestError) {
 
 export function aiMutationResponse(project, input, { revision, applied, result }, deduplicated = false) {
   return { projectId:project.id, revision, currentRevision:project.revision, requestId:input.requestId,
-    applied, deduplicated, dryRun:Boolean(input.dryRun), ...(result.link ? { link:result.link } : {}), result };
+    applied, deduplicated, dryRun:Boolean(input.dryRun), ...(input.dryRun && {editingGuide:editingGuide(project)}), ...(result.link ? { link:result.link } : {}), result };
 }

@@ -66,7 +66,7 @@ const nodeProperties={nameRouter:nameRouterSchema,label:text(2048),x:number(-100
 const bendCoordinate=number(-EDGE_BEND_LIMIT,EDGE_BEND_LIMIT);
 const edgePoint=object({x:bendCoordinate,y:bendCoordinate},['x','y']);
 const edgeProperties={source:ID,target:ID,sourcePort:port,targetPort:port,label:text(2048),direction:enumeration('forward','both','none'),style:enumeration('solid','dashed','thick'),routing:enumeration('mindmap-curve','mindmap-branch'),stroke:graphPaintSchema,
-  lineType:enumeration(...EDGE_LINE_TYPES),bend:{anyOf:[edgePoint,{type:'null'}]},waypoints:array(edgePoint,EDGE_WAYPOINT_LIMIT),curveControls:{anyOf:[{...array(edgePoint,2),minItems:2},{type:'null'}]}};
+  lineType:enumeration(...EDGE_LINE_TYPES),bend:{anyOf:[edgePoint,{type:'null'}]},waypoints:array(edgePoint,EDGE_WAYPOINT_LIMIT),curveControls:{anyOf:[{...array(edgePoint,2),minItems:2},{...array(edgePoint,5),minItems:5},{type:'null'}]}};
 const groupCoordinate=number(-GROUP_FRAME_LIMIT,GROUP_FRAME_LIMIT);
 const groupProperties={collection:boolean,parentId:{anyOf:[ID,{type:'null'}]},label:text(2048),color,nodeIds:array(ID,2000),frame:object({x:groupCoordinate,y:groupCoordinate,width:number(48,GROUP_FRAME_LIMIT),height:number(40,GROUP_FRAME_LIMIT)},['x','y','width','height'])};
 const graphSchema=object({direction:enumeration('LR','RL','TB','BT'),nodes:array(object({id:ID,...nodeProperties},['id','label','x','y','width','height','shape','color']),2000),edges:array(object({id:ID,...edgeProperties},['id','source','target','label','direction','style']),10000),groups:array(object({id:ID,...groupProperties},['id','label','color','nodeIds']),500)},['direction','nodes','edges','groups']);

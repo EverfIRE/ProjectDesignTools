@@ -1,3 +1,4 @@
+import {modelNoteMedia} from './model-notes.js';
 import {markdownDestinations} from './media-markdown.js';
 import {smartTableMediaReferences} from './smart-document-media.js';
 import {archivedRenderingAssetIds} from './render-archive.js';
@@ -39,6 +40,7 @@ function projectMediaBlocks(project) {
 export function* projectMediaURLs(project) {
   for (const block of projectMediaBlocks(project)) {
     if (block.url) yield block.url;
+    for (const file of modelNoteMedia(block)) yield file.url;
     if (textBlocks.has(block.type)) yield* markdownDestinations(block.content);
   }
   yield* smartTableMediaReferences(project);

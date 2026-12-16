@@ -92,7 +92,11 @@ function exportBlock(block, project) {
       const label = markdownText(block.alt || '三维模型');
       const link=url ? `[${label}](<${url}>)` : `> 模型不可用：${label}`;
       return [link,...(block.modelNotes??[]).map(note=>
-        '- ['+(note.done?'x':' ')+'] '+markdownText(note.text)+(note.author?' · '+markdownText(note.author):''))].join('\n');
+        '- ['+(note.done?'x':' ')+'] '+markdownText(note.text)+(note.author?' · '+markdownText(note.author):'')+
+        (note.attachments??[]).map(file=>{
+          const target=safeUrl(file.url,{image:true});
+          return target?'\n  '+(file.type==='image'?'!':'')+'['+markdownText(file.name)+'](<'+target+'>)':'';
+        }).join(''))].join('\n');
     }
     case 'video': {
       const url = safeUrl(block.url, { image: true });

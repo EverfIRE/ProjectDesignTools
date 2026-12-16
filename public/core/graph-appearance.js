@@ -45,7 +45,7 @@ export const GROUP_FRAME_LIMIT = 210000;
 
 export function normalizeCurveControls(value) {
   if (value === null) return null;
-  if (!Array.isArray(value) || value.length !== 2 || value.some(point=>!point)) throw new Error('曲线控制点无效');
+  if (!Array.isArray(value) || ![2,5].includes(value.length) || value.some(point=>!point)) throw new Error('曲线控制点无效');
   return value.map(normalizeEdgeBend);
 }
 

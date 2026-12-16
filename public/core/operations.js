@@ -1,4 +1,4 @@
-import {normalizeModelNotes,applyModelNote} from './model-notes.js';
+import {normalizeModelNotes,applyModelNote,projectNoteFiles} from './model-notes.js';
 import {NODE_SHAPES,nodeEditPatch,normalizeNameRouter} from './graph.js';
 import {validatePageIcon} from './page-icon.js';
 import {normalizeNodeAppearance, normalizeNodeNote, noteAnchorIsValid, clearNoteAnchors, graphPaint, MINDMAP_ROUTINGS, EDGE_LINE_TYPES, normalizeEdgeBend, normalizeEdgeWaypoints, normalizeGroupFrame, normalizeCurveControls} from './graph-appearance.js';
@@ -382,6 +382,10 @@ export function validateProject(value, {compact = false} = {}) {
     createdAt: timestamp(value.createdAt, '创建时间'), updatedAt: timestamp(value.updatedAt, '更新时间'),
   };
   for (const item of pages) resolveTypedPage(clean, item);
+  for (const file of projectNoteFiles(clean)) {
+    if (file.url.startsWith('/api/')) requireValue(file.url.startsWith('/api/projects/'+clean.id+'/assets/'),
+      '模型批注引用了其他项目的附件，请使用完整工程 ZIP 迁移。');
+  }
   for (const reference of smartTableMediaReferences(clean)) {
     const media = splitSmartTableMediaReference(reference);
     requireValue(!media?.projectId || media.projectId === clean.id, '智能表格引用了其他项目的媒体，请使用包含媒体的工程 ZIP 迁移');

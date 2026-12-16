@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseBoardVideo,videoSeconds,VIDEO_PLAYER_ORIGINS} from '../public/core/board-video.js';
-import {embeddedURL,mountPlatformPlayer,playbackProgress} from '../public/board/board-video-player.js';
+import {embeddedURL,mountDirectPlayer,mountPlatformPlayer,playbackProgress} from '../public/board/board-video-player.js';
 
 const origin='https://work.example.test:3210';
 test('video timestamps are parsed without forwarding arbitrary embed params or confusing a zero position with a poster',()=>{
@@ -89,4 +89,30 @@ test('only the approved player frame can record playback events and a paused pre
   const bili=player('https://www.bilibili.com/video/BV1xx411c7mD/?t=4');
   bili.send({type:'timeupdate',data:{currentTime:21.7}});bili.stop();
   assert.deepEqual(bili.positions,[21.7]);
+});
+
+test('closing an idle player does not erase another tab’s progress for the same video',()=>{
+  const values=new Map(),storage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)};
+  const item={id:'movie',url:'https://media.example.test/clip.mp4'};
+  const progress=()=>playbackProgress({},'page/p',item,storage);
+  function mount(){
+    const controller=new AbortController();
+    const video=Object.assign(new EventTarget(),{readyState:4,paused:true,currentTime:0,duration:60,
+      getAttribute:()=>item.url,setAttribute(){}});
+    mountDirectPlayer(video,parseBoardVideo(item.url),progress(),controller.signal);
+    return {video,stop:()=>controller.abort()};
+  }
+  const idle=mount(),active=mount();
+  active.video.dispatchEvent(new Event('play'));
+  active.video.currentTime=21;
+  active.video.dispatchEvent(new Event('pause'));
+  active.stop();
+  idle.stop();
+  assert.equal(progress().prior.time,21);
+  const next=mount();
+  assert.equal(next.video.currentTime,21);
+  next.video.currentTime=34;
+  next.video.dispatchEvent(new Event('seeked'));
+  next.stop();
+  assert.equal(progress().prior.time,34);
 });

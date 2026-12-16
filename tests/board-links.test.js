@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {beginEdgeRoute,edgeGeometry,edgeRoutePatch} from '../public/edge-geometry.js';
+import {beginEdgeRoute,edgeGeometry,edgeRoutePatch,routeHandles} from '../public/edge-geometry.js';
 import {boardNode,boundsOf,marqueeIntersects,connectionGeometry,connectionPoints,hitTest,pinAt} from '../public/board/board-geometry.js';
 import {normalizeVisualBoard} from '../public/core/visual-board.js';
 import {mergeBoard,rebaseShared} from '../public/collaboration.js';
@@ -106,4 +106,32 @@ test('tiny marquee contacts include curved stroke thickness, one-point ink, nest
   assert.equal(touch(outer,90,45),true);
   assert.equal(touch(inner,90,45),true);
   assert.equal(touch(inner,90.0001,45),false);
+});
+
+test('independent front and back grips preserve the other half, including reversed routes and legacy arcs',()=>{
+  for(const lineType of [undefined,'auto','straight','polyline','curve']){
+    const link = lineType?{...edge,lineType}:edge;
+    const drag = (item,segment,dy)=>{
+      const path=connectionGeometry(item,index);
+      const handle=routeHandles(item,path,1).find(p=>p.segment===segment);
+      assert.ok(handle);
+      const gesture=beginEdgeRoute(item,path,handle,null,segment);
+      const patch=edgeRoutePatch(item,path,gesture,{x:handle.x,y:handle.y+dy});
+      return normalizeVisualBoard(board({...item,...patch})).elements.at(-1);
+    };
+    const first=drag(link,0,-60), second=drag(first,1,60);
+    const a=connectionGeometry(first,index), b=connectionGeometry(second,index);
+    if(a.points){
+      assert.deepEqual(b.points.slice(0,3),a.points.slice(0,3));
+      assert.notDeepEqual(b.points[3],a.points[3]);
+    }else{
+      assert.deepEqual(b.curves[0],a.curves[0]);
+      assert.notDeepEqual(b.curves[1],a.curves[1]);
+    }
+    const reversed={...second,from:second.to,to:second.from,
+      curveControls:second.curveControls?.slice().reverse()??null,waypoints:second.waypoints.slice().reverse()};
+    const points=connectionPoints(connectionGeometry(reversed,index)).reverse(), original=connectionPoints(b);
+    assert.equal(points.length,original.length);
+    for(const [i,p] of points.entries())assert.ok(Math.hypot(p.x-original[i].x,p.y-original[i].y)<.001);
+  }
 });
