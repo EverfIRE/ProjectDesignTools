@@ -12,6 +12,8 @@ import {DEFAULT_LAN_DOMAIN,validateLanDomain,isLanIPv4} from '../server/lan-doma
 import {diagnoseLan,deploymentKit,serviceAdapters} from './lan-access.mjs';
 import {WpsAdminError,validateWpsSettings,validateDirectoryCheck,readWpsSettings,saveWpsSettings} from './wps-admin.mjs';
 
+import {createUpdater,maxUpload} from './app-update.mjs';
+
 const run=promisify(execFile);
 const root=fileURLToPath(new URL('../',import.meta.url));
 const serviceDir=path.join(process.env.ProgramFiles||'C:\\Program Files','LuojianWorkspaceService');
@@ -20,7 +22,7 @@ const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const readOptional=file=>readFile(file).catch(error=>{if(error.code!=='ENOENT')throw error;return null;});
 const parse=bytes=>JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,''));
 const adminAssets=new Map([['/',['index.html','text/html']],['/admin.css',['admin.css','text/css']],['/admin.js',['admin.js','text/javascript']]]);
-for(const file of ['management.js','wps-access-picker.js','wps-access-picker.css']){
+for(const file of ['management.js','maintenance.js','wps-access-picker.js','wps-access-picker.css']){
   adminAssets.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 const json=(res,status,data)=>{
@@ -128,7 +130,7 @@ export function validateSettings(input,adminPort) {
   if(!input || typeof input.enabled!=='boolean'||!['127.0.0.1','0.0.0.0'].includes(input.host))throw Error('请选择有效的监听范围。');
   const {port,host,enabled,maxClients,projectClients,serviceHash,lanHash}=input;
   const domain=validateLanDomain(String(input.domain??''));
-  if(!Number.isInteger(port)||port<1||port>65535||port===adminPort)throw Error('端口须在 1–65535 内，不能与管理页重复。');
+  if(!Number.isInteger(port)||port<1||port>65535||[adminPort,3211,3213].includes(port))throw Error('端口须在 1–65535 内，不能与管理页重复。');
   if(!Number.isInteger(maxClients)||maxClients>10000||!Number.isInteger(projectClients)||projectClients<1||maxClients<projectClients)throw Error('单工程连接上限须在 1 到全站上限之间，全站最多 10000。');
   if(!/^[a-f0-9]{64}$/.test(serviceHash)||!(lanHash===''||/^[a-f0-9]{64}$/.test(lanHash)))throw Error('设置版本无效，请刷新。');
   const dataDir=String(input.dataDir||'').trim().replaceAll('/','\\').replace(/\\+$/,'');
@@ -161,8 +163,37 @@ export async function control(action,settings) {
   } catch {throw Error(settings?.httpAddress?'未确认 IP 直连配置。请核对管理员确认、专用或域网络、端口 80 和 3212、防火墙与服务日志。':'操作未完成。请检查 Windows 管理员确认、存储目录权限与剩余空间、端口和服务日志，再刷新核对。');}
 }
 
-export async function createAdmin({port=3211,key,status=readStatus,apply=control,diagnose=diagnoseLan,createKit=deploymentKit,readWps=readWpsSettings,saveWps=saveWpsSettings,checkDirectory=diagnoseDirectory,projects=projectAccess}={}) {
-  if(!/^[a-f0-9]{64}$/.test(key))throw Error('请提供本机管理密钥。');
+export async function serveConsoleAsset(req,res){
+  if(req.method!=='GET'||!adminAssets.has(req.url))return false;
+  const [file,mime]=adminAssets.get(req.url);
+  const bytes=await readFile(new URL('./admin/'+file,import.meta.url));
+  res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'});
+  res.end(bytes);
+  return true;
+}
+
+// Resolve the current data directory on every operation, including after a migration.
+export function installedUpdates(status,serviceControl){
+  async function updater(){
+    const {settings}=await status();
+    if(!settings)throw Error('请先运行 start.bat 安装服务。');
+    return createUpdater({root,dataDir:settings.dataDir,status,control:serviceControl});
+  }
+  return {
+    async info(current){
+      if(!current.settings||!await readOptional(path.join(root,'UPDATE_PUBLIC_KEY')))return {unavailable:'请先安装带更新公钥的完整运行包。'};
+      return createUpdater({root,dataDir:current.settings.dataDir,status,control:serviceControl}).info();
+    },
+    async install(bytes){return (await updater()).install(bytes);},
+    async rollback(){return (await updater()).rollback();},
+  };
+}
+
+// Only the two authenticated transports below and in remote-admin.mjs may call this router.
+// It never accepts a path to forward, an arbitrary command, or a client-supplied monitor key.
+export function createConsoleApi({status=readStatus,apply=control,diagnose=diagnoseLan,createKit=deploymentKit,
+    readWps=readWpsSettings,saveWps=saveWpsSettings,checkDirectory=diagnoseDirectory,projects=projectAccess,
+    lock={busy:false},updater=installedUpdates(status,apply)}={}){
   const adminEvents=[];
   function record(action,status,projectId,code){
     const level=status>=500?'error':status>=400||code==='WPS_DIRECTORY_CHECK_FAILED'?'warn':'info';
@@ -170,27 +201,15 @@ export async function createAdmin({port=3211,key,status=readStatus,apply=control
       ...(typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,63}$/.test(code)?{code}:{})});
     if(adminEvents.length>48)adminEvents.pop();
   }
-  let busy=false;
-  const server=http.createServer({requestTimeout:15000},async(req,res)=>{
-    const host='127.0.0.1:'+server.address().port;
-    res.setHeader('Cache-Control','no-store');
-    res.setHeader('X-Content-Type-Options','nosniff');
-    res.setHeader('Referrer-Policy','no-referrer');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
-    if(req.headers.host!==host || req.socket.remoteAddress!=='127.0.0.1' ||
-       req.headers.origin && req.headers.origin!=='http://'+host ||
-       req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'仅限服务器本机。'});
+  async function snapshot(extra,completed=false){
+    const current=await status();
+    const maintenance=await updater.info(current).catch(()=>({unavailable:'无法读取更新记录，请检查服务器安装目录与权限。'}));
+    return {...current,logs:current.logs?.map(redactLog),adminEvents,busy:completed?false:lock.busy,maintenance,...extra?.(current,maintenance)};
+  }
+  return async function handle(req,res,{origin,port,extra,valid=()=>true,audit=async()=>{},remote=false}){
     let operation,projectId;
-    try {
-      if(req.method==='GET' && adminAssets.has(req.url)) {
-        const [file,mime]=adminAssets.get(req.url);
-        const bytes=await readFile(new URL('./admin/'+file,import.meta.url));
-        res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'});res.end(bytes);return;
-      }
-      if (req.method==='GET'&&req.url==='/identity')return json(res,200,{fingerprint:digest(key),protocol:4});
-      const token=Buffer.from(req.headers.authorization||''), expected=Buffer.from('Bearer '+key);
-      if(token.length!==expected.length||!timingSafeEqual(token,expected))return json(res,401,{error:'请使用本机管理密钥登录。'});
-      if(req.method==='GET'&&req.url==='/status')return json(res,200,{...await status(),busy,adminEvents});
+    try{
+      if(req.method==='GET'&&req.url==='/status')return json(res,200,await snapshot(extra));
       if(req.method==='GET'&&req.url==='/lan')return json(res,200,await diagnose(await status()));
       if(req.method==='GET'&&req.url==='/mcp-grants'){
         operation='读取 MCP 授权';
@@ -203,21 +222,40 @@ export async function createAdmin({port=3211,key,status=readStatus,apply=control
         return json(res,200,await projects(req.url));
       }
       const writeProject=scope&&!scope[1]&&req.url!=='/wps-projects';
-      if(req.method!=='POST'||!writeProject&&!['/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
-      if(req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json')return json(res,403,{error:'请求来源不匹配。'});
-      if(busy)return json(res,409,{error:'已有服务操作正在进行。'});
-      const limit=writeProject?512*1024:['/wps','/wps/check-directory'].includes(req.url)?32768:4096;
-      const chunks=[];
-      let size=0;
-      for await(const part of req){if((size+=part.length)>limit)return json(res,413,{error:'参数过长。'});chunks.push(part);}
-      let data;
-      try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{}
-      if(!data||typeof data!=='object'||Array.isArray(data))return json(res,400,{error:'请求参数格式错误。'});
-      const {action,settings,address,url,fingerprint}=data;
-      if(req.url==='/control'&&!['Start','Stop','Restart','configure'].includes(action))return json(res,400,{error:'未知操作。'});
-      if(busy)return json(res,409,{error:'已有服务操作正在进行。'});
-      busy=true;
+      const upload=req.url==='/update',rollback=req.url==='/rollback';
+      if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!['/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
+      if(req.headers.origin!==origin||req.headers['content-type']!==(upload?'application/octet-stream':'application/json'))return json(res,403,{error:'请求来源不匹配。'});
+      if(lock.busy)return json(res,409,{error:'已有服务操作正在进行。'});
+      const limit=upload?maxUpload:writeProject?512*1024:['/wps','/wps/check-directory'].includes(req.url)?32768:4096;
+      const length=Number(req.headers['content-length']);
+      if(length>limit||upload&&(!Number.isSafeInteger(length)||length<=0))return json(res,413,{error:'请求大小无效。'});
+      lock.busy=remote?req.url.slice(1):true;
+      const event=writeProject?'project-access':req.url.slice(1);
       try{
+        const chunks=[];
+        let size=0;
+        for await(const part of req){if((size+=part.length)>limit)return json(res,413,{error:'参数过长。'});chunks.push(part);}
+        if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
+        let data;
+        try{data=upload?Buffer.concat(chunks):JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{}
+        if(!data||typeof data!=='object'||Array.isArray(data))return json(res,400,{error:'请求参数格式错误。'});
+        const {action,settings,address,url,fingerprint}=data;
+        if(req.url==='/control'&&!['Start','Stop','Restart','configure'].includes(action))return json(res,400,{error:'未知操作。'});
+        const label=req.url==='/control'?action:event;
+        await audit(label,'begin');
+        if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
+        res.once('finish',()=>{audit(label,res.statusCode<400?'ok':'failed').catch(()=>{});});
+        if(upload||rollback){
+          const result=upload?await updater.install(data):await updater.rollback();
+          return json(res,200,{result});
+        }
+        const current=['/control','/wps','/lan-kit'].includes(req.url)?await status():null;
+        if(['/control','/wps'].includes(req.url)){
+          if((await updater.info(current)).interrupted)return json(res,409,{error:'请先在版本更新中恢复未完成的更新。'});
+          if(remote&&req.url==='/control'&&['Stop','Restart'].includes(action)&&
+            (!current.runtime||current.runtime.clients||current.runtime.uploads||current.runtime.queued))
+            return json(res,409,{error:'运行状态未确认或仍有在线用户及未完成操作。'});
+        }
         if(req.url==='/wps/check-directory'){
           operation='检测 WPS 通讯录与用户组';
           const result=await checkDirectory(validateDirectoryCheck(data));
@@ -242,7 +280,6 @@ export async function createAdmin({port=3211,key,status=readStatus,apply=control
           record(operation,200,projectId);
           return json(res,200,result);
         }
-        const current=await status();
         if(current.state==='missing')throw Error('请先在程序目录运行 start.bat 安装服务。');
         if(req.url==='/lan-kit'){
           const kit=await createKit(current,address,url);
@@ -251,14 +288,14 @@ export async function createAdmin({port=3211,key,status=readStatus,apply=control
           res.end(kit.bytes);return;
         }
         if(action==='configure'){
-          const parsed=validateSettings(settings,server.address().port);
+          const parsed=validateSettings(settings,port);
           if(parsed.httpAddress&&!current.adapters?.some(o=>o.address===parsed.httpAddress))throw Error('所选网卡已改变，请重新读取。');
           if(parsed.lanHash!==current.settings.lanHash||parsed.serviceHash!==current.settings.serviceHash)throw Error('其他管理员已修改设置，请重新读取。');
           await checkDestination(current.settings.dataDir,parsed.dataDir);
           await apply(action,parsed);
         }else await apply(action);
-        return json(res,200,await status());
-      }finally{busy=false;}
+        return json(res,200,await snapshot(extra,true));
+      }finally{lock.busy=false;}
     } catch(error){
       if(req.url.startsWith('/wps')||req.url.startsWith('/mcp-grants')){
         const failure=error instanceof WpsAdminError;
@@ -266,9 +303,32 @@ export async function createAdmin({port=3211,key,status=readStatus,apply=control
         if(operation)record(operation,statusCode,projectId,failure?error.code:undefined);
         return json(res,statusCode,{error:failure?error.message:'无法确认操作结果，请检查服务状态、管理员权限和日志后重新读取。'});
       }
+      if(req.url==='/update'||req.url==='/rollback')return json(res,400,{error:error.code||error instanceof TypeError?'操作未完成，请核对安装目录、服务和管理员权限。':error.message});
       const lanError=req.url==='/lan-kit'?'无法通过所选网卡验证 HTTPS 连接，请检查端口、监听范围和证书。':'无法读取服务设置或运行状态。';
       return json(res,400,{error:error.code?lanError:error.message});
     }
+  };
+}
+
+export async function createAdmin({port=3211,key,...options}={}) {
+  if(!/^[a-f0-9]{64}$/.test(key))throw Error('请提供本机管理密钥。');
+  const handle=createConsoleApi(options);
+  const server=http.createServer({requestTimeout:180000,headersTimeout:10000},async(req,res)=>{
+    const host='127.0.0.1:'+server.address().port;
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    if(req.headers.host!==host || req.socket.remoteAddress!=='127.0.0.1' ||
+       req.headers.origin && req.headers.origin!=='http://'+host ||
+       req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'仅限服务器本机。'});
+    try{
+      if(await serveConsoleAsset(req,res))return;
+      if (req.method==='GET'&&req.url==='/identity')return json(res,200,{fingerprint:digest(key),protocol:5});
+      const token=Buffer.from(req.headers.authorization||''), expected=Buffer.from('Bearer '+key);
+      if(token.length!==expected.length||!timingSafeEqual(token,expected))return json(res,401,{error:'请使用本机管理密钥登录。'});
+      await handle(req,res,{origin:'http://'+host,port:server.address().port});
+    }catch{json(res,500,{error:'无法读取管理页面，请检查安装包。'});}
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
   return server;

@@ -39,7 +39,7 @@ function createManagement(){
     const locked=busy||snapshot?.busy;
     grantsRead.disabled=locked||readingGrants||snapshot?.state!=='running';
     for(const button of grantsList.querySelectorAll('button'))button.disabled=grantsRead.disabled;
-    const wpsLocked=locked||!!checking;
+    const wpsLocked=locked||!!checking||snapshot?.maintenance?.interrupted===true;
     checkButton.disabled=wpsLocked||!saved||saved.unreadable;
     checkButton.textContent=checking?'正在检测…':'检测通讯录与用户组';
     byId('wps-read').disabled=wpsLocked||!snapshot||snapshot.state==='missing';
@@ -160,12 +160,12 @@ function createManagement(){
       directory:fields.directory.checked,companyId:fields.companyId.value.trim(),rootDepartmentId:fields.rootDepartmentId.value.trim(),
       mailbox:fields.directory.checked&&fields.mailbox.checked,confirmAppChange:!!switching});
     fields.appSecret.value='';
-    busy=true;buttons();report('wps-result','正在等待管理员确认，请查看 Windows 提示。');
+    busy=true;buttons();report('wps-result',remoteConsole?'正在处理服务器上的 WPS 配置…':'正在等待管理员确认，请查看 Windows 提示。');
     try{
       const data=await call(readingConfig?'/wps/read':'/wps',request);
       fill(data);
       if(data.unreadable)report('wps-result','已保存的配置无法读取。请检查文件和权限，确认损坏后再移除。',true);
-      else if(readingConfig)report('wps-result',data.configured?'已读取本机保存的配置。密钥不会回显。':'本机还没有保存 WPS 配置。');
+      else if(readingConfig)report('wps-result',data.configured?'已读取服务器保存的配置。密钥不会回显。':'服务器还没有保存 WPS 配置。');
       else report('wps-result',(remove?'已移除配置。':'已保存配置。')+(data.restarted?'服务已重新启动。':'启动服务后生效。'));
     }catch(e){report('wps-result',e.message,true);}
     finally{delete request.appSecret;busy=false;buttons();void refresh();}

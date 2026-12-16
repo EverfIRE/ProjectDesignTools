@@ -1,13 +1,17 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>络简 · 服务管理</title><link rel="stylesheet" href="/admin.css"><link rel="stylesheet" href="/wps-access-picker.css"><script defer src="/wps-access-picker.js"></script><script defer src="/management.js"></script><script defer src="/admin.js"></script></head>
+<title>络简 · 服务管理</title><link rel="stylesheet" href="/admin.css"><link rel="stylesheet" href="/wps-access-picker.css"><script defer src="/wps-access-picker.js"></script><script defer src="/management.js"></script><script defer src="/maintenance.js"></script><script defer src="/admin.js"></script></head>
 <body>
 <main id="login" hidden><form id="login-form">
   <div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>络简</div>
-  <h1>登录服务管理</h1><p>在服务器上运行 <code>manage-server.ps1</code> 可直接打开管理页。也可输入当前 Windows 用户的管理密钥。</p>
+  <h1>登录服务管理</h1><div id="local-login"><p>在服务器上运行 <code>manage-server.ps1</code> 可直接打开管理页。也可输入当前 Windows 用户的管理密钥。</p>
   <label>本机管理密钥<input id="key" type="password" autocomplete="off" required maxlength="64"></label>
-  <small>%LOCALAPPDATA%\Luojian\Admin\access.key</small><p id="login-error" role="alert"></p>
+  <small>%LOCALAPPDATA%\Luojian\Admin\access.key</small></div>
+  <div id="remote-login" hidden>
+    <label>维护账号<input name="username" required maxlength="40" autocomplete="username"></label>
+    <label>密码<input name="password" type="password" required maxlength="256" autocomplete="current-password"></label>
+  </div><p id="login-error" role="alert"></p>
   <button class="primary" type="submit">登录</button></form></main>
 <div id="shell" hidden>
 <aside><div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>络简<span>服务管理</span></div>
@@ -17,13 +21,15 @@
 <button data-tab="lan"><span data-icon="network"></span>局域网接入</button>
 <button data-tab="wps"><span data-icon="key"></span>WPS 配置</button>
 <button data-tab="permissions"><span data-icon="shield"></span>项目权限</button>
-<button data-tab="logs"><span data-icon="file"></span>运行日志</button></nav>
+<button data-tab="logs"><span data-icon="file"></span>运行日志</button>
+<button data-tab="maintenance"><span data-icon="up"></span>版本更新</button>
+<button data-tab="administrators"><span data-icon="users"></span>管理员</button></nav>
 <div class="side-bottom"><a id="visit" target="_blank" rel="noreferrer" hidden><span data-icon="external"></span>打开工作空间</a>
-<a href="https://127.0.0.1:3213/" target="_blank" rel="noreferrer" title="请先在服务器运行 remote-admin.cmd"><span data-icon="external"></span>版本更新与远程管理</a>
 <button id="logout"><span data-icon="logout"></span>退出管理</button></div></aside>
 <main class="content">
 <header><h1 id="title">运行概览</h1><div class="refresh"><select id="theme" aria-label="管理页外观" title="管理页外观"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><span id="updated"></span><button id="refresh" aria-label="刷新状态" title="刷新状态"><span data-icon="refresh"></span></button></div></header>
 <div id="notice" role="status" hidden></div>
+<div id="monitor-warning" hidden>详细监控尚未连接。升级后首次接入，请在无人在线时从运行概览重启服务。若仍未恢复，请检查服务器管理权限。</div>
 <section id="overview" class="view">
 <div class="card service"><div class="service-title"><span class="server-icon" data-icon="server"></span><div>
 <div class="line"><h2>络简服务</h2><span class="badge" id="state">读取中</span></div>
@@ -66,7 +72,7 @@
 <div class="card group"><h2>工程存储</h2>
 <label>服务器工程存储目录<input name="dataDir" required maxlength="240" spellcheck="false" placeholder="D:\Luojian\Data"></label>
 <p>当前目录 <span class="path" id="storage-path"></span></p>
-<p>请输入本机固定磁盘上的新目录或空目录。切换时会暂停服务，复制并校验工程、附件、备份和证书，原目录保留。请确保目标盘空间充足。</p></div>
+<p>请输入服务器固定磁盘上的新目录或空目录。切换时会暂停服务，复制并校验工程、附件、备份和证书，原目录保留。请确保目标盘空间充足。</p></div>
 <div class="buttons"><button id="reset" type="button">重新读取</button><button class="primary" id="apply" type="submit">保存配置</button></div>
 </form></section>
 <section id="lan" class="view" hidden>
@@ -120,7 +126,7 @@
     <div class="line between"><h2>WPS 登录</h2><button id="wps-read">读取配置</button></div>
     <p id="wps-runtime"></p><p id="wps-uri"></p>
     <span id="wps-entry" hidden></span><button type="button" id="wps-copy-entry" class="link" hidden>复制 WPS 登录入口</button>
-    <p>读取和保存时需确认 Windows 管理员提示。换机部署后，请在本机重新配置同一个 WPS 应用。</p>
+    <p>换机部署后，请在新服务器配置同一个 WPS 应用。</p>
   </div>
   <p id="wps-result" role="status"></p>
   <form id="wps-config" hidden autocomplete="off">
@@ -130,7 +136,7 @@
         <label>应用 ID<input name="appId" required maxlength="128" spellcheck="false" autocomplete="off"></label>
         <label>应用密钥<input name="appSecret" type="password" autocomplete="new-password" maxlength="2048" spellcheck="false"></label>
       </div>
-      <label>从本机访问地址生成回调地址<select id="wps-origin"></select></label>
+      <label>从服务器访问地址生成回调地址<select id="wps-origin"></select></label>
       <label>回调地址<span class="line"><input name="redirectUri" type="url" required maxlength="2048" spellcheck="false" placeholder="https://服务器地址/api/auth/wps/callback">
         <button type="button" id="wps-copy">复制</button></span></label>
       <p>请在 WPS 开放平台登记完整回调地址，客户端用同一协议、地址和端口打开工作空间。登录需要 kso.user_base.read 权限。</p>
@@ -173,6 +179,37 @@
   <section class="card monitor"><div class="line between"><h2>运行事件</h2><small>本次启动后最近 200 条</small></div><div id="event-list"></div></section>
   <section class="card monitor"><div class="line between"><h2>WPS 与 MCP 管理操作</h2><small>管理程序最近 48 条</small></div><div id="admin-list"></div></section>
   <section class="card monitor"><div class="line between"><h2>服务日志</h2><small>最近 48 条 · 按关键词筛选</small></div><div id="log-list"></div></section>
+</section>
+<section id="maintenance" class="view" hidden>
+  <div class="card group">
+    <div class="line between"><h2>工作空间服务</h2><strong class="badge" id="version"></strong></div>
+    <p id="update-state" role="status"></p>
+    <form id="update"><label>签名更新包<input type="file" name="file" accept=".lju" required></label>
+      <div class="buttons"><small>仅支持新版 .lju 文件，最大 256 MiB。</small><button type="submit" class="primary">校验并更新</button></div>
+    </form>
+  </div>
+  <div class="card group" id="recovery" hidden><h2>程序恢复</h2>
+    <p>恢复会重启服务，保留工程数据和配置。操作前请确认已有独立数据备份。</p>
+    <button class="danger" id="rollback"></button>
+  </div>
+</section>
+<section id="administrators" class="view" hidden>
+  <div class="card group"><h2>管理会话</h2><strong id="admin-name"></strong>
+    <p id="admin-scope"></p><div id="links"></div>
+    <a id="open-https" hidden href="https://127.0.0.1:3213/" target="_blank" rel="noreferrer">打开 HTTPS 管理页</a>
+  </div>
+  <div class="card group" id="local" hidden><h2>局域网管理员</h2>
+    <p>维护账号可以配置服务、管理项目权限、更改 WPS 配置和更新程序。请为每位管理员单独开通。</p>
+    <div id="accounts"></div>
+    <details><summary>新增账号或重置密码</summary>
+      <form id="add"><div class="pair">
+        <label>维护账号<input name="username" required maxlength="40" autocomplete="off"></label>
+        <label>密码，至少 15 个字符<input name="password" type="password" required minlength="15" maxlength="256" autocomplete="new-password"></label>
+      </div>
+      <label id="delegate" hidden><input name="manageAccounts" type="checkbox">允许此账号开通、重置和撤销普通维护账号</label>
+      <div class="buttons"><button type="submit" class="primary">保存账号</button></div></form>
+    </details>
+  </div>
 </section>
 </main></div>
 <dialog id="confirm"><form method="dialog"><h2 id="confirm-title"></h2><p id="impact"></p>

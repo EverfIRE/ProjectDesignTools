@@ -102,13 +102,13 @@ export function createUpdater({root, dataDir, control, status, healthy = tag=>wa
   root = resolve(root);
   const base = join(root,'.luojian-maintenance'), pending = join(base,'pending'), previous = join(base,'previous');
   const journal = dir=>join(dir,'plan.json');
-  async function ensureBase() {
+  async function ensureBase(create=true) {
     if (inside(base,dataDir) || inside(dataDir,base)) throw Error('维护目录与项目数据路径重合');
     for (const path of [root,base,pending,previous]) {
       const info = await optional(path);
       if (info && (!info.isDirectory() || info.isSymbolicLink())) throw Error('更新目录不能是链接');
     }
-    await mkdir(base,{recursive:true,mode:0o700});
+    if(create)await mkdir(base,{recursive:true,mode:0o700});
   }
   async function checkIdle() {
     const current = await status();
@@ -160,7 +160,7 @@ export function createUpdater({root, dataDir, control, status, healthy = tag=>wa
     return restore(previous,true);
   }
   async function info() {
-    await ensureBase();
+    await ensureBase(false);
     const interrupted = !!await optional(journal(pending));
     const file = journal(interrupted ? pending : previous);
     return { interrupted, previous:await optional(file) ? (await parse(file)).from : null };

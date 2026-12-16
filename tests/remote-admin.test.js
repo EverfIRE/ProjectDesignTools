@@ -15,7 +15,7 @@ async function fixture(t){
   const actions=[];
   const {server,bootstrap}=await openRemoteAdmin({tls:options,store,host:'127.0.0.1',port:0,now:()=>at,
     updater:{info:async()=>({previous:null}), install:async bytes=>{actions.push(bytes.length);return '1.26.1';}},
-    status:async()=>({state:'running',runtime:{version:'1.26.0',clients:0,queued:0,uploads:0},logs:['sensitive']}),
+    status:async()=>({state:'running',runtime:{version:'1.26.0',startedAt:at-10000,at,clients:0,queued:0,uploads:0,activity:{users:[],writes:[],recent:[],events:[],userCount:0,writeCount:0}},logs:['Started','secret=should-never-leak']}),
     control:async action=>actions.push(action)});
   t.after(async()=>{server.closeAllConnections();server.close();await rm(store,{recursive:true,force:true});});
   const url='https://127.0.0.1:'+server.address().port;
@@ -48,7 +48,7 @@ test('HTTPS administrator provisioning, authorization, audit, expiry, throttling
   const login=async()=>(await request('/login',user)).token;
   const token=await login();assert.ok(token);
   const status=await request('/status',null,token);
-  assert.equal(status.version,'1.26.0');assert.equal(status.logs,undefined);assert.equal(status.accounts,undefined);
+  assert.equal(status.version,'1.26.0');assert.deepEqual(status.logs,['Started','[凭据已隐藏]']);assert.equal(status.accounts,undefined);
   assert.equal((await request('/remove',user,token)).code,403);
   assert.equal((await request('/control',{action:'configure'},token)).code,400);
   assert.equal((await request('/control',{action:'Restart'},token)).code,200);
@@ -90,14 +90,15 @@ test('remote maintenance browser creates an account and signs in without persist
   await send('Page.navigate',{url:url+'/#'+bootstrap});
   await wait('document.querySelector("#local")?.hidden===false && location.hash===""');
   const submit=id=>read("(()=>{const form=document.getElementById('"+id+"');form.elements.username.value='管理员';form.elements.password.value='temporary-test-password';form.requestSubmit()})()");
+  await read("document.querySelector('[data-tab=administrators]').click();document.querySelector('#local details').open=true");
   await submit('add');
   await wait("document.querySelector('#accounts').textContent.includes('管理员')");
   await read("document.querySelector('#logout').click()");
   await wait("!document.querySelector('#login').hidden");
-  await submit('login');
-  await wait("!document.querySelector('#panel').hidden && document.querySelector('#local').hidden");
+  await submit('login-form');
+  await wait("!document.querySelector('#shell').hidden && document.querySelector('#local').hidden");
   assert.equal(await read('localStorage.length+sessionStorage.length'),0);
-  assert.equal(await read("document.querySelector('#version').textContent"),'1.26.0');
+  assert.equal(await read("document.querySelector('#version').textContent"),'v1.26.0');
   if(process.env.LUOJIAN_ADMIN_SCREENSHOTS)await writeFile(join(process.env.LUOJIAN_ADMIN_SCREENSHOTS,'remote.png'),Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
 });
 
@@ -128,4 +129,41 @@ test('maintenance never initializes a missing certificate store',async t=>{
   const original=await loadServerTls(dir,'0.0.0.0',{});
   const reuse=await loadServerTls(dir,'0.0.0.0',{existingOnly:true});
   assert.equal(original.caFingerprint,reuse.caFingerprint);
+});
+
+test('only an explicitly delegated account may maintain other ordinary administrators',async t=>{
+  const {request,bootstrap:key}=await fixture(t);
+  const {token:owner}=await request('/setup',{key});
+  const manager={name:'委托管理员',password:'temporary-delegated-test',manageAccounts:true};
+  const ordinary={name:'维护人员',password:'temporary-operator-test'};
+  assert.equal((await request('/account',manager,owner)).code,200);
+  const {token}=await request('/login',manager);
+  assert.deepEqual((await request('/status',null,token)).managers,[manager.name]);
+  assert.equal((await request('/account',ordinary,token)).code,200);
+  const {token:operator}=await request('/login',ordinary);
+  assert.equal((await request('/account',ordinary,operator)).code,403);
+  assert.equal((await request('/remove',manager,token)).code,403);
+  assert.equal((await request('/account',{...ordinary,manageAccounts:true},token)).code,403);
+  assert.equal((await request('/remove',ordinary,token)).code,200);
+  assert.equal((await request('/status',null,operator)).code,401);
+  assert.equal((await request('/remove',manager,owner)).code,200);
+  assert.equal((await request('/status',null,token)).code,401);
+});
+
+test('HTTPS console rejects anonymous, cross-origin and expired access to shared routes',async t=>{
+  const {request,bootstrap:key,advance}=await fixture(t);
+  const {token}=await request('/setup',{key});
+  for(const path of ['/status','/lan','/mcp-grants','/wps-projects','/wps-projects/TEST']){
+    assert.equal((await request(path)).code,401);
+    assert.equal((await request(path,null,token,'https://other.invalid')).code,403);
+  }
+  for(const path of ['/wps/read','/wps/check-directory','/wps','/wps-projects/TEST','/mcp-grants/revoke','/lan-kit','/control','/rollback']){
+    assert.equal((await request(path,{})).code,401);
+    assert.equal((await request(path,{},token,'https://other.invalid')).code,403);
+  }
+  assert.equal((await request('/identity',null,token)).code,404);
+  assert.equal((await request('/api/local-runtime',null,token)).code,404);
+  advance(901000);
+  assert.equal((await request('/wps/read',{},token)).code,401);
+  assert.equal((await request('/wps-projects',null,token)).code,401);
 });

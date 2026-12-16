@@ -25,7 +25,7 @@ const rootFiles = new Set(['remote-admin.cmd', '.dockerignore', '.gitattributes'
   'Dockerfile', 'LICENSE', 'package-lock.json', 'package.json', 'README.md', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd','start.bat', 'stop.bat', 'start-lan.bat', 'setup-lan-client.bat', 'start.sh', 'THIRD_PARTY_NOTICES.md']);
 const sourceDirectories = new Set(['docs', 'examples', 'public', 'scripts', 'server', 'tests', 'third-party']);
 const runtimeScripts = new Set(['scripts/remote-admin.mjs','scripts/app-update.mjs','scripts/remote-admin.ps1',
-  'scripts/admin/remote.html','scripts/admin/remote.css','scripts/admin/remote.js','scripts/server-admin.mjs','scripts/wps-admin.mjs','scripts/wps-admin.ps1','scripts/admin/management.js',
+  'scripts/admin/maintenance.js','scripts/server-admin.mjs','scripts/wps-admin.mjs','scripts/wps-admin.ps1','scripts/admin/management.js',
   'scripts/admin/wps-access-picker.js','scripts/admin/wps-access-picker.css','scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
   'scripts/lan-access.mjs','scripts/repair-lan.mjs','scripts/LanCertificateProbe.cs','scripts/connect-browser.ps1','scripts/allow-lan.ps1',
   'scripts/lan-ip.mjs','scripts/diagnose-lan.ps1','scripts/lan-target.ps1',
@@ -266,6 +266,15 @@ async function validateRelease() {
     files = files.filter(name => !name.startsWith('tests/') && (!name.startsWith('third-party/') || mcpFiles.includes(name)) &&
       (!name.startsWith('scripts/') || runtimeScripts.has(name)) &&
       !['.gitattributes','.gitignore','AGENTS.md'].includes(name));
+    // Check the filtered runtime, not just the source checkout.
+    const consolePage=await readFile(join(root,'scripts/admin/index.html'),'utf8');
+    for(const tab of ['overview','activity','settings','lan','wps','permissions','logs','maintenance','administrators']){
+      if(!consolePage.includes('data-tab="'+tab+'"')||!consolePage.includes('<section id="'+tab+'"'))
+        throw Error('服务管理页面缺少栏目 '+tab);
+    }
+    for(const [,asset] of consolePage.matchAll(/(?:src|href)="\/([a-z0-9.-]+\.(?:js|css))"/g)){
+      if(!files.includes('scripts/admin/'+asset))throw Error('运行包缺少服务管理资源 '+asset);
+    }
   }
   if (profile !== 'source') files.push(...await collect(join(root, 'node_modules/ws'), 'node_modules/ws'));
   files.sort();

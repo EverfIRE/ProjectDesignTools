@@ -77,3 +77,23 @@ test('Windows storage migration copies projects and CA to an isolated directory 
       }finally{await check.close();}
     }
   });
+
+test('local console supports signed upload and rollback under the same authenticated operation lock',async t=>{
+  const calls=[];
+  const server=await createAdmin({port:0,key,status:async()=>({state:'running',settings}),
+    updater:{info:async()=>({previous:'1.26.0'}),install:async bytes=>{calls.push(bytes.toString());return '1.26.1';},
+      rollback:async()=>{calls.push('rollback');return '1.26.0';}}});
+  t.after(()=>server.close());
+  const origin='http://127.0.0.1:'+server.address().port;
+  const post=(route,auth='Bearer '+key,source=origin)=>fetch(origin+'/'+route,{method:'POST',
+    headers:{Authorization:auth,Origin:source,'Content-Type':route==='update'?'application/octet-stream':'application/json'},
+    body:route==='update'?Buffer.from('test-upload'):'{}'});
+  for(const name of ['update','rollback']){
+    assert.equal((await post(name,'')).status,401);
+    assert.equal((await post(name,'Bearer '+key,'https://other.invalid')).status,403);
+  }
+  assert.deepEqual(calls,[]);
+  assert.equal((await (await post('update')).json()).result,'1.26.1');
+  assert.equal((await (await post('rollback')).json()).result,'1.26.0');
+  assert.deepEqual(calls,['test-upload','rollback']);
+});

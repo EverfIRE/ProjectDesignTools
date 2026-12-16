@@ -92,7 +92,7 @@ systemDark.addEventListener('change',()=>{if(theme.value==='system')applyTheme()
 applyTheme();
 new ResizeObserver(draw).observe(chart);
 function sample(r){
-  if(!r||last?.startedAt!==r.startedAt||r.at-last.at>12000){samples=[];last=r;}
+  if(!r||!last||last.startedAt!==r.startedAt||r.at-last.at>12000){samples=[];last=r;}
   if(r&&r.at-last.at>700){
     const p={from:last.at,at:r.at};
     for(const key of ['inbound','outbound'])p[key]=Math.max(0,(r[key]-last[key])*1000/(r.at-last.at));
@@ -101,7 +101,13 @@ function sample(r){
   for(const key of ['inbound','outbound'])set(key,samples.length?size(samples.at(-1)[key])+'/s':'—');
   draw();
 }
-let key=location.hash.slice(1)||sessionStorage.getItem('admin-key')||'';
+const remoteConsole=location.protocol==='https:';
+let initialKey=location.hash.slice(1);
+let key=remoteConsole?'':initialKey||sessionStorage.getItem('admin-key')||'';
+byId('local-login').hidden=remoteConsole;
+byId('remote-login').hidden=!remoteConsole;
+byId('key').disabled=remoteConsole;
+for(const el of byId('remote-login').querySelectorAll('input'))el.disabled=!remoteConsole;
 if(location.hash)history.replaceState(null,'','/');
 let snapshot=null,base=null,dirty=false,busy=false,loading=false;
 function showLogs(){
@@ -122,12 +128,16 @@ function showLogs(){
 byId('log-search').oninput=showLogs;
 function buttons(){
   management.buttons();
+  maintenance.buttons();
   const state=snapshot?.state,locked=busy||snapshot?.busy||!['running','stopped'].includes(state);
   for(const b of controls){
     b.hidden=b.dataset.control==='Start'?state!=='stopped':state==='stopped';
-    b.disabled=locked;
+    const r=snapshot?.runtime;
+    const wait=remoteConsole&&b.dataset.control!=='Start'&&(!r||!!(r.clients||r.queued||r.uploads));
+    b.disabled=locked||!!snapshot?.maintenance?.interrupted||wait;
+    b.title=wait?'确认运行状态并等待所有用户退出、上传和写入结束后再操作。':'';
   }
-  byId('apply').disabled=locked||!base||!dirty;
+  byId('apply').disabled=locked||!!snapshot?.maintenance?.interrupted||!base||!dirty;
   byId('reset').disabled=busy;byId('refresh').disabled=busy||loading;
   byId('logout').disabled=busy;
   for(const el of config.elements)if(el.name)el.disabled=busy||!base||(['domain','standardPorts'].includes(el.name)&&!field('enabled').checked)||
@@ -196,7 +206,7 @@ function showAddresses(data){
   set('address-kind',url?.startsWith('http://')?'同子网访问地址（未加密）':other.has(url)?'HTTPS 候选地址（请验证可达性）':'局域网访问地址');
   set('url',url||(!runtime?'服务运行状态未确认':localOnly?'仅允许本机访问':'未找到可用的局域网网卡'));
   byId('copy').disabled=!url;
-  byId('visit').hidden=!runtime||!settings;
+  byId('visit').hidden=!runtime||!settings||(remoteConsole&&location.hostname!=='127.0.0.1'&&(!url||localOnly));
   if(!byId('visit').hidden)byId('visit').href=localAccessUrl({...settings,port},url||https('127.0.0.1'));
 }
 byId('address-choice').onchange=function(){this.dataset.selected=this.value;showAddresses(snapshot);};
@@ -223,43 +233,58 @@ function render(data){
     !r?'等待服务启动后确认地址。':!direct?'尚未监听。请检查服务版本、所选网卡和端口占用。':
     (r.lanHttp.standardError?'80 端口不可用，请保留链接中的备用端口。':'')+'请分享完整的 http:// 链接。无需安装客户端，传输未加密。';
   set('lan-ip-status',hint);
+  byId('monitor-warning').hidden=!r||!!r.activity;
+  maintenance.render(data);
   if(!dirty)populate(s);
   buttons();sample(r);showLogs();management.render();
 }
 function logout(message=''){
-  management.reset();
+  management.reset();maintenance.reset();
   lanPlan=null;lanRevision++;
-  key='';sessionStorage.removeItem('admin-key');byId('shell').hidden=true;byId('login').hidden=false;
+  key='';if(!remoteConsole)sessionStorage.removeItem('admin-key');byId('shell').hidden=true;byId('login').hidden=false;
   snapshot=null;base=null;dirty=false;samples=[];last=null;set('login-error',message);notice('');
-  byId('key').value='';byId('key').focus();
+  byId('config').reset();
+  document.querySelector('[data-tab=overview]').click();
+  byId('login-form').reset();
+  (remoteConsole?byId('login-form').elements.username:byId('key')).focus();
 }
-async function request(payload){
-  const headers={Authorization:'Bearer '+key};
+async function request(payload,poll=false){
+  const current=key,headers={Authorization:'Bearer '+current};
+  if(poll)headers['X-Admin-Poll']='1';
   if(payload)headers['Content-Type']='application/json';
   const res=await fetch(payload?'/control':'/status',{headers,method:payload?'POST':'GET',
     body:payload?JSON.stringify(payload):undefined,signal:payload?undefined:AbortSignal.timeout(9000)});
   const data=await res.json();
+  if(current!==key)throw Error('管理会话已结束。');
   if(res.status===401)logout(data.error);
   if(!res.ok)throw Error(data.error||'无法读取服务状态。');
   return data;
 }
-async function refresh(reset=false){
+async function refresh(reset=false,poll=false){
   if(!key||loading||busy)return;
   const current=key;
   loading=true;buttons();
   try{
-    const data=await request();
+    const data=await request(null,poll);
     if(key!==current||busy)return;
     if(reset){dirty=false;notice('');}
-    sessionStorage.setItem('admin-key',key);byId('key').value='';render(data);
+    if(!remoteConsole)sessionStorage.setItem('admin-key',key);
+    byId('login-form').reset();render(data);
   }catch(e){
     if(key!==current)return;
     if(!snapshot)logout(e.message);
     else {set('updated','更新失败');notice('未能刷新，仍显示上次数据。'+e.message,true);}
   }finally{loading=false;buttons();}
 }
-byId('login-form').onsubmit=e=>{e.preventDefault();key=byId('key').value.trim();refresh();};
-byId('logout').onclick=()=>logout();
+byId('login-form').onsubmit=e=>{
+  e.preventDefault();
+  if(remoteConsole)return maintenance.authenticate();
+  key=byId('key').value.trim();refresh();
+};
+byId('logout').onclick=()=>{
+  if(remoteConsole)void maintenance.signOut();
+  else logout();
+};
 byId('refresh').onclick=()=>refresh();
 byId('reset').onclick=()=>refresh(true);
 async function copyAddress(id){
@@ -271,6 +296,7 @@ byId('copy-ip').onclick=()=>copyAddress('lan-ip-url');
 byId('copy-mcp').onclick=()=>copyAddress('lan-mcp-url');
 for(const b of document.querySelectorAll('[data-tab],[data-go]'))b.onclick=()=>{
   const id=b.dataset.tab||b.dataset.go;
+  if(byId('notice').classList.contains('error')===false&&!busy)notice('');
   for(const view of document.querySelectorAll('.view'))view.hidden=view.id!==id;
   for(const tab of document.querySelectorAll('[data-tab]')){
     if(tab.dataset.tab===id){tab.setAttribute('aria-current','page');set('title',tab.innerText);}
@@ -282,6 +308,7 @@ for(const b of document.querySelectorAll('[data-tab],[data-go]'))b.onclick=()=>{
 };
 let lanPlan=null,lanRevision=0;
 function localAccessUrl(settings,url){
+  if(remoteConsole&&location.hostname!=='127.0.0.1')return url;
   return lanPlan?.url===url&&!lanPlan.matches?'https://127.0.0.1'+(new URL(url).port?':'+settings.port:''):url;
 }
 function selectAddress(){
@@ -310,6 +337,7 @@ async function refreshLan(){
     const res=await fetch('/lan',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(10000)});
     const plan=await res.json();
     if(revision!==lanRevision)return;
+    if(res.status===401)return logout(plan.error);
     if(!res.ok)throw Error(res.status===404?'管理进程需要更新。可先运行 repair-lan.cmd，或注销并重新打开管理页。':plan.error);
     lanPlan=plan;
     for(const element of document.querySelectorAll('[data-domain-only]'))element.hidden=!plan.domain;
@@ -334,6 +362,8 @@ byId('lan-download').onclick=async()=>{
   try{
     const res=await fetch('/lan-kit',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
       body:JSON.stringify({address,url,fingerprint}),signal:AbortSignal.timeout(20000)});
+    if(revision!==lanRevision)return;
+    if(res.status===401)return logout((await res.json()).error);
     if(!res.ok)throw Error((await res.json()).error);
     const blob=await res.blob();
     if(revision!==lanRevision)return;
@@ -352,13 +382,13 @@ async function operate(action,settings){
   set('confirm-title',title);set('continue',title);
   const impact=running?(snapshot.runtime?`当前有 ${snapshot.runtime.clients} 条在线协作连接。`:'当前连接数未知。')+
     (action==='Stop'?'停止后，用户将暂时无法访问工程。':'服务重启会断开现有连接。'):'';
-  set('impact',impact+(move?`将复制数据到 ${settings.dataDir}，逐个校验后切换，保留原目录。切换期间请勿修改文件。新目录对应独立工作空间，浏览器可能需要重新加入，原有本地记录仍保留在原工作空间。`:'')+'继续后请确认 Windows 管理员提示。');
+  set('impact',impact+(move?`将复制数据到 ${settings.dataDir}，逐个校验后切换，保留原目录。切换期间请勿修改文件。新目录对应独立工作空间，浏览器可能需要重新加入，原有本地记录仍保留在原工作空间。`:'')+(remoteConsole?'':'继续后请确认 Windows 管理员提示。'));
   if(isConfig&&settings.httpAddress){
     byId('impact').textContent+=' 将在 '+settings.httpAddress+' 启用未加密的 HTTP，密码和内容可能被截取。仅限可信的专用或域网络，允许本地子网访问本程序的 TCP 80，若被占用则使用 3212。';
   }
   dialog.returnValue='';dialog.showModal();
   await new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
-  if(dialog.returnValue!=='ok')return;
+  if(dialog.returnValue!=='ok'||!key)return;
   busy=true;buttons();notice(move?'正在等待确认或复制并校验数据，请勿重复操作。':'正在等待确认或执行服务操作。');
   try{
     const data=await request({action,settings});
@@ -381,12 +411,15 @@ config.onsubmit=e=>{
   operate('configure',values);
 };
 const management=typeof createManagement==='function'&&typeof wpsPicker!=='undefined'?createManagement():null;
-if(!management){
+const maintenance=typeof createMaintenance==='function'?createMaintenance(buttons):null;
+if(!management||!maintenance){
   byId('login').hidden=false;
   for(const el of byId('login-form').elements)el.disabled=true;
   set('login-error','管理组件未加载。请关闭旧管理页，从新版部署目录重新运行 manage-server.ps1，并检查解压是否完整。');
 }else{
-  if(key)refresh();else logout();
-  setInterval(()=>{if(!document.hidden)refresh();},4000);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+  if(remoteConsole&&initialKey)void maintenance.authenticate(initialKey);
+  else if(key)refresh();else logout();
+  initialKey='';
+  setInterval(()=>{if(!document.hidden)refresh(false,true);},4000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(false,true);});
 }

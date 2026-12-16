@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {writeFile} from 'node:fs/promises';
+import {writeFile,mkdtemp,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {openRemoteAdmin} from '../scripts/remote-admin.mjs';
+import {loadServerTls} from '../server/local-tls.js';
 import {createAdmin} from '../scripts/server-admin.mjs';
 import {WpsAdminError} from '../scripts/wps-admin.mjs';
 import {launchChromium,connectCDP} from '../server/render-cdp.js';
 
 const executable=process.env.WENSHU_TEST_BROWSER_PATH;
-test('management console authenticates, keeps edits during refresh and confirms directory changes',{skip:!executable,timeout:48000},async t=>{
+for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management console authenticates, keeps edits during refresh and confirms directory changes',{skip:!executable,timeout:48000},async t=>{
   const key='a'.repeat(64),dataDir='D:\\Luojian\\Data';
   let settings={host:'0.0.0.0',port:3210,enabled:true,domain:'sdc.project.docment',maxClients:1024,projectClients:256,lanHash:'',serviceHash:key,dataDir};
   const calls=[];
@@ -66,7 +70,7 @@ test('management console authenticates, keeps edits during refresh and confirms 
       const {appId,companyId,rootDepartmentId,directory,redirectUri}=input;
       return {configured:true,appId,companyId,rootDepartmentId,directory,redirectUri,version:'c'.repeat(64),restarted:true};
     }};
-  const server=await createAdmin({port:0,key,...wpsControls,status:async()=>({state:'running',settings,dataDir:settings.dataDir,
+  const options={port:0,...wpsControls,status:async()=>({state:'running',settings,dataDir:settings.dataDir,
       adapters:[{address:'192.168.10.14',label:'以太网'}],
       runtime:{activity,wps:{available:false},version:'1.24.2',publicUrl:'https://sdc.project.docment',lanPorts:{https:true,redirect:false},clients:38,projects:15,listed:7,uploads:3,connections:51,queued:1,maxClients:1024,rss:117440512,pid:1234,startedAt,
         lanHttp:settings.httpAddress?{url:'http://192.168.10.14'}:undefined,
@@ -74,7 +78,19 @@ test('management console authenticates, keeps edits during refresh and confirms 
       logs:['2026-12-14T13:35:17 Server listening, child PID 1234','2026-12-14T13:35:16 局域网地址 https://sdc.project.docment','2026-12-14T13:35:16 服务器已启动']}),
     diagnose:async()=>({domain:'sdc.project.docment',url:'https://sdc.project.docment',matches:true,addresses:['192.168.10.14'],dnsAddresses:[],fingerprint:'2b9e'.repeat(16),
       options:[{label:'以太网',address:'192.168.10.14',url:'https://192.168.10.14'},{label:'虚拟网卡',address:'172.24.10.1',url:'https://172.24.10.1'}]}),
-    apply:async(action,s)=>{calls.push(action);settings=s;}});
+    apply:async(action,s)=>{calls.push(action);settings=s;}};
+  let server,entry;
+  if(remote){
+    const store=await mkdtemp(join(tmpdir(),'luojian-remote-ui-'));
+    t.after(()=>rm(store,{recursive:true,force:true}));
+    const {options:tls}=await loadServerTls(store,'127.0.0.1',{});
+    const opened=await openRemoteAdmin({...options,tls,store,host:'127.0.0.1',updater:{info:async()=>({previous:'1.24.1'})}});
+    server=opened.server;
+    entry='https://127.0.0.1:'+server.address().port+'/#'+opened.bootstrap;
+  }else{
+    server=await createAdmin({...options,key});
+    entry='http://127.0.0.1:'+server.address().port+'/#'+key;
+  }
   t.after(()=>server.close());
   const child=await launchChromium({executable}),cdp=await connectCDP(child.webSocketUrl,{timeoutMs:30000});
   t.after(async()=>{cdp.close();await child.dispose();});
@@ -82,17 +98,26 @@ test('management console authenticates, keeps edits during refresh and confirms 
   const send=(method,params={})=>cdp.send(method,params,sessionId);
   const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
   const wait=condition=>evaluate(`new Promise((resolve,reject)=>{const start=Date.now();function poll(){try{if(${condition})return resolve(true);}catch{}if(Date.now()-start>11000)return reject(new Error('Timed out: '+document.body.innerText.slice(-240)));setTimeout(poll,35);}poll();})`);
-  const screenshot=async name=>{if(process.env.LUOJIAN_ADMIN_SCREENSHOTS)await writeFile(process.env.LUOJIAN_ADMIN_SCREENSHOTS+'/'+name+'.png',Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));};
+  const screenshot=async name=>{if(process.env.LUOJIAN_ADMIN_SCREENSHOTS)await writeFile(process.env.LUOJIAN_ADMIN_SCREENSHOTS+'/'+(remote?'https-':'')+name+'.png',Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));};
   await send('Page.enable');await send('Runtime.enable');
   const viewport=(width,height)=>send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
   const systemTheme=value=>send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value}]});
   const chooseTheme=value=>evaluate(`{const menu=document.querySelector('#theme');menu.value='${value}';menu.dispatchEvent(new Event('change'));}`);
   await systemTheme('light');
   await viewport(1320,950);
-  await send('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/#'+key});
+  if(remote){
+    await send('Security.enable');await send('Security.setIgnoreCertificateErrors',{ignore:true});
+  }
+  await send('Page.navigate',{url:entry});
   await wait("document.querySelector('#clients')?.textContent==='38'&&location.hash===''");
   assert.equal(await evaluate("document.querySelector('#url').textContent"),'https://sdc.project.docment');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-tab]')].map(b=>b.dataset.tab)"),
+    ['overview','activity','settings','lan','wps','permissions','logs','maintenance','administrators']);
   await screenshot('admin');
+  if(remote){
+    await evaluate(`byId('add').elements.username.value='维护测试';byId('add').elements.password.value='temporary-demo-password';byId('add').requestSubmit()`);
+    await wait("byId('accounts').textContent.includes('维护测试')");
+  }
   const palette=()=>evaluate(`[byId('theme').value,localStorage.getItem('admin-theme'),
     getComputedStyle(document.documentElement).colorScheme,getComputedStyle(document.querySelector('.card')).backgroundColor,
     getComputedStyle(document.querySelector('.legend span'),'::before').backgroundColor,
@@ -109,6 +134,11 @@ test('management console authenticates, keeps edits during refresh and confirms 
   await systemTheme('light');
   await chooseTheme('dark');
   await send('Page.reload');
+  if(remote){
+    await wait("document.readyState==='complete'&&document.getElementById('login')?.hidden===false");
+    await evaluate(`byId('login-form').elements.username.value='维护测试';byId('login-form').elements.password.value='temporary-demo-password';byId('login-form').requestSubmit()`);
+    await wait("byId('admin-name').textContent==='维护测试'&&byId('local').hidden");
+  }
   await wait("document.querySelector('#clients')?.textContent==='38'&&byId('theme').value==='dark'");
   assert.deepEqual(await palette(),['dark','dark',...dark]);
   await chooseTheme('system');
@@ -116,6 +146,9 @@ test('management console authenticates, keeps edits during refresh and confirms 
   assert.deepEqual(await evaluate('wpsOrigins(snapshot)'),['https://192.168.10.14:3210','https://192.168.10.14','https://sdc.project.docment']);
   const tab=id=>evaluate(`document.querySelector('[data-tab=${id}]').click()`);
   const click=selector=>evaluate(`document.querySelector('${selector}').click()`);
+  await tab('maintenance');
+  await wait("!byId('maintenance').hidden&&byId('update').querySelector('button').disabled");
+  await screenshot('maintenance');
   await tab('activity');
   assert.match(await evaluate('byId("people-list").innerText'),/林晓[\s\S]+MCP[\s\S]+已登录/);
   assert.match(await evaluate('byId("people-list").innerText'),/赵一的 MCP[\s\S]+0123456789[\s\S]+可阅读[\s\S]+f0edcba987/);
@@ -296,10 +329,13 @@ test('management console authenticates, keeps edits during refresh and confirms 
   })()`);
   assert.deepEqual(addresses,[['https://192.168.10.14',false],['https://192.168.10.14:3210',false],
     ['https://10.0.0.5:3210',false],['仅允许本机访问',true],['未找到可用的局域网网卡',true],['服务运行状态未确认',true]]);
+  if(remote)assert.equal(await evaluate("document.querySelector('[data-control=Stop]').disabled"),true);
+  else {
   await evaluate("document.querySelector('[data-control=Stop]').click()");
   await wait("document.querySelector('dialog[open]')");
   await evaluate("document.querySelector('button[value=cancel]').click()");
   await wait("!document.querySelector('dialog[open]')");
+  }
   await evaluate("document.querySelector('[data-tab=lan]').click()");
   await wait("!document.querySelector('#lan-endpoints').hidden");
   assert.equal(await evaluate("document.querySelector('#lan-download').disabled"),true);
@@ -337,9 +373,10 @@ test('management console authenticates, keeps edits during refresh and confirms 
   assert.equal(await evaluate("document.querySelector('#lan-ip-url').href"),'http://192.168.10.14/');
   await screenshot('lan-ip');
   await viewport(390,850);
-  for(const id of ['settings','logs','permissions','wps','activity','lan','overview']){
+  for(const id of ['settings','logs','permissions','wps','activity','lan','maintenance','administrators','overview']){
     await evaluate(`document.querySelector('[data-tab=${id}]').click()`);
     if(id==='permissions')await screenshot('permissions-mobile');
+    if(id==='maintenance')await screenshot('update-mobile');
     if(id==='lan')await wait("!document.querySelector('#lan-endpoints').hidden");
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,id);
   }

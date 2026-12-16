@@ -138,3 +138,23 @@ fieldset.card{margin:0;min-inline-size:0}
 #wps-directory-ids:not(:empty){border-top:1px solid var(--line);margin:8px 0;padding-top:6px}
 #wps-directory-ids>div{justify-content:space-between}
 #wps-directory-checks:empty+#wps-directory-ids:empty~#wps-directory-status{margin-top:0}
+
+#open-https{margin-top:14px}
+#maintenance,#administrators{max-width:880px}
+#maintenance .group h2{margin:0}
+#maintenance .buttons,#maintenance label,#rollback,#administrators details{margin-top:18px}
+#maintenance input[type=file]{padding:8px;height:auto;min-width:0;max-width:100%}
+#administrators #delegate{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+#delegate input{width:16px;height:16px;flex:none}
+#administrators summary{cursor:pointer;color:var(--green);font-weight:600}
+#administrators .pair{margin:16px 0}
+.admin-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.admin-entry span{overflow-wrap:anywhere;min-width:0}
+.admin-entry button{flex:none}
+#monitor-warning{background:var(--warning-bg);color:var(--warning);padding:12px 16px;margin-bottom:16px;border-radius:10px}
+#remote-login label{margin-top:14px}
+#login-error:empty{background:none}
+@media(max-width:650px){
+  #maintenance .buttons{flex-wrap:wrap;gap:12px}
+  #maintenance .group,#administrators .group{padding:18px}
+}
