@@ -1,3 +1,4 @@
+import {fixtureGrants} from './helpers/wps-access-fixture.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -36,6 +37,7 @@ function source(buttonAction, recipients) {
 }
 
 async function fixture(t, { send, groups = [], providerEnabled = true } = {}) {
+  const grants=fixtureGrants();
   const dataDir = await mkdtemp(path.join(await realpath(tmpdir()), 'wenshu-wps-card-'));
   const calls = [];
   let allowed = true;
@@ -45,11 +47,12 @@ async function fixture(t, { send, groups = [], providerEnabled = true } = {}) {
     calls.push(options);
     return { messageId: `fake_${calls.length}` };
   } };
-  const startApp = (wpsMessageGroups, config = {}) => createApp({ dataDir, wpsOAuthClient:oauth, wpsMessageProvider:providerEnabled ? provider : null,
+  const startApp = (wpsMessageGroups, config = {}) => createApp({ ...grants.options, dataDir, wpsOAuthClient:oauth, wpsMessageProvider:providerEnabled ? provider : null,
     wpsMessageGroups, automationTickMs:0, ...config });
   let app = await startApp(groups);
   t.after(async () => { await app.close(); await rm(dataDir, { recursive:true, force:true }); });
   async function request(route, { body, token, cookie, method = body === undefined ? 'GET' : 'POST' } = {}) {
+    if(route==='/api/projects')body=grants.seed(body);
     const response = await fetch(`http://127.0.0.1:${app.port}${route}`, {
       method, redirect:'manual', headers:{ ...(body === undefined ? {} : { 'Content-Type':'application/json' }),
         ...(token ? { Authorization:`Bearer ${token}` } : {}), ...(cookie ? { Cookie:cookie } : {}) },

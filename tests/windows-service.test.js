@@ -106,3 +106,44 @@ test('Windows WPS service configuration keeps the key out of administrator setti
   assert.match(main,/delete process.env.WENSHU_WPS_APP_SECRET;[\s\S]*await withLanDomain\(args\)/);
   assert.match(packaging,/runtimeScripts = new Set\(\[[^\]]*'scripts\/configure-wps.ps1'/);
 });
+
+test('Windows service rotates a restricted monitor key before launch and upgrades only the verified legacy console',async()=>{
+  const [installer,runtime,launcher]=await Promise.all(['scripts/windows-service.ps1','scripts/service-runtime.ps1','manage-server.ps1'].map(file=>readFile(file,'utf8')));
+  assert.match(installer,/Set-LuojianServiceAccess \$root \$base \$dataPath\s+New-LuojianMonitorKey \$base[\s\S]*\$service\.Start\(\)/);
+  assert.match(runtime,/SetAccessRuleProtection\(\$true,\$false\)[\s\S]*WindowsIdentity\]::GetCurrent\(\)\.User[\s\S]*FileSystemAccessRule\]::new\(\$principal,'Read','Allow'\)/);
+  assert.match(runtime,/\$old\.LinkType.*ReparsePoint/);
+  assert.match(runtime,/RandomNumberGenerator\]::Create\(\)[\s\S]*\[byte\[\]\]::new\(32\)[\s\S]*FileMode\]::CreateNew[\s\S]*WriteThrough,\$acl\)[\s\S]*MoveFileEx\(\$stage,\$file,9\)/);
+  assert.ok(launcher.startsWith('\uFEFF'));
+  assert.match(launcher,/LocalAddress -ne '127\.0\.0\.1'/);
+  assert.match(launcher,/\$target\.Handle[\s\S]*GetOwnerSid[\s\S]*\$item\.CommandLine -notmatch[\s\S]*Get-LuojianConsoleKey \$again[\s\S]*Get-LuojianConsoleListener\) -ne \$ownerId[\s\S]*\$target\.Kill\(\)/);
+  assert.match(launcher,/\$identity\.protocol -in @\(2,3\)/);
+  assert.match(launcher,/\$again\.protocol -in @\(2,3\)[\s\S]*\$state\.busy -isnot \[bool\] -or \$state\.busy[\s\S]*\$target\.Kill/);
+  assert.match(launcher,/\$identity\.protocol -ne 4/);
+  assert.doesNotMatch(launcher,/Stop-Process|taskkill/i);
+});
+
+test('protected monitor key has four authorized principals and rotates without inheriting old ACLs',{skip:!win},async t=>{
+  if(ps("if(Get-Service -Name LuojianWorkspace -ErrorAction SilentlyContinue){'installed'}")!=='installed')return t.skip('service SID unavailable');
+  const base=await scratch(t);
+  await writeFile(path.join(base,'monitor.key'),'old');
+  const result=ps(String.raw`
+    $sid=[Security.Principal.NTAccount]::new('NT SERVICE\LuojianWorkspace').Translate([Security.Principal.SecurityIdentifier])
+    $allowed=@('S-1-5-18','S-1-5-32-544',$sid.Value,[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    $file=Join-Path $env:LJ_HOST 'monitor.key'
+    $previous='old'
+    foreach ($n in 1..2) {
+      New-LuojianMonitorKey $env:LJ_HOST
+      $value=[IO.File]::ReadAllText($file)
+      if ($value -cnotmatch '^[a-f0-9]{64}$' -or $value -ceq $previous) { throw 'Invalid key rotation' }
+      $previous=$value
+      $acl=Get-Acl -LiteralPath $file
+      $rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
+      if (!$acl.AreAccessRulesProtected -or (Compare-Object ($allowed | Sort-Object -Unique) ($rules.IdentityReference.Value | Sort-Object -Unique))) { throw 'Invalid key principals' }
+      foreach ($rule in $rules) {
+        if ($rule.IdentityReference.Value -notin @('S-1-5-18','S-1-5-32-544') -and ($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData)) { throw 'Excessive permissions' }
+      }
+    }
+    'verified'`,{LJ_HOST:base});
+  assert.equal(result,'verified');
+  assert.deepEqual(await readdir(base),['monitor.key']);
+});

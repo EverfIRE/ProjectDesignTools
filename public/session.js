@@ -743,10 +743,10 @@ export class ProjectSession {
     if (result.project && res.headers?.get('x-wenshu-project-encoding') === 'compact') result.project = validateProject(result.project);
     return result;
   }
-  async create({name,password,nickname,documents,pages,home,resources,readerPassword,accessMode,wpsMembers,discoverable},{expectedWps}={}) {
+  async create({name,password,nickname,documents,pages,home,resources,readerPassword,accessMode,discoverable},{expectedWps}={}) {
     if (this.localRepository) await this.flushLocalWrites();
     if(accessMode!=='wps') nickname ??= this.preferredNickname || undefined;
-    const result = await this.request('/api/projects',{name,password,nickname,documents,pages,home,resources,readerPassword,accessMode,...(discoverable!==undefined?{discoverable}:{}),...(accessMode==='wps'?{wpsMembers:wpsMembers||[]}: {})},{expectedWps});
+    const result = await this.request('/api/projects',{name,password,nickname,documents,pages,home,resources,readerPassword,accessMode,...(discoverable!==undefined?{discoverable}:{})},{expectedWps});
     if (this.workspace) {
       try { await this.refreshWorkspace(); }
       catch (error) {
@@ -791,7 +791,7 @@ export class ProjectSession {
   async updateAccess(fields,{expectedWps}={}) {
     this.assertWorkspaceCurrent();
     if (!this.room || this.role !== 'editor' || !this.ready || this.blocked) throw new Error('请以编辑身份连接工程后修改访问设置。');
-    if (this.room.access?.mode==='wps'&&this.room.access.canManageAccess!==true) throw new Error('只有 WPS 项目所有者可以管理访问设置。');
+    if (this.room.access?.mode==='wps') throw new Error('此工程已绑定 WPS，请联系服务器管理员在服务端管理页面设置访问权限。');
     if (this.pending.length || this.inflight) throw new Error('工程仍有待同步修改，请等待保存完成后修改访问设置。');
     if (this.accessUpdating) throw new Error('访问设置正在保存，请等待完成。');
     const room = this.room, workspaceId = this.workspace?.workspaceId;

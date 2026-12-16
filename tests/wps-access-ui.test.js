@@ -10,21 +10,21 @@ test('WPS access never presents a password or upgrades a member into an access m
  assert.equal(passwordRequired({mode:'wps'},'editor'),false);
  assert.equal(normalizeProjectAccess({mode:'wps'}).canManageAccess,false);
 });
-test('WPS form extraction strips stale passwords and validates distinct scoped account members',()=>{
+test('WPS form extraction omits stale passwords and client-supplied grants',()=>{
  const result=projectAccessValues({accessMode:'wps',password:'stale-secret',readerPassword:'stale-secret',wpsMembers:'company_1,user_1,reader\ncompany_1,user_2,editor'});
- assert.deepEqual(result,{accessMode:'wps',wpsMembers:[{companyId:'company_1',userId:'user_1',role:'reader'},{companyId:'company_1',userId:'user_2',role:'editor'}]});
- assert.throws(()=>projectAccessValues({accessMode:'wps',wpsMembers:'company,user,owner'}),/身份|角色|reader|editor|格式/);
- assert.throws(()=>projectAccessValues({accessMode:'wps',wpsMembers:'company,user,reader\ncompany,user,editor'}),/重复/);
+ assert.deepEqual(result,{accessMode:'wps'});
+ assert.deepEqual(projectAccessValues({accessMode:'wps',wpsGroups:[{}]},{existingAccess:{mode:'open'}}),{accessMode:'wps'});
+ assert.throws(()=>projectAccessValues({accessMode:'open'},{existingAccess:{mode:'wps',canManageAccess:true}}),/服务端管理/);
 });
-test('private WPS membership metadata is requested with the owner capability and never trusted as a password',async()=>{
+test('WPS owner access requires no membership metadata and ignores legacy lists',async()=>{
  let headers;
  const access=await readProjectAccess('project_1',{token:'owner-capability',fetchImpl:async(url,options)=>{headers=options.headers;return {ok:true,json:async()=>({access:{mode:'wps',hasEditorPassword:false,hasReaderPassword:false,canManageAccess:true,wpsOwner:{companyId:'c',userId:'owner'},wpsMembers:[{companyId:'c',userId:'reader',role:'reader'}]}})};}});
- assert.equal(headers.Authorization,'Bearer owner-capability');assert.equal(access.canManageAccess,true);assert.equal(access.wpsMembers[0].role,'reader');
+ assert.equal(headers.Authorization,'Bearer owner-capability');assert.equal(access.canManageAccess,true);assert.equal(access.wpsMembers,undefined);assert.equal(access.wpsOwner,undefined);
 });
-test('new server restore accepts WPS identity mode while retaining explicit member scope and no passwords',()=>{
+test('new server restore accepts WPS identity mode without passwords or member lists',()=>{
  const result=validateImportFields({name:'恢复项目',nickname:'测试昵称',accessMode:'wps',password:'ignored-password',confirmPassword:'different',wpsMembers:[{companyId:'c',userId:'r',role:'reader'}]});
- assert.deepEqual(result,{name:'恢复项目',nickname:'测试昵称',accessMode:'wps',wpsMembers:[{companyId:'c',userId:'r',role:'reader'}]});
+ assert.deepEqual(result,{name:'恢复项目',nickname:'测试昵称',accessMode:'wps'});
 });
 test('WPS restore does not require a local nickname because the server supplies verified identity',()=>{
- assert.deepEqual(validateImportFields({name:'WPS恢复',accessMode:'wps',wpsMembers:[]}),{name:'WPS恢复',accessMode:'wps',wpsMembers:[]});
+ assert.deepEqual(validateImportFields({name:'WPS恢复',accessMode:'wps',wpsMembers:[]}),{name:'WPS恢复',accessMode:'wps'});
 });

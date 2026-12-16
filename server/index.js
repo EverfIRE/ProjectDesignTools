@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { networkInterfaces } from 'node:os';
@@ -78,6 +79,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         if (directory) options.dataDir = directory;
       }
       if (interactive && !options.service) options.desktopNickname = desktopNickname;
+      if(options.service&&process.env.ProgramFiles){
+        const file=path.join(process.env.ProgramFiles,'LuojianWorkspaceService','monitor.key');
+        options.monitorKey=await readFile(file,'utf8').then(value=>value.trim(),()=>'');
+      }
       app = await createApp({...options,wpsEnv});
       let stopping = false;
       const stop = async () => {

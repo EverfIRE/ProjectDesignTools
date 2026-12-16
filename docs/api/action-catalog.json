@@ -367802,37 +367802,6 @@
             "type": "string",
             "minLength": 6,
             "maxLength": 128
-          },
-          "wpsMembers": {
-            "type": "array",
-            "maxItems": 200,
-            "items": {
-              "type": "object",
-              "properties": {
-                "companyId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 256
-                },
-                "userId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 256
-                },
-                "role": {
-                  "enum": [
-                    "reader",
-                    "editor"
-                  ]
-                }
-              },
-              "required": [
-                "companyId",
-                "userId",
-                "role"
-              ],
-              "additionalProperties": false
-            }
           }
         },
         "required": [
@@ -367987,37 +367956,6 @@
             "type": "string",
             "minLength": 6,
             "maxLength": 128
-          },
-          "wpsMembers": {
-            "type": "array",
-            "maxItems": 200,
-            "items": {
-              "type": "object",
-              "properties": {
-                "companyId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 256
-                },
-                "userId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 256
-                },
-                "role": {
-                  "enum": [
-                    "reader",
-                    "editor"
-                  ]
-                }
-              },
-              "required": [
-                "companyId",
-                "userId",
-                "role"
-              ],
-              "additionalProperties": false
-            }
           }
         },
         "required": [
@@ -368090,37 +368028,6 @@
             "type": "string",
             "minLength": 6,
             "maxLength": 128
-          },
-          "wpsMembers": {
-            "type": "array",
-            "maxItems": 200,
-            "items": {
-              "type": "object",
-              "properties": {
-                "companyId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 256
-                },
-                "userId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 256
-                },
-                "role": {
-                  "enum": [
-                    "reader",
-                    "editor"
-                  ]
-                }
-              },
-              "required": [
-                "companyId",
-                "userId",
-                "role"
-              ],
-              "additionalProperties": false
-            }
           }
         },
         "required": [

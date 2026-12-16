@@ -4,28 +4,22 @@
 
 ## 安装
 
-已添加 ProjectDesign 市场时，更新一次目录。
+使用服务管理页下载的接入包。Windows 用户可运行 `setup-lan-client.bat`。已配对的接入包可从解压目录运行以下命令。
 
 ```powershell
-codex plugin marketplace upgrade project-design
+node scripts/lan-client.mjs --mcp --client codex
 ```
 
-首次使用该市场时运行以下命令。
+重启 AI 客户端并选择新连接。如已安装旧版同名连接，使用 `--name luojian-lan` 另建连接。更新服务器不会替换本机旧版插件。浏览器授权需使用本接入包的 MCP 1.0.4 和支持该授权流程的络简服务。
 
-```powershell
-codex plugin marketplace add EverfIRE/ProjectDesign --ref main
-```
-
-重启 Codex，在插件目录安装 **络简 MCP**（`luojian-mcp`）。完成下面的配置后，新建任务并使用 `@luojian-mcp` 或 `$edit-luojian-project`。可先请 AI “列出我有权限的服务器工程首页内容和当前修订，先不修改”。
-
-其他 MCP 客户端可将仓库安装目录下的入口注册为 stdio 服务。把示例路径换成本机绝对路径。
+其他支持 stdio 的 AI 客户端可参考下列配置，替换为实际运行文件路径。
 
 ```json
 {
   "mcpServers": {
     "luojian": {
       "command": "node",
-      "args": ["D:/UeProject/ProjectDesign/plugins/luojian-mcp/dist/server.cjs"]
+      "args": ["D:/Luojian-LAN-Client/third-party/luojian-mcp/dist/server.cjs"]
     }
   }
 }
@@ -44,6 +38,15 @@ codex plugin marketplace add EverfIRE/ProjectDesign --ref main
 管理员可以从“局域网接入”复制带指纹的 MCP 连接地址。在不确定网络是否可信或首次就有密码、会话的情况下，使用这个地址配对，或将 SHA-256 指纹填入 `caFingerprint`（环境变量 `LUOJIAN_CA_FINGERPRINT`）。不要在未核实新签发者时替换已保存的证书。配对只验证服务器，访问私有工程仍需要授权。
 
 调用 `workspace` 查找工程，`join_project` 加入后可用 `save_file` 下载附件、完整 ZIP、JSON、Markdown、电子表格或截图。下载保存至 `connection` 返回的 `downloadRoot`。默认是当前用户的 `Downloads/Luojian`，已有 `fileRoot` 时沿用该目录。默认下载目录不会被用作上传来源。
+
+## 在浏览器确认工程授权
+
+没有预设密码、会话或 WPS 身份时，调用 `join_project` 加入受保护工程，会打开配对服务器的 HTTPS 授权页。检查服务器、工程、账号和角色，在浏览器中完成登录并确认。支持浏览器授权的服务端会把这次授权绑定到本机 MCP。开放工程和免密阅读沿用原有加入方式。
+
+- 无图形环境可设置 `LUOJIAN_MCP_BROWSER=manual`。如果工具返回 `MCP_LOGIN_PENDING`，打开返回的 `loginUrl`，在 5 分钟内完成授权，然后在同一个 MCP 进程再次调用 `join_project`。只在自己的浏览器打开该地址。无需向 AI 提供密码、Cookie 或登录凭据。
+- 授权按系统用户、HTTPS 来源、证书信任配置、工程和请求角色隔离，保存在 `~/.config/luojian-mcp/grants`。Windows 使用当前用户的 DPAPI，其他系统仅允许当前用户访问。授权文件不含密码、网页 Cookie 或临时会话。切换同一角色使用的 WPS 账号前，先调用 `logout_project`。
+- 调用 `logout_project` 并传入 `projectId`，可撤销当前配置对应的授权并清除进程内会话。若服务器不可用，请恢复连接后再次撤销，或由服务管理员撤销。此操作不会改写显式配置的密码或会话。仅删除本机文件无法撤销服务器上的授权。
+- 服务重启后读取可自动恢复一次。写入结果不明时，重新加入并核查工程修订和具体内容，避免重复提交。账号被移除、权限降级或本机授权被撤销后，需要重新授权。
 
 ## 使用本机络简昵称署名
 
@@ -78,9 +81,9 @@ node third-party/luojian-mcp/dist/server.cjs --import-nickname "C:/Users/你的�
 | 访问方式 | 本机配置 |
 | --- | --- |
 | 工程密码 | `projectId`、`password`，阅读密码另设 `role` 为 `reader` |
-| 开放或免密预览 | 去掉 `password`，省略角色时遵循服务器默认值。免密预览项目的编辑者需提供编辑密码 |
+| 开放或免密预览 | 去掉 `password`，省略角色时遵循服务器默认值。免密预览项目需要编辑时，设置 `role` 为 `editor` 后在浏览器授权 |
 | 现有合法工程会话 | `projectId` 与 `sessionToken`，去掉 `password`。服务器对每次请求验权，角色显示为 `server-checked`，过期后需更新凭据 |
-| WPS 工程 | `wpsIdentity` 使用本人的有效络简 WPS 登录会话值（`lw_wps_identity`）。服务器决定真实身份、成员角色和所有者。需要额外云授权的操作先在络简中授权 |
+| WPS 工程 | `wpsIdentity` 可省略。默认在浏览器完成本机授权。工程成员及用户组由服务管理员配置。额外的云文件授权仍需有效的网页身份 |
 | 仅允许读取 | `role` 设为 `reader`。本地禁止编辑和管理，仍可导出有权读取的资料 |
 | 新建、恢复或更换密码 | 将新密码预置到 `newPassword`、`newReaderPassword`。工具参数显式选 `setEditorPassword: true` 和可选的 `readerPasswordMode: "set"`。清空阅读密码用 `"clear"`。换密后更新本机加入凭据 |
 | 服务器示例 | `demoKey` 使用本人的 64 位十六进制私有示例密钥，同一密钥对应同一示例 |
@@ -186,7 +189,7 @@ MCP 使用普通项目会话，可执行该会话获准的敏感修改。仅将�
 
 | 任务 | 工具 |
 | --- | --- |
-| 连接、确认权限、打开示例 | `connection`、`workspace`、`join_project`、`open_example` |
+| 连接、确认权限、打开示例 | `connection`、`workspace`、`join_project`、`logout_project`、`open_example` |
 | 查询、批量编辑、撤销重做和回收站 | `catalog`、`read_project`、`preview_changes`、`apply_changes`，含首页、块、共享资料、图表、代码、白板、电子表格和智能表格 |
 | 附件、脑图、电子表格、Markdown、截图、ZIP | `upload_asset`、`replace_asset`、`cleanup_assets`、`parse_file`、`save_file` |
 | 工程生命周期及策略 | `create_project`、`set_access`、`delete_project`、`prepare_import`、`import_status`、`commit_import`、`discard_import` |

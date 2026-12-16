@@ -1,3 +1,4 @@
+import {fixtureGrants} from './helpers/wps-access-fixture.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -22,6 +23,7 @@ const fakeOAuth = {
 };
 
 async function fixture(t) {
+  const grants=fixtureGrants();
   const dataDir = await mkdtemp(path.join(await realpath(tmpdir()), 'wenshu-card-receipt-'));
   const sent = [];
   const provider = { canSend:actor => actor.appId === appId && actor.companyId === companyId, async sendCard(card) {
@@ -29,12 +31,13 @@ async function fixture(t) {
     sent.push(card);
     return { messageId:'synthetic-message' };
   } };
-  const start = () => createApp({ dataDir, wpsOAuthClient:fakeOAuth, wpsMessageProvider:provider,
+  const start = () => createApp({ ...grants.options, dataDir, wpsOAuthClient:fakeOAuth, wpsMessageProvider:provider,
     wpsCardCallback:{ appId, key:callbackKey }, automationTickMs:0 });
   let app = await start();
   t.after(async () => { await app.close(); await rm(dataDir, { recursive:true, force:true }); });
 
   async function request(route, { body, headers = {}, token, method = body === undefined ? 'GET' : 'POST' } = {}) {
+    if(route==='/api/projects')body=grants.seed(body);
     const response = await fetch(`http://127.0.0.1:${app.port}${route}`, {
       method, redirect:'manual', headers:{ ...(body === undefined ? {} : { 'Content-Type':'application/json' }),
         ...(token ? { Authorization:`Bearer ${token}` } : {}), ...headers },
@@ -106,8 +109,7 @@ async function fixture(t) {
         } });
       },
       async makeReader() {
-        return request(base + '/access', { token, method:'PUT', headers:{ Cookie:cookie },
-          body:{ expectedRevision:project.revision, accessMode:'wps', wpsMembers:[{ companyId, userId:editorId, role:'reader' }] } });
+        return grants.update(app,project.id,[{ companyId, userId:editorId, role:'reader' }]);
       },
       async snapshot(newToken = token) { return (await request(base, { token:newToken })).data.project; } };
   }
@@ -195,7 +197,7 @@ test('an older card cannot apply revised button instructions or write after proj
   const rejected = await service.callback(click(service.sent[1].interactions[1].key));
   assert.equal(rejected.status, 403);
   assert.equal(rejected.data.code, 403000001);
-  const current = await revoked.snapshot(reduced.data.token);
+  const current = await revoked.snapshot(await revoked.join());
   assert.equal(current.revision, 1);
   assert.equal(current.resources[0].smartTable.tables[0].records.length, 1);
 });

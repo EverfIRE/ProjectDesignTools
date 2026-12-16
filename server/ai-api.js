@@ -13,7 +13,7 @@ const adminPattern = /^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/ai-deleg
 const assetPattern = /^\/api\/ai\/v1\/assets\/(a_[a-f0-9]{32})$/;
 const object = value => !!value && typeof value === 'object' && !Array.isArray(value);
 
-export function createAiAPI({ clients, origin, nativeTls, trustedProxy, version, bodyJSON, json, mutate, prepareAction, getRoom, saveState, verifyConsent, verifyWpsGrant,
+export function createAiAPI({ activity, clients, origin, nativeTls, trustedProxy, version, bodyJSON, json, mutate, prepareAction, getRoom, saveState, verifyConsent, verifyWpsGrant,
   bearerSession, requirePolicyManager, requireCurrentSession, replaceAsset, serveAsset, rate, RequestError, pluginCatalog }) {
   const enabled = !!(clients.size && origin);
   const host = enabled && new URL(origin).host;
@@ -89,6 +89,7 @@ export function createAiAPI({ clients, origin, nativeTls, trustedProxy, version,
         response.setHeader('WWW-Authenticate', `Bearer error="insufficient_scope", scope="${AI_SCOPES.join(' ')}", resource_metadata="${origin}${metadataPath}${MCP}"`);
         throw failure;
       }
+      activity?.error(request,failure);
       if (failure.code === 'AI_TOOL_NOT_FOUND') return error(-32602, 'Unknown tool');
       const details = { code:failure.code, message:failure.message, ...(failure.revision === undefined ? {} : { revision:failure.revision }) };
       return reply({ isError:true, content:[{ type:'text', text:JSON.stringify(details) }] });
@@ -162,6 +163,7 @@ export function createAiAPI({ clients, origin, nativeTls, trustedProxy, version,
     if (!asset && url.search) fail(400, 'AI_INVALID_INPUT', '此接口不接受查询参数');
     if (url.searchParams.has('token') || url.searchParams.has('access_token')) fail(400, 'AI_INVALID_INPUT', '请在 Authorization 标头传递授权');
     const auth = oauth.authorize(request, response, asset ? API : path);
+    activity?.visit(auth.session,request,path===MCP?'mcp':'ai',true);
     rate(`ai:tool:${auth.grant.id}`, 240);
     if (asset) await assets(request, response, url, auth, asset[1], allowLargeBody);
     else if (path === MCP) await mcp(request, response, auth);

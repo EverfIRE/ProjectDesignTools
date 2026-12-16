@@ -1,3 +1,4 @@
+import {fixtureGrants} from './helpers/wps-access-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
@@ -15,11 +16,12 @@ import {openPortableZip} from '../public/core/portable-archive.js';
 
 function provider({appId='fixture_app',expiresIn=3600}={}){return {appId,redirectUri:'http://127.0.0.1/api/auth/wps/callback',authorizationUrl:state=>'https://fixture.example/authorize?state='+state,async exchangeCode(code){if(code==='failure')throw Error('upstream-secret-must-not-leak');return {accessToken:code,expiresIn:code==='short'?1:expiresIn,tokenType:'bearer'};},async fetchUser(token){return {id:token,companyId:'company',name:'已验证'+token};}};}
 async function fixture(t,options={}){
- const dataDir=await mkdtemp(path.join(tmpdir(),'wenshu-wps-'));let app=await createApp({dataDir,wpsOAuthClient:provider(),...options});
+ const grants=fixtureGrants();
+ const dataDir=await mkdtemp(path.join(tmpdir(),'wenshu-wps-'));let app=await createApp({...grants.options,dataDir,wpsOAuthClient:provider(),...options});
  t.after(async()=>{await app.close();await rm(dataDir,{recursive:true,force:true});});
  const request=async(route,{body,token,cookie,method=body===undefined?'GET':'POST',headers={}}={})=>{const response=await fetch(`http://127.0.0.1:${app.port}${route}`,{method,redirect:'manual',headers:{...(body!==undefined?{'Content-Type':'application/json'}:{}),...(token?{Authorization:'Bearer '+token}:{}),...(cookie?{Cookie:cookie}:{}),...headers},...(body!==undefined?{body:JSON.stringify(body)}:{})});const text=await response.text();let data;try{data=JSON.parse(text);}catch{data=text;}return {status:response.status,data,headers:response.headers};};
  const login=async(user)=>{const start=await request('/api/auth/wps/start?returnTo=/wps-auth-complete.html');assert.equal(start.status,302);const state=new URL(start.headers.get('location')).searchParams.get('state'),binding=start.headers.getSetCookie()[0].split(';')[0];const result=await request('/api/auth/wps/callback?state='+state+'&code='+user,{cookie:binding});assert.equal(result.status,303);assert.equal(result.headers.get('location'),'/wps-auth-complete.html');const cookie=result.headers.getSetCookie().find(value=>value.startsWith('lw_wps_identity=')).split(';')[0];return {cookie,state,binding};};
- return {request,login,dataDir,get app(){return app;},async restart(options={}){await app.close();app=await createApp({dataDir,wpsOAuthClient:provider(),...options});}};
+ return {grants,request,login,dataDir,get app(){return app;},async restart(options={}){await app.close();app=await createApp({...grants.options,dataDir,wpsOAuthClient:provider(),...options});}};
 }
 test('WPS disabled configuration fails closed while legacy projects remain usable',async t=>{
  const f=await fixture(t,{wpsOAuthClient:null}),status=await f.request('/api/auth/wps/status');assert.equal(status.status,200);assert.deepEqual(status.data.available,false);
@@ -46,7 +48,7 @@ test('trusted OAuth avatars are visible only for the current profile and live au
  assert.equal(ownerStatus.data.identity.avatarUrl,undefined);
  assert.equal(readerStatus.data.identity.avatarUrl,trusted);
  assert.equal((await f.request('/api/auth/wps/status')).data.identity,undefined);
- const created=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'头像测试',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'reader',role:'reader'}]}});
+ const created=await f.request('/api/projects',{cookie:owner.cookie,body:f.grants.seed({name:'头像测试',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'reader',role:'reader'}]})});
  const {project,token}=created.data, base=`/api/projects/${project.id}`;
  const route=base+'/smart-notifications/recipients';
  assert.ok((await f.request(route,{token})).data.contacts.every(contact=>!Object.hasOwn(contact,'avatarUrl')));
@@ -63,9 +65,9 @@ test('trusted OAuth avatars are visible only for the current profile and live au
 test('the contact picker scope remembers authorized WPS project participants after logout and restart', async t => {
  const f=await fixture(t);
  const owner=await f.login('owner'), reader=await f.login('reader'), elsewhere=await f.login('elsewhere'), editor=await f.login('editor');
- const project=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'参与人测试',accessMode:'wps',wpsMembers:[
+ const project=await f.request('/api/projects',{cookie:owner.cookie,body:f.grants.seed({name:'参与人测试',accessMode:'wps',wpsMembers:[
   {companyId:'company',userId:'reader',role:'reader'}, {companyId:'company',userId:'elsewhere',role:'reader'}, {companyId:'company',userId:'editor',role:'editor'},
- ]}});
+ ]})});
  const other=await f.request('/api/projects',{cookie:elsewhere.cookie,body:{name:'另一个项目',accessMode:'wps'}});
  assert.equal(other.status,201);
  assert.equal(project.status,201);
@@ -97,18 +99,23 @@ test('the contact picker scope remembers authorized WPS project participants aft
  assert.equal(resumed.status,200);
  assert.equal(resumed.data.project.revision,project.data.project.revision);
  assert.deepEqual((await f.request(route,{token:resumed.data.token})).data.contacts,contacts);
- const revise=(currentToken,body)=>f.request(base+'/access',{method:'PUT',token:currentToken,cookie:fresh.cookie,body});
- const updated=await revise(resumed.data.token,{expectedRevision:0,accessMode:'wps',wpsMembers:[{companyId:'company',userId:'editor',role:'reader'}]});
+ const projectId=project.data.project.id;
+ const updated=await f.grants.update(f.app,projectId,[
+  {companyId:'company',userId:'reader',role:'deny'},
+  {companyId:'company',userId:'editor',role:'reader'},
+ ]);
  assert.equal(updated.status,200,JSON.stringify(updated.data));
- assert.deepEqual((await f.request(route,{token:updated.data.token})).data.contacts,[contacts[0],contacts[2]]);
- const open=await revise(updated.data.token,{expectedRevision:1,accessMode:'open'});
- assert.equal(open.status,200,JSON.stringify(open.data));
- assert.equal((await f.request(route,{token:open.data.token})).status,403);
- const wps=await revise(open.data.token,{expectedRevision:2,accessMode:'wps',wpsMembers:[
-  {companyId:'company',userId:'reader',role:'reader'},{companyId:'company',userId:'editor',role:'reader'},
- ]});
- assert.equal(wps.status,200,JSON.stringify(wps.data));
- assert.deepEqual((await f.request(route,{token:wps.data.token})).data.contacts,[contacts[0]]);
+ const current=async()=>f.request(base+'/join',{cookie:fresh.cookie,body:{}});
+ const rejoined=await current();
+ assert.deepEqual((await f.request(route,{token:rejoined.data.token})).data.contacts,[contacts[0],contacts[2]]);
+ assert.equal(updated.data.access.wpsMemberNames.find(person=>person.userId==='reader')?.name,'已验证reader');
+ const authorized=await f.request(recipients,{token:rejoined.data.token});
+ assert.deepEqual(authorized.data.contacts.map(person=>person.id),[id('owner'),id('editor')]);
+ const saved=JSON.parse(await readFile(projectRecordPath(f.dataDir,projectId),'utf8'));
+ assert.equal(saved.wpsParticipantNames[id('reader')],undefined);
+ assert.equal((await f.grants.update(f.app,projectId,[])).status,200);
+ assert.equal((await f.request(route,{token:rejoined.data.token})).status,401);
+ assert.deepEqual((await f.request(route,{token:(await current()).data.token})).data.contacts,[contacts[0]]);
 });
 
 test('department directory resolves only verified WPS project members and revokes in-flight reads', async t => {
@@ -123,9 +130,9 @@ test('department directory resolves only verified WPS project members and revoke
   return body;
  } } });
  const owner = await f.login('owner'), reader = await f.login('reader');
- const created = await f.request('/api/projects', { cookie: owner.cookie, body: {
+ const created = await f.request('/api/projects', { cookie: owner.cookie, body: f.grants.seed({
   name: '部门', accessMode: 'wps', wpsMembers: [{ companyId: 'company', userId: 'reader', role: 'reader' }],
- } });
+ } )});
  const project = `/api/projects/${created.data.project.id}`;
  const joined = await f.request(`${project}/join`, { cookie: reader.cookie, body: {} });
  const route = `${project}/smart-departments`, token = created.data.token;
@@ -164,9 +171,9 @@ test('enterprise contacts require an opted-in WPS editor and use session-bound p
  } };
  const f = await fixture(t, { wpsDepartmentDirectory:directory, wpsEnterpriseContacts:true });
  const owner = await f.login('owner'), reader = await f.login('reader'), outsider = await f.login('directory-only');
- const createProject = name => f.request('/api/projects', { cookie:owner.cookie, body:{ name, accessMode:'wps',
-  wpsMembers:[{ companyId:'company', userId:'reader', role:'reader' }] } });
- const [first, second] = await Promise.all([createProject('企业目录'), createProject('其他项目')]);
+ const createProject = name => f.request('/api/projects', { cookie:owner.cookie, body:f.grants.seed({ name, accessMode:'wps',
+  wpsMembers:[{ companyId:'company', userId:'reader', role:'reader' }] } )});
+ const first=await createProject('企业目录'), second=await createProject('其他项目');
  assert.equal(first.status, 201);
  assert.equal(second.status, 201);
  const base = `/api/projects/${first.data.project.id}`, route = `${base}/wps-enterprise-contacts`;
@@ -212,8 +219,8 @@ test('related-organization navigation binds organization, department and page ha
  };
  const f = await fixture(t, { wpsDepartmentDirectory:directory, wpsPartnerContacts:true });
  const owner = await f.login('owner'), reader = await f.login('reader');
- const created = await f.request('/api/projects', { cookie:owner.cookie, body:{ name:'关联组织', accessMode:'wps',
-  wpsMembers:[{ companyId:'company', userId:'reader', role:'reader' }] } });
+ const created = await f.request('/api/projects', { cookie:owner.cookie, body:f.grants.seed({ name:'关联组织', accessMode:'wps',
+  wpsMembers:[{ companyId:'company', userId:'reader', role:'reader' }] } )});
  assert.equal(created.status, 201);
  const base = `/api/projects/${created.data.project.id}`, route = `${base}/wps-partner-contacts`;
  const { token } = created.data;
@@ -261,9 +268,9 @@ test('people information checks current table configuration and project membersh
    values: { employeeId: '0007', email: 'unrequested@example.invalid', secret: 'internal-test-data' } }] };
  } } });
  const owner = await f.login('owner'), reader = await f.login('reader');
- const created = await f.request('/api/projects', { cookie: owner.cookie, body: { name: '人员扩展', accessMode: 'wps',
+ const created = await f.request('/api/projects', { cookie: owner.cookie, body: f.grants.seed({ name: '人员扩展', accessMode: 'wps',
   wpsMembers: [{ companyId: 'company', userId: 'reader', role: 'reader' }, { companyId: 'company', userId: 'unused', role: 'reader' }],
- } });
+ } )});
  assert.equal(created.status, 201);
  const { id, revision } = created.data.project, token = created.data.token;
  const base = `/api/projects/${id}`, route = `${base}/smart-person-info`, ops = `/api/v1/projects/${id}/operations`;
@@ -324,7 +331,7 @@ test('enterprise field templates follow the verified company across WPS projects
  const f = await fixture(t, { wpsOAuthClient:client });
  const create = async (user, name, wpsMembers = []) => {
   const { cookie } = await f.login(user);
-  const result = await f.request('/api/projects', { cookie, body:{ name, accessMode:'wps', wpsMembers } });
+  const result = await f.request('/api/projects', { cookie, body:f.grants.seed({ name, accessMode:'wps', wpsMembers } )});
   assert.equal(result.status, 201);
   return result.data;
  };
@@ -371,21 +378,66 @@ test('enterprise field templates follow the verified company across WPS projects
 });
 
 test('WPS creation verifies the owner first and joining uses members rather than password, nickname or requested role',async t=>{
- const f=await fixture(t);assert.equal((await f.request('/api/projects',{body:{name:'必须登录',accessMode:'wps'}})).status,401);
- const owner=await f.login('owner'),created=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'WPS项目',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'reader',role:'reader'},{companyId:'company',userId:'editor',role:'editor'}]}});assert.equal(created.status,201,JSON.stringify(created.data));assert.equal(created.data.role,'editor');assert.equal(created.data.authProvider,'wps');assert.equal(created.data.nickname,'已验证owner');assert.equal(created.data.access.canManageAccess,true);
+ const f=await fixture(t,{wpsEnterpriseContacts:true,wpsDepartmentDirectory:{
+  async listAccessDirectory(){return {items:[{id:'reader',name:'项目读者'}]};}
+ }});
+ assert.equal((await f.request('/api/projects',{body:{name:'必须登录',accessMode:'wps'}})).status,401);
+ const owner=await f.login('owner'),created=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'WPS项目',accessMode:'wps'}});assert.equal(created.status,201,JSON.stringify(created.data));assert.equal(created.data.role,'editor');assert.equal(created.data.authProvider,'wps');assert.equal(created.data.nickname,'已验证owner');assert.equal(created.data.access.canManageAccess,true);
  const id=created.data.project.id,record=JSON.parse(await readFile(projectRecordPath(f.dataDir,id),'utf8'));assert.equal(record.password,null);assert.equal(record.readerPassword,null);assert.equal(record.wpsAccess.owner.userId,'owner');assert.equal(created.data.project.wpsAccess,undefined);
  assert.equal((await f.request(`/api/projects/${id}/join`,{body:{password:'old-secret',role:'editor'}})).status,401);
  const outsider=await f.login('outsider');assert.equal((await f.request(`/api/projects/${id}/join`,{cookie:outsider.cookie,body:{role:'editor'}})).status,403);
+ assert.deepEqual(record.wpsAccess.members,[]);
+ assert.equal((await f.grants.request(f.app,'/'+id+'/directory?kind=users')).status,200);
+ const selected={companyId:'company',userId:'reader',role:'reader'};
+ assert.equal((await f.grants.update(f.app,id,[selected])).status,200);
+ const current=await f.request(`/api/projects/${id}/join`,{cookie:owner.cookie,body:{}});
  const reader=await f.login('reader'),joined=await f.request(`/api/projects/${id}/join`,{cookie:reader.cookie,body:{role:'editor',nickname:'冒充编辑者'}});assert.equal(joined.status,200);assert.equal(joined.data.role,'reader');assert.equal(joined.data.nickname,'已验证reader');assert.equal(joined.data.access.canManageAccess,false);
- const denied=await f.request(`/api/v1/projects/${id}/actions`,{token:joined.data.token,body:{requestId:'reader_write',expectedRevision:0,action:'project.rename',args:{name:'不能修改'}}});assert.equal(denied.status,403);
- const publicPolicy=await f.request(`/api/projects/${id}/access`);assert.equal(publicPolicy.data.access.wpsMembers,undefined);const privatePolicy=await f.request(`/api/projects/${id}/access`,{token:created.data.token});assert.equal(privatePolicy.data.access.wpsOwner.userId,'owner');assert.equal(privatePolicy.data.access.wpsMembers.length,2);
+ const denied=await f.request(`/api/v1/projects/${id}/actions`,{token:joined.data.token,body:{requestId:'reader_write',expectedRevision:joined.data.project.revision,action:'project.rename',args:{name:'不能修改'}}});assert.equal(denied.status,403);
+ const publicPolicy=await f.request(`/api/projects/${id}/access`);
+ const privatePolicy=await f.request(`/api/projects/${id}/access`,{token:current.data.token});
+ assert.equal(privatePolicy.data.access.canManageAccess,true);
+ for(const policy of [publicPolicy.data.access,privatePolicy.data.access,created.data.access,current.data.access,joined.data.access]){
+  for(const key of ['wpsOwner','wpsMembers','wpsGroups','wpsMemberNames'])assert.equal(Object.hasOwn(policy,key),false);
+ }
+ assert.equal((await f.grants.update(f.app,id,[{...selected,role:'editor'}])).status,200);
+ assert.equal((await f.request(`/api/projects/${id}`,{token:joined.data.token})).status,401);
+ const promoted=await f.request(`/api/projects/${id}/join`,{cookie:reader.cookie,body:{}});
+ assert.equal(promoted.data.role,'editor');
+ assert.equal(promoted.data.access.canManageAccess,false);
 });
-test('only WPS owner manages access and membership changes revoke old HTTP, WS and export capabilities',async t=>{
- const f=await fixture(t),owner=await f.login('owner'),created=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'撤销测试',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'editor',role:'editor'}]}});assert.equal(created.status,201);const id=created.data.project.id,editor=await f.login('editor'),joined=await f.request(`/api/projects/${id}/join`,{cookie:editor.cookie,body:{}});assert.equal(joined.status,200);
- assert.equal((await f.request(`/api/projects/${id}/access`,{cookie:editor.cookie,token:joined.data.token,method:'PUT',body:{expectedRevision:0,accessMode:'open'}})).status,403);
+test('only server administration changes WPS policy and revokes old HTTP, WS and export capabilities',async t=>{
+ const f=await fixture(t,{wpsEnterpriseContacts:true,wpsDepartmentDirectory:{
+  async listAccessDirectory(){return {items:[{id:'editor',name:'工程编辑'}]};}
+ }});
+ const owner=await f.login('owner');
+ const initial=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'撤销测试',accessMode:'wps'}});
+ assert.equal(initial.status,201);
+ const id=initial.data.project.id,editor=await f.login('editor');
+ const join=cookie=>f.request(`/api/projects/${id}/join`,{cookie,body:{}});
+ assert.equal((await join(editor.cookie)).status,403);
+ const members=[{companyId:'company',userId:'editor',role:'editor'}];
+ assert.equal((await f.grants.update(f.app,id,members)).status,400);
+ assert.equal((await f.grants.request(f.app,'/'+id+'/directory?kind=users')).status,200);
+ const granted=await f.grants.update(f.app,id,members);
+ assert.equal(granted.status,200);
+ assert.equal(granted.data.token,undefined);
+ assert.equal((await f.request(`/api/projects/${id}`,{token:initial.data.token})).status,401);
+ const created=await join(owner.cookie),joined=await join(editor.cookie);
+ assert.equal(joined.status,200);
+ assert.equal(joined.data.role,'editor');
+ assert.equal((await f.request(`/api/projects/${id}/access`,{cookie:editor.cookie,token:joined.data.token,method:'PUT',body:{expectedRevision:created.data.project.revision,accessMode:'open'}})).status,403);
  const socket=new WebSocket(`ws://127.0.0.1:${f.app.port}/ws`);t.after(()=>socket.terminate());await once(socket,'open');socket.send(JSON.stringify({type:'hello',projectId:id,token:joined.data.token,clientId:joined.data.clientId}));await once(socket,'message');const closed=once(socket,'close');
  const ticket=await f.request(`/api/projects/${id}/export-ticket`,{token:joined.data.token,body:{}});assert.equal(ticket.status,201);
- const changed=await f.request(`/api/projects/${id}/access`,{token:created.data.token,cookie:owner.cookie,method:'PUT',body:{expectedRevision:0,accessMode:'wps',wpsMembers:[]}});assert.equal(changed.status,200,JSON.stringify(changed.data));assert.notEqual(changed.data.token,created.data.token);assert.equal((await closed)[0],4001);assert.equal((await f.request(`/api/projects/${id}`,{token:joined.data.token})).status,401);assert.notEqual((await f.request(ticket.data.url)).status,200);
+ for(const fields of [{accessMode:'open'},{accessMode:'wps',wpsMembers:[]},{accessMode:'wps',wpsGroups:[]}]) {
+  const denied=await f.request(`/api/projects/${id}/access`,{cookie:owner.cookie,token:created.data.token,method:'PUT',body:{expectedRevision:created.data.project.revision,...fields}});
+  assert.equal(denied.status,403);
+  assert.equal(denied.data.code,'WPS_ADMIN_REQUIRED');
+ }
+ const changed=await f.grants.update(f.app,id,[]);
+ assert.equal(changed.status,200,JSON.stringify(changed.data));
+ assert.equal(changed.data.token,undefined);
+ assert.equal((await f.request(`/api/projects/${id}`,{token:created.data.token})).status,401);
+ assert.equal((await closed)[0],4001);assert.equal((await f.request(`/api/projects/${id}`,{token:joined.data.token})).status,401);assert.notEqual((await f.request(ticket.data.url)).status,200);
  assert.equal((await f.request(`/api/projects/${id}/join`,{cookie:editor.cookie,body:{}})).status,403);
 });
 test('WPS logout revokes issued project sessions and restarting requires a new verified login',async t=>{
@@ -394,33 +446,62 @@ test('WPS logout revokes issued project sessions and restarting requires a new v
  await f.restart();assert.equal((await f.request(`/api/projects/${id}/join`,{cookie:owner.cookie,body:{}})).status,401);const fresh=await f.login('owner');assert.equal((await f.request(`/api/projects/${id}/join`,{cookie:fresh.cookie,body:{}})).status,200);
  await f.restart({wpsOAuthClient:provider({appId:'other_app'})});const other=await f.login('owner');const mismatch=await f.request(`/api/projects/${id}/join`,{cookie:other.cookie,body:{}});assert.equal(mismatch.data.code,'WPS_APP_MISMATCH');
 });
-test('WPS request schemas expose members and identity without requiring password credentials',()=>{
- const defs=getAutomationSchema().$defs;assert.ok(defs.ProjectAccess.properties.mode.enum.includes('wps'));assert.ok(defs.CreateProjectRequest.properties.wpsMembers);assert.ok(defs.UpdateProjectAccessRequest.properties.wpsMembers);assert.ok(defs.SessionResponse.properties.wpsIdentity);assert.ok(getOpenAPI().paths['/api/auth/wps/status']);
+test('WPS public schemas retain verified identity and omit administrative policy',()=>{
+ const defs=getAutomationSchema().$defs,paths=getOpenAPI().paths;
+ assert.ok(defs.ProjectAccess.properties.mode.enum.includes('wps'));
+ assert.ok(defs.SessionResponse.properties.wpsIdentity);
+ assert.ok(paths['/api/auth/wps/status']);
+ for(const schema of [defs.ProjectAccess,defs.CreateProjectRequest,defs.UpdateProjectAccessRequest]){
+  for(const field of ['wpsOwner','wpsGroups','wpsMembers','wpsMemberNames'])assert.equal(schema.properties[field],undefined);
+ }
+ assert.ok(!Object.keys(paths).some(path=>path.includes('wps-access-directory')||path.includes('local-admin')));
 });
 test('WPS member input and supplied owner/password values are rejected before project publication',async t=>{
  const f=await fixture(t),owner=await f.login('owner');
- for(const bad of [{wpsMembers:null},{password:'bypass-secret'},{wpsOwner:{companyId:'company',userId:'other'}},{wpsMembers:[{companyId:'company',userId:'reader',role:'admin'}]},{wpsMembers:[{companyId:'company',userId:'owner',role:'editor'}]},{wpsMembers:[{companyId:'company',userId:'reader',role:'reader'},{companyId:'company',userId:'reader',role:'editor'}]}])assert.equal((await f.request('/api/projects',{cookie:owner.cookie,body:{name:'拒绝的工程',accessMode:'wps',...bad}})).status,400,JSON.stringify(bad));
+ const create=fields=>f.request('/api/projects',{cookie:owner.cookie,body:{name:'拒绝的工程',accessMode:'wps',...fields}});
+ for(const bad of [{password:'bypass-secret'},{wpsOwner:{companyId:'company',userId:'other'}}]){
+  assert.equal((await create(bad)).status,400);
+ }
+ for(const bad of [{wpsMembers:null},{wpsMembers:[{companyId:'company',userId:'reader',role:'reader'}]},
+  {wpsGroups:[{companyId:'company',groupId:'group',role:'editor'}]},{wpsMembers:[{companyId:'company',userId:'reader',role:'admin'}]}]){
+  const denied=await create(bad);
+  assert.equal(denied.status,403);
+  assert.equal(denied.data.code,'WPS_ADMIN_REQUIRED');
+ }
+ assert.deepEqual((await f.grants.request(f.app)).data.projects,[]);
  const workspace=await f.request('/api/workspace');assert.equal(workspace.data.projects.length,0);
 });
 test('WPS mode switches reject unverified owners and rotate all pre-WPS capabilities',async t=>{
  const f=await fixture(t),old=await f.request('/api/projects',{body:{name:'模式切换',accessMode:'open'}}),id=old.data.project.id;
  const body={expectedRevision:0,accessMode:'wps',wpsMembers:[]};assert.equal((await f.request(`/api/projects/${id}/access`,{token:old.data.token,method:'PUT',body})).status,401);
- const owner=await f.login('owner'),changed=await f.request(`/api/projects/${id}/access`,{token:old.data.token,cookie:owner.cookie,method:'PUT',body});assert.equal(changed.status,200);assert.equal(changed.data.authProvider,'wps');assert.equal((await f.request(`/api/projects/${id}`,{token:old.data.token})).status,401);assert.equal((await f.request(`/api/projects/${id}/join`,{body:{role:'editor'}})).status,401);
- const back=await f.request(`/api/projects/${id}/access`,{token:changed.data.token,cookie:owner.cookie,method:'PUT',body:{expectedRevision:1,accessMode:'protected',password:'new-secret'}});assert.equal(back.status,200);assert.equal(back.data.authProvider,undefined);assert.equal((await f.request(`/api/projects/${id}`,{token:changed.data.token})).status,401);assert.equal((await f.request(`/api/projects/${id}/join`,{body:{password:'new-secret'}})).status,200);
+ const owner=await f.login('owner');
+ const bind=fields=>f.request(`/api/projects/${id}/access`,{token:old.data.token,cookie:owner.cookie,method:'PUT',body:fields});
+ const denied=await bind({...body,wpsMembers:[{companyId:'company',userId:'reader',role:'reader'}]});
+ assert.equal(denied.status,403);
+ assert.equal(denied.data.code,'WPS_ADMIN_REQUIRED');
+ const changed=await bind(body);assert.equal(changed.status,200);assert.equal(changed.data.authProvider,'wps');assert.equal((await f.request(`/api/projects/${id}`,{token:old.data.token})).status,401);assert.equal((await f.request(`/api/projects/${id}/join`,{body:{role:'editor'}})).status,401);
+ const back=await f.request(`/api/projects/${id}/access`,{token:changed.data.token,cookie:owner.cookie,method:'PUT',body:{expectedRevision:1,accessMode:'protected',password:'new-secret'}});assert.equal(back.status,403);
+ assert.equal(back.data.code,'WPS_ADMIN_REQUIRED');
+ assert.equal((await f.request(`/api/projects/${id}`,{token:changed.data.token})).status,200);
+ assert.equal((await f.request(`/api/projects/${id}/join`,{body:{password:'new-secret'}})).status,401);
 });
 test('completed WPS imports require the verified importing account rather than an import ticket alone',async t=>{
  const f=await fixture(t),source=await f.request('/api/projects',{body:{name:'导入源',accessMode:'open'}});const origin=`http://127.0.0.1:${f.app.port}`,archive=await fetch(origin+`/api/projects/${source.data.project.id}/export`,{headers:{Authorization:'Bearer '+source.data.token}});assert.equal(archive.status,200);const bytes=await archive.arrayBuffer();
  const upload=await fetch(origin+'/api/project-imports',{method:'POST',headers:{'Content-Type':'application/zip'},body:bytes}),ticket=await upload.json();assert.equal(upload.status,201,JSON.stringify(ticket));const route=`/api/project-imports/${ticket.importId}`,body={name:'WPS导入',accessMode:'wps',wpsMembers:[]};assert.equal((await f.request(route+'/commit',{token:ticket.token,body})).status,401);
- const owner=await f.login('owner'),saved=await f.request(route+'/commit',{token:ticket.token,cookie:owner.cookie,body});assert.equal(saved.status,201,JSON.stringify(saved.data));assert.equal(saved.data.authProvider,'wps');assert.equal((await f.request(route,{token:ticket.token})).status,401);
+ const owner=await f.login('owner');
+ const denied=await f.request(route+'/commit',{token:ticket.token,cookie:owner.cookie,body:{...body,wpsGroups:[{companyId:'company',groupId:'review',role:'editor'}]}});
+ assert.equal(denied.status,403);
+ assert.equal(denied.data.code,'WPS_ADMIN_REQUIRED');
+ const saved=await f.request(route+'/commit',{token:ticket.token,cookie:owner.cookie,body});assert.equal(saved.status,201,JSON.stringify(saved.data));assert.equal(saved.data.authProvider,'wps');assert.equal((await f.request(route,{token:ticket.token})).status,401);
  const outsider=await f.login('outsider');assert.equal((await f.request(route,{token:ticket.token,cookie:outsider.cookie})).status,403);assert.equal((await f.request(route,{token:ticket.token,cookie:owner.cookie})).status,200);
 });
 test('expired WPS viewers receive no project broadcast before the heartbeat runs',async t=>{
- const f=await fixture(t),owner=await f.login('owner'),created=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'过期广播',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'short',role:'reader'}]}}),id=created.data.project.id,reader=await f.login('short'),joined=await f.request(`/api/projects/${id}/join`,{cookie:reader.cookie,body:{}});assert.equal(joined.status,200);
+ const f=await fixture(t),owner=await f.login('owner'),created=await f.request('/api/projects',{cookie:owner.cookie,body:f.grants.seed({name:'过期广播',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'short',role:'reader'}]})}),id=created.data.project.id,reader=await f.login('short'),joined=await f.request(`/api/projects/${id}/join`,{cookie:reader.cookie,body:{}});assert.equal(joined.status,200);
  const socket=new WebSocket(`ws://127.0.0.1:${f.app.port}/ws`);t.after(()=>socket.terminate());const messages=[];socket.on('message',value=>messages.push(JSON.parse(String(value))));await once(socket,'open');socket.send(JSON.stringify({type:'hello',projectId:id,token:joined.data.token,clientId:joined.data.clientId}));await once(socket,'message');const closed=once(socket,'close');
  await new Promise(resolve=>setTimeout(resolve,1100));const changed=await f.request(`/api/v1/projects/${id}/actions`,{token:created.data.token,body:{requestId:'after_expiry',expectedRevision:0,action:'project.rename',args:{name:'不能泄漏的新名称'}}});assert.equal(changed.status,200,JSON.stringify(changed.data));assert.equal((await closed)[0],4001);assert.equal(messages.some(message=>message.type==='update'),false);assert.equal((await f.request(`/api/projects/${id}`,{token:joined.data.token})).status,401);
 });
 test('WPS media cookie access is revoked at logout and nonowner editors cannot delete the project',async t=>{
- const f=await fixture(t),owner=await f.login('owner'),created=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'媒体与删除',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'editor',role:'editor'}]}}),id=created.data.project.id,editor=await f.login('editor'),joined=await f.request(`/api/projects/${id}/join`,{cookie:editor.cookie,body:{}}),origin=`http://127.0.0.1:${f.app.port}`;
+ const f=await fixture(t),owner=await f.login('owner'),created=await f.request('/api/projects',{cookie:owner.cookie,body:f.grants.seed({name:'媒体与删除',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'editor',role:'editor'}]})}),id=created.data.project.id,editor=await f.login('editor'),joined=await f.request(`/api/projects/${id}/join`,{cookie:editor.cookie,body:{}}),origin=`http://127.0.0.1:${f.app.port}`;
  const upload=await fetch(origin+`/api/projects/${id}/assets?name=dot.gif`,{method:'POST',headers:{Authorization:'Bearer '+created.data.token,'Content-Type':'image/gif'},body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')}),asset=await upload.json();assert.equal(upload.status,201,JSON.stringify(asset));const route=asset.asset.url;
  assert.equal((await f.request(route,{cookie:`lw_media_${id}=${created.data.token}`})).status,200);
  assert.equal((await f.request(`/api/projects/${id}`,{method:'DELETE',token:joined.data.token,body:{expectedRevision:0,confirmName:'媒体与删除',requestId:'not_owner_delete'}})).status,403);
@@ -453,11 +534,11 @@ test('WPS logout checks the selected account and promptly removes it from other 
  const wrong=await f.request('/api/projects',{cookie:owner.cookie,headers,body:{name:'身份已切换',accessMode:'wps'}});
  assert.equal(wrong.status,409);
  assert.equal(wrong.data.code,'WPS_IDENTITY_CHANGED');
- const created=await f.request('/api/projects',{cookie:owner.cookie,body:{name:'协作状态',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'editor',role:'editor'}]}});
+ const created=await f.request('/api/projects',{cookie:owner.cookie,body:f.grants.seed({name:'协作状态',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'editor',role:'editor'}]})});
  const projectId=created.data.project.id;
  const projectUrl='/api/projects/'+projectId;
  assert.equal((await f.request(projectUrl+'/join',{cookie:owner.cookie,headers,body:{}})).status,409);
- assert.equal((await f.request(projectUrl+'/access',{cookie:owner.cookie,token:created.data.token,method:'PUT',headers,body:{expectedRevision:0,accessMode:'wps',wpsMembers:[]}})).status,409);
+ assert.equal((await f.request(projectUrl+'/access',{cookie:owner.cookie,token:created.data.token,method:'PUT',headers,body:{expectedRevision:0,accessMode:'wps',wpsMembers:[]}})).status,403);
  const joined=await f.request('/api/projects/'+projectId+'/join',{cookie:editor.cookie,body:{}});
  async function connect({token,clientId}){
   const socket=new WebSocket('ws://127.0.0.1:'+f.app.port+'/ws');
@@ -507,4 +588,276 @@ test('WPS server accepts isolated service configuration without changing the par
  assert.equal(status.data.available,false);
  assert.match(status.data.message,/https:\/\/login\.example/);
  assert.doesNotMatch(JSON.stringify(status.data),/private-test-value/);
+});
+
+async function accessDirectoryFixture(t) {
+ const calls=[], groups=[{id:'design',name:'设计组'},{id:'review',name:'评审组'}];
+ const options={wpsEnterpriseContacts:true,wpsDepartmentDirectory:{
+  async listAccessDirectory({identity,kind,parentId,cursor}){
+   calls.push({user:identity.userId,kind,parentId,cursor});
+   if(kind==='departments')return {items:[{id:'dept',name:'研发部'}]};
+   if(kind==='users')return cursor==='provider-page-2'
+    ? {items:[{id:'direct',name:'指定人员'}]} : {items:[],nextCursor:'provider-page-2'};
+   if(kind==='groups')return {items:groups};
+   if(kind==='groupUsers')return {items:[{id:'both',name:'跨组人员'}]};
+   if(kind==='myGroups'){
+    if(identity.userId==='both'&&!cursor)return {items:[groups[0]],nextCursor:'next-group'};
+    if(identity.userId==='both'||identity.userId==='direct')return {items:[groups[1]]};
+    if(identity.userId==='designOnly')return {items:[groups[0]]};
+   }
+   return {items:[]};
+  },
+ }};
+ const f=await fixture(t,options);
+ const {cookie}=await f.login('owner');
+ const create=async()=> {
+  const result=await f.request('/api/projects',{cookie,body:{name:'组织权限',accessMode:'wps'}});
+  assert.equal(result.status,201);
+  const id=result.data.project.id;
+  return {id,base:'/api/projects/'+id,token:result.data.token,cookie};
+ };
+ const owner=await create();
+ const browse=(query,target=owner)=>f.grants.request(f.app,'/'+target.id+'/directory?'+query);
+ const join=async user=>f.request(owner.base+'/join',{cookie:(await f.login(user)).cookie,body:{role:'editor'}});
+ const direct={companyId:'company',userId:'direct',role:'reader'};
+ const grant=(wpsGroups,target=owner)=>f.grants.update(f.app,target.id,[direct],wpsGroups);
+ const selectDirect=async()=>{
+  const first=await browse('kind=users');
+  assert.ok(first.data.nextCursor);
+  const next=await browse('kind=users&cursor='+first.data.nextCursor);
+  assert.equal(next.data.items[0].id,direct.userId);
+ };
+ const grants=groups.map(({id},i)=>({companyId:'company',groupId:id,role:i?'editor':'reader'}));
+ return {f,options,calls,owner,create,browse,join,grant,grants,selectDirect,direct};
+}
+
+test('only local administration browses grants and directory handles are project-bound',async t=>{
+ const {f,calls,owner,create,browse,grant,grants}=await accessDirectoryFixture(t);
+ const other=await create();
+ for(const route of [owner.base+'/wps-access-directory?kind=groups','/api/local-admin/wps-projects','/api/local-admin/wps-projects/'+owner.id+'/directory?kind=users']){
+  assert.equal((await f.request(route,{token:owner.token,cookie:owner.cookie})).status,404);
+ }
+ for(const headers of [{'X-Luojian-Monitor-Key':'0'.repeat(64)},{Origin:'http://127.0.0.1:'+f.app.port},{'X-Forwarded-For':'10.0.0.1'}]){
+  assert.equal((await f.grants.request(f.app,'/'+owner.id+'/directory?kind=users',null,headers)).status,404);
+ }
+ assert.equal((await browse('kind=myGroups')).status,400);
+ assert.equal(calls.length,0);
+ const dept=(await browse('kind=departments')).data.items[0].handle;
+ const group=(await browse('kind=groups')).data.items[0].handle;
+ const query='kind=users&parentId='+dept,first=await browse(query);
+ assert.equal(calls.at(-1).parentId,'dept');
+ assert.ok(first.data.nextCursor);
+ assert.doesNotMatch(JSON.stringify(first.data),/provider-page-2/);
+ const next='&cursor='+first.data.nextCursor;
+ const count=calls.length;
+ for(const [invalid,target] of [[query,other],[query+next,other],['kind=users'+next,other],
+  ['kind=users'+next],['kind=departments&parentId='+dept+next],['kind=groupUsers&parentId='+dept],
+  ['kind=users&parentId='+group],['kind=users&parentId=dept'],['kind=users&cursor=provider-page-2']]){
+  assert.equal((await browse(invalid,target)).status,400,invalid);
+ }
+ assert.equal(calls.length,count);
+ assert.equal((await browse(query+next)).data.items[0].id,'direct');
+ assert.equal(calls.at(-1).cursor,'provider-page-2');
+ assert.equal((await browse('kind=groupUsers&parentId='+group)).data.items[0].id,'both');
+ assert.equal(calls.at(-1).parentId,'design');
+ assert.equal((await grant(grants,other)).status,400);
+ for(const bad of [{groupId:'unknown'},{companyId:'other'},{name:'虚构组名'},{role:'admin'},{role:'deny'}]){
+  assert.equal((await grant([{...grants[0],...bad}])).status,400);
+ }
+ assert.equal((await grant([grants[0],grants[0]])).status,400);
+});
+
+test('WPS access grants survive restart, honor explicit roles and combine verified groups across pages',async t=>{
+ const {f,owner,options,calls,browse,join,grant,grants}=await accessDirectoryFixture(t);
+ const {base}=owner;
+ await browse('kind=groups');
+ const first=await browse('kind=users');
+ await browse('kind=users&cursor='+first.data.nextCursor);
+ assert.equal((await grant(grants)).status,200);
+ await f.restart(options);
+ const {cookie}=await f.login('owner');
+ const resumed=await f.request(base+'/join',{cookie,body:{}});
+ const token=resumed.data.token;
+ assert.equal((await f.request(base+'/access',{token})).data.access.wpsGroups,undefined);
+ const access=(await f.grants.request(f.app,'/'+owner.id)).data.access;
+ assert.deepEqual(access.wpsGroups,grants.map((group,i)=>({...group,name:i?'评审组':'设计组'})));
+ assert.equal(access.wpsMemberNames[0].name,'指定人员');
+ assert.equal((await join('direct')).data.role,'reader');
+ assert.equal(calls.some(call=>call.kind==='myGroups'&&call.user==='direct'),false);
+ assert.equal((await join('designOnly')).data.role,'reader');
+ const both=await join('both');
+ assert.equal(both.data.role,'editor');
+ assert.equal(both.data.access.canManageAccess,false);
+ assert.equal((await f.request(base+'/access',{token:both.data.token})).data.access.wpsGroups,undefined);
+ assert.equal((await join('outsider')).status,403);
+ const changed=await grant([]);
+ assert.equal(changed.status,200);
+ assert.equal((await f.request(base,{token:both.data.token})).status,401);
+ assert.equal((await join('both')).status,403);
+ assert.equal((await join('direct')).data.role,'reader');
+});
+
+test('WPS group access expires when membership disappears and unavailable directories never grant access',async t=>{
+ let now=Date.now();
+ t.mock.method(Date,'now',()=>now);
+ const {f,owner,options,browse,join,grant,grants,selectDirect}=await accessDirectoryFixture(t);
+ await selectDirect();
+ const {base}=owner;
+ await browse('kind=groups');
+ assert.equal((await grant(grants)).status,200);
+ const {cookie}=await f.login('both');
+ const rejoin=()=>f.request(base+'/join',{cookie,body:{}});
+ const member=await rejoin();
+ assert.equal(member.data.role,'editor');
+ options.wpsDepartmentDirectory.listAccessDirectory=async()=>({items:[]});
+ now+=61000;
+ assert.equal((await f.request(base,{token:member.data.token})).status,401);
+ assert.equal((await rejoin()).status,403);
+ await f.restart({wpsEnterpriseContacts:false});
+ const manager=await join('owner');
+ assert.equal(manager.data.access.canManageAccess,true);
+ assert.equal((await browse('kind=groups')).data.available,false);
+ assert.equal((await join('direct')).data.role,'reader');
+ for(const user of ['both','outsider']){
+  const denied=await join(user);
+  assert.equal(denied.status,503);
+  assert.equal(denied.data.code,'WPS_DIRECTORY_UNAVAILABLE');
+  assert.equal(denied.data.project,undefined);
+ }
+});
+
+test('WPS membership renewal disconnects an online former group editor and voids pending exports', {timeout:8000}, async t=>{
+ t.mock.timers.enable({apis:['setInterval','Date'],now:Date.now()});
+ const {f,owner,options,browse,grant,grants,calls,selectDirect,join}=await accessDirectoryFixture(t);
+ await selectDirect();
+ const {base}=owner;
+ await browse('kind=groups');
+ const updated=await grant(grants);
+ assert.equal(updated.status,200);
+ const {cookie}=await f.login('both');
+ const rejoin=()=>f.request(base+'/join',{cookie,body:{}});
+ const [a,b]=await Promise.all([rejoin(),rejoin()]);
+ assert.equal(a.data.role,'editor');
+ assert.equal(b.data.role,'editor');
+ assert.equal(calls.filter(c=>c.kind==='myGroups').length,2,'two pages only once for concurrent requests');
+ const {project,token,clientId}=a.data;
+ const socket=new WebSocket('ws://127.0.0.1:'+f.app.port+'/ws');
+ t.after(()=>socket.terminate());
+ await once(socket,'open');
+ socket.send(JSON.stringify({type:'hello',projectId:project.id,token,clientId}));
+ await once(socket,'message');
+ const ticket=await f.request(base+'/export-ticket',{token,body:{}});
+ assert.equal(ticket.status,201);
+ let checks=0;
+ options.wpsDepartmentDirectory.listAccessDirectory=async()=>{checks++;return {items:[]};};
+ const closed=once(socket,'close');
+ t.mock.timers.tick(30000);
+ assert.equal((await closed)[0],4001);
+ assert.equal(checks,1);
+ for(const old of [a,b])assert.equal((await f.request(base,{token:old.data.token})).status,401);
+ assert.notEqual((await f.request(ticket.data.url)).status,200);
+ assert.equal((await rejoin()).status,403);
+ assert.equal(updated.data.token,undefined);
+ assert.equal((await join('owner')).status,200);
+});
+
+test('WPS admin saves race on the access revision independently of project edits and invalidate stale handles',async t=>{
+ const {f,owner,browse,selectDirect,direct,join}=await accessDirectoryFixture(t);
+ const route='/'+owner.id;
+ const list=await f.grants.request(f.app);
+ assert.equal(list.data.projects.length,1);
+ assert.equal(list.data.projects[0].id,owner.id);
+ assert.equal(list.data.projects[0].memberCount,0);
+ assert.equal(list.data.projects[0].access,undefined);
+ const initial=await f.grants.request(f.app,route);
+ assert.equal(initial.data.accessRevision,0);
+ assert.equal(initial.data.access.wpsOwner.userId,'owner');
+ assert.equal(initial.data.project,undefined);
+ const oldCursor=(await browse('kind=users')).data.nextCursor;
+ await selectDirect();
+ const rename=await f.request('/api/v1/projects/'+owner.id+'/actions',{token:owner.token,body:{
+  requestId:'rename_before_admin_save',expectedRevision:0,action:'project.rename',args:{name:'正文修改仍保留'},
+ }});
+ assert.equal(rename.status,200,JSON.stringify(rename.data));
+ const save=role=>f.grants.request(f.app,route,{expectedAccessRevision:0,wpsMembers:[{...direct,role}],wpsGroups:[]});
+ const responses=await Promise.all([save('editor'),save('reader')]);
+ const winner=responses.find(result=>result.status===200);
+ assert.deepEqual(responses.map(result=>result.status).sort(),[200,409]);
+ assert.equal(responses.find(result=>result.status===409).data.code,'ACCESS_CHANGED');
+ assert.equal(winner.data.accessRevision,1);
+ assert.equal(winner.data.name,'正文修改仍保留');
+ assert.equal(winner.data.token,undefined);
+ const [member]=winner.data.access.wpsMembers;
+ const current=await join('direct');
+ assert.equal(current.data.role,member.role);
+ assert.equal(current.data.project.revision,2);
+ assert.equal((await browse('kind=users&cursor='+oldCursor)).status,400);
+ assert.equal((await save(member.role)).status,409);
+ const same=await f.grants.update(f.app,owner.id,[member]);
+ assert.equal(same.status,200);
+ assert.equal(same.data.accessRevision,1);
+ assert.equal((await f.request(owner.base,{token:current.data.token})).status,200);
+ const revoked=await f.grants.update(f.app,owner.id,[]);
+ assert.equal(revoked.data.accessRevision,2);
+ assert.equal((await f.request(owner.base,{token:current.data.token})).status,401);
+ assert.equal((await join('direct')).status,403);
+ assert.equal((await f.grants.update(f.app,owner.id,[member])).status,400);
+});
+
+test('WPS administration discards a pending directory page after an access change',{timeout:8000},async t=>{
+ const {f,owner,options,browse,selectDirect,direct}=await accessDirectoryFixture(t);
+ await selectDirect();
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ options.wpsDepartmentDirectory.listAccessDirectory=async()=>{
+  entered.resolve();
+  await release.promise;
+  return {items:[{id:'late',name:'过时的用户'}]};
+ };
+ const pending=browse('kind=users');
+ await entered.promise;
+ try{assert.equal((await f.grants.update(f.app,owner.id,[direct])).status,200);}
+ finally{release.resolve();}
+ const result=await pending;
+ assert.equal(result.status,409);
+ assert.equal(result.data.code,'ACCESS_CHANGED');
+ assert.equal(result.data.items,undefined);
+ assert.equal((await f.grants.update(f.app,owner.id,[{...direct,userId:'late'}])).status,400);
+});
+
+test('individual WPS rules restrict cached group editors, survive restart and restore inheritance only upon removal',async t=>{
+ const {f,owner,options,browse,grants,selectDirect,direct,calls,join}=await accessDirectoryFixture(t);
+ await browse('kind=groups');
+ const setPersonal=role=>f.grants.update(f.app,owner.id,role?[{...direct,role}]:[],grants);
+ assert.equal((await setPersonal(null)).status,200);
+ const {cookie}=await f.login('direct');
+ const rejoin=()=>f.request(owner.base+'/join',{cookie,body:{role:'editor'}});
+ const inherited=await rejoin();
+ assert.equal(inherited.data.role,'editor');
+ const lookups=()=>calls.filter(item=>item.kind==='myGroups'&&item.user==='direct').length;
+ assert.equal(lookups(),1);
+ await selectDirect();
+ assert.equal((await setPersonal('reader')).status,200);
+ assert.equal((await f.request(owner.base,{token:inherited.data.token})).status,401);
+ const limited=await rejoin();
+ assert.equal(limited.data.role,'reader');
+ const denied=await setPersonal('deny');
+ assert.equal(denied.status,200);
+ assert.equal(denied.data.access.wpsMembers[0].role,'deny');
+ assert.equal(denied.data.memberCount,0);
+ assert.equal(denied.data.deniedCount,1);
+ assert.equal((await f.request(owner.base,{token:limited.data.token})).status,401);
+ assert.equal((await rejoin()).status,403);
+ assert.equal((await join('direct')).status,403);
+ assert.equal(lookups(),1);
+ await f.restart({wpsEnterpriseContacts:false});
+ const unavailable=await join('direct');
+ assert.equal(unavailable.status,403);
+ assert.equal(unavailable.data.code,'WPS_NOT_MEMBER');
+ await f.restart(options);
+ assert.equal((await join('direct')).status,403);
+ assert.equal(lookups(),1);
+ assert.equal((await join('both')).data.role,'editor');
+ assert.equal((await setPersonal(null)).status,200);
+ assert.equal((await join('direct')).data.role,'editor');
+ assert.equal(lookups(),2);
 });

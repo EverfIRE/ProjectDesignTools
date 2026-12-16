@@ -67,12 +67,12 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
   return showDirectoryPicker({mode:'readwrite'});
  };
  const assertForm=form=>{if(!form.isConnected||!getDialog().open||$('[data-project-form]')!==form)throw operationError('DIALOG_CLOSED','操作表单已关闭，请重新打开。');};
- function submit(form,task,{guarded=true}={}){
-  form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('[type="submit"]');try{return await run(async()=>{
+ function submit(form,task,{guarded=true,onSuccess}={}){
+  form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('[type="submit"]');try{const result=await run(async()=>{
    assertForm(form);button.disabled=true;const data=new FormData(form),expectedWps=confirmedWpsIdentity(form);if(guarded)await guard();assertForm(form);return await task(data,expectedWps);
-  },{guarded:false});}catch(error){formError(error,form);}finally{if(button.isConnected&&!busy)button.disabled=false;}};
+  },{guarded:false});return onSuccess?await onSuccess(result):result;}catch(error){formError(error,form);}finally{if(button.isConnected&&!busy)button.disabled=false;}};
  }
- function fields({name='',server=true,storageChoice=false}={}){return `${storageChoice?'<label class="field"><span>保存位置</span><select name="storage"><option value="local">本地工程</option><option value="server">服务器工程</option></select></label>':''}<label class="field"><span>工程名称</span><input name="name" required maxlength="120" value="${esc(name)}" autofocus></label><label class="field"><span>昵称</span><input name="nickname" required maxlength="48" value="${esc(session.ordinaryNickname||'本机用户')}" autocomplete="nickname"></label><div data-server-fields ${server?'':'hidden'}>${storageChoice?'<p class="modal-note">服务端会为工程分配独立目录。</p>':''}${projectAccessFields()}</div><div data-local-fields ${server?'hidden':''}><button type="button" class="button outline small" data-choose-folder>选择本地文件夹</button><span class="folder-state" data-folder-state>请选择可写的空文件夹</span></div>`;}
+ function fields({name='',server=true,storageChoice=false}={}){return `${storageChoice?'<label class="field"><span>保存位置</span><select name="storage"><option value="local">本地工程</option><option value="server">服务器工程</option></select></label>':''}<label class="field"><span>工程名称</span><input name="name" required maxlength="120" value="${esc(name)}" autofocus></label><label class="field"><span>昵称</span><input name="nickname" required maxlength="48" value="${esc(session.ordinaryNickname||'本机用户')}" autocomplete="nickname"></label><div data-server-fields ${server?'':'hidden'}>${storageChoice?'<p class="modal-note">服务端会为工程分配独立目录。</p>':''}${projectAccessFields({allowLater:storageChoice})}</div><div data-local-fields ${server?'hidden':''}><button type="button" class="button outline small" data-choose-folder>选择本地文件夹</button><span class="folder-state" data-folder-state>请选择可写的空文件夹</span></div>`;}
  function folderButton(){const button=$('[data-choose-folder]'),form=$('[data-project-form]');if(!button)return;button.onclick=async()=>{try{await run(async()=>{
   assertForm(form);const handle=await pickWritableFolder();assertForm(form);folderHandle=handle;$('[data-folder-state]').textContent='文件夹：'+handle.name;
  },{guarded:false});}catch(error){if(error.name!=='AbortError')formError(error,form);}};}
@@ -341,7 +341,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
    if(!canShow())return;folderHandle=null;show('新建工程','',`<form data-project-form>${fields({server:false,storageChoice:true})}<p data-project-error class="form-error" role="alert"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button class="button primary" type="submit">创建</button></div></form>`);bindClose();folderButton();
    const form=$('[data-project-form]'),select=form.elements.storage,binding=bindAccess(form,{isServer:()=>select.value==='server'});
    select.onchange=()=>{const server=select.value==='server';$('[data-server-fields]').hidden=!server;$('[data-local-fields]').hidden=server;binding.refresh();};
-   submit(form,async (data,expectedWps)=>{const name=String(data.get('name')||'').trim(),nickname=String(data.get('nickname')||'').trim(),wps=data.get('storage')==='server'&&data.get('accessMode')==='wps',handle=folderHandle;if(!name||!wps&&!nickname)throw new Error('请输入工程名称和昵称');const blank=createLocalProject();blank.name=name;
+   submit(form,async (data,expectedWps)=>{const name=String(data.get('name')||'').trim(),nickname=String(data.get('nickname')||'').trim(),wps=data.get('storage')==='server'&&data.get('accessMode')==='wps'&&!data.has('wpsLater'),handle=folderHandle;if(!name||!wps&&!nickname)throw new Error('请输入工程名称和昵称');const blank=createLocalProject();blank.name=name;
     if(data.get('storage')==='server')await session.create({name,...(!wps?{nickname}:{}),...projectAccessValues(data),documents:blank.documents,pages:[],home:blank.home},{expectedWps});
     else{
      const record=await session.createLocalProject({name,project:blank,kind:'local',folder:handle});
@@ -349,6 +349,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
     }
     if(!wps&&nickname!==session.preferredNickname)await session.setNickname(nickname);
     await opened();
+    if(data.has('wpsLater'))toast('工程已使用编辑密码保护。可在「访问设置」中绑定 WPS。');
    });
   },
   async join(id='',{role,nickname,auto=false}={}){
@@ -378,9 +379,26 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
    show('访问设置','', '<p data-access-loading role="status">正在读取访问设置…</p>');const loading=$('[data-access-loading]');
    try{
     const access=await session.getAccess(source.projectId);if(!loading.isConnected||!getDialog().open)return;assertSource();if(access.mode==='wps'&&access.canManageAccess!==true)throw new Error('只有 WPS 项目所有者可以管理访问设置。');
-    show('访问设置','',`<form data-project-form><p>${esc(source.project.name)} · ${esc(source.projectId)}</p>${projectAccessFields({existingAccess:access})}<p class="hint-note">保存后，其他成员需按新设置重新加入；你的当前页面会保留。</p><p data-project-error class="form-error" role="alert"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button type="submit" class="button primary">保存访问设置</button></div></form><section class="project-manager" data-project-ai-access hidden></section><section class="project-manager" data-project-plugin-rules hidden></section>`);
-    bindClose();const form=$('[data-project-form]');bindAccess(form,{existingAccess:access});
-    submit(form,async (data,expectedWps)=>{assertSource();await session.updateAccess(projectAccessValues(data,{existingAccess:access}),{expectedWps});if(form.isConnected&&getDialog().open&&$('[data-project-form]')===form)close();toast('访问设置已保存，其他成员需按新设置重新加入。');});
+    const managed=access.mode==='wps';
+    const controls=managed?'<div class="modal-actions"><button type="button" class="button quiet" data-manager-close>关闭</button></div>':
+     '<p class="hint-note">保存后，其他成员需按新设置重新加入；你的当前页面会保留。</p><p data-project-error class="form-error" role="alert"></p><div class="modal-actions"><button type="button" class="button quiet" data-manager-close>取消</button><button type="submit" class="button primary">保存访问设置</button></div>';
+    show('访问设置','',`<form data-project-form><p>${esc(source.project.name)} · ${esc(source.projectId)}</p>${projectAccessFields({existingAccess:access})}${controls}</form><section class="project-manager" data-project-ai-access hidden></section><section class="project-manager" data-project-plugin-rules hidden></section>`);
+    bindClose();const form=$('[data-project-form]');
+    if(!managed){
+     bindAccess(form,{existingAccess:access});
+     submit(form,async (data,expectedWps)=>{
+      assertSource();
+      const fields=projectAccessValues(data,{existingAccess:access});
+      await session.updateAccess(fields,{expectedWps});
+      const active=form.isConnected&&getDialog().open&&$('[data-project-form]')===form;
+      if(active)close();
+      if(active&&fields.accessMode==='wps'&&access.mode!=='wps'){
+       toast('已绑定 WPS。请联系服务器管理员分配成员权限。');
+       return session.room;
+      }
+      toast('访问设置已保存，其他成员需按新设置重新加入。');
+     },{onSuccess:room=>{if(room&&room===session.room&&room.projectId===source.projectId&&!getDialog().open)return manager.access();}});
+    }
     const panels={
      projectId:source.projectId,
      isCurrent:()=>{try{assertForm(form);assertSource();return true;}catch{return false;}},

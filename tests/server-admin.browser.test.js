@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {createAdmin} from '../scripts/server-admin.mjs';
+import {WpsAdminError} from '../scripts/wps-admin.mjs';
 import {launchChromium,connectCDP} from '../server/render-cdp.js';
 
 const executable=process.env.WENSHU_TEST_BROWSER_PATH;
@@ -10,9 +11,64 @@ test('management console authenticates, keeps edits during refresh and confirms 
   let settings={host:'0.0.0.0',port:3210,enabled:true,domain:'sdc.project.docment',maxClients:1024,projectClients:256,lanHash:'',serviceHash:key,dataDir};
   const calls=[];
   const startedAt=Date.now()-13716000;
-  const server=await createAdmin({port:0,key,status:async()=>({state:'running',settings,dataDir:settings.dataDir,
+  const activity={users:[
+    {source:'web',nickname:'林晓',authProvider:'wps',state:'online',role:'editor',projectName:'策划资料',projectId:'P_DEMO',since:startedAt},
+    {source:'mcp',nickname:'赵一',authProvider:'wps',account:'0123456789',state:'recent',role:'reader',projectName:'项目首页',projectId:'P_OTHER',lastSeen:startedAt+2000},
+    {source:'web',nickname:'赵一',authProvider:'wps',account:'f0edcba987',state:'signed-in',since:startedAt}],
+    userCount:3,writeCount:2,writes:[{source:'mcp',nickname:'赵一',authProvider:'wps',account:'0123456789',role:'editor',projectName:'策划资料',projectId:'P_DEMO',action:'修改项目',durationMs:11,startedAt},
+      {source:'web',nickname:'林晓',authProvider:'local',projectName:'策划资料',projectId:'P_DEMO',action:'保存项目',durationMs:22,startedAt}],
+    recent:[{source:'mcp',nickname:'赵一',authProvider:'wps',account:'0123456789',revision:12,restored:true,projectName:'项目首页',projectId:'P_OTHER',action:'修改内容',at:startedAt}],
+    events:[{source:'api',level:'warn',status:403,code:'AUTH_FORBIDDEN',at:startedAt,action:'加入项目'},
+      {source:'web',level:'info',at:startedAt,nickname:'王明',action:'登录 WPS'}]};
+  let loaded=0,submitted,permissions,policy={id:'P_DEMO',companyId:'enterprise',appId:'demo-app',name:'策划资料',accessRevision:4,
+    access:{wpsOwner:{userId:'owner',companyId:'enterprise',name:'王明'},wpsMembers:[],wpsGroups:[]}};
+  let grantReads=0;
+  const revoked=[];
+  const grants=[
+    {projectId:'P_DEMO',projectName:'策划资料',id:'mg_'+'1'.repeat(32),nickname:'赵一',role:'editor',issuedAt:startedAt,subjectId:'wps:'+'b'.repeat(64)},
+    {projectId:'P_OTHER',projectName:'其他工程',id:'mg_'+'2'.repeat(32),nickname:'赵一',role:'reader',issuedAt:startedAt-2000},
+  ];
+  const directoryFailures=new Map(),diagnostics=[];
+  let holdCheck,failCheck=false,partial=false;
+  const projectRoute=async(route,body)=>{
+    if(route==='/mcp-grants'){grantReads++;return {grants};}
+    if(route==='/mcp-grants/revoke'){revoked.push(body);return {revoked:true};}
+    if(route==='/wps-projects')return {projects:[policy]};
+    if(route==='/wps-projects/P_DEMO'){
+      if(body){
+        permissions=body;
+        policy={...policy,accessRevision:policy.accessRevision+1,access:{...policy.access,wpsMembers:body.wpsMembers,
+          wpsGroups:body.wpsGroups.map(g=>({...g,name:'策划团队'})),wpsMemberNames:[{companyId:'enterprise',userId:'first',name:'林晓'}]}};
+      }
+      return policy;
+    }
+    const params=new URL(route,'http://localhost').searchParams,kind=params.get('kind'),parent=params.get('parentId');
+    if(directoryFailures.has(kind))throw new WpsAdminError(directoryFailures.get(kind));
+    const list=kind==='groups'?[{id:'team',name:'策划团队',handle:'team',memberCount:2}]:
+      kind==='departments'&&!parent?[{id:'rd',name:'研发部',handle:'rd'}]:kind==='users'&&parent==='rd'?
+        [{id:'first',name:'林晓'},{id:'second',name:'林晓'}]:kind==='groupUsers'?[{id:'photo',name:'赵一'}]:[];
+    return {available:true,items:list};
+  };
+  const wpsControls={projects:projectRoute,readWps:async()=>{loaded++;return {version:'',configured:false};},
+    checkDirectory:async input=>{
+      diagnostics.push({...input});
+      if(holdCheck)await holdCheck;
+      if(failCheck)throw new WpsAdminError('请核对应用凭据后重试。');
+      if(partial)return {company:{id:'enterprise',name:''},checks:[
+        {label:'企业',ok:true,message:'已查询到企业 ID'},{label:'部门',ok:false,message:'请授予 kso.contact.read 权限。'},
+      ]};
+      return {company:{id:'enterprise',name:'测试企业'},root:{id:'HQ',name:'总部'},
+        checks:[{label:'部门',ok:true,message:'已查到根部门'},{label:'人员',ok:true,message:'允许查询人员'},
+          {label:'用户组',ok:false,message:'请授予 kso.group.read 权限。'}]};
+    },
+    saveWps:async input=>{
+      submitted=input;
+      const {appId,companyId,rootDepartmentId,directory,redirectUri}=input;
+      return {configured:true,appId,companyId,rootDepartmentId,directory,redirectUri,version:'c'.repeat(64),restarted:true};
+    }};
+  const server=await createAdmin({port:0,key,...wpsControls,status:async()=>({state:'running',settings,dataDir:settings.dataDir,
       adapters:[{address:'192.168.10.14',label:'以太网'}],
-      runtime:{version:'1.24.2',publicUrl:'https://sdc.project.docment',lanPorts:{https:true,redirect:false},clients:38,projects:15,listed:7,uploads:3,connections:51,queued:1,maxClients:1024,rss:117440512,pid:1234,startedAt,
+      runtime:{activity,wps:{available:false},version:'1.24.2',publicUrl:'https://sdc.project.docment',lanPorts:{https:true,redirect:false},clients:38,projects:15,listed:7,uploads:3,connections:51,queued:1,maxClients:1024,rss:117440512,pid:1234,startedAt,
         lanHttp:settings.httpAddress?{url:'http://192.168.10.14'}:undefined,
         at:Date.now(),inbound:Date.now()-startedAt,outbound:(Date.now()-startedAt)*3},
       logs:['2026-12-14T13:35:17 Server listening, child PID 1234','2026-12-14T13:35:16 局域网地址 https://sdc.project.docment','2026-12-14T13:35:16 服务器已启动']}),
@@ -57,6 +113,167 @@ test('management console authenticates, keeps edits during refresh and confirms 
   assert.deepEqual(await palette(),['dark','dark',...dark]);
   await chooseTheme('system');
   assert.deepEqual(await palette(),['system',null,...light]);
+  assert.deepEqual(await evaluate('wpsOrigins(snapshot)'),['https://192.168.10.14:3210','https://192.168.10.14','https://sdc.project.docment']);
+  const tab=id=>evaluate(`document.querySelector('[data-tab=${id}]').click()`);
+  const click=selector=>evaluate(`document.querySelector('${selector}').click()`);
+  await tab('activity');
+  assert.match(await evaluate('byId("people-list").innerText'),/林晓[\s\S]+MCP[\s\S]+已登录/);
+  assert.match(await evaluate('byId("people-list").innerText'),/赵一的 MCP[\s\S]+0123456789[\s\S]+可阅读[\s\S]+f0edcba987/);
+  assert.match(await evaluate('byId("write-list").innerText'),/赵一的 MCP[\s\S]+可编辑[\s\S]+非实名[\s\S]+保存项目/);
+  await evaluate('byId("activity-find").value="f0edcba987";byId("activity-find").oninput()');
+  assert.doesNotMatch(await evaluate('byId("people-list").innerText'),/赵一的 MCP/);
+  await evaluate('byId("activity-find").value="";byId("activity-find").oninput()');
+  await screenshot('activity');
+  await evaluate('byId("activity-source").value="mcp";byId("activity-source").onchange()');
+  assert.doesNotMatch(await evaluate('byId("people-list").innerText'),/林晓/);
+  assert.match(await evaluate('byId("history-list").innerText'),/赵一的 MCP[\s\S]+修订 12/);
+  assert.doesNotMatch(await evaluate('byId("history-list").innerText'),/NaN|undefined/);
+  assert.equal(grantReads,0);
+  await click('#grants-read');
+  await wait('byId("grants-list").children.length===2');
+  assert.equal(grantReads,1);
+  assert.match(await evaluate('byId("grants-list").innerText'),/赵一的 MCP[\s\S]+bbbbbbbbbb[\s\S]+策划资料[\s\S]+可编辑[\s\S]+授权于[\s\S]+非实名[\s\S]+可阅读/);
+  const privateGrantFields=async()=>assert.doesNotMatch(await evaluate('JSON.stringify([document.body.innerHTML,sessionStorage,localStorage])'),/mg_[a-f0-9]{32}|wps:[a-f0-9]{64}/);
+  await privateGrantFields();
+  await click('#grants-list button');
+  await wait('byId("confirm").open');
+  assert.match(await evaluate('byId("impact").innerText'),/赵一的 MCP.*bbbbbbbbbb.*策划资料.*P_DEMO.*可编辑/);
+  await privateGrantFields();
+  await click('#confirm button[value=cancel]');
+  await wait('!byId("confirm").open&&!byId("impact").textContent');
+  assert.deepEqual(revoked,[]);
+  assert.equal(await evaluate('byId("impact").textContent'),'');
+  await click('#grants-list button');
+  await wait('byId("confirm").open');
+  await click('#continue');
+  await wait('byId("grants-state").innerText.includes("已撤销")&&!busy');
+  assert.deepEqual(revoked,[{projectId:'P_DEMO',id:grants[0].id}]);
+  assert.equal(await evaluate('byId("grants-list").children.length'),1);
+  assert.match(await evaluate('byId("grants-list").innerText'),/其他工程/);
+  await privateGrantFields();
+  await tab('logs');
+  await evaluate('byId("log-level").value="warn";byId("log-level").onchange()');
+  assert.match(await evaluate('byId("event-list").innerText'),/AUTH_FORBIDDEN/);
+  assert.doesNotMatch(await evaluate('byId("event-list").innerText'),/王明/);
+  await tab('wps');
+  assert.equal(loaded,0);
+  await click('#wps-read');
+  await wait('!byId("wps-config").hidden&&!busy');
+  assert.equal(await evaluate('byId("wps-config").elements.redirectUri.value'),'https://192.168.10.14:3210/api/auth/wps/callback');
+  await evaluate(`{const f=byId('wps-config').elements;f.appId.value='demo-app';f.appSecret.value='mock-value';f.directory.click();}`);
+  const directoryIds=()=>evaluate('[byId("wps-config").elements.companyId.value,byId("wps-config").elements.rootDepartmentId.value]');
+  const checkDone=()=>wait('!byId("wps-check-directory").disabled && byId("wps-directory-checks").children.length===3');
+  await click('#wps-check-directory');
+  await checkDone();
+  assert.deepEqual(diagnostics[0],{appId:'demo-app',appSecret:'mock-value',companyId:'',rootDepartmentId:''});
+  assert.deepEqual(await directoryIds(),['','']);
+  assert.match(await evaluate('byId("wps-directory-result").innerText'),/部门 · 通过[\s\S]*用户组 · 未通过[\s\S]*kso.group.read[\s\S]*测试企业[\s\S]*总部/);
+  assert.doesNotMatch(await evaluate('JSON.stringify([sessionStorage,localStorage,document.body.innerHTML,location.href])'),/mock-value/);
+  await click('#wps-fill-directory');
+  assert.deepEqual(await directoryIds(),['enterprise','HQ']);
+  assert.equal(submitted,undefined);
+  await evaluate(`{const f=byId('wps-config').elements;f.rootDepartmentId.value='rd';f.rootDepartmentId.dispatchEvent(new Event('input',{bubbles:true}));}`);
+  assert.equal(await evaluate('byId("wps-directory-result").hidden'),true);
+  await click('#wps-check-directory');
+  await checkDone();
+  await click('#wps-directory-ids button');
+  assert.deepEqual(await directoryIds(),['enterprise','rd']);
+  assert.equal(submitted,undefined);
+  await click('#refresh');
+  await wait('!loading');
+  assert.equal(loaded,1);
+  assert.deepEqual(await directoryIds(),['enterprise','rd']);
+  await screenshot('wps-settings');
+  await click('#wps-save');
+  await wait('byId("confirm").open');
+  await click('#continue');
+  await wait('byId("wps-result").innerText.includes("已保存配置")');
+  assert.equal(submitted.appSecret,'mock-value');
+  assert.equal(submitted.companyId,'enterprise');
+  assert.equal(submitted.rootDepartmentId,'rd');
+  assert.equal(await evaluate('byId("wps-directory-result").hidden'),true);
+  assert.equal(await evaluate('byId("wps-config").elements.appSecret.value'), '');
+  assert.doesNotMatch(await evaluate('JSON.stringify([sessionStorage,localStorage,document.body.innerText])'),/mock-value/);
+  failCheck=true;
+  await click('#wps-check-directory');
+  await wait('byId("wps-directory-status").textContent.includes("请核对应用凭据")&&!byId("wps-check-directory").disabled');
+  assert.equal(diagnostics.at(-1).appSecret,'');
+  failCheck=false;
+  partial=true;
+  await evaluate('byId("wps-config").elements.companyId.value=""');
+  await click('#wps-check-directory');
+  await wait('!byId("wps-check-directory").disabled && byId("wps-directory-checks").children.length===2');
+  assert.deepEqual(await directoryIds(),['','rd']);
+  assert.equal(await evaluate('byId("wps-fill-directory").hidden && byId("wps-directory-ids").childElementCount===1'),true);
+  await click('#wps-directory-ids button');
+  assert.deepEqual(await directoryIds(),['enterprise','rd']);
+  partial=false;
+  await click('#wps-check-directory');
+  await checkDone();
+  directoryFailures.set('departments','缺少部门权限');
+  directoryFailures.set('users','企业 ID 不符');
+  directoryFailures.set('groups','用户组未授权');
+  await tab('permissions');
+  await wait('document.querySelector("[data-wps-configure]")');
+  assert.match(await evaluate('byId("acl-picker").innerText'),/部门读取失败 · 缺少部门权限[\s\S]*人员读取失败 · 企业 ID 不符/);
+  await click('[data-wps-directory=groups]');
+  await wait('byId("acl-picker").innerText.includes("用户组读取失败 · 用户组未授权")');
+  assert.doesNotMatch(await evaluate('byId("acl-picker").innerText'),/缺少部门权限|企业 ID 不符/);
+  await click('[data-wps-configure]');
+  assert.equal(await evaluate('byId("wps").hidden'),false);
+  directoryFailures.clear();
+  await tab('permissions');
+  await click('[data-wps-more=groups]');
+  await wait('document.querySelector("[data-wps-group-users]")&&!document.querySelector("[data-wps-configure]")');
+  await click('[data-wps-directory=users]');
+  await wait('document.querySelector("[data-wps-department]")');
+  await click('[data-wps-department]');
+  await wait('document.querySelectorAll("[data-wps-add-user]").length===2');
+  assert.match(await evaluate('byId("acl-picker").innerText'),/enterprise \/ first/);
+  await click('[data-wps-add-user]');
+  await evaluate(`{const field=document.querySelector('[data-wps-access-role]');field.value='editor';field.dispatchEvent(new Event('change',{bubbles:true}));}`);
+  await click('[data-wps-directory=groups]');
+  await wait('document.querySelector("[data-wps-group-users]")');
+  await click('[data-wps-group-users]');
+  await wait('byId("acl-picker").innerText.includes("赵一")');
+  await click('[data-wps-access-back]');
+  await click('[data-wps-add-group]');
+  await evaluate('refresh()');
+  await screenshot('wps-access');
+  await click('#acl-save');
+  await wait('byId("confirm").open');
+  await click('#continue');
+  await wait('byId("acl-status").textContent.includes("已保存权限")');
+  assert.deepEqual(permissions,{expectedAccessRevision:4,wpsMembers:[{companyId:'enterprise',userId:'first',role:'editor'}],
+    wpsGroups:[{companyId:'enterprise',groupId:'team',role:'reader'}]});
+  assert.equal(await evaluate('document.querySelectorAll("[data-wps-access-list] select").length'),2);
+  await chooseTheme('dark');
+  await screenshot('wps-access-dark');
+  const selectGrant=(type,role)=>evaluate(`{
+    const menu=document.querySelector('[data-wps-access-list] [data-wps-access-row=${type}] select');
+    menu.value='${role}';menu.dispatchEvent(new Event('change',{bubbles:true}));
+  }`);
+  assert.match(await evaluate('byId("acl-picker").innerText'),/个人设置覆盖组权限/);
+  assert.equal(await evaluate(`!!document.querySelector('[data-wps-access-row=group] option[value=deny]')`),false);
+  await selectGrant('group','editor');
+  await selectGrant('user','deny');
+  assert.match(await evaluate('byId("acl-picker").innerText'),/已禁止 1 人/);
+  await click('#acl-save');
+  await wait('byId("confirm").open');
+  await click('#continue');
+  await wait('byId("acl-status").textContent.includes("已保存权限")');
+  assert.deepEqual(permissions,{expectedAccessRevision:5,wpsMembers:[{companyId:'enterprise',userId:'first',role:'deny'}],
+    wpsGroups:[{companyId:'enterprise',groupId:'team',role:'editor'}]});
+  assert.equal(await evaluate(`document.querySelector('[data-wps-access-row=user] select').value`),'deny');
+  await click('[data-wps-remove-user]');
+  assert.match(await evaluate('byId("acl-picker").innerText'),/按所属用户组的最高权限访问/);
+  await click('#acl-refresh');
+  await wait('byId("confirm").open');
+  await click('#continue');
+  await wait(`document.querySelector('[data-wps-access-row=user] select')?.value==='deny'`);
+
+  await chooseTheme('system');
+  await tab('overview');
   // Exercise the same status refresh with no LAN domain, actual HTTPS ports,
   // two adapters, then a loopback-only or unavailable service.
   const addresses=await evaluate(`(()=>{
@@ -120,12 +337,24 @@ test('management console authenticates, keeps edits during refresh and confirms 
   assert.equal(await evaluate("document.querySelector('#lan-ip-url').href"),'http://192.168.10.14/');
   await screenshot('lan-ip');
   await viewport(390,850);
-  for(const id of ['settings','logs','lan','overview']){
+  for(const id of ['settings','logs','permissions','wps','activity','lan','overview']){
     await evaluate(`document.querySelector('[data-tab=${id}]').click()`);
+    if(id==='permissions')await screenshot('permissions-mobile');
     if(id==='lan')await wait("!document.querySelector('#lan-endpoints').hidden");
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,id);
   }
   await screenshot('mobile');
+  await evaluate('byId("activity-find").value="赵一";byId("log-search").value="林晓"');
+  await tab('wps');
+  let release;
+  holdCheck=new Promise(resolve=>{release=resolve;});
+  await click('#wps-check-directory');
+  await wait('byId("wps-check-directory").disabled&&byId("wps-save").disabled');
   await evaluate("document.querySelector('#logout').click()");
+  release();
+  assert.equal(await evaluate('byId("wps-directory-result").hidden&&!byId("wps-directory-checks").childElementCount&&!byId("wps-directory-ids").childElementCount'),true);
+  assert.equal(await evaluate('byId("wps-check-directory").textContent'),'检测通讯录与用户组');
+  assert.deepEqual(await evaluate('[byId("activity-find").value,byId("log-search").value,byId("impact").textContent]'),['','','']);
+  assert.equal(await evaluate('byId("grants-list").children.length'),0);
   assert.equal(await evaluate("!document.querySelector('#login').hidden&&!sessionStorage.getItem('admin-key')"),true);
 });

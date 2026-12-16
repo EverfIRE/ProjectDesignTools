@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createWpsDepartmentDirectory } from '../server/wps-department-directory.js';
+import { createWpsProjectDirectory } from '../server/wps-project-directory.js';
 import { kso1Signature } from '../server/wps-oauth-client.js';
 
 const appId = 'AK_test';
@@ -17,6 +18,163 @@ const token = (access_token = 'temporary-app-token', expires_in = 7200) =>
 const page = (items, next_page_token) => Response.json({ code: 0, data: { items, next_page_token } });
 const item = (id, name, abs_path) => ({ id, name, abs_path, leaders: [{ user_id: 'private-leader' }], ex_dept_id: 'private-id' });
 const provider = (fetchImpl, options = {}) => createWpsDepartmentDirectory({ appId, appSecret, companyId, rootDepartmentId, fetchImpl, ...options });
+
+test('access picker browses direct departments and users without exposing unrelated profile fields', async () => {
+  const cursor = 'next+/==', avatarUrl = 'https://example.wps.cn/avatar.png';
+  const member = (id, extra = {}, dept_id = 'AD_team') => ({
+    user_id:id, dept_id, user_info:{ id, user_name:'李工', avatar:avatarUrl, email:'private', status:'active', ...extra },
+  });
+  const directory = provider(async url => {
+    if (url.endsWith('/oauth2/token')) return token();
+    const { pathname, searchParams } = new URL(url);
+    const query = Object.fromEntries(searchParams);
+    if (pathname === '/v7/depts/AD_root/children') {
+      assert.deepEqual(query, { recursive:'false', page_size:'50' });
+      return page([{ ...item('AD_team', '设计部'), parent_id:'AD_root' }]);
+    }
+    if (pathname === '/v7/depts/AD_team/children') return page([item('AD_sub', '视觉设计')]);
+    assert.equal(pathname, '/v7/depts/AD_team/members');
+    assert.deepEqual(query, { status:'active', recursive:'false', with_user_detail:'true', page_size:'50',
+      ...(searchParams.has('page_token') ? { page_token:cursor } : {}) });
+    if (query.page_token) return page([member('AU_second', { avatar:'https://external.example/avatar.png' })]);
+    return page([member('AU_member'), member('AU_member'), member('AU_hidden', {}, 'AD_other'), member('AU_disabled', { status:'disabled' }),
+      member('AU_foreign', { company_id:'other' }), { user_id:'AU_no_detail', dept_id:'AD_team' }], cursor);
+  });
+  const parentId = 'AD_team';
+  assert.deepEqual(await directory.listAccessDirectory({ identity, kind:'departments' }), { items:[{ id:parentId, name:'设计部' }] });
+  assert.deepEqual(await directory.listAccessDirectory({ identity, kind:'departments', parentId }), { items:[{ id:'AD_sub', name:'视觉设计' }] });
+  assert.deepEqual(await directory.listAccessDirectory({ identity, kind:'users', parentId }), {
+    items:[{ id:'AU_member', name:'李工', avatarUrl }], nextCursor:cursor,
+  });
+  assert.deepEqual(await directory.listAccessDirectory({ identity, kind:'users', parentId, cursor }), {
+    items:[{ id:'AU_second', name:'李工' }],
+  });
+});
+
+test('access groups use signed enterprise and authenticated-user queries without sharing membership results', async () => {
+  const group = (id, extra = {}) => ({ id, company_id:companyId, status:'enable', source:'default',
+    name:'研发组', member_total:10, mail:'private', owner_id:'private', ...extra });
+  const cursor = 'next+/==';
+  let tokenCalls = 0;
+  const directory = provider(async (url, init) => {
+    const { pathname, search, searchParams } = new URL(url);
+    if (pathname === '/oauth2/token') { tokenCalls++; return token(); }
+    assert.equal(pathname, '/v7/groups');
+    assert.equal(init.method, 'GET');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers.authorization, 'Bearer temporary-app-token');
+    assert.equal(init.headers['x-kso-authorization'], kso1Signature({ appId, appSecret, method:'GET', requestUri:pathname + search,
+      contentType:init.headers['content-type'], ksoDate:init.headers['x-kso-date'] }));
+    const query = Object.fromEntries(searchParams);
+    assert.deepEqual(query, { source:'default', status:'enable', page_size:'50',
+      ...(query.user_id ? { user_id:query.user_id, joined:'true' } : {}), ...(query.page_token ? { page_token:cursor } : {}) });
+    if (!query.user_id) return page([group('A'), group('B'), group('A')]);
+    if (query.user_id === contactIdentity.userId) return page([group('B')]);
+    assert.equal(query.user_id, identity.userId);
+    if (query.page_token) return page([group('A')]);
+    return page([group('B', { status:'recycled' }), group('B', { company_id:'other' }), group('B', { source:'other' }),
+      group('B', { company_id:undefined })], cursor);
+  });
+  const a = { id:'A', name:'研发组', memberCount:10 }, b = { ...a, id:'B' };
+  assert.deepEqual(await directory.listAccessDirectory({ identity, kind:'groups' }), { items:[a,b] });
+  assert.deepEqual(await directory.listAccessDirectory({ identity, kind:'myGroups', userId:'ignored' }), { items:[], nextCursor:cursor });
+  assert.deepEqual(await directory.listAccessDirectory({ identity, kind:'myGroups', cursor }), { items:[a] });
+  assert.deepEqual(await directory.listAccessDirectory({ identity:contactIdentity, kind:'myGroups' }), { items:[b] });
+  assert.equal(tokenCalls, 1);
+});
+
+test('access group preview expands departments while excluding nested groups, unavailable and foreign users', async () => {
+  const parentId = 'AG_team', groupItem = (id, extra = {}) => ({
+    item_id:id, group_id:parentId, item_type:'normal', nickname:'private',
+    user_info:{ id, status:'active', company_id:companyId, user_name:'王工', depts:[{ name:'private' }], ...extra },
+  });
+  const directory = provider(async url => {
+    if (url.endsWith('/oauth2/token')) return token();
+    const { pathname, searchParams } = new URL(url);
+    assert.equal(pathname, '/v7/groups/AG_team/members');
+    assert.deepEqual(Object.fromEntries(searchParams), { with_expand:'true', with_user_info:'true', page_size:'50' });
+    return page([groupItem('AU_one'), groupItem('AU_one'), groupItem('AU_two', { status:'dimission' }),
+      groupItem('AU_three', { company_id:'foreign' }), { ...groupItem('AU_four'), item_type:'group' },
+      { ...groupItem('AU_five'), user_info:null }]);
+  });
+  assert.deepEqual(await directory.listAccessDirectory({ identity, kind:'groupUsers', parentId }), { items:[{ id:'AU_one', name:'王工' }] });
+});
+
+test('parallel access checks reuse one tenant token but keep all signed user filters and results distinct', async () => {
+  let tokenCalls = 0;
+  const directory = provider(async url => {
+    if (url.endsWith('/oauth2/token')) { tokenCalls++; return token(); }
+    const user = new URL(url).searchParams.get('user_id');
+    return page([{ id:'group_' + user, company_id:companyId, status:'enable', source:'default', name:'测试组' }]);
+  }, { timeoutMs:3000 });
+  const users = Array.from({ length:50 }, (_, i) => 'member_' + i);
+  const responses = await Promise.all(users.map(userId => directory.listAccessDirectory({
+    identity:{ ...identity, userId }, kind:'myGroups',
+  })));
+  assert.deepEqual(responses.map(response => response.items[0].id), users.map(user => 'group_' + user));
+  assert.equal(tokenCalls, 1);
+});
+
+test('access directory rejects invalid origins, paths, cursors and pre-cancelled callers before requesting a token', async () => {
+  let calls = 0;
+  const directory = provider(() => { calls++; throw Error('unexpected fetch'); });
+  for (const options of [
+    { identity:{ ...identity, appId:'AK_other' } }, { identity:{ ...identity, companyId:'another' } },
+    { identity:{ ...identity, userId:'0' } }, { kind:'other' }, { parentId:'root' }, { kind:'groupUsers' },
+    { kind:'users', parentId:'0' }, { kind:'departments', parentId:'..' }, { kind:'groupUsers', parentId:'a/b' },
+  ]) await assert.rejects(directory.listAccessDirectory({ identity, kind:'myGroups', ...options }), { code:'WPS_DIRECTORY_FORBIDDEN' });
+  await assert.rejects(directory.listAccessDirectory({ identity, kind:'groups', cursor:'\n' }), { code:'WPS_DIRECTORY_CURSOR_INVALID' });
+  await assert.rejects(directory.listAccessDirectory({ identity, kind:'groups', signal:AbortSignal.abort() }), { code:'WPS_DIRECTORY_ABORTED' });
+  assert.equal(calls, 0);
+});
+
+test('admin directory rejects the wrong enterprise before requesting a token and explains the case-sensitive ID', async () => {
+  let calls = 0;
+  const access = createWpsProjectDirectory({ provider:provider(() => { calls++; }) });
+  const session = { clientId:'local', wpsIdentity:{ ...identity, companyId:companyId.toUpperCase() } };
+  await assert.rejects(access.browse(session, new URLSearchParams({ kind:'departments' }), undefined, () => {}),
+    error => error.status === 403 && error.code === 'WPS_DIRECTORY_FORBIDDEN' && /企业 ID.*大小写/.test(error.message));
+  assert.equal(calls, 0);
+});
+
+test('only administrator browsing receives trusted scope diagnostics, never arbitrary upstream errors', async () => {
+  const session = { clientId:'local', wpsIdentity:identity };
+  const access = createWpsProjectDirectory({ provider:provider(async url => {
+    if (url.endsWith('/oauth2/token')) return token();
+    const field = url.includes('/groups') ? 'msg' : 'message';
+    return Response.json({ code:400000003, [field]:'PermissionDenied invalid_scope private-trace ' + appSecret }, {status:403});
+  }) });
+  for (const kind of ['departments', 'users', 'groups']) {
+    const scope = kind === 'groups' ? 'kso.group.read' : 'kso.contact.read';
+    await assert.rejects(access.browse(session, new URLSearchParams({ kind }), undefined, () => {}),
+      error => error.status === 403 && error.message.includes(scope) && error.message.includes('400000003')
+        && !/private|invalid_scope|synthetic/.test(error.message));
+  }
+  await assert.rejects(access.prepare({ appId, owner:contactIdentity, groups:[{ groupId:'group' }], members:[] }, identity),
+    error => error.status === 403 && !/kso\.|private|synthetic/.test(error.message));
+  const injected = createWpsProjectDirectory({ provider:{ listAccessDirectory:async () => {
+    throw Object.assign(Error('private'), { code:'WPS_DIRECTORY_FORBIDDEN' });
+  }} });
+  await assert.rejects(injected.browse(session, new URLSearchParams({ kind:'groups' }), undefined, () => {}),
+    error => error.status === 403 && !error.message.includes('private'));
+});
+
+test('access directory fails closed on mismatched or malformed provider pages without returning provider messages', async () => {
+  for (const [kind, response, code = 'WPS_DIRECTORY_UNAVAILABLE'] of [
+    ['groups', () => Response.json({ code:403000001, msg:'private' }, { status:403 }), 'WPS_DIRECTORY_FORBIDDEN'],
+    ['myGroups', () => page([], 'repeat')],
+    ['myGroups', () => page(Array(51).fill({}))],
+    ['myGroups', () => Response.json({ code:403000001, msg:'private', data:{ items:[] } })],
+    ['departments', () => page([{ id:'AD_other', parent_id:'AD_elsewhere', name:'private' }])],
+    ['groupUsers', () => page([{ item_type:'normal', group_id:'AG_other' }])],
+    ['groupUsers', () => page([{ item_type:'normal', group_id:'AG_team', item_id:'one',
+      user_info:{ id:'two', company_id:companyId, user_name:'private', status:'active' } }])],
+  ]) {
+    const directory = provider(async url => url.endsWith('/oauth2/token') ? token() : response());
+    await assert.rejects(directory.listAccessDirectory({ identity, kind, parentId:kind === 'groupUsers' ? 'AG_team' : undefined, cursor:'repeat' }),
+      error => error.code === code && !String(error).includes('private'));
+  }
+});
 
 test('contact directory browses the configured department subtree by signed cursor and exposes only scoped contacts', async () => {
   const cursor = 'opaque+part/1=', signedPaths = [];

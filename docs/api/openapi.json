@@ -3548,7 +3548,7 @@
         }
       },
       "put": {
-        "summary": "Change project access as an editor and replace all previous project sessions",
+        "summary": "Change non-WPS project access or bind a verified WPS owner and replace previous project sessions",
         "operationId": "put__api_v1_projects_projectId_access",
         "security": [
           {
@@ -648190,33 +648190,6 @@
         ],
         "additionalProperties": false
       },
-      "WpsMember": {
-        "type": "object",
-        "properties": {
-          "companyId": {
-            "type": "string",
-            "maxLength": 256,
-            "minLength": 1
-          },
-          "userId": {
-            "type": "string",
-            "maxLength": 256,
-            "minLength": 1
-          },
-          "role": {
-            "enum": [
-              "reader",
-              "editor"
-            ]
-          }
-        },
-        "required": [
-          "companyId",
-          "userId",
-          "role"
-        ],
-        "additionalProperties": false
-      },
       "WpsIdentity": {
         "type": "object",
         "properties": {
@@ -648394,17 +648367,8 @@
             "type": "boolean"
           },
           "canManageAccess": {
-            "type": "boolean"
-          },
-          "wpsOwner": {
-            "$ref": "#/components/schemas/WpsAccount"
-          },
-          "wpsMembers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WpsMember"
-            },
-            "maxItems": 200
+            "type": "boolean",
+            "description": "WPS owner capability for operations such as project deletion and AI access. WPS membership is managed on the server."
           }
         },
         "required": [
@@ -648525,13 +648489,6 @@
             "maxLength": 48,
             "minLength": 1,
             "default": "访客"
-          },
-          "wpsMembers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WpsMember"
-            },
-            "maxItems": 200
           },
           "home": {
             "$ref": "#/components/schemas/Home"
@@ -648664,13 +648621,6 @@
             ],
             "writeOnly": true,
             "description": "Only protected mode has an optional reader password."
-          },
-          "wpsMembers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WpsMember"
-            },
-            "maxItems": 200
           }
         },
         "required": [
@@ -648911,13 +648861,6 @@
                 "maxLength": 48,
                 "minLength": 1,
                 "default": "访客"
-              },
-              "wpsMembers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/WpsMember"
-                },
-                "maxItems": 200
               }
             },
             "required": [

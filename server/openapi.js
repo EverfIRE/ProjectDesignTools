@@ -95,7 +95,7 @@ export function buildOpenAPI(schema, version) {
     responseSchema:object({clientId:id,nickname:text}),
   }).description = 'Readers and editors retain their role, session and revision. WPS identities are managed by the provider.';
   add(`${base}/access`, 'get', 'Read safe project access policy without credentials', { security: [], responseSchema: object({ projectId: id, access: ref('ProjectAccess') }) });
-  add(`${base}/access`, 'put', 'Change project access as an editor and replace all previous project sessions', { requestSchema: 'UpdateProjectAccessRequest', responseSchema: ref('SessionResponse') });
+  add(`${base}/access`, 'put', 'Change non-WPS project access or bind a verified WPS owner and replace previous project sessions', { requestSchema: 'UpdateProjectAccessRequest', responseSchema: ref('SessionResponse') });
   const personInfo = add('/api/projects/{projectId}/smart-person-info', 'post', 'Read configured enterprise directory columns as a verified WPS project member', {
     requestSchema: 'WpsPersonInfoRequest', responseSchema: ref('WpsPersonInfoResponse'),
     headers: { 'Cache-Control': { schema: { const: 'no-store' } } },

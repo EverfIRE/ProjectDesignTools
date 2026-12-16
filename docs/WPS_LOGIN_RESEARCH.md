@@ -1,12 +1,12 @@
 # WPS 登录接入调研（v1.18）
 
-核查日期：2026-11-06。只使用 WPS 官方公开文档与本地源码；未读取浏览器 Cookie、未复用用户登录状态、未访问真实 WPS 文档。本文区分官方事实、接入建议和仍待确认的条件。
+2026-11-06 的调研只使用 WPS 官方公开文档与本地源码。2026-12-16 补充了单台设备的真实账号基础登录验证，详见[验证记录](VALIDATION.md)。未访问真实 WPS 文档。
 
-## 当前结论与未定事项
+## 当前接入方式
 
-WPS OAuth 可以提供用户身份，不能直接证明用户有权进入某个文枢项目。用户要求的行为应是：创建服务器项目时可选 WPS 模式；链接访问先认证 WPS 身份，再由服务端检查项目权限；无权时不返回项目正文；该模式不使用阅读或编辑密码。项目成员/角色来源和现有应用情况仍待用户确认；实施方已按“WPS 验证身份、文枢管理项目成员”的推荐假设制定 [v1.18 实施合同](superpowers/specs/2026-11-06-v118-wps-auth-contract.md)。这不消除真实应用配置与线上验收条件，不能把下面的 provider client 当成已经上线的 SSO。
+WPS OAuth 提供账号身份。络简按每个工程的所有者、个人和通讯录用户组授权决定读写权限。客户端创建或绑定工程时仅确认本人的 WPS 身份，不提交名单。绑定后由服务器管理员在 Windows 本机管理页分配权限。已绑定工程的客户端无法切换访问模式。
 
-`server/wps-oauth-client.js` 负责构造授权地址、换取凭证、获取身份与签名；`server/wps-auth.js`、`server/wps-policy.js` 和 `server/app.js` 已接入可选登录、会话及项目成员检查。旧工程继续沿用原访问设置。协议与项目授权已通过本机 OAuth 夹具和真实 Chrome 验证；尚未使用真实 WPS 应用凭据联调，部署步骤见 [WPS_LOGIN.md](WPS_LOGIN.md)。
+本文保留早期调研与[原始设计](superpowers/specs/2026-11-06-v118-wps-auth-contract.md)供追溯。当前部署、授权步骤与限制见 [WPS 登录配置](WPS_LOGIN.md)，接口边界见[工程访问设置](ACCESS.md)。
 
 ## 已核实的官方接口
 
@@ -47,23 +47,14 @@ X-Kso-Authorization = "KSO-1 " + APPID + ":" + signature
 
 可用范围接口 `/v7/developer/applications/current/subjects` 使用应用授权及 `kso.app_version.read` 或 `kso.app.read`，返回白/黑名单主体；主体可能是企业、部门、用户、用户组或关联组织，须处理完整分页及对应成员关系，不能只比对列表中的 user。另一接口 `/v7/applications` 使用用户授权 `kso.app.read`，只列当前用户有权使用且已启用的企业自建/ISV 应用。两者均需要超出最小 SSO 的权限。参见 [企业应用可用范围](https://open.wps.cn/documents/app-integration-dev/wps365/server/app/get-visibility)、[用户可用应用列表](https://open.wps.cn/documents/app-integration-dev/wps365/server/workbench/appinfo/applications)。
 
-接入建议：默认采用“WPS 负责身份，文枢负责每项目成员与角色”。若用户明确要求所有项目共用 WPS 应用范围，可把该范围作为额外准入条件，但仍须确定谁能编辑、谁能管理项目；还要验证撤权后的重新检查、分页与缓存失效策略。上述推论不代表官方提供了文枢项目 ACL。
+## 当前服务端实现
 
-## 现有代码中的最小接入点
+- `server/wps-oauth-client.js` 负责授权地址、换取凭证、用户信息和签名。`server/wps-auth.js` 管理登录会话，`server/wps-policy.js` 核验工程内的身份与角色。WPS 应用可用范围不会自动授予项目权限。
+- `server/wps-admin-access.js` 按权限版本读取和保存人员及组。只有本机管理进程能访问，普通工程会话和浏览器自动化均无法分配权限。保存实际变更后，旧会话失效。管理端不签发工程会话。
+- `server/wps-project-directory.js` 使用项目及权限版本限定可选目录。个人授权优先，组成员关系由服务端动态查询，缓存最长 60 秒。组成员核验失败时不授予该组权限。
+- 完整服务器数据目录保留工程访问策略。项目内容备份不带登录密钥与会话。把 ZIP 导入为新工程时，需重新选择访问方式和分配权限。
 
-| 现有链路 | 当前事实 | 后续建议（尚未实现） |
-| --- | --- | --- |
-| `server/project-access.js`、`public/project-access.js` | 只有 `protected/public-read/open` | 新增独立 `wps` 策略；不能把“无密码”映射成完全免密 `open`。 |
-| `server/storage.js:validateRecord`、`app.js:credentials` | 非 open 记录强制 scrypt 编辑密码；读取会重建白名单字段 | 扩展记录验证和持久化的认证/成员规则；WPS 模式密码均为 null。保留旧记录缺省行为。 |
-| `app.js` 创建与 `/join` | 创建可直接签发 editor；加入的角色取请求值后校验密码 | WPS 模式创建者先有已验证身份；加入时由服务端项目 ACL 决定角色，忽略客户端自称 editor/nickname。 |
-| `app.js:issueSession/sessionFor`、HTTP API、媒体 Cookie、导出票据、WebSocket hello/op | 已共享项目会话、访问版本与 editor 检查 | 身份绑定应进入统一会话；每条访问链校验同一项目 ACL/版本，切换策略或撤权吊销旧会话、WS、媒体与导出能力。 |
-| `public/session.js`、`wiki.js`、`project-manager.js`、`project-access-fields.js`、`project-access-ui.js` | 浏览器恢复项目会话并维护未确认队列；创建/加入/导入/迁移共用访问字段 | 增加真实“WPS 登录/无权限”分支，隐藏并禁用两类密码；拒绝后不能回退到匿名共享快照；身份变化保留旧草稿供导出，不自动重放到其他身份。 |
-| `server/automation-api.js`、`openapi.js`、`project-automation.js` | 自动化可创建、加入、导入和迁移工程 | 同步枚举、字段与鉴权，不允许绕开浏览器流程直接申请 WPS editor 会话。 |
-| `server/backup.js/restore.js`、`project-transfer.js`、`local-projects.js` | 完整备份当前导出项目内容，不含服务端密码/会话；本地文件由用户直接持有 | 明确恢复后的 ACL/所有者重建方式。WPS 模式只可对服务器托管访问给出强制认证保证，不能声称加密保护已下载 ZIP 或浏览器本地副本。 |
-
-当前 `/api/workspace` 无登录就返回工程名称/ID，`GET /projects/:id/access` 公开访问方式。如果“无权不能进”也包含隐藏项目存在性/名称，需一并限制目录和策略接口；仅隐藏页面按钮不能实现该要求。静态 JS/HTML 仍可公开分发，项目正文、资源、媒体和导出内容应在服务器认证后返回。
-
-## 回调与会话的最小方案
+## 2026-11-06 调研时的回调与会话设计建议
 
 1. 服务端生成有界、一次性随机 state，关联浏览器登录事务、目标项目、工作空间、有效期和站内返回位置；固定配置公共 origin，不能由未校验 Host 或任意 return URL 构造回调。
 2. 浏览器只跳转官方授权页。回调先验证 state/浏览器事务/过期/重放，再在服务端换 token、查用户。用户拒绝、接口失败、未知状态或缺身份时不签发项目会话。
@@ -73,18 +64,12 @@ X-Kso-Authorization = "KSO-1 " + APPID + ":" + signature
 
 这些是本地架构建议。当前公开 OAuth 页面没有明确 localhost、私网 HTTP、PKCE 的完整支持约定，不能从 WebOffice 回调网关文档推断。需要用户确认部署域名/反向代理/TLS与控制台实际回调注册；不应在离线或 WPS 不可达时自动降低为免密访问。官方 [应用安全配置](https://open.wps.cn/documents/app-integration-dev/guide/isv-app/config-app) 明确要求使用后台登记的回调地址。
 
-## 需要用户提供的非秘密配置
+## 部署前核对
 
-- 是否已有 WPS 应用，以及应用类型、所属企业/服务商、APPID；后台是否能申请 `kso.user_base.read`、是否启用接口签名。
-- 文枢部署的实际访问 origin 与拟登记回调 URL、是否有 HTTPS 反向代理、是否要求支持纯局域网地址。
-- 授权来源：文枢每项目名单/邀请、企业范围，还是 WPS 应用可用范围；若后者，还需对应能力和 scope 是否可用。
-- 创建者如何成为项目管理员、成员默认角色、是否允许跨企业成员，以及撤权生效时限。
-- 是否要求隐藏未授权项目的名称和存在性；旧项目切换 WPS 模式、备份恢复后如何保留或重建成员。
+核对应用 ID、可用范围、实际回调地址、用户基础信息授权及目录所需的企业和根部门 ID。密钥只在服务器本机管理页、管理员脚本或受保护的进程环境中配置。换机时保留原应用 ID，在新机重新配置密钥并实际登录验证。
 
-APPKEY 是秘密，不应通过聊天、截图或项目配置提交；需要管理员后续在服务端环境/受保护配置中单独设置。没有这些条件，不能声称 WPS 登录已经可用。
-
-## 本轮实际验证
+## 2026-11-06 的本机验证
 
 `node --test tests/wps-oauth-client.test.js`：先观察 8 项失败，再实现并补充本机 HTTP 检查后 9/9 通过；`node --check server/wps-oauth-client.js` 通过。包含只读非秘密 metadata、最小 scope、官方签名向量、表单编码、真实响应形状、身份拒绝、凭证脱敏、64 KiB 上限和覆盖 fetch/响应流的超时。本机 loopback fixture 额外验证原生 fetch 不跟随重定向、超大响应拒绝和无响应超时。
 
-服务端集成及真实 Chrome 使用独立本机 OAuth 服务验证了项目授权、弹窗与回调、撤权和过期后的重新认证，详见 [验证记录](VALIDATION.md)。未使用真实 APPKEY，未向 WPS API 发送授权码或 token；真实 WPS 应用联调与生产回调验收仍未执行。
+服务端集成及真实 Chrome 使用独立本机 OAuth 服务验证了项目授权、弹窗与回调、撤权和过期后的重新认证。该轮只测试了模拟账号。

@@ -91,7 +91,7 @@ function transform(base,current,op,positions){
   }
 }
 
-export function createLiveEdits({authenticate,commits,RequestError,historyLimit,notificationTime,publish,reply,fail}){
+export function createLiveEdits({activity,authenticate,commits,RequestError,historyLimit,notificationTime,publish,reply,fail}){
   const rateLimited=()=>new RequestError(429,'RATE_LIMITED','待保存的修改较多，请稍后再试');
   async function commit(room,requests){
     if(room.storageError)throw new RequestError(503,'STORAGE_ERROR','项目存储出现错误，已暂停写入。请检查磁盘并重启服务');
@@ -177,6 +177,10 @@ export function createLiveEdits({authenticate,commits,RequestError,historyLimit,
       }};
       const writing=commits.save(room,previous,record,{pauseOnFailure:true,live,
         beforeCommit:()=>{for(const {socket} of accepted)authenticate(room,socket,true);}});
+      if(activity)accepted.forEach(({socket,message},i)=>{
+        const action=message.ops[0].kind==='resource:board-edit'?'编辑白板':'编辑文字';
+        activity.track(writing,action,record.project,null,socket.session,'web',events[i].revision);
+      });
       // Prepare a shared payload while the filesystem is syncing. Never
       // publish it before save() resolves, even if an encoder fails.
       let changes;

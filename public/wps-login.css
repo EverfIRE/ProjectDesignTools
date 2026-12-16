@@ -16,3 +16,28 @@
 [data-wps-profile-avatar]::before { content: attr(data-wps-avatar-initial); }
 [data-wps-profile-avatar] img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
 [data-wps-profile-avatar] img[data-wps-avatar-loaded] { opacity: 1; }
+.wps-complete [data-wps-complete] { overflow-wrap: anywhere; }
+.wps-complete a:not([hidden]) {
+  display: inline-block;
+  padding: 7px 14px;
+  border-radius: 5px;
+  background: var(--w-primary,#2b694d);
+  color: var(--w-primary-text,#fff);
+  text-decoration: none;
+}
+.wps-complete a:hover { text-decoration: underline; }
+.wps-access-fields .wps-login-panel:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.wps-access-fields .wps-login-panel p { margin: 0; flex: 1 1 145px; min-width: 0; }
+[data-wps-later]:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+[data-wps-later] input { margin: 0; accent-color: var(--w-primary,#2b694d); }

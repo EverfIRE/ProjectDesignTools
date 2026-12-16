@@ -1,3 +1,4 @@
+import {fixtureGrants} from './helpers/wps-access-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -22,13 +23,15 @@ const provider = {
 };
 
 async function fixture(t, automationTickMs = 0, config = {}) {
+  const grants=fixtureGrants();
   const dataDir = await mkdtemp(path.join(await realpath(tmpdir()), 'wenshu-notifications-'));
   let currentTime = startTime;
-  const options = { dataDir, wpsOAuthClient:provider, automationNow:() => currentTime, automationTickMs, ...config };
+  const options = { ...grants.options, dataDir, wpsOAuthClient:provider, automationNow:() => currentTime, automationTickMs, ...config };
   let app = await createApp(options);
   t.after(async () => { await app.close(); await rm(dataDir, { recursive:true, force:true }); });
 
   async function request(route, { body, token, cookie, method = body === undefined ? 'GET' : 'POST' } = {}) {
+    if(route==='/api/projects')body=grants.seed(body);
     const response = await fetch(`http://127.0.0.1:${app.port}${route}`, { method, redirect:'manual', headers:{
       ...(body === undefined ? {} : { 'Content-Type':'application/json' }),
       ...(token ? { Authorization:`Bearer ${token}` } : {}), ...(cookie ? { Cookie:cookie } : {}),
@@ -89,7 +92,7 @@ async function fixture(t, automationTickMs = 0, config = {}) {
     return { socket, next, snapshot:await snapshot };
   }
 
-  return { request, login, create, join:async (...args) => (await joinSession(...args)).token, joinSession, connect,
+  return { updateGrants:(id,members)=>grants.update(app,id,members),request, login, create, join:async (...args) => (await joinSession(...args)).token, joinSession, connect,
     setTime(value) { currentTime = value; }, tick:() => app.tickSmartNotifications(),
     async restart(config = {}) { await app.close(); app = await createApp({ ...options, ...config }); } };
 }
@@ -328,9 +331,7 @@ test('WPS delivery checks current project access again immediately before postin
   const ticking = f.tick();
   try {
     await Promise.race([attempted.promise, ticking.then(() => assert.fail('No WPS attempt entered provider'))]);
-    const changed = await f.request(project.base+'/access', { cookie, token:joined.data.token, method:'PUT', body:{
-      expectedRevision:project.project.revision, accessMode:'wps', wpsMembers:[],
-    } });
+    const changed = await f.updateGrants(project.project.id,[]);
     assert.equal(changed.status, 200);
   } finally {
     release.resolve();
@@ -421,8 +422,7 @@ test('WPS notification recipients and inboxes enforce member roles and mark only
   assert.equal(marked.data.unread, 0);
   assert.equal(marked.data.notices[0].readAt, new Date(startTime).toISOString());
   assert.deepEqual((await f.request(project.route+'/read', read)).data, marked.data);
-  const access = await f.request(project.base+'/access', { token:project.token, cookie:project.cookie, method:'PUT',
-    body:{ expectedRevision:2, accessMode:'wps', wpsMembers:[] } });
+  const access = await f.updateGrants(project.project.id,[]);
   assert.equal(access.status, 200);
   assert.equal((await f.request(project.route+'/read', read)).status, 401);
   assert.equal((await f.request(project.route, { token:reader })).status, 401);
@@ -731,8 +731,7 @@ test('revoking a pending contact recipient prunes it while preserving the rest o
   document.tables[0].records.push({id:'new',values:{title:'权限测试',owners:[person('reader-account'),person('another-account')]}});
   const saved = await saveContacts(owner,'acl_contact',before,document,[contactIntent('new','reader-account','another-account')]);
   assert.equal(saved.contactReminder?.count,2);
-  const access = await f.request(project.base+'/access',{token:project.token,cookie:project.cookie,method:'PUT',
-    body:{expectedRevision:1,accessMode:'wps',wpsMembers:[{companyId,userId:'another-account',role:'editor'}]}});
+  const access = await f.updateGrants(project.project.id,[{companyId,userId:'another-account',role:'editor'}]);
   assert.equal(access.status,200,JSON.stringify(access.data));
   const pending = JSON.parse(await readFile(project.filename,'utf8'));
   assert.deepEqual(pending.smartNotifications.pendingContacts[0].targets[0].recipientIds,[contactId('another-account')]);

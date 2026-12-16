@@ -5,7 +5,7 @@ export function passwordRequired(access,role='editor'){
  return !(access?.mode==='wps'||access?.mode==='open'||access?.mode==='public-read'&&role==='reader');
 }
 export function accessSummary(access){
- if(access?.mode==='wps')return '必须登录 WPS；项目成员和读写角色按已验证账号授权，不使用项目密码。';
+ if(access?.mode==='wps')return '登录 WPS 后按成员和用户组权限访问，权限由服务器管理员设置。';
  if(access?.mode==='open')return '预览和编辑都无需密码。';
  if(access?.mode==='public-read')return '预览无需密码；编辑需要密码。';
  if(access?.mode==='protected')return '阅读和编辑均需密码。';
@@ -20,7 +20,10 @@ export async function readProjectAccess(projectId,{fetchImpl=globalThis.fetch?.b
  if(!response.ok)throw new Error(typeof body?.error==='string'?body.error:body?.message||'读取工程访问设置失败。');
  if(!MODES.has(body?.access?.mode))throw new Error('服务返回了无效的访问设置。');
  const visibility=typeof body.access.discoverable==='boolean'?{discoverable:body.access.discoverable}:{};
- if(body.access.mode==='wps')return {...visibility,mode:'wps',hasEditorPassword:false,hasReaderPassword:false,canManageAccess:body.access.canManageAccess===true,...(token&&body.access.canManageAccess===true?{wpsOwner:body.access.wpsOwner,wpsMembers:body.access.wpsMembers||[]}: {})};
+ if(body.access.mode==='wps'){
+  const access=body.access,manage=access.canManageAccess===true;
+  return {...visibility,mode:'wps',hasEditorPassword:false,hasReaderPassword:false,canManageAccess:manage};
+ }
  return {...visibility,mode:body.access.mode,hasEditorPassword:body.access.hasEditorPassword===true,hasReaderPassword:body.access.hasReaderPassword===true};
 }
 

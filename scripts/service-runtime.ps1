@@ -95,3 +95,54 @@ function Show-LuojianStartError([string]$Log, [long]$Offset) {
     } catch { Write-Warning "Cannot read $Log" }
     finally { if ($stream) { $stream.Dispose() } }
 }
+
+# Rotate only with SCM stopped. Never copy the credential into service.json,
+# command-line arguments, logs or the deployment/data directory.
+function New-LuojianMonitorKey([string]$Base) {
+    if ((Get-Item -LiteralPath $Base -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked service folder refused.' }
+    $file=Join-Path $Base 'monitor.key'
+    if (Test-Path -LiteralPath $file) {
+        $old=Get-Item -LiteralPath $file -Force
+        if ($old.PSIsContainer -or $old.LinkType -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Linked or invalid monitor key refused.' }
+    }
+    $acl=[Security.AccessControl.FileSecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    foreach ($id in @('S-1-5-18','S-1-5-32-544')) {
+        $principal=[Security.Principal.SecurityIdentifier]::new($id)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($principal,'FullControl','Allow'))
+    }
+    $sid=[Security.Principal.NTAccount]::new('NT SERVICE\LuojianWorkspace').Translate([Security.Principal.SecurityIdentifier])
+    foreach ($principal in @($sid,[Security.Principal.WindowsIdentity]::GetCurrent().User)) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($principal,'Read','Allow'))
+    }
+
+    # File.Replace would preserve the old file's permissions. Rename the
+    # protected staging file on the same volume with REPLACE_EXISTING instead.
+    if (!('LuojianMonitorFile' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class LuojianMonitorFile {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern bool MoveFileEx(string source, string target, uint flags);
+}
+'@
+    }
+    $stage=$file+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
+    $random=[byte[]]::new(32)
+    $bytes=$null
+    $stream=$null
+    try {
+        $rng.GetBytes($random)
+        $bytes=[Text.Encoding]::ASCII.GetBytes([BitConverter]::ToString($random).Replace('-','').ToLowerInvariant())
+        $stream=[IO.FileStream]::new($stage,[IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::Write,
+            [IO.FileShare]::None,4096,[IO.FileOptions]::WriteThrough,$acl)
+        try { $stream.Write($bytes,0,$bytes.Length) } finally { $stream.Dispose() }
+        if (![LuojianMonitorFile]::MoveFileEx($stage,$file,9)) { throw 'Cannot install protected monitor key.' }
+    } finally {
+        $rng.Dispose()
+        [Array]::Clear($random,0,$random.Length)
+        if ($bytes) { [Array]::Clear($bytes,0,$bytes.Length) }
+        if ($stream -and [IO.File]::Exists($stage)) { [IO.File]::Delete($stage) }
+    }
+}

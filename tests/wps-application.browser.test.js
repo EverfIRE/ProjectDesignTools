@@ -55,28 +55,137 @@ async function attachPage(cdp,host,browserContextId){
  return {send,on,evaluate,until,navigate,openCreate,signIn,approveWpsPopup,shot};
 }
 
-test('actual create dialog uses WPS popup, preserves form input and creates an owner without project passwords',{skip:!executable,timeout:90000},async t=>{
- const h=await setup(t);await h.navigate('/');await h.openCreate();
+test('standalone WPS callback verifies the current session, offers retry and opens the workspace without an opener',{skip:!executable,timeout:60000},async t=>{
+ const h=await setup(t);
+ const result='document.querySelector("[data-wps-complete]")?.textContent';
+ const visibleLink=(name,path)=>`Array.from(document.querySelectorAll("[data-wps-complete-${name}]")).some(a=>a.getClientRects().length && a.href===location.origin+"${path}")`;
+ const retry=visibleLink('retry','/api/auth/wps/start'),workspace=visibleLink('workspace','/');
+ const checked='performance.getEntriesByName(location.origin+"/api/auth/wps/status").length>0';
+ await h.send('Page.navigate',{url:h.host.url+'/wps-auth-complete.html'});
+ await h.until(`${checked} && ${retry}`);
+ assert.doesNotMatch(await h.evaluate(result),/已登录 WPS/);
+ assert.equal(await h.evaluate(workspace),false);
+
+ await h.evaluate('document.querySelector("[data-wps-complete-retry]").click()');
+ await h.until('!!document.querySelector("[data-test-wps-approve]")');
+ assert.equal(await h.evaluate('window.opener===null'),true);
+ await h.evaluate('document.querySelector("[data-test-wps-approve]").click()');
+ await h.until(`${checked} && ${workspace} && ${result}?.includes("WPS测试owner")`);
+ assert.match(await h.evaluate(result),/已登录 WPS/);
+ assert.equal(await h.evaluate(retry),false);
+ await h.evaluate('document.querySelector("[data-wps-complete-workspace]").click()');
+ await h.until('window.WenShu?.state().projectId');
+
+ // An unsuccessful new authorization must not report success from the existing session.
+ await h.send('Page.navigate',{url:h.host.url+'/wps-auth-complete.html?error=WPS_STATE_INVALID'});
+ await h.until(`${retry} && ${result}?.includes("失效")`);
+ assert.doesNotMatch(await h.evaluate(result),/已登录 WPS|WPS测试owner/);
+ await h.send('Page.navigate',{url:h.host.url+'/wps-auth-complete.html?error=WPS_AUTH_DENIED'});
+ await h.until(`${retry} && ${result}?.includes("授权已取消")`);
+ assert.doesNotMatch(await h.evaluate(result),/原窗口|已登录 WPS/);
+});
+
+test('actual create dialog starts owner-only and directs WPS grants to server management',{skip:!executable,timeout:90000},async t=>{
+ const directoryReads=[];
+ const h=await setup(t,{
+  wpsEnterpriseContacts:true,
+  wpsDepartmentDirectory:{
+   async listAccessDirectory({kind}){
+    directoryReads.push(kind);
+    return {items:[]};
+   },
+  },
+ });
+ await h.navigate('/');
+ await h.openCreate();
  await h.evaluate(`(()=>{const f=document.querySelector('[data-project-form]');f.elements.name.value='WPS授权验证项目';f.elements.storage.value='server';f.elements.storage.dispatchEvent(new Event('change',{bubbles:true}));f.elements.accessMode.value='wps';f.elements.accessMode.dispatchEvent(new Event('change',{bubbles:true}));})()`);
  assert.equal(await h.evaluate('document.querySelector("[name=password]").disabled'),true);
- await h.until('document.querySelector("[name=wpsMembers]")');
- await h.evaluate(`document.querySelector('[name=wpsMembers]').value='company,reader,reader'+String.fromCharCode(10)+'company,editor,editor'`);
+ assert.equal(await h.evaluate('document.querySelectorAll("[name=wpsMembers], [name=wpsGroups], [data-wps-access-picker], [data-access-wps] textarea").length'),0);
  await h.signIn();assert.equal(await h.evaluate('document.querySelector("[name=name]").value'),'WPS授权验证项目');
  await h.shot('wps-create-authorized');
  await h.evaluate('document.querySelector("[data-project-form]").requestSubmit()');
  await h.until('!document.querySelector("dialog[open] [data-project-form]")&&WenShu.state().status==="synced"');
  const state=await h.evaluate('WenShu.state()');assert.equal(state.writable,true);assert.equal(state.role,'editor');
- const record=JSON.parse(await readFile(projectRecordPath(h.host.dataDir,state.projectId),'utf8'));
- assert.equal(record.accessMode,'wps');assert.equal(record.password,null);assert.equal(record.readerPassword,null);assert.equal(record.wpsAccess.owner.userId,'owner');assert.equal(record.wpsAccess.members.length,2);
- assert.equal((await h.host.request(`/api/projects/${state.projectId}/join`,{body:{role:'editor',password:'fake-password'}})).status,401);
+ const readRecord=async()=>JSON.parse(await readFile(projectRecordPath(h.host.dataDir,state.projectId),'utf8'));
+ const record=await readRecord();
+ assert.equal(record.accessMode,'wps');
+ assert.equal(record.password,null);
+ assert.equal(record.readerPassword,null);
+ assert.equal(record.wpsAccess.owner.userId,'owner');
+ assert.deepEqual(record.wpsAccess.members,[]);
+ assert.deepEqual(directoryReads,[], 'creating a project does not require directory access');
+ const base=`/api/projects/${state.projectId}`;
+ assert.equal((await h.host.request(base+'/join',{body:{role:'editor',password:'fake-password'}})).status,401);
+ const person=await h.host.nodeLogin('reader'),groupMember=await h.host.nodeLogin('editor');
+ h.host.setActor('owner');
+ const join=cookie=>h.host.request(base+'/join',{cookie,body:{role:'editor'}});
+ assert.equal((await join(person)).status,403);
+ assert.equal((await join(groupMember)).status,403);
+
  await h.evaluate(`WenShu.call('ui.dialog.open',{name:'share'})`);
  await h.evaluate('document.querySelector("#share-access-settings").click()');
- await h.until('document.querySelector("dialog[open] [name=wpsMembers]")');
- assert.match(await h.evaluate('document.querySelector("dialog[open] [name=wpsMembers]").value'),/company,reader,reader/);
+ const form='document.querySelector("dialog[open] [data-project-form]")';
+ await h.until(`${form}?.querySelector('[data-wps-managed]')?.textContent.includes("服务端管理")`);
+ assert.equal(await h.evaluate(`!!${form}.querySelector('[name=accessMode],[name=discoverable],[name=wpsMembers],[name=wpsGroups],[data-wps-access-picker],[type=submit]')`),false);
+ assert.equal(await h.evaluate('!!document.querySelector("dialog[open] [data-project-ai-access]")'),true);
  await h.shot('wps-owner-access-settings');
- await h.evaluate(`(()=>{const f=document.querySelector('dialog[open] [data-project-form]');f.elements.wpsMembers.value='company,reader,reader';f.requestSubmit();})()`);
- await h.until('!document.querySelector("dialog[open]")&&WenShu.state().status==="synced"');
- const updated=JSON.parse(await readFile(projectRecordPath(h.host.dataDir,state.projectId),'utf8'));assert.equal(updated.wpsAccess.members.length,1);assert.equal(updated.wpsAccess.owner.userId,'owner');assert.equal(updated.project.revision,1);
+ assert.deepEqual(directoryReads,[]);
+ assert.equal((await readRecord()).project.revision,record.project.revision);
+});
+
+test('deferred WPS sign-in protects the new project with a password, then binds its owner and opens access settings in place',{skip:!executable,timeout:90000},async t=>{
+ const h=await setup(t);
+ await h.navigate('/');
+ await h.openCreate();
+ const form='document.querySelector("dialog[open] [data-project-form]")';
+ const setField=(name,value)=>h.evaluate(`(()=>{
+  const field=${form}.elements[${JSON.stringify(name)}];
+  field.value=${JSON.stringify(value)};
+  field.dispatchEvent(new Event("change",{bubbles:true}));
+ })()`);
+ const password='fixture-edit-password';
+ await setField('name','稍后绑定测试');
+ await setField('storage','server');
+ await setField('accessMode','wps');
+ await h.until(`${form}.elements.wpsLater?.getClientRects().length`);
+ await h.evaluate(`${form}.elements.wpsLater.click()`);
+ assert.equal(await h.evaluate(`${form}.querySelector('[data-access-wps]').hidden`),true);
+ assert.equal(await h.evaluate(`${form}.elements.password.validity.valueMissing`),true);
+ await setField('password',password);
+ await h.evaluate(`${form}.requestSubmit()`);
+ await h.until(`!${form} && WenShu.state().status==="synced"`);
+ const id=await h.evaluate('WenShu.state().projectId');
+ const base=`/api/projects/${id}`;
+ const join=value=>h.host.request(base+'/join',{body:{role:'editor',password:value}});
+ const prior=(await h.host.request(base+'/access')).data.access;
+ assert.equal(prior.mode,'protected');
+ assert.equal(prior.hasEditorPassword,true);
+ assert.equal(prior.discoverable,false);
+ assert.equal(await h.evaluate(`fetch('/api/auth/wps/status').then(r=>r.json()).then(s=>s.authenticated)`),false);
+ assert.equal((await join('wrong-password')).status,401);
+ const oldSession=await join(password);
+ assert.equal(oldSession.status,200);
+
+ await h.evaluate(`WenShu.call('ui.dialog.open',{name:'share'})`);
+ await h.evaluate('document.querySelector("#share-access-settings").click()');
+ await h.until(`${form}?.elements.accessMode?.value==="protected"`);
+ await setField('accessMode','wps');
+ assert.equal(await h.evaluate(`!!${form}.querySelector('[data-wps-access-picker]')`),false);
+ await h.signIn();
+ await h.until(`${form}.querySelector('[data-wps-status]').textContent.includes("WPS测试owner")`);
+ await h.evaluate(`${form}.requestSubmit()`);
+ await h.until(`${form}?.querySelector('[data-wps-managed]')?.textContent.includes("服务端管理")`);
+ assert.equal(await h.evaluate('WenShu.state().projectId'),id);
+ assert.equal(await h.evaluate(`!!${form}.elements.accessMode`),false);
+ assert.equal(await h.evaluate(`${form}.querySelectorAll('[data-wps-access-role]').length`),0);
+ const record=JSON.parse(await readFile(projectRecordPath(h.host.dataDir,id),'utf8'));
+ assert.equal(record.project.name,'稍后绑定测试');
+ assert.equal(record.accessMode,'wps');
+ assert.equal(record.password,null);
+ assert.equal(record.wpsAccess.owner.userId,'owner');
+ assert.deepEqual(record.wpsAccess.members,[]);
+ assert.equal((await join(password)).status,401);
+ assert.equal((await h.host.request(base,{token:oldSession.data.token})).status,401);
 });
 
 test('a saved WPS collaboration message button sends the persisted record exactly once per in-flight click', {skip:!executable,timeout:90000}, async t=>{
@@ -287,9 +396,7 @@ test('a saved current viewer filter follows two verified WPS accounts in the tab
  await h.evaluate(`location.hash='#/page/${article.id}'`);
  await expectRows(h,embedded,['owner_task']);
  assert.deepEqual((await readSaved()).tables[0].records.map(record=>record.id),['owner_task','reader_task']);
- const revoked=await h.host.request(`/api/projects/${project.id}/access`,{method:'PUT',token,cookie,body:{
-  expectedRevision:project.revision+1,accessMode:'wps',wpsMembers:[],
- }});
+ const revoked=await h.host.updateGrants(project.id,[]);
  assert.equal(revoked.status,200,JSON.stringify(revoked.data));
  await reader.until('WenShu.state().status==="expired"');
  await expectRows(reader,embedded,[]);
@@ -868,8 +975,11 @@ test('WPS cloud relation selects a table, persists its IDs and reloads the sourc
  assert.equal(await h.evaluate(`${find('[data-linked-records-dialog]')}.open`), true);
  await click(h,'[data-linked-records-close]');
  await h.until(`${lookupCell}==='云端记录丙'`);
+ // Page.reload can return before navigation commits. The old document
+ // already shows this exact label, so require a new, synced document.
+ const previousPage=await h.evaluate('performance.timeOrigin');
  await h.send('Page.reload');
- await h.until(`${find('[data-record-wps-source]')}?.textContent.includes('云端记录丙')`);
+ await h.until(`performance.timeOrigin!==${previousPage} && window.WenShu?.state().status==='synced' && ${find('[data-record-wps-source]')}?.textContent.includes('云端记录丙')`);
  await click(h,'[data-record-row=owner_row] [data-action=record-link-pick]');
  await h.until(find(refreshTime));
  assert.equal(await readSyncTime(refreshTime),latestSync,'Reading an unchanged source after reload preserves its last sync');
@@ -1177,7 +1287,7 @@ test('project links require WPS login, reader role is authoritative, and member 
  await h.evaluate('document.querySelector("[data-action=run-smart-print]").click()');
  await h.until('document.querySelector("[data-reader-print-dialog][open] [data-print-execute]:enabled")');
  assert.match(await h.evaluate('document.querySelector("[data-reader-print-dialog] iframe").contentDocument.body.textContent'),/V118_PRIVATE_RECORD/);
- const changed=await h.host.request(`/api/projects/${id}/access`,{method:'PUT',token:owner.token,cookie:owner.cookie,body:{expectedRevision:0,accessMode:'wps',wpsMembers:[]}});assert.equal(changed.status,200,JSON.stringify(changed.data));
+ const changed=await h.host.updateGrants(id,[]);assert.equal(changed.status,200,JSON.stringify(changed.data));
  await h.until('WenShu.state().status==="expired"');
  assert.equal(await h.evaluate('!!document.querySelector("[data-reader-print-dialog][open]")'),false);
  const denied=await h.evaluate(`fetch('/api/projects/${id}/join',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)`);assert.equal(denied,403);
@@ -1290,9 +1400,7 @@ test('WPS project buttons use the actual editor as their contact source and pres
  assert.equal(await h.evaluate('WenShu.state().revision'),5);
  assert.deepEqual(await table(),combined);
 
- const demoted=await h.host.request(`/api/projects/${id}/access`,{method:'PUT',token:created.data.token,cookie,body:{
-  expectedRevision:5,accessMode:'wps',wpsMembers:[{companyId:'company',userId:'editor',role:'reader'}],
- }});
+ const demoted=await h.host.updateGrants(id,[{companyId:'company',userId:'editor',role:'reader'}]);
  assert.equal(demoted.status,200,JSON.stringify(demoted.data));
  await peer.until(`WenShu.state().status==='expired' && !WenShu.state().writable`);
  assert.equal(await peer.evaluate(`!${find(button('first'))} || ${find(button('first'))}.disabled`),true);

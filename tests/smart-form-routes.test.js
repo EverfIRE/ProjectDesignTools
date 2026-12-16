@@ -1,4 +1,6 @@
+import {fixtureGrants} from './helpers/wps-access-fixture.js';
 import test from 'node:test';
+import {createHash,randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs, { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
@@ -23,16 +25,18 @@ const provider = {
   async fetchUser(id) { return { id, companyId:id === 'other-company' ? 'elsewhere' : 'company', name:`验证账号 ${id}` }; },
 };
 
-async function fixture(t, { wps = false, relations = false, attachments = false, signature = false, rating = false } = {}) {
+async function fixture(t, { aiTrustedProxies, wps = false, relations = false, attachments = false, signature = false, rating = false } = {}) {
+  const grants=fixtureGrants();
   const dataDir = await mkdtemp(path.join(await realpath(tmpdir()), 'wenshu-smart-form-'));
   let now = Date.parse('2026-11-24T05:00:00.000Z');
-  const opts = { dataDir, wpsOAuthClient:wps ? provider : null, automationNow:() => now, automationTickMs:0 };
+  const opts = { ...grants.options, aiTrustedProxies, dataDir, wpsOAuthClient:wps ? provider : null, automationNow:() => now, automationTickMs:0 };
   let app = await createApp(opts);
   t.after(async () => { await app.close(); await rm(dataDir, { recursive:true, force:true }); });
-  async function request(route, { body, token, cookie, contentType, method = body === undefined ? 'GET' : 'POST' } = {}) {
+  async function request(route, { body, token, cookie, contentType, headers, method = body === undefined ? 'GET' : 'POST' } = {}) {
+    if(route==='/api/projects')body=grants.seed(body);
     const response = await fetch(`http://127.0.0.1:${app.port}${route}`, { method, redirect:'manual', headers:{
       ...(body === undefined ? {} : { 'Content-Type':contentType ?? 'application/json' }),
-      ...(token ? { Authorization:`Bearer ${token}` } : {}), ...(cookie ? { Cookie:cookie } : {}),
+      ...headers, ...(token ? { Authorization:`Bearer ${token}` } : {}), ...(cookie ? { Cookie:cookie } : {}),
     }, ...(body === undefined ? {} : { body:contentType ? body : JSON.stringify(body) }) });
     return { status:response.status, data:await response.json().catch(() => null), headers:response.headers };
   }
@@ -135,7 +139,10 @@ async function fixture(t, { wps = false, relations = false, attachments = false,
     const archive = await openPortableZip(await response.blob());
     return (await archive.read('project.json')).text();
   }
-  return { request, login, project, token, base, admin, join, ownerCookie, watch, exportProject,dataDir,
+  const monitor = async () => (await request('/api/local-runtime', { headers:{
+    'X-Luojian-Local-Monitor':'1', 'X-Luojian-Monitor-Key':grants.options.monitorKey,
+  } })).data.activity;
+  return { monitor, updateGrants:(id,members)=>grants.update(app,id,members),request, login, project, token, base, admin, join, ownerCookie, watch, exportProject,dataDir,
     get origin() { return `http://127.0.0.1:${app.port}`; },
     filename:projectRecordPath(dataDir, project.id), assetDir:projectMediaPath(dataDir, project.id),
     setNow(value) { now = Date.parse(value); },
@@ -714,9 +721,7 @@ test('verified WPS audience and project access revision are rechecked', async t 
   assert.equal((await f.request(privateRoute, { cookie:reader })).status, 404);
   assert.equal((await f.request(companyRoute, { cookie:outsider })).status, 200);
   assert.equal((await f.request(companyRoute, { cookie:otherCompany })).status, 403);
-  const changed = await f.request(`${f.base}/access`, { token:f.token, cookie:f.ownerCookie, method:'PUT', body:{
-    expectedRevision:f.project.revision, accessMode:'wps', wpsMembers:[],
-  } });
+  const changed = await f.updateGrants(f.project.id,[]);
   assert.equal(changed.status, 200, JSON.stringify(changed.data));
   assert.equal((await f.request(companyRoute, { cookie:outsider })).status, 404);
 });
@@ -809,4 +814,70 @@ test('recreating a deleted form-view ID does not reactivate its old link', async
   assert.equal((await f.request(route)).status, 404);
   assert.equal((await f.admin('status')).data.active, false);
   assert.notEqual((await f.admin('publish')).data.shareId, published.data.shareId);
+});
+
+test('MCP form tickets respect read-only grants and preserve the verified editor in activity and history', async t => {
+  const f = await fixture(t, { wps:true, aiTrustedProxies:'127.0.0.1' });
+  const published = await f.admin('publish');
+  assert.equal(published.status, 200);
+  const projectId = f.project.id;
+  const route = formPath(projectId, published.data.shareId);
+  const headers = { 'X-Forwarded-Proto':'https' };
+  const cookie = await f.login('owner');
+  async function ticketFor(role) {
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const start = await f.request('/api/mcp-login/start', { headers, body:{ projectId, role, challenge } });
+    assert.equal(start.status, 200, start.data.code);
+    const { requestId } = start.data;
+    const decide = (decision, identityKey) => f.request(f.base+'/assets/mcp-login', {
+      headers:{ ...headers, Origin:f.origin.replace('http:', 'https:') }, cookie, body:{ requestId, decision, identityKey },
+    });
+    const check = await decide('check');
+    assert.equal(check.data.signedIn, true, check.data.code);
+    assert.equal((await decide('approve', check.data.identityKey)).data.approved, true);
+    const result = await f.request('/api/mcp-login/poll', { headers, body:{ requestId, verifier } });
+    assert.equal(result.data.state, 'approved', result.data.code);
+    assert.equal(result.data.role, role);
+    const { token } = result.data;
+    assert.equal((await f.admin('status', {}, token)).data.canManage, false);
+    assert.equal((await f.admin('disable', {}, token)).status, 403);
+    const ticket = await f.admin('ticket', {}, token);
+    assert.equal(ticket.status, 200);
+    assert.equal(ticket.data.canManage, false);
+    return { token:ticket.data.fillTicket, cookie:ticket.headers.getSetCookie()[0].split(';')[0] };
+  }
+  const read = await ticketFor('reader');
+  const form = await f.request(route, read);
+  assert.equal(form.status, 200);
+  const body = submission(form.data.schemaRevision, 'mcp_form_edit');
+  const endpoint = route+'/submissions';
+  const rejected = await f.request(endpoint, { ...read, body });
+  assert.equal(rejected.status, 403);
+  assert.equal(rejected.data.code, 'READ_ONLY');
+  assert.equal((await f.admin('status')).data.responses, 0);
+  const edit = await ticketFor('editor');
+  // A ticket carries the identity even if the follow-up request has no MCP header.
+  assert.deepEqual((await f.request(endpoint, { ...edit, body })).data, { submitted:true });
+  assert.equal((await f.admin('status')).data.responses, 1);
+  const record = JSON.parse(await readFile(f.filename, 'utf8'));
+  const {actor,revision} = record.appliedOperations.at(-1);
+  assert.equal(actor.kind, 'mcp');
+  assert.equal(actor.name, '验证账号 owner');
+  assert.equal(actor.clientId, record.mcpGrants.find(item => item.role === 'editor').id);
+  assert.ok(actor.subjectId);
+  const activity = await f.monitor();
+  const item = activity.recent.find(row => row.action === '提交表单');
+  assert.equal(item.source, 'mcp');
+  assert.equal(item.nickname, actor.name);
+  assert.equal(item.role, 'editor');
+  assert.equal(item.revision, revision);
+  assert.equal(item.account, actor.subjectId.slice(4,14));
+  assert.ok(activity.users.some(user => user.source === 'mcp' && user.account === item.account && user.lastWrite === item.at));
+  assert.ok(!JSON.stringify(activity).includes(edit.token));
+  await f.restart();
+  const restored = (await f.monitor()).recent.find(row => row.revision === revision && row.restored);
+  assert.equal(restored.source, 'mcp');
+  assert.equal(restored.account, item.account);
+  assert.equal(restored.nickname, item.nickname);
 });

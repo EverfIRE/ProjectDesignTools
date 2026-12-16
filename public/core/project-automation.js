@@ -3,8 +3,7 @@ import { ACCESS_MODES } from './project-access-modes.js';
 const object=(properties={},required=[])=>({type:'object',properties,required,additionalProperties:false});
 const text={type:'string',minLength:1,maxLength:120},id={type:'string',minLength:1,maxLength:64};
 const nickname={type:'string',minLength:1,maxLength:48},password={type:'string',minLength:6,maxLength:128};
-const wpsMembers={type:'array',maxItems:200,items:object({companyId:{type:'string',minLength:1,maxLength:256},userId:{type:'string',minLength:1,maxLength:256},role:{enum:['reader','editor']}},['companyId','userId','role'])};
-const fields={name:text,nickname,discoverable:{type:'boolean'},accessMode:{enum:ACCESS_MODES,default:'protected'},password,readerPassword:password,wpsMembers};
+const fields={name:text,nickname,discoverable:{type:'boolean'},accessMode:{enum:ACCESS_MODES,default:'protected'},password,readerPassword:password};
 const folder={description:'Writable FileSystemDirectoryHandle selected in this browser. Required when creating a local directory project.'};
 export const definitions={
  'ui.projects.list':['读取当前服务和本地工程列表',object()],

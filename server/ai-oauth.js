@@ -247,7 +247,7 @@ export function createAiOauth({ clients, origin, getRoom, saveState, verifyConse
       return room.uncertainAiReceipts?.length ? {...record,uncertainAiReceipts:room.uncertainAiReceipts} : record;
     };
     assert();
-    const session = { projectId, clientId:grant.id, role:grant.scope.includes(AI_EDIT) ? 'editor' : 'reader', nickname:grant.actor };
+    const session = { projectId, clientId:grant.id, role:grant.scope.includes(AI_EDIT) ? 'editor' : 'reader', nickname:grant.actor,...(grant.subjectId&&{subjectId:grant.subjectId}) };
     return { grant, assert, session };
   }
   function list(record) {

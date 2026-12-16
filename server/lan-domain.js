@@ -69,16 +69,28 @@ export function isLanIPv4(address) {
   return isIP(address)===4 && /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(address);
 }
 
-export function lanAddresses(host, interfaces=networkInterfaces()) {
+export function virtualAdapter(label) {
+  return /virtual|vethernet|vmware|hyper-v|docker|wsl|vpn|tunnel|wireguard|tailscale|zerotier|^utun|^tun\d|^tap\d|虚拟/i.test(label);
+}
+
+export function lanAddresses(host, interfaces) {
+  if (interfaces === undefined) {
+    try { interfaces = networkInterfaces(); } catch { return []; }
+  }
+  const bound = host?.replace(/^::ffff:/i, '');
   const addresses = [];
-  for (const [label, entries] of Object.entries(interfaces)) {
-    for (const { address, family, internal } of entries ?? []) {
-      if (family !== 'IPv4' || internal || address.startsWith('169.254.')) continue;
-      if (host !== '0.0.0.0' && host !== '::' && host !== address) continue;
+  for (const [label, entries] of Object.entries(interfaces ?? {})) {
+    for (const entry of entries ?? []) {
+      if (!entry || entry.internal) continue;
+      const address = entry.address?.replace(/^::ffff:/i, '');
+      if (isIP(address) !== 4 || /^(0\.|127\.|169\.254\.)/.test(address) || parseInt(address,10) >= 224) continue;
+      if (bound !== '0.0.0.0' && bound !== '::' && bound !== address) continue;
       addresses.push({ address, label });
     }
   }
-  return addresses;
+  const rank = item => Number(virtualAdapter(item.label))*2 + Number(!isLanIPv4(item.address));
+  const seen = new Set();
+  return addresses.sort((a,b)=>rank(a)-rank(b)).filter(({address})=>!seen.has(address) && seen.add(address));
 }
 
 export async function checkLanDomain({ domain, host, port }, {

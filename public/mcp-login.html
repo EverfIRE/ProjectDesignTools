@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>MCP 项目授权 · 络简</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/api-docs.css">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/ai-consent.css">
+  <link rel="stylesheet" href="/mcp-login.css">
+  <script type="module" src="/theme-runtime.js"></script>
+  <script type="module" src="/mcp-login.js"></script>
+</head>
+<body>
+  <header><a href="/">络简</a></header>
+  <main>
+    <h1>MCP 项目授权</h1>
+    <section aria-labelledby="project-name">
+      <h2 id="project-name">正在读取授权申请…</h2>
+      <div id="details" hidden>
+        <p id="project-id"></p>
+        <p id="warning">仅在你本人刚刚通过 MCP 发起此申请时确认。收到他人转发的链接，请取消授权。</p>
+        <p id="scope"></p>
+        <p id="revoke">此长期授权仅限本工程和发起申请的电脑上的 MCP 客户端。退出浏览器登录后，授权仍然有效。要停用授权，请在 MCP 执行 <code>logout_project</code>，或请服务器管理员在管理页撤销。</p>
+      </div>
+      <form id="consent" hidden autocomplete="off">
+        <p id="change-site" hidden>此工程使用另一地址登录 WPS。请核对服务器地址后手动打开<br>
+          <a id="login-origin" rel="noreferrer noopener"></a>
+        </p>
+        <p id="account" hidden></p>
+        <div id="wps-row" hidden>
+          <button id="wps-login" type="button">登录 WPS</button>
+          <button id="check" type="button">重新检查登录</button>
+        </div>
+        <div id="credentials" hidden>
+          <label class="credential">协作昵称
+            <input id="nickname" maxlength="48" autocomplete="nickname" disabled required>
+          </label>
+          <label class="credential" id="role-row">授予权限
+            <select id="role" disabled>
+              <option value="reader">可阅读</option>
+              <option value="editor">可阅读和编辑</option>
+            </select>
+          </label>
+          <label class="credential" id="password-row" hidden><span id="password-label">项目密码</span>
+            <input id="password" type="password" maxlength="128" autocomplete="off" disabled required>
+          </label>
+          <p id="privacy">密码仅提交给当前络简服务器，不会交给 MCP。</p>
+        </div>
+        <div class="actions">
+          <button id="deny" type="button">取消授权</button>
+          <button id="approve" type="submit" disabled>确认授权</button>
+        </div>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+</body>
+</html>

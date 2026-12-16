@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createApp } from '../server/app.js';
+import { projectRecordPath } from '../server/project-paths.js';
 import { connectCDP, launchChromium } from '../server/render-cdp.js';
 import { createResource } from '../public/core/resources.js';
 import { applySmartDocumentOperations, normalizeSmartDocument } from '../public/core/smart-document.js';
@@ -29,6 +30,19 @@ async function openTab(cdp, url, browserContextId) {
   const tab = await attachTab(cdp, targetId);
   await tab.send('Page.navigate', { url });
   return tab;
+}
+
+async function joinAsEditor(editor, password) {
+  await editor.waitFor('document.querySelector("#join-form")');
+  assert.equal(await editor.evaluate('!!document.querySelector("#join-form [name=nickname]")'), false);
+  await editor.evaluate(`(() => {
+    const join = document.querySelector('#join-form');
+    join.elements.role.value = 'editor';
+    join.elements.role.dispatchEvent(new Event('change', { bubbles:true }));
+    join.elements.password.value = ${JSON.stringify(password)};
+    join.requestSubmit();
+  })()`);
+  await editor.waitFor('window.WenShu?.state().writable && document.querySelector(".sd-editor [data-smart-grid]")');
 }
 
 async function waitUntil(check, message, timeout = 6000) {
@@ -192,16 +206,7 @@ test('the editor publishes, opens, and revokes a standalone form that writes one
   browser = await launchChromium({ executable });
   cdp = await connectCDP(browser.webSocketUrl);
   const editor = await openTab(cdp, `${base}/?project=${project.id}#/page/intake_page`);
-  await editor.waitFor('document.querySelector("#join-form")');
-  await editor.evaluate(`(() => {
-    const join = document.querySelector('#join-form');
-    join.elements.role.value = 'editor';
-    join.elements.role.dispatchEvent(new Event('change', { bubbles:true }));
-    join.elements.password.value = ${JSON.stringify(password)};
-    join.elements.nickname.value = '验证编辑者';
-    join.requestSubmit();
-  })()`);
-  await editor.waitFor('window.WenShu?.state().writable && document.querySelector(".sd-editor [data-smart-grid]")');
+  await joinAsEditor(editor, password);
   const openShare = async () => {
     await editor.click('[data-action=view-menu][data-view-id=intake_form]');
     await editor.waitFor('document.querySelector("[data-action=form-share]")');
@@ -433,7 +438,7 @@ test('the editor publishes, opens, and revokes a standalone form that writes one
   await revoked.waitFor(`document.querySelector('h1').textContent === '表单不可用'`);
   assert.equal(await revoked.evaluate(`Boolean(document.querySelector('[name=field_1]'))`), false);
 
-  const saved = JSON.parse(await readFile(path.join(dataDir, `${project.id}.json`), 'utf8'));
+  const saved = JSON.parse(await readFile(projectRecordPath(dataDir, project.id), 'utf8'));
   assert.deepEqual(saved.project.resources.find(entry => entry.id === target.resourceId).smartTable.tables[0].records
     .map(row => row.values.field_1), ['内部原记录', answer]);
   const submitted = saved.project.resources.find(entry => entry.id === target.resourceId).smartTable.tables[0].records.at(-1).values;
@@ -514,22 +519,13 @@ test('a published form updates only selected cross-table results and submits ans
   }) });
   assert.equal(created.status, 201);
   const { project } = await created.json();
-  const storedProject = async () => JSON.parse(await readFile(path.join(dataDir, `${project.id}.json`), 'utf8')).project;
+  const storedProject = async () => JSON.parse(await readFile(projectRecordPath(dataDir, project.id), 'utf8')).project;
   const persistedTables = saved => saved.resources.find(entry => entry.id === resource.id).smartTable.tables;
   const originalTables = persistedTables(await storedProject());
   browser = await launchChromium({ executable });
   cdp = await connectCDP(browser.webSocketUrl);
   const editor = await openTab(cdp, `${base}/?project=${project.id}#/page/outbound_page`);
-  await editor.waitFor('document.querySelector("#join-form")');
-  await editor.evaluate(`(() => {
-    const join = document.querySelector('#join-form');
-    join.elements.role.value = 'editor';
-    join.elements.role.dispatchEvent(new Event('change', { bubbles:true }));
-    join.elements.password.value = ${JSON.stringify(password)};
-    join.elements.nickname.value = '表单发布者';
-    join.requestSubmit();
-  })()`);
-  await editor.waitFor('window.WenShu?.state().writable && document.querySelector(".sd-editor [data-smart-grid]")');
+  await joinAsEditor(editor, password);
   await editor.click('[data-action=view-menu][data-view-id=outbound_form]');
   await editor.waitFor('document.querySelector("[data-action=form-share]")');
   await editor.click('[data-action=form-share]');

@@ -7,9 +7,9 @@ export { normalizeWpsAvatarUrl, normalizeWpsIdentity };
 
 export const wpsPrincipal = identity => JSON.stringify([identity.appId, identity.companyId, identity.userId]);
 
-export function wpsFailureMessage(code, label = 'WPS 登录') {
+export function wpsFailureMessage(code, label = 'WPS 登录', retry = '请返回原窗口重试。') {
   const reason = new Map([
-    ['WPS_AUTH_DENIED', '授权已取消，请返回原窗口重试。'],
+    ['WPS_AUTH_DENIED', '授权已取消，' + retry],
     ['WPS_CODE_INVALID', '授权码无效，请重新登录。'],
     ['WPS_UNAVAILABLE', '服务不可用，请管理员检查应用配置。'],
     ['WPS_IDENTITY_INVALID', '无法验证账号信息，请重新登录。'],
@@ -26,7 +26,7 @@ export function wpsFailureMessage(code, label = 'WPS 登录') {
     ['WPS_CONFIG_INVALID', '请管理员核对应用配置与回调地址。'],
     ['WPS_STATE_INVALID', '授权请求已失效，请在原浏览器重新登录。'],
   ]).get(code);
-  return label + '未完成，' + (reason || '请返回原窗口重试。');
+  return label + '未完成，' + (reason || retry);
 }
 
 async function authRequest(action, { fetchImpl = globalThis.fetch?.bind(globalThis), signal, identity } = {}) {
@@ -147,7 +147,7 @@ function showProfileAvatar(statusNode, identity) {
 }
 
 /** Keeps login UI inside its original form without persisting identities or member lists. */
-export function bindWpsIdentity(form, { container = form.querySelector?.('[data-wps-identity]'), session, enabled = () => true, isCurrent, getScope = () => '', onAuthenticated, fetchImpl, windowImpl = form.ownerDocument?.defaultView || globalThis.window } = {}) {
+export function bindWpsIdentity(form, { container = form.querySelector?.('[data-wps-identity]'), session, enabled = () => true, isCurrent, getScope = () => '', onAuthenticated, compact = false, fetchImpl, windowImpl = form.ownerDocument?.defaultView || globalThis.window } = {}) {
   let disposed = false, serial = 0, status = null, flight = null, checking = null;
   const controller = new AbortController(), statusNode = container?.querySelector?.('[data-wps-status]'), button = container?.querySelector?.('[data-wps-login]');
   const recheck = container?.querySelector?.('[data-wps-recheck]');
@@ -156,8 +156,19 @@ export function bindWpsIdentity(form, { container = form.querySelector?.('[data-
   if (form.ownerDocument && !form.ownerDocument.querySelector('link[data-wps-style]')) { const link = form.ownerDocument.createElement('link'); link.rel = 'stylesheet'; link.href = '/wps-login.css'; link.dataset.wpsStyle = ''; form.ownerDocument.head.append(link); }
   function display(message) {
     if (disposed || !current()) return;
+    const verified = !message && status?.authenticated;
+    if (compact && container) {
+      if (recheck) recheck.hidden = !!verified;
+    }
     if (statusNode) {
-      statusNode.textContent = message || (status?.authenticated ? `已登录 WPS：${status.identity.name||'WPS 账号'}\n企业 ID：${status.identity.companyId}\n用户 ID：${status.identity.userId}` : status?.available ? '尚未登录 WPS。登录后由服务器按项目成员名单决定权限。' : status?.message || '服务器尚未配置 WPS 登录，当前不能使用此访问方式。');
+      const details = verified && !compact ? `\n企业 ID：${status.identity.companyId}\n用户 ID：${status.identity.userId}` : '';
+      if (message) statusNode.textContent = message;
+      else if (verified) statusNode.textContent = `已登录 WPS（${status.identity.name||'WPS 账号'}）${details}`;
+      else if (status?.available) statusNode.textContent = compact ? '尚未登录 WPS。' : '尚未登录 WPS。登录后由服务器按项目成员名单决定权限。';
+      else {
+        const later = compact && form.elements?.wpsLater ? ' 可勾选“创建后再登录 WPS”，先用编辑密码创建工程。' : '';
+        statusNode.textContent = (status?.message || '服务器尚未配置 WPS 登录。') + later;
+      }
       if (!message && status?.authenticated && statusNode.ownerDocument) showProfileAvatar(statusNode, status.identity);
     }
     if (recheck) recheck.disabled = !!flight;

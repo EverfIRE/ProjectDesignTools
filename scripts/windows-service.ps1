@@ -163,6 +163,7 @@ try {
         Set-Service -Name $name -StartupType Automatic
     }
     Set-LuojianServiceAccess $root $base $dataPath
+    New-LuojianMonitorKey $base
     if ($Action -eq 'Install') { Write-Output 'Installed. Run start.bat to start the service.'; return }
 } catch {
     if ([IO.Directory]::Exists($logs)) {

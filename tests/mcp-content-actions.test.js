@@ -2,26 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,rename,rm,writeFile} from 'node:fs/promises';
 import {request} from 'node:https';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import tls from 'node:tls';
 import {fileURLToPath} from 'node:url';
+import {randomBytes} from 'node:crypto';
+import {projectRecordPath} from '../server/project-paths.js';
 import {createApp} from '../server/app.js';
 
 const entry=fileURLToPath(new URL('../third-party/luojian-mcp/dist/server.cjs',import.meta.url));
 
-function post(url,ca,body){
+function exchange(url,ca,{body,headers,method=body?'POST':'GET'}={}){
   return new Promise((resolve,reject)=>{
-    const req=request(url,{method:'POST',ca,agent:false,headers:{'content-type':'application/json'}},async response=>{
+    const req=request(url,{method,ca,agent:false,headers:{'content-type':'application/json',...headers}},async response=>{
       try{
         const chunks=[];
         for await(const chunk of response)chunks.push(chunk);
-        const data=JSON.parse(Buffer.concat(chunks).toString());
-        assert.ok(response.statusCode>=200&&response.statusCode<300,data.code);
-        resolve(data);
+        const data=response.statusCode>=300&&response.statusCode<400?null:JSON.parse(Buffer.concat(chunks).toString());
+        resolve({data,headers:response.headers,status:response.statusCode});
       }catch(error){reject(error);}
     });
     req.on('error',reject);
@@ -29,14 +30,34 @@ function post(url,ca,body){
   });
 }
 
+async function post(url,ca,body){
+  const {status,data}=await exchange(url,ca,{body});
+  assert.ok(status>=200&&status<300,data.code);
+  return data;
+}
+
 // Use only the shipped stdio entry and an isolated home. Never read the local
 // user's profile, nickname export, known-server pins or exchange directory.
-async function client(root,profile,children){
-  const home=await mkdtemp(join(root,'profile-'));
+async function client(root,profile,children,existingHome,captureLauncher=false){
+  const home=existingHome??await mkdtemp(join(root,'profile-'));
   const config=join(home,'config.json');
   await writeFile(config,JSON.stringify(profile),{mode:0o600});
-  const child=spawn(process.execPath,[entry],{cwd:home,stdio:['pipe','pipe','pipe'],
-    env:{HOME:home,USERPROFILE:home,TMPDIR:home,TEMP:home,TMP:home,LUOJIAN_CONFIG:config,
+  // Capture only the operating-system launch boundary, without touching
+  // the actual desktop or its default browser profile.
+  const hook=join(home,'launcher.cjs');
+  if(captureLauncher)await writeFile(hook,`
+    const cp=require('node:child_process');
+    cp.spawn=(command,args,options)=>{
+      const child=new (require('node:events').EventEmitter)();
+      require('node:fs').writeFileSync('opened.json',JSON.stringify({command,args,shell:options.shell,
+        privateEnv:Object.keys(options.env).some(k=>k.startsWith('LUOJIAN_'))}));
+      process.nextTick(()=>child.emit('exit',0));
+      return child;
+    };
+    require('node:module').syncBuiltinESMExports();
+  `);
+  const child=spawn(process.execPath,captureLauncher?['--require',hook,entry]:[entry],{cwd:home,stdio:['pipe','pipe','pipe'],
+    env:{HOME:home,USERPROFILE:home,TMPDIR:home,TEMP:home,TMP:home,LUOJIAN_CONFIG:config,...(captureLauncher?{DISPLAY:':test'}:{LUOJIAN_MCP_BROWSER:'manual'}),
       ...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot}:{})}});
   const closed=once(child,'close');
   children.push(async()=>{child.kill();await closed;});
@@ -85,6 +106,8 @@ test('bundled MCP stdio discovers new server actions, previews, writes and reads
   const password='fixture-editor-key',readerPassword='fixture-reader-key';
   const {project}=await post(url+'/api/projects',ca,{name:'MCP 临时工程',nickname:'创建者',password,readerPassword,pages:[],resources:[]});
   const projectId=project.id,profile={url,projectId,caFile:app.caPath};
+  const requests=[];
+  app.server.on('request',req=>requests.push({method:req.method,source:req.headers['x-luojian-client']}));
   const call=await client(root,{...profile,role:'editor',nickname:'陈小雨',password},children);
   const workspace=await call('workspace');
   assert.ok(JSON.stringify(workspace).includes(projectId));
@@ -122,7 +145,11 @@ test('bundled MCP stdio discovers new server actions, previews, writes and reads
   assert.deepEqual((await call('read_project',{projectId,view:'layout'})).editingGuide,overview.editingGuide);
   assert.equal(preview.preview.data,'待核对');
   assert.equal((await call('read_project',{projectId})).revision,joined.revision);
+  assert.ok(requests.some(r=>r.method==='GET'));
+  assert.ok(requests.every(r=>r.source==='mcp'));
+  requests.length=0;
   const saved=await call('apply_changes',change);
+  assert.ok(requests.some(r=>r.method==='POST'&&r.source==='mcp'));
   assert.equal(saved.revision,joined.revision+1);
   assert.equal((await call('apply_changes',change)).deduplicated,true);
   const read=async(id,pointer,atRevision=saved.revision)=>
@@ -159,4 +186,158 @@ test('bundled MCP stdio discovers new server actions, previews, writes and reads
     assert.equal((await readonly(method,denied,true)).code,'READ_ONLY');
   }
   assert.equal(await read('canvas','board/elements/0/text',result.revision),'已核对');
+});
+
+test('shipped stdio uses only browser consent for protected projects, attributes writes and renews across restarts',
+  {timeout:45000,skip:typeof tls.setDefaultCACertificates!=='function'},async t=>{
+  const root=await mkdtemp(join(tmpdir(),'luojian-device-')),children=[];
+  const home=await mkdtemp(join(root,'account-')),monitorKey=randomBytes(32).toString('hex');
+  const options={dataDir:join(root,'data'),host:'127.0.0.1',port:0,tls:{},monitorKey,automationTickMs:0};
+  let app;
+  t.after(async()=>{
+    await Promise.all(children.map(stop=>stop()));
+    await app?.close();
+    await rm(root,{recursive:true,force:true});
+  });
+  app=await createApp(options);
+  const url='https://127.0.0.1:'+app.port,ca=await readFile(app.caPath);
+  const api=(path,input)=>exchange(url+'/api/'+path,ca,input);
+  const monitor=async()=> (await api('local-runtime',{headers:{'X-Luojian-Local-Monitor':'1','X-Luojian-Monitor-Key':monitorKey}})).data.activity;
+  const password='synthetic-editor-key',nickname='陈小雨';
+  const creation=await api('projects',{body:{name:'授权验证',nickname,password,readerPassword:'fixture-reader-key',discoverable:false}});
+  assert.equal(creation.status,201);
+  const {project,token}=creation.data,projectId=project.id;
+  const path='projects/'+projectId;
+  const profile={url,caFile:app.caPath};
+  const call=await client(root,profile,children,home);
+  const consent=async(call,decision='approve',browser=creation)=>{
+    const pending=await call('join_project',{projectId},true);
+    assert.equal(pending.code,'MCP_LOGIN_PENDING');
+    const link=new URL(pending.loginUrl);
+    assert.equal(link.origin+link.pathname,url+'/mcp-login.html');
+    const requestId=link.hash.slice(1),headers={Origin:url,Cookie:browser.headers['set-cookie'][0].split(';')[0]};
+    const decide=body=>api(path+'/assets/mcp-login',{body:{requestId,...body},headers});
+    assert.equal((await api('mcp-login/poll',{body:{requestId,verifier:'b'.repeat(43)}})).status,403);
+    const check=await decide({decision:'check'});
+    assert.equal(check.data.nickname,nickname);
+    assert.equal(check.data.role,'editor');
+    const approved=await decide({decision,identityKey:check.data.identityKey});
+    assert.equal(approved.status,200);
+    const result=await call('join_project',{projectId},decision==='deny');
+    assert.equal((await api('mcp-login/info/'+requestId)).status,410);
+    return result;
+  };
+  const joined=await consent(call);
+  assert.equal(joined.role,'editor');
+  assert.equal(joined.nickname,nickname);
+  assert.equal(joined.revision,0);
+  assert.equal((await call('join_project',{projectId})).nickname,nickname);
+  assert.equal((await monitor()).users.filter(user=>user.source==='mcp').length,1);
+  const change={projectId,action:'page.create',args:{title:'审阅资料',id:'review'},expectedRevision:0,requestId:'browser_mcp_edit'};
+  const saved=await call('apply_changes',change);
+  assert.equal(saved.revision,1);
+  const read=await call('read_project',{projectId,view:'markdown',id:'review',atRevision:1});
+  assert.match(read.text,/审阅资料/);
+  const activity=await monitor();
+  assert.equal(activity.recent[0].source,'mcp');
+  assert.equal(activity.recent[0].nickname,nickname);
+  const record=JSON.parse(await readFile(projectRecordPath(options.dataDir,projectId),'utf8'));
+  assert.equal(record.appliedOperations.at(-1).actor.kind,'mcp');
+  assert.equal(record.appliedOperations.at(-1).actor.name,nickname);
+  assert.equal(record.mcpGrants.length,1);
+  const dir=join(home,'.config','luojian-mcp','grants'),[file]=await readdir(dir);
+  const stored=await readFile(join(dir,file),'utf8');
+  for(const value of [stored,token,password,monitorKey]){
+    assert.ok(!JSON.stringify([joined,saved,read,activity,record]).includes(value),'credential leaked');
+  }
+  assert.equal((await consent(await client(root,profile,children),'deny')).code,'MCP_LOGIN_DENIED');
+  const port=app.port;
+  await app.close();
+  const migrated=join(root,'moved-data');
+  await rename(options.dataDir,migrated);
+  options.dataDir=migrated;
+  app=await createApp({...options,port});
+  profile.caFile=app.caPath;
+  const history=await monitor();
+  assert.equal(history.recent[0].nickname,nickname);
+  assert.equal(history.recent[0].restored,true);
+  const resumed=await client(root,profile,children,home);
+  assert.equal((await resumed('join_project',{projectId})).nickname,nickname);
+  assert.equal((await resumed('apply_changes',change,true)).code,'HISTORY_EXPIRED');
+  assert.equal((await resumed('logout_project',{projectId})).grantRemoved,true);
+  assert.deepEqual(await readdir(dir),[]);
+  const newLogin=await api(path+'/join',{body:{password,nickname,role:'editor'}});
+  assert.equal((await consent(resumed,'approve',newLogin)).nickname,nickname);
+  const updated=await api(path+'/access',{method:'PUT',headers:{Authorization:'Bearer '+newLogin.data.token},body:{expectedRevision:1,accessMode:'protected',password:'changed-editor-key'}});
+  assert.equal(updated.status,200,updated.data.code);
+  assert.equal((await resumed('join_project',{projectId},true)).code,'MCP_LOGIN_PENDING');
+  assert.deepEqual(await readdir(dir),[]);
+  assert.equal(JSON.parse(await readFile(projectRecordPath(options.dataDir,projectId),'utf8')).mcpGrants,undefined);
+});
+
+test('automatic launcher hands off a one-use link and WPS writes retain the consenting identity',
+  {timeout:45000,skip:typeof tls.setDefaultCACertificates!=='function'},async t=>{
+  const root=await mkdtemp(join(tmpdir(),'luojian-launch-')),children=[];
+  const home=await mkdtemp(join(root,'account-')),dataDir=join(root,'data');
+  const monitorKey=randomBytes(32).toString('hex'),name='测试孙小静';
+  const wpsOAuthClient={appId:'fixture',redirectUri:'https://127.0.0.1/api/auth/wps/callback',
+    authorizationUrl:state=>'https://login.example/?state='+state,
+    exchangeCode:async code=>({accessToken:code,expiresIn:3600,tokenType:'bearer'}),
+    fetchUser:async id=>({id,companyId:'company',name})};
+  const app=await createApp({host:'127.0.0.1',port:0,tls:{},dataDir,wpsOAuthClient,wpsEnv:{},monitorKey,automationTickMs:0});
+  t.after(async()=>{
+    await Promise.all(children.map(stop=>stop()));
+    await app.close();
+    await rm(root,{recursive:true,force:true});
+  });
+  const url='https://127.0.0.1:'+app.port,ca=await readFile(app.caPath);
+  const api=(path,input)=>exchange(url+'/api/'+path,ca,input);
+  const start=await api('auth/wps/start');
+  const state=new URL(start.headers.location).searchParams.get('state');
+  const login=await api('auth/wps/callback?code=isolated&state='+state,{headers:{Cookie:start.headers['set-cookie'][0].split(';')[0]}});
+  const Cookie=login.headers['set-cookie'].find(value=>value.startsWith('lw_wps_identity=')).split(';')[0];
+  const headers={Cookie,Origin:url};
+  const created=await api('projects',{headers,body:{name:'浏览器授权',accessMode:'wps'}});
+  const projectId=created.data.project.id;
+  const call=await client(root,{url,caFile:app.caPath,nickname:'不应使用的本地值'},children,home,true);
+  const opened=async()=>{
+    for(let i=0;i<200;i++){
+      const data=await readFile(join(home,'opened.json'),'utf8').catch(()=>null);
+      if(data)return JSON.parse(data);
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    assert.fail('did not receive a launch request');
+  };
+  const approve=async()=>{
+    const {command,args,shell,privateEnv}=await opened();
+    assert.match(command,/(?:open|rundll32\.exe)$/i);
+    assert.equal(shell,false);
+    assert.equal(privateEnv,false);
+    const link=new URL(args.at(-1));
+    assert.equal(link.origin+link.pathname+link.search,url+'/mcp-login.html');
+    const requestId=link.hash.slice(1);
+    assert.match(requestId,/^[\w-]{43}$/);
+    const decide=body=>api('projects/'+projectId+'/assets/mcp-login',{headers,body:{requestId,...body}});
+    const check=await decide({decision:'check'});
+    assert.equal(check.data.nickname,name);
+    const approved=await decide({decision:'approve',identityKey:check.data.identityKey});
+    assert.equal(approved.data.approved,true);
+  };
+  const [joined]=await Promise.all([call('join_project',{projectId}),approve()]);
+  assert.equal(joined.nickname,name);
+  assert.equal(joined.authProvider,'wps');
+  assert.equal(joined.access.canManageAccess,false);
+  const saved=await call('apply_changes',{projectId,expectedRevision:joined.revision,requestId:'unique_wps',action:'page.create',args:{title:'核对作者'}});
+  const record=JSON.parse(await readFile(projectRecordPath(dataDir,projectId),'utf8'));
+  const {actor}=record.appliedOperations.at(-1);
+  assert.equal(actor.kind,'mcp');
+  assert.equal(actor.name,name);
+  assert.match(actor.subjectId,/^wps:[a-f0-9]{64}$/);
+  const {activity}=(await api('local-runtime',{headers:{'X-Luojian-Local-Monitor':'1','X-Luojian-Monitor-Key':monitorKey}})).data;
+  const row=activity.recent[0];
+  assert.equal(row.source,'mcp');
+  assert.equal(row.nickname,name);
+  assert.equal(row.revision,saved.revision);
+  assert.equal(row.account,actor.subjectId.slice(4,14));
+  assert.equal(row.authProvider,'wps');
 });

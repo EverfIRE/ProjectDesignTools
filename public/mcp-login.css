@@ -1,0 +1,27 @@
+main { overflow-wrap: anywhere; }
+h1 { font-size: 26px; }
+#project-name { margin-bottom: 0; }
+#project-id, #privacy, #revoke { margin-top: 4px; font-size: 14px; }
+#warning { border-left: 3px solid var(--w-primary); padding-left: 12px; color: inherit; }
+#scope, #account { color: inherit; font-weight: 600; }
+#account, #credentials, #wps-row, #change-site { border-top: 1px solid var(--w-border); padding-top: 16px; }
+#credentials label:first-child { margin-top: 0; }
+select {
+  display: block; width: 100%; padding: 10px 12px; font: inherit;
+  color: inherit; background: var(--w-input); border: 1px solid var(--w-border); border-radius: 6px;
+}
+#status { margin-bottom: 0; }
+#login-origin { display: inline-block; max-width: 100%; }
+.actions, #wps-row { flex-wrap: wrap; }
+#wps-row { display: flex; gap: 10px; }
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 2px solid var(--w-primary); outline-offset: 3px;
+}
+@media (max-width: 420px) {
+  main { padding: 12px; }
+  section { padding: 16px; margin: 16px 0; }
+  h1 { font-size: 22px; }
+  h2 { font-size: 19px; }
+  button { padding: 9px 11px; }
+  .actions button { flex: 1 0 auto; }
+}

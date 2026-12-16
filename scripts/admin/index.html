@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>络简 · 服务管理</title><link rel="stylesheet" href="/admin.css"><script defer src="/admin.js"></script></head>
+<title>络简 · 服务管理</title><link rel="stylesheet" href="/admin.css"><link rel="stylesheet" href="/wps-access-picker.css"><script defer src="/wps-access-picker.js"></script><script defer src="/management.js"></script><script defer src="/admin.js"></script></head>
 <body>
 <main id="login" hidden><form id="login-form">
   <div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>络简</div>
@@ -12,8 +12,11 @@
 <div id="shell" hidden>
 <aside><div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>络简<span>服务管理</span></div>
 <nav aria-label="服务管理"><button data-tab="overview" aria-current="page"><span data-icon="grid"></span>运行概览</button>
+<button data-tab="activity"><span data-icon="users"></span>在线与写入</button>
 <button data-tab="settings"><span data-icon="sliders"></span>服务配置</button>
 <button data-tab="lan"><span data-icon="network"></span>局域网接入</button>
+<button data-tab="wps"><span data-icon="key"></span>WPS 配置</button>
+<button data-tab="permissions"><span data-icon="shield"></span>项目权限</button>
 <button data-tab="logs"><span data-icon="file"></span>运行日志</button></nav>
 <div class="side-bottom"><a id="visit" target="_blank" rel="noreferrer" hidden><span data-icon="external"></span>打开工作空间</a>
 <a href="https://127.0.0.1:3213/" target="_blank" rel="noreferrer" title="请先在服务器运行 remote-admin.cmd"><span data-icon="external"></span>版本更新与远程管理</a>
@@ -98,9 +101,79 @@
 </div>
 <div class="card group"><h2>服务器诊断</h2><p>在服务器运行 <code>diagnose-lan.cmd</code> 生成检查报告。需要修复本机 HTTPS 时，运行 <code>repair-lan.cmd</code>。</p></div>
 </section>
-<section id="logs" class="view" hidden><div class="card group">
-<div class="line between"><h2>服务日志</h2><small>最近 48 条</small></div>
-<input type="search" id="log-search" aria-label="筛选日志" placeholder="搜索时间或日志内容"><div id="log-list"></div></div></section>
+<section id="activity" class="view" hidden>
+  <div class="filters"><input type="search" id="activity-find" autocomplete="off" aria-label="筛选活动" placeholder="搜索姓名、账号短标识、项目名称或编号">
+    <select id="activity-source" aria-label="活动来源"></select></div>
+  <p id="activity-state" role="status"></p>
+  <section class="card monitor"><div class="line between"><h2>登录与连接</h2><small id="people-total"></small></div>
+    <div id="people-list"></div></section>
+  <section class="card monitor"><div class="line between"><h2>写入中</h2><small id="write-total"></small></div><div id="write-list"></div></section>
+  <section class="card monitor"><div class="line between"><h2>最近完成的写入</h2><small>最多 100 条，含工程中保留的 MCP 写入</small></div><div id="history-list"></div></section>
+  <section class="card monitor">
+    <div class="line between"><h2>MCP 长期授权</h2><button type="button" class="link" id="grants-read"><span data-icon="refresh"></span>读取授权</button></div>
+    <p id="grants-state" role="status">点击“读取授权”查看各工程的 MCP 长期授权。</p>
+    <div id="grants-list"></div>
+  </section>
+</section>
+<section id="wps" class="view" hidden>
+  <div class="card group">
+    <div class="line between"><h2>WPS 登录</h2><button id="wps-read">读取配置</button></div>
+    <p id="wps-runtime"></p><p id="wps-uri"></p>
+    <span id="wps-entry" hidden></span><button type="button" id="wps-copy-entry" class="link" hidden>复制 WPS 登录入口</button>
+    <p>读取和保存时需确认 Windows 管理员提示。换机部署后，请在本机重新配置同一个 WPS 应用。</p>
+  </div>
+  <p id="wps-result" role="status"></p>
+  <form id="wps-config" hidden autocomplete="off">
+    <fieldset class="card group" id="wps-fields">
+      <h2>应用凭据</h2>
+      <div class="pair">
+        <label>应用 ID<input name="appId" required maxlength="128" spellcheck="false" autocomplete="off"></label>
+        <label>应用密钥<input name="appSecret" type="password" autocomplete="new-password" maxlength="2048" spellcheck="false"></label>
+      </div>
+      <label>从本机访问地址生成回调地址<select id="wps-origin"></select></label>
+      <label>回调地址<span class="line"><input name="redirectUri" type="url" required maxlength="2048" spellcheck="false" placeholder="https://服务器地址/api/auth/wps/callback">
+        <button type="button" id="wps-copy">复制</button></span></label>
+      <p>请在 WPS 开放平台登记完整回调地址，客户端用同一协议、地址和端口打开工作空间。登录需要 kso.user_base.read 权限。</p>
+      <label class="check"><input name="directory" type="checkbox">启用企业通讯录与用户组</label>
+      <div id="wps-org" hidden>
+        <div class="pair"><label>企业 ID<input name="companyId" maxlength="256" spellcheck="false" autocapitalize="off"></label><label>根部门 ID<input name="rootDepartmentId" maxlength="128" spellcheck="false" autocapitalize="off"></label></div>
+        <div class="directory-check">
+          <button id="wps-check-directory" type="button" aria-controls="wps-directory-result">检测通讯录与用户组</button>
+          <small>企业 ID 和根部门 ID 可留空查询。密钥留空时使用运行中服务的应用凭据。检测不会保存或重启服务。</small>
+        </div>
+        <div id="wps-directory-result" hidden>
+          <div id="wps-directory-checks"></div>
+          <div id="wps-directory-ids"></div>
+          <button type="button" id="wps-fill-directory" hidden>填入两个 ID</button>
+          <p id="wps-directory-status" role="status"></p>
+        </div>
+        <p>请在 WPS 应用授权中开通 kso.contact.read 和 kso.group.read，确认数据范围并发布版本，由企业管理员审核。关闭通讯录后无法新增成员，依赖用户组授权的成员可能无法加入。</p>
+        <label class="check"><input name="mailbox" type="checkbox">允许查询企业邮箱</label>
+      </div>
+    </fieldset>
+    <div class="buttons"><button type="button" id="wps-remove" class="danger">移除配置</button><button type="submit" class="primary" id="wps-save">保存配置</button></div>
+  </form>
+</section>
+<section id="permissions" class="view" hidden>
+  <div class="card group">
+    <div class="line between"><h2>WPS 工程</h2><button id="acl-refresh" class="link">重新读取</button></div>
+    <select id="acl-project" aria-label="选择 WPS 工程"></select>
+    <p id="acl-status" role="status"></p>
+    <button id="acl-configure" type="button" class="link" data-go="wps" hidden>前往 WPS 配置</button>
+  </div>
+  <form id="acl-form" hidden>
+    <fieldset class="card" id="acl-picker"></fieldset>
+    <div class="buttons"><small>权限变更后，已连接的成员需要重新加入。</small><button type="submit" class="primary" id="acl-save">保存权限</button></div>
+  </form>
+</section>
+<section id="logs" class="view" hidden>
+  <div class="filters"><input type="search" id="log-search" autocomplete="off" aria-label="筛选日志" placeholder="搜索时间、项目编号、姓名或错误码">
+    <select id="log-level" aria-label="事件级别"><option value="">全部级别</option><option value="error">错误</option><option value="warn">警告</option><option value="info">信息</option></select>
+    <select id="log-source" aria-label="事件来源"></select></div>
+  <section class="card monitor"><div class="line between"><h2>运行事件</h2><small>本次启动后最近 200 条</small></div><div id="event-list"></div></section>
+  <section class="card monitor"><div class="line between"><h2>WPS 与 MCP 管理操作</h2><small>管理程序最近 48 条</small></div><div id="admin-list"></div></section>
+  <section class="card monitor"><div class="line between"><h2>服务日志</h2><small>最近 48 条 · 按关键词筛选</small></div><div id="log-list"></div></section>
+</section>
 </main></div>
 <dialog id="confirm"><form method="dialog"><h2 id="confirm-title"></h2><p id="impact"></p>
 <div class="buttons"><button value="cancel" autofocus>取消</button><button value="ok" class="primary" id="continue">确认</button></div></form></dialog>

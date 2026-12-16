@@ -3,6 +3,7 @@ import { createBoundedCache } from '../public/core/bounded-cache.js';
 import { normalizeSmartSignature } from '../public/core/smart-document-signature.js';
 import { smartAutomationContactId } from '../public/core/smart-document-contact-actor.js';
 import { accessMode } from './project-access.js';
+import { mcpActor } from './mcp-login.js';
 import { wpsOwner, wpsRole } from './wps-policy.js';
 import { appendPublishedRecord, approvePublishedFormLinks, approvePublishedFormOutputs, describePublishedForm, formTarget,
   previewPublishedForm, publishedFormCloudSources, publishedFormLinkCandidates, reviewPublishedFormLinks, reviewPublishedFormOutputs } from './smart-form-publication.js';
@@ -122,7 +123,7 @@ export function removeMissingSmartFormTargets(record) {
   else delete record.smartFormPublications;
 }
 
-export function createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requirePolicyManager, bodyJSON, json, rate,
+export function createSmartFormRoutes({ activity,getRoom, bearerSession, sessionFor, requirePolicyManager, bodyJSON, json, rate, accessDirectory,
   commits, wps, readWpsSource, wpsSourceSignal, clock, publishMutation, media }) {
   const fillTickets = createBoundedCache({ maxEntries:4096, maxWeight:4096 });
   const bindingSecret = randomBytes(32);
@@ -135,14 +136,17 @@ export function createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requ
     if (room.storageError) failure(503, 'STORAGE_ERROR', '项目存储尚未确认安全，请稍后重试');
   }
 
-  async function save(room, next, beforeCommit) {
+  async function save(room, next, request, beforeCommit, submission) {
     checkStorage(room);
-    await commits.save(room,room.record,next,{beforeCommit,message:'表单操作未确认保存，请稍后重试'});
+    const saving=commits.save(room,room.record,next,{beforeCommit,message:'表单操作未确认保存，请稍后重试'});
+    const writer = submission?.session ?? (submission && { nickname:submission.actor });
+    activity?.track(saving,submission?'提交表单':'管理表单',next.project,request,writer,undefined,next.project.revision);
+    await saving;
   }
 
   function adminStatus(record, publication, session, target) {
     const allowCompany = wpsRecord(record) && wps.available && record.wpsAccess.appId === wps.appId;
-    const canManage = session.role === 'editor' && (!wpsRecord(record) || wpsOwner(record.wpsAccess, session.wpsIdentity));
+    const canManage = !session.mcpGrantId && session.role === 'editor' && (!wpsRecord(record) || wpsOwner(record.wpsAccess, session.wpsIdentity));
     const review = canManage && target
       ? { ...reviewPublishedFormOutputs(target, publication), ...reviewPublishedFormLinks(target, publication) }
       : {};
@@ -192,7 +196,7 @@ export function createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requ
         if (!prior) return adminStatus(record, undefined, session, target);
         if (retained.length) next.smartFormPublications = retained;
         else delete next.smartFormPublications;
-        await save(room, next, () => sessionFor(session.token, projectId, session.clientId));
+        await save(room, next, request, () => sessionFor(session.token, projectId, session.clientId));
         return adminStatus(next, undefined, session, target);
       }
       const audience = input.audience ?? current?.audience ?? 'project';
@@ -226,10 +230,22 @@ export function createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requ
         receipts:keepingShare ? current.receipts : [] };
       try { next.smartFormPublications = normalizeSmartFormPublications([...retained, publication], publication.accessRevision); }
       catch { failure(409, 'FORM_STORAGE_LIMIT', '项目的表单发布数量或存储已达到上限'); }
-      await save(room, next, () => sessionFor(session.token, projectId, session.clientId));
+      await save(room, next, request, () => sessionFor(session.token, projectId, session.clientId));
       return adminStatus(next, publication, session, target);
     });
     json(response, 200, result);
+  }
+
+  async function prepareGroupAccess(request,projectId,shareId) {
+    if(request.headers.authorization||!accessDirectory||!wps.available)return;
+    const principal=wps.current(request,false);
+    if(!principal)return;
+    let record;
+    try{record=getRoom(projectId).record;}catch{return;}
+    const publication=record.smartFormPublications?.find(item=>item.shareId===shareId);
+    if(publication?.audience==='project'&&active(record,publication)&&record.wpsAccess?.groups?.length){
+      await accessDirectory.prepare(record.wpsAccess,principal.identity);
+    }
   }
 
   function authorizedForm(request, projectId, shareId) {
@@ -240,7 +256,7 @@ export function createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requ
     if (!active(record, publication)) notFound();
 
     const browser = wps.available ? wps.current(request, false) : undefined;
-    let identity, nickname, wpsSessionId = browser?.id;
+    let session, identity, nickname, wpsSessionId = browser?.id;
     const authorization = request.headers.authorization;
     if (authorization) {
       const key = ticketPattern.exec(authorization)?.[1];
@@ -249,10 +265,10 @@ export function createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requ
         || ticket.binding !== browserBinding(request, ticket.cookieName)) {
         failure(401, 'FORM_TICKET_REQUIRED', '填写授权失效，请从所属项目重新打开表单');
       }
-      const session = sessionFor(ticket.sessionToken, projectId);
+      session = sessionFor(ticket.sessionToken, projectId);
       identity = session.wpsIdentity;
       nickname = session.nickname;
-      if (session.wpsSessionId && session.wpsSessionId !== browser?.id) wpsSessionId = undefined;
+      if (session.mcpGrantId || (session.wpsSessionId && session.wpsSessionId !== browser?.id)) wpsSessionId = undefined;
     } else identity = browser?.identity;
 
     if (publication.audience === 'company' || publication.audience === 'project' && !authorization) {
@@ -260,13 +276,13 @@ export function createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requ
       wps.assertPolicy(record.wpsAccess);
       if (!identity) failure(401, 'WPS_LOGIN_REQUIRED', '请先登录 WPS 账号');
       const allowed = publication.audience === 'company' ? identity.appId === record.wpsAccess.appId
-        && identity.companyId === record.wpsAccess.owner.companyId : wpsRole(record.wpsAccess, identity);
+        && identity.companyId === record.wpsAccess.owner.companyId : (accessDirectory?.role??wpsRole)(record.wpsAccess, identity);
       if (!allowed) failure(403, 'FORM_FORBIDDEN', '当前账号无权填写此表单');
     }
     const target = formTarget(record.project, publication);
     const actor = identity?.name?.trim().slice(0, 48) || nickname || '表单填写者';
     const actorContact = identity ? { id:smartAutomationContactId(identity), name:actor } : undefined;
-    return { room, record, publication, target, actor, actorContact, wpsSessionId };
+    return { room, record, publication, target, actor, actorContact, wpsSessionId, session };
   }
 
   async function readCloudSources(live, requested, response) {
@@ -342,15 +358,16 @@ export function createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requ
       let smartFormPublications;
       try { smartFormPublications = normalizeSmartFormPublications(publications, record.accessRevision ?? 0); }
       catch { failure(409, 'FORM_STORAGE_LIMIT', '项目的表单收集已达到存储上限'); }
-      const next = commits.prepare(room,project,{now,clientId,requestId:opId,recordChanges:()=>({smartFormPublications})});
-      const commit = () => save(room, next, () => {
+      const actor = live.session && mcpActor(live.session,request);
+      const next = commits.prepare(room,project,{now,clientId,requestId:opId,actor,recordChanges:()=>({smartFormPublications})});
+      const commit = () => save(room, next, request, () => {
         const latest = authorizedForm(request, projectId, shareId);
         cloud?.assertAccess(latest);
         if (latest.actor !== live.actor || latest.actorContact?.id !== live.actorContact?.id) {
           failure(401, 'FORM_IDENTITY_CHANGED', '填写身份已改变，请重新打开表单后提交');
         }
         checkTakingResponses(latest.publication, clock());
-      });
+      },live);
       if (stage) {
         await media.commitFormUploads(projectId, stage, { shareId, id, payload:input.payload }, commit, () => { room.storageError = true; });
       } else await commit();
@@ -360,7 +377,12 @@ export function createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requ
 
   async function published(request, response, projectId, shareId, submit, allowLargeBody = () => 0) {
     if (request.method !== (submit ? 'POST' : 'GET')) failure(405, 'METHOD_NOT_ALLOWED', '此表单请求方法不受支持');
-    const { room, publication, target } = authorizedForm(request, projectId, shareId);
+    await prepareGroupAccess(request,projectId,shareId);
+    const { room, publication, target, session } = authorizedForm(request, projectId, shareId);
+    if (session) activity?.visit(session, request);
+    if (submit && session?.mcpGrantId && session.role !== 'editor') {
+      failure(403, 'READ_ONLY', '此 MCP 授权仅可阅读，提交表单需要编辑权限。');
+    }
     if (!submit) {
       checkTakingResponses(publication, clock());
       return json(response, 200, describePublishedForm(target, publication));
@@ -392,6 +414,7 @@ export function createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requ
 
   async function preview(request, response, projectId, shareId) {
     if (request.method !== 'POST') failure(405, 'METHOD_NOT_ALLOWED', '此表单请求方法不受支持');
+    await prepareGroupAccess(request,projectId,shareId);
     const initial = authorizedForm(request, projectId, shareId);
     checkTakingResponses(initial.publication, clock());
     rate(`form-preview:${request.socket.remoteAddress}`, 120);

@@ -108,3 +108,14 @@ test('a WPS editor who is not the owner cannot open access settings or permanent
  await manager.access();assert.equal(ui.form,null);assert.match(messages.at(-1)[0],/所有者/);
  manager.remove('server',{id:session.project.id,name:session.project.name});assert.equal(ui.form,null);assert.match(messages.at(-1)[0],/所有者/);
 });
+
+test('WPS owners see the server management explanation and retain AI and plugin panels',async t=>{
+ const {manager,session,ui}=fixture(t,{mode:'wps'});
+ session.room.access.canManageAccess=true;
+ await manager.access();
+ assert.match(ui.html,/服务端管理页面/);
+ assert.doesNotMatch(ui.html,/name="(?:accessMode|discoverable|wpsMembers|wpsGroups)"|data-wps-access-picker|type="submit"/);
+ assert.match(ui.html,/data-project-ai-access/);
+ assert.match(ui.html,/data-project-plugin-rules/);
+ assert.equal(ui.form.onsubmit,undefined);
+});

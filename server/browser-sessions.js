@@ -47,5 +47,8 @@ export async function createBrowserSessions({directory,workspaceId}) {
     const next=createHmac('sha256',processKey).update(clientId).digest('base64url');
     return {token:next,clientId,projectId:record.project.id,role,nickname,expiresAt,accessRevision:record.accessRevision??0};
   }
-  return {issue,verify};
+  // Separate the two protocols. A complete data-directory migration keeps
+  // MCP approvals, while copying one project to another server does not.
+  const mcpScope=createHmac('sha256',key).update('luojian:local-mcp:v1').digest('base64url');
+  return {issue,verify,mcpScope};
 }

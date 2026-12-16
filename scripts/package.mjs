@@ -25,7 +25,8 @@ const rootFiles = new Set(['remote-admin.cmd', '.dockerignore', '.gitattributes'
   'Dockerfile', 'LICENSE', 'package-lock.json', 'package.json', 'README.md', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd','start.bat', 'stop.bat', 'start-lan.bat', 'setup-lan-client.bat', 'start.sh', 'THIRD_PARTY_NOTICES.md']);
 const sourceDirectories = new Set(['docs', 'examples', 'public', 'scripts', 'server', 'tests', 'third-party']);
 const runtimeScripts = new Set(['scripts/remote-admin.mjs','scripts/app-update.mjs','scripts/remote-admin.ps1',
-  'scripts/admin/remote.html','scripts/admin/remote.css','scripts/admin/remote.js','scripts/server-admin.mjs','scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
+  'scripts/admin/remote.html','scripts/admin/remote.css','scripts/admin/remote.js','scripts/server-admin.mjs','scripts/wps-admin.mjs','scripts/wps-admin.ps1','scripts/admin/management.js',
+  'scripts/admin/wps-access-picker.js','scripts/admin/wps-access-picker.css','scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
   'scripts/lan-access.mjs','scripts/repair-lan.mjs','scripts/LanCertificateProbe.cs','scripts/connect-browser.ps1','scripts/allow-lan.ps1',
   'scripts/lan-ip.mjs','scripts/diagnose-lan.ps1','scripts/lan-target.ps1',
   'scripts/admin/index.html','scripts/admin/admin.css','scripts/admin/admin.js','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','scripts/restore-backup.mjs', 'scripts/wps-dbsheet-snapshot.mjs','scripts/wps-preflight.mjs',
@@ -102,7 +103,8 @@ async function validateRelease() {
     'public/computer-name.js','server/local-profile.js','server/device-profile.js','public/core/board-automation.js',
     'public/core/markdown-transfer.js','public/core/external-markdown.js','docs/MARKDOWN.md',
     'examples/smart-tasks.wenshu-smart-table.json','examples/views-demo.wenshu-sheet.json','docs/V1.20_GUIDE.md','docs/WPS_DBSHEET_SNAPSHOT.md','docs/V1.19_GUIDE.md','docs/V1.18_GUIDE.md','docs/V1.17_GUIDE.md','docs/V1.16_GUIDE.md',
-    'public/wps-login.js','public/wps-login.css','public/wps-members.js','public/wps-auth-complete.html','public/wps-auth-complete.js',
+    'public/wps-login.js','public/wps-login.css','public/wps-auth-complete.html','public/wps-auth-complete.js',
+    'scripts/admin/wps-access-picker.js','scripts/admin/wps-access-picker.css','scripts/admin/management.js','scripts/wps-admin.ps1','scripts/wps-admin.mjs','server/runtime-activity.js','server/wps-admin-access.js','server/wps-project-directory.js',
     'server/wps-auth.js','server/wps-policy.js','server/wps-oauth-client.js','server/wps-department-directory.js','server/wps-cloud-files.js','server/wps-cloud-dbsheet.js',
     'server/wps-collaboration-messages.js','server/smart-button-messages.js','server/smart-button-airscripts.js','server/smart-button-delays.js','docs/WPS_LOGIN.md',
     'public/core/wps-dbsheet-import.js','public/core/wps-dbsheet-fields.js','public/core/wps-dbsheet-views.js','public/core/wps-dbsheet-relations.js','public/core/wps-dbsheet-auto-number.js','scripts/wps-dbsheet-snapshot.mjs','scripts/wps-preflight.mjs',
@@ -199,6 +201,7 @@ async function validateRelease() {
     'examples/wenshu-client.mjs', 'examples/project-edit.mjs', 'examples/Caddyfile', 'scripts/api-docs.mjs',
     'package.json', 'package-lock.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
     'remote-admin.cmd','docs/REMOTE_UPDATES.md','public/smart-document-ui.js','stop.bat','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','public/profile.js','public/profile.css','docs/AI-INSTALL.md',...mcpFiles,
+    'server/mcp-login.js','public/mcp-login.html','public/mcp-login.js','public/mcp-login.css',
     'start.bat', 'start.sh', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd', ...runtimeScripts, 'server/windows-local-https.js', 'Dockerfile', 'compose.yaml', 'compose.https.yaml', '.dockerignore',
     'start-lan.bat', 'setup-lan-client.bat', 'server/lan-domain.js', 'server/lan-listeners.js', 'scripts/lan-client.mjs',
     'scripts/set-lan-host.ps1', 'scripts/export-lan-client.mjs','scripts/device-launcher.mjs', 'examples/lan.config.json', 'docs/LAN_DOMAIN.md',

@@ -1,3 +1,4 @@
+import {normalizeMcpGrants} from './mcp-login.js';
 import {createLiveJournal} from './live-journal.js';
 import { ACCESS_MODES, projectAccess } from './project-access.js';
 import {normalizeWpsAccess, normalizeWpsParticipantNames} from './wps-policy.js';
@@ -21,7 +22,7 @@ import { isDemoProject, projectContainer, projectDirectory, projectRecordPath } 
 const ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 const OP_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export const DEDUPE_LIMIT = 2048;
-const RECORD_BYTES = LIMITS.projectBytes + 4 * 1024 * 1024 + WPS_CARD_RECEIPT_BYTES + SMART_FORM_STATE_BYTES + AI_STATE_BYTES;
+const RECORD_BYTES = LIMITS.projectBytes + 4 * 1024 * 1024 + WPS_CARD_RECEIPT_BYTES + SMART_FORM_STATE_BYTES + AI_STATE_BYTES + 512 * 1024;
 
 function fileFingerprint(info) {
   return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
@@ -126,7 +127,8 @@ function validateRecord(value, filename) {
     const key = `${operation.clientId}:${operation.opId}`;
     if (keys.has(key)) throw new Error('操作去重记录重复');
     const {actor} = operation;
-    if (actor !== undefined && (actor?.kind !== 'ai' || typeof actor.clientId !== 'string' ||
+    if (actor !== undefined && (!['ai','mcp'].includes(actor?.kind) ||
+      actor.kind==='mcp'&&(!Number.isSafeInteger(actor.at)||actor.at<0||actor.at>8640000000000000) || typeof actor.clientId !== 'string' ||
       !AI_CLIENT_ID.test(actor.clientId) || typeof actor.name !== 'string' || actor.name.length > LIMITS.nickname ||
       (actor.subjectId !== undefined && (typeof actor.subjectId !== 'string' || !/^wps:[a-f0-9]{64}$/u.test(actor.subjectId))))) {
       throw new Error('操作作者记录无效');
@@ -158,13 +160,14 @@ function validateRecord(value, filename) {
     password: password === null ? null : { algorithm: 'scrypt', salt: password.salt, hash: password.hash },
     readerPassword: readerPassword === null ? null : { algorithm: 'scrypt', salt: readerPassword.salt, hash: readerPassword.hash },
     appliedOperations: appliedOperations.map(({clientId,opId,revision,actor}) => ({clientId,opId,revision,
-      ...(actor && {actor:{kind:actor.kind,clientId:actor.clientId,name:actor.name,...(actor.subjectId && {subjectId:actor.subjectId})}})})),
+      ...(actor && {actor:{kind:actor.kind,clientId:actor.clientId,name:actor.name,...(actor.kind==='mcp'&&{at:actor.at}),...(actor.subjectId && {subjectId:actor.subjectId})}})})),
     dedupeFloorRevision,
     ...(smartNotifications ? { smartNotifications } : {}),
     ...(wpsCardReceipts ? { wpsCardReceipts } : {}),
     ...(wpsMessageRuns?.length ? { wpsMessageRuns } : {}),
     ...(wpsParticipantNames ? { wpsParticipantNames } : {}),
     ...(smartFormPublications?.length ? { smartFormPublications } : {}),
+    ...normalizeMcpGrants(value.mcpGrants,accessMode,wpsAccess?.appId),
     ...normalizeAiState(value, { revision:project.revision, accessRevision }),
     ...(value.mediaState !== undefined ? {mediaState:normalizeMediaState(value.mediaState, project.revision)} : {}),
     ...(value.pluginRules !== undefined ? {pluginRules:normalizePluginRuleState(value.pluginRules, accessRevision)} : {}),
@@ -313,7 +316,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
     const previous = validateRecord(current,id+'.json');
     const identical = JSON.stringify(disk) === JSON.stringify(previous);
     if (!identical) {
-      const accessFields = ['discoverable','accessMode','accessRevision','password','readerPassword','wpsAccess','aiDelegations'];
+      const accessFields = ['discoverable','accessMode','accessRevision','password','readerPassword','wpsAccess','aiDelegations','mcpGrants'];
       if (hasEditors || disk.project.revision <= previous.project.revision ||
           accessFields.some(key=>JSON.stringify(disk[key])!==JSON.stringify(previous[key]))) {
         throw Object.assign(new Error('磁盘项目已变化。请完成正在进行的协作，或在核对访问设置后重启服务。'),{code:'PROJECT_CHANGED_ON_DISK'});
@@ -368,7 +371,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
           throw Object.assign(new Error('项目目录已有工程记录，不能覆盖'),{code:'EEXIST'});
       }
       if(!live)await journal.checkpoint(id,target);
-      const version = record.mediaState || record.pluginRules || record.aiDelegations?.length || record.aiReceipts?.length ||
+      const version = record.mcpGrants?.length || record.mediaState || record.pluginRules || record.aiDelegations?.length || record.aiReceipts?.length ||
         record.project.resources?.some(resource=>resource.type === 'extension') ? 2 : 1;
       // Grouped edits already serialized and checked the exact compact project.
       const serialized = live?.projectJSON

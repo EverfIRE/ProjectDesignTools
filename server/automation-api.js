@@ -113,11 +113,9 @@ export function getAutomationSchema() {
   const accessMode = { enum: ['protected', 'public-read', 'open','wps'], default: 'protected' };
   const passwordUnlessOpen = [{ if: { properties: { accessMode: { enum: ['open','wps'] } }, required: ['accessMode'] }, else: { required: ['password'] } }];
   entities.WpsAccount=object({companyId:{...str(256),minLength:1},userId:{...str(256),minLength:1}});
-  entities.WpsMember=object({...entities.WpsAccount.properties,role:{enum:['reader','editor']}});
   entities.WpsIdentity=object({appId:{...str(128),minLength:1},...entities.WpsAccount.properties,name:str(256),
     avatarUrl:{...str(2048),format:'uri',description:'Optional verified HTTPS WPS profile image. Available only in this authenticated session.'}},
     ['appId','companyId','userId','name']);
-  const wpsMembers=array(ref('WpsMember'),200);
   entities.WpsAuthStatus=object({available:bool,authenticated:bool,identity:ref('WpsIdentity'),message:str(1024)},['available','authenticated']);
   const personId = { ...str(68), pattern: '^wps:[a-f0-9]{64}$' };
   const personParts = Object.keys(SMART_PERSON_INFO_PARTS);
@@ -127,13 +125,13 @@ export function getAutomationSchema() {
   const personValues = object({ department: str(1024), manager: str(128), email: str(254), employeeId: str(100) }, []);
   entities.WpsPersonInfoResponse = object({ people: { ...array(object({ id: personId, values: personValues }), WPS_PERSON_INFO_BATCH_LIMIT),
     description: 'Out-of-scope or unavailable people and values may be omitted. Returned strings are transient directory projections.' } });
-  const credentials = { discoverable:bool, name: { ...str(120), minLength: 1 }, accessMode, password, readerPassword: { anyOf: [password, { type: 'null' }, { const: '' }], writeOnly: true, description: 'Optional separate reader password only in protected mode. WPS rejects password fields.' }, nickname: { ...str(48), minLength: 1, default: '访客' },wpsMembers };
-  entities.ProjectAccess = object({ discoverable:bool, mode: { enum: accessMode.enum }, hasEditorPassword: bool, hasReaderPassword: bool,canManageAccess:bool,wpsOwner:ref('WpsAccount'),wpsMembers },['mode','hasEditorPassword','hasReaderPassword']);
+  const credentials = { discoverable:bool, name: { ...str(120), minLength: 1 }, accessMode, password, readerPassword: { anyOf: [password, { type: 'null' }, { const: '' }], writeOnly: true, description: 'Optional separate reader password only in protected mode. WPS rejects password fields.' }, nickname: { ...str(48), minLength: 1, default: '访客' } };
+  entities.ProjectAccess = object({ discoverable:bool, mode: { enum: accessMode.enum }, hasEditorPassword: bool, hasReaderPassword: bool,canManageAccess:{...bool,description:'WPS owner capability for operations such as project deletion and AI access. WPS membership is managed on the server.'} },['mode','hasEditorPassword','hasReaderPassword']);
   entities.Project = { ...object({ id: ID, name: str(120), revision, createdAt: timestamp, updatedAt: timestamp, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: array(ref('Document'), LIMITS.documents), resources: array(ref('Resource'), LIMITS.resources) }, ['id','name','revision','createdAt','updatedAt','home','pages','documents']), additionalProperties: true };
   entities.MutationResponse.properties.project = ref('Project');
   entities.CreateProjectRequest = { ...object({ ...credentials, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: { ...array(ref('Document'), LIMITS.documents), minItems: 1 }, resources: array(ref('Resource'), LIMITS.resources) }, ['name']), allOf: passwordUnlessOpen };
   entities.JoinProjectRequest = object({ password: { ...password, minLength: 1, description: 'Required for protected access and public-read editor access. Omit for passwordless roles.' }, nickname: credentials.nickname, role: { enum: ['editor', 'reader'], description: 'When omitted, public-read uses reader and other modes use editor. Explicit reader always remains read-only.' } }, []);
-  entities.UpdateProjectAccessRequest = object({ discoverable:bool, expectedRevision: revision, accessMode: { enum: accessMode.enum }, password: { anyOf: [password, { const: '' }], writeOnly: true, description: 'Omit or leave empty to preserve an existing editor password. WPS requires a verified identity and has no password.' }, readerPassword: { ...credentials.readerPassword, description: 'Only protected mode has an optional reader password.' },wpsMembers }, ['expectedRevision', 'accessMode']);
+  entities.UpdateProjectAccessRequest = object({ discoverable:bool, expectedRevision: revision, accessMode: { enum: accessMode.enum }, password: { anyOf: [password, { const: '' }], writeOnly: true, description: 'Omit or leave empty to preserve an existing editor password. WPS requires a verified identity and has no password.' }, readerPassword: { ...credentials.readerPassword, description: 'Only protected mode has an optional reader password.' } }, ['expectedRevision', 'accessMode']);
   entities.SessionResponse = object({ project: ref('Project'), token: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' }, clientId: str(128), nickname: str(48), role: { enum: ['editor', 'reader'] }, access: ref('ProjectAccess'),authProvider:{const:'wps'},wpsIdentity:ref('WpsIdentity') },['project','token','clientId','nickname','role','access']);
   entities.MediaAsset = object({ id: ID, name: str(255), mime: { enum: Object.keys(PROJECT_ASSET_MIME_EXTENSIONS) }, size: { type: 'integer', minimum: 1, maximum: PROJECT_ASSET_MAX_FILE_BYTES }, url: str(4096) });
   entities.ImportTicket = object({ importId: { type: 'string', pattern: '^i_[a-f0-9]{32}$', minLength: 34, maxLength: 34 }, token: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' }, expiresAt: timestamp, summary: { type: 'object' } });
@@ -216,7 +214,7 @@ export function createAutomationAPI({ getRoom, bearerSession, bodyJSON, json, mu
     if (suffix === '/operations' || suffix === '/actions') {
       method(request, 'POST');
       const input = mutationInput(await bodyJSON(request), suffix === '/actions');
-      const result = await mutate(session, input, {compact});
+      const result = await mutate(session, input, {compact,request});
       if (input.dryRun) result.editingGuide = editingGuide(result.project);
       json(response, 200, result); return true;
     }

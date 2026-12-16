@@ -48,7 +48,7 @@ export async function buildClientKit({url,address:ip,directory,servicePort,httpU
       '无统一配置时，可选用 setup-browser.cmd。无需 Node.js。先与管理员单独提供的 SHA-256 核对一致。',
       '依提示处理本机解析、代理和证书信任，使用上方带 https:// 的完整链接。'] : []),
     '', '请仅使用管理员通过可信渠道提供的接入包。安装 MCP 请使用 Node.js 24，双击 setup-lan-client.bat。',
-    'MCP 自动连接 '+endpoint.origin+' 获取并验证公开证书，无需配置域名或 Windows 信任。AI 安装请阅读 AI-INSTALL.md。',
+    'MCP 自动连接 '+endpoint.origin+' 获取并验证公开证书。首次授权还需浏览器信任服务器的 HTTPS 证书，详见 AI-INSTALL.md。',
     '请勿共享自己的工程密码或会话。详见 docs/LAN_DOMAIN.md。'
   ].join('\r\n');
   const bytes=await clientArchive({notes,ip,url,servicePort,httpUrl,paired,ca});
@@ -57,7 +57,7 @@ export async function buildClientKit({url,address:ip,directory,servicePort,httpU
 
 export async function buildGenericMcpKit() {
   return clientArchive({notes:[
-    '络简 MCP 通用接入包（适用于络简 1.24.4 及以上的内置 HTTPS）','',
+    '络简 MCP 1.0.4 通用接入包（浏览器授权需使用本次发布的络简服务）','',
     '在可信内网直接填写服务器地址，例如 http://192.168.1.20。也可使用管理员提供的带指纹地址。',
     '安装 Node.js 24 后，双击 setup-lan-client.bat 并粘贴地址。AI 安装请阅读 AI-INSTALL.md。',
     '程序将自动获取并核对服务器公开证书，不修改系统信任。此包不包含任何部署地址、证书或工程凭据。'

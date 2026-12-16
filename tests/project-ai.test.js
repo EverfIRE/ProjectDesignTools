@@ -1,3 +1,4 @@
+import {fixtureGrants} from './helpers/wps-access-fixture.js';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
@@ -21,9 +22,11 @@ const verifier = 'a'.repeat(60);
 const challenge = createHash('sha256').update(verifier).digest('base64url');
 
 async function start(dataDir, options = {}) {
-  const app = await createApp({ dataDir, tls:{ names:'assistant-tests.example.org' }, publicUrl:origin, aiClients:[client], automationTickMs:0, ...options });
+  const grants=fixtureGrants();
+  const app = await createApp({ ...grants.options, dataDir, tls:{ names:'assistant-tests.example.org' }, publicUrl:origin, aiClients:[client], automationTickMs:0, ...options });
   const ca = await readFile(app.caPath);
   function call(path, { method, body, form, bytes, headers = {}, bearer } = {}) {
+    if(path==='/api/projects')body=grants.seed(body);
     const payload = bytes ?? (form ? new URLSearchParams(form).toString() : body ? JSON.stringify(body) : undefined);
     return new Promise((resolve, reject) => {
       const req = request(origin + path, {

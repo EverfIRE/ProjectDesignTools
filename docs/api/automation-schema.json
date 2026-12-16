@@ -627228,33 +627228,6 @@
       ],
       "additionalProperties": false
     },
-    "WpsMember": {
-      "type": "object",
-      "properties": {
-        "companyId": {
-          "type": "string",
-          "maxLength": 256,
-          "minLength": 1
-        },
-        "userId": {
-          "type": "string",
-          "maxLength": 256,
-          "minLength": 1
-        },
-        "role": {
-          "enum": [
-            "reader",
-            "editor"
-          ]
-        }
-      },
-      "required": [
-        "companyId",
-        "userId",
-        "role"
-      ],
-      "additionalProperties": false
-    },
     "WpsIdentity": {
       "type": "object",
       "properties": {
@@ -627432,17 +627405,8 @@
           "type": "boolean"
         },
         "canManageAccess": {
-          "type": "boolean"
-        },
-        "wpsOwner": {
-          "$ref": "#/$defs/WpsAccount"
-        },
-        "wpsMembers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/WpsMember"
-          },
-          "maxItems": 200
+          "type": "boolean",
+          "description": "WPS owner capability for operations such as project deletion and AI access. WPS membership is managed on the server."
         }
       },
       "required": [
@@ -627563,13 +627527,6 @@
           "maxLength": 48,
           "minLength": 1,
           "default": "访客"
-        },
-        "wpsMembers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/WpsMember"
-          },
-          "maxItems": 200
         },
         "home": {
           "$ref": "#/$defs/Home"
@@ -627702,13 +627659,6 @@
           ],
           "writeOnly": true,
           "description": "Only protected mode has an optional reader password."
-        },
-        "wpsMembers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/WpsMember"
-          },
-          "maxItems": 200
         }
       },
       "required": [
@@ -627949,13 +627899,6 @@
               "maxLength": 48,
               "minLength": 1,
               "default": "访客"
-            },
-            "wpsMembers": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/WpsMember"
-              },
-              "maxItems": 200
             }
           },
           "required": [

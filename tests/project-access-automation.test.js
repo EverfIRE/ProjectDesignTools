@@ -59,7 +59,7 @@ test('browser automation defaults to the workspace nickname without replacing WP
   await f.bridge.call('ui.projects.join',{projectId:'P_SHARED'});
   assert.equal(f.calls.find(([name])=>name==='join')[1].nickname,'林青');
   f.calls.length=0;
-  await f.bridge.call('ui.projects.create',{name:'WPS 项目',storage:'server',accessMode:'wps',wpsMembers:[]});
+  await f.bridge.call('ui.projects.create',{name:'WPS 项目',storage:'server',accessMode:'wps'});
   assert.equal(Object.hasOwn(f.calls.find(([name])=>name==='create')[1],'nickname'),false);
 });
 

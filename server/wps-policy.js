@@ -6,20 +6,64 @@ const object=(value,keys)=>{check(value&&typeof value==='object'&&!Array.isArray
 export const sameWpsAccount=(a,b)=>!!a&&!!b&&a.companyId===b.companyId&&a.userId===b.userId;
 export function normalizeWpsMembers(value=[],owner){
  check(Array.isArray(value)&&value.length<=200,'WPS 成员最多 200 位');const seen=new Set();
- return value.map(member=>{object(member,['companyId','userId','role']);const clean={companyId:text(member.companyId),userId:text(member.userId),role:member.role};check(['reader','editor'].includes(clean.role),'WPS 成员角色无效');const key=JSON.stringify([clean.companyId,clean.userId]);check(!seen.has(key),'WPS 成员账号不能重复');check(!sameWpsAccount(clean,owner),'WPS 所有者不需要添加为成员');seen.add(key);return clean;});
+ return value.map(member=>{object(member,['companyId','userId','role']);const clean={companyId:text(member.companyId),userId:text(member.userId),role:member.role};check(['reader','editor','deny'].includes(clean.role),'WPS 成员角色无效');const key=JSON.stringify([clean.companyId,clean.userId]);check(!seen.has(key),'WPS 成员账号不能重复');check(!sameWpsAccount(clean,owner),'WPS 所有者不需要添加为成员');seen.add(key);return clean;});
 }
+export function normalizeWpsGroups(value,owner,{stored=false}={}){
+ check(Array.isArray(value)&&value.length<=50,'最多可授权 50 个 WPS 用户组');
+ const seen=new Set();
+ return value.map(item=>{
+  object(item,stored?['companyId','groupId','name','role']:['companyId','groupId','role']);
+  const companyId=text(item.companyId),groupId=text(item.groupId),role=item.role;
+  check(companyId===owner.companyId&&!seen.has(groupId),'用户组必须来自所有者企业且不能重复');
+  check(['reader','editor'].includes(role),'用户组角色无效');
+  seen.add(groupId);
+  return {companyId,groupId,role,...(stored?{name:text(item.name,128)}:{})};
+ });
+}
+
 export function normalizeWpsAccess(value){
- object(value,['version','appId','owner','members']);check(value.version===1,'WPS 权限版本无效');object(value.owner,['companyId','userId']);
+ object(value,['version','appId','owner','members','groups','memberNames']);check(value.version===1,'WPS 权限版本无效');object(value.owner,['companyId','userId']);
  check(Object.hasOwn(value,'members')&&Array.isArray(value.members),'WPS 权限数据缺少有效的成员列表');
  const owner={companyId:text(value.owner.companyId),userId:text(value.owner.userId)},appId=text(value.appId,128);check(/^[A-Za-z0-9_-]+$/.test(appId),'WPS 应用标识无效');
- return {version:1,appId,owner,members:normalizeWpsMembers(value.members,owner)};
+ const members=normalizeWpsMembers(value.members,owner);
+ const groups=normalizeWpsGroups(value.groups===undefined?[]:value.groups,owner,{stored:true});
+ const names=value.memberNames===undefined?[]:value.memberNames;
+ check(Array.isArray(names)&&names.length<=members.length,'WPS 成员姓名列表无效');
+ const accounts=new Set(members.map(m=>JSON.stringify([m.companyId,m.userId])));
+ const memberNames=names.map(item=>{
+  object(item,['companyId','userId','name']);
+  const companyId=text(item.companyId),userId=text(item.userId);
+  check(accounts.delete(JSON.stringify([companyId,userId])),'成员姓名与账号不匹配');
+  return {companyId,userId,name:text(item.name,128)};
+ });
+ return {version:1,appId,owner,members,...(groups.length?{groups}:{}),...(memberNames.length?{memberNames}:{})};
 }
-export function wpsRole(policy,identity){if(!identity||policy.appId!==identity.appId)return null;return sameWpsAccount(policy.owner,identity)?'editor':policy.members.find(member=>sameWpsAccount(member,identity))?.role||null;}
+// Only an absent personal rule (undefined) allows group inheritance.
+// A denied user has no effective project role, even with cached group data.
+export function wpsPersonalRole(policy,identity){
+ if(!identity||policy.appId!==identity.appId)return null;
+ if(sameWpsAccount(policy.owner,identity))return 'editor';
+ const personal=policy.members.find(member=>sameWpsAccount(member,identity));
+ if(personal)return personal.role==='deny'?null:personal.role;
+}
+export function wpsRole(policy,identity,verifiedGroups){
+ const personal=wpsPersonalRole(policy,identity);
+ if(personal!==undefined)return personal;
+ if(!verifiedGroups||policy.owner.companyId!==identity.companyId)return null;
+ let role=null;
+ for(const group of policy.groups??[]){
+  if(group.companyId!==identity.companyId||!verifiedGroups.has(group.groupId))continue;
+  if(group.role==='editor')return 'editor';
+  role='reader';
+ }
+ return role;
+}
 export function wpsOwner(policy,identity){return !!identity&&policy.appId===identity.appId&&sameWpsAccount(policy.owner,identity);}
 
 export function currentWpsParticipantNames(names, policy) {
   const retained = {};
   for (const person of [policy.owner, ...policy.members]) {
+    if(person.role==='deny')continue;
     const id = smartAutomationContactId({ appId:policy.appId, ...person });
     if (Object.hasOwn(names, id)) retained[id] = names[id];
   }

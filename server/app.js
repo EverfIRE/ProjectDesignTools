@@ -1,4 +1,7 @@
+import {createMcpLogin,retainMcpGrants,mcpActor} from './mcp-login.js';
+import {createWpsAdminAccess} from './wps-admin-access.js';
 import {expandTextEdit,expandBoardMove} from '../public/core/collaboration-updates.js';
+import {createRuntimeActivity,wpsSummary} from './runtime-activity.js';
 import {createLiveEdits,liveEditSize} from './live-edits.js';
 import {peerPatch,projectUpdates} from './collaboration-updates.js';
 import {resourcePresence} from './resource-presence.js';
@@ -8,7 +11,7 @@ import {shaderToyMediaPath,shaderToyMedia} from './gpu-shadertoy-media.js';
 import { ACCESS_MODES, accessMode, projectAccess, passwordRequired } from './project-access.js';
 import {createWpsAuthentication} from './wps-auth.js';
 import {createBrowserSessions} from './browser-sessions.js';
-import { createWpsDepartmentDirectory, WPS_PERSON_INFO_BATCH_LIMIT } from './wps-department-directory.js';
+import { checkWpsDirectory, createWpsDepartmentDirectory, validDirectoryCheckIds, WPS_PERSON_INFO_BATCH_LIMIT } from './wps-department-directory.js';
 import { createWpsCloudFiles, WPS_CLOUD_SELECTION_LIMIT } from './wps-cloud-files.js';
 import { createWpsCloudDbsheet } from './wps-cloud-dbsheet.js';
 import { configuredWpsMessageProvider, configuredWpsMessageGroups, createSmartButtonMessages, SMART_BUTTON_MESSAGE_RUN_LIMIT,
@@ -16,7 +19,8 @@ import { configuredWpsMessageProvider, configuredWpsMessageGroups, createSmartBu
 import { configuredSmartButtonAirScripts, createSmartButtonAirScripts } from './smart-button-airscripts.js';
 import { createSmartButtonDelays } from './smart-button-delays.js';
 import { configuredWpsCardCallback, createWpsCardCallbacks, WPS_CARD_CALLBACK_PATH, wpsCardCallbackError } from './wps-card-callback.js';
-import {currentWpsParticipantNames,normalizeWpsAccess,normalizeWpsMembers,withWpsParticipantName,wpsRole,wpsOwner} from './wps-policy.js';
+import {normalizeWpsAccess,withWpsParticipantName,wpsRole,wpsOwner} from './wps-policy.js';
+import {createWpsProjectDirectory} from './wps-project-directory.js';
 import http from 'node:http';
 import {listenOn,startLanAliases,startLanHttp,redirectToLan} from './lan-listeners.js';
 import https from 'node:https';
@@ -255,8 +259,8 @@ function configuredWpsCloudDbsheet(env = process.env) {
 
 /** Start the real LAN application. Tokens remain in memory; all acknowledged edits are on disk. */
 export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '127.0.0.1', publicDir = fileURLToPath(new URL('../public/', import.meta.url)),
-  renderer: suppliedRenderer, renderOptions = {}, tls, publicUrl, standardPorts=false, httpAddress, httpPort, wpsOAuthClient, desktopNickname,
-  wpsEnv = process.env, wpsDepartmentDirectory = configuredWpsDepartmentDirectory(wpsEnv),
+  renderer: suppliedRenderer, renderOptions = {}, tls, publicUrl, standardPorts=false, httpAddress, httpPort, wpsOAuthClient, desktopNickname, monitorKey, initialWpsMembers,
+  wpsEnv = process.env, wpsDepartmentDirectory = configuredWpsDepartmentDirectory(wpsEnv), wpsDirectoryCheck = checkWpsDirectory,
   wpsEnterpriseContacts = wpsEnv.WENSHU_WPS_ENTERPRISE_CONTACTS === '1',
   wpsPartnerContacts = wpsEnv.WENSHU_WPS_PARTNER_CONTACTS === '1',
   wpsCloudFiles = configuredWpsCloudFiles(wpsEnv),
@@ -330,6 +334,15 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       sent+=socket.bytesWritten;
     });
   }
+  const monitorSecret=typeof monitorKey==='string'&&/^[a-f0-9]{64}$/.test(monitorKey)?Buffer.from(monitorKey):null;
+  const activity=monitorSecret?createRuntimeActivity(rooms,sessions):null;
+  function isLocalMonitorAuthorized(request){
+    const h=request.headers,key=h['x-luojian-monitor-key'];
+    return !!monitorSecret&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(request.socket.remoteAddress)
+      &&!Object.keys(h).some(name=>name==='origin'||name==='forwarded'||name==='x-real-ip'||name.startsWith('x-forwarded-')||name==='sec-fetch-site'||name==='sec-fetch-dest')
+      &&h['x-luojian-local-monitor']==='1'&&typeof key==='string'&&/^[a-f0-9]{64}$/.test(key)
+      &&timingSafeEqual(Buffer.from(key),monitorSecret);
+  }
   function localRuntime(request,response) {
     const ip=request.socket.remoteAddress;
     if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip) || request.headers['x-forwarded-for'] || request.headers.forwarded ||
@@ -342,6 +355,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }
     return json(response,200,{version:VERSION,pid:process.pid,startedAt,at:Date.now(),rss:process.memoryUsage.rss(),
       clients,maxClients,maxRoomClients,connections:connections.size,queued,uploads,projects,listed,inbound,outbound,publicUrl:publicOrigin||null,lanPorts,lanHttp,
+      ...(isLocalMonitorAuthorized(request)&&{activity:activity.snapshot(wps),wps:wpsSummary(wpsEnv,wps,wpsEnterpriseContacts&&wpsDepartmentDirectory)}),
       listenHost:server.address().address,listenPort:server.address().port,mcpCaFingerprint:serverTls?.caFingerprint});
   }
   const enterpriseContactCursors = createBoundedCache({ maxEntries: 512, maxWeight: 512 });
@@ -363,6 +377,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   let activeDerivations = 0;
   const passwordWaiters = [];
   const stopDepartmentReads = new AbortController();
+  const accessDirectory=createWpsProjectDirectory({provider:wpsEnterpriseContacts?wpsDepartmentDirectory:null,
+    signal:stopDepartmentReads.signal,RequestError});
   const stopWpsCloudFiles = new AbortController();
   const stopWpsMessages = new AbortController();
   const stopButtonDelays = new AbortController();
@@ -387,6 +403,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   const runningWpsSourceReads = new Map();
   let contactReminderTimer;
   const wps=createWpsAuthentication({client:wpsOAuthClient,env:wpsEnv,onLogout:revokeWpsIdentity,
+    onAuthResult:code=>activity?.log('WPS 授权','web',null,code),
     onCloudRelationsAuthorized:restoreWpsSourceWatches,cloudFilesEnabled:!!wpsCloudFiles,
     cloudRelationsEnabled:!!wpsCloudDbsheet&&!!wpsCloudRelationFiles,
     wikiEnabled:!!(wpsCloudWiki && wpsCloudDbsheet && wpsCloudRelationFiles?.listWiki && wpsCloudRelationFiles?.resolveWikiFile)});
@@ -440,16 +457,15 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     if(mode==='wps'){
       if(input.password!==undefined||input.readerPassword!==undefined)throw new RequestError(400,'WPS_PASSWORD_FORBIDDEN','WPS 工程不使用阅读或编辑密码。');
       if(input.wpsAccess!==undefined||input.owner!==undefined||input.wpsOwner!==undefined)throw new RequestError(400,'INVALID_INPUT','WPS 所有者由已验证的账号确定，不能由客户端指定。');
-      const principal=wps.current(request);let owner={companyId:principal.identity.companyId,userId:principal.identity.userId};
-      if(previous&&accessMode(previous)==='wps'){wps.assertPolicy(previous.wpsAccess);if(!wpsOwner(previous.wpsAccess,principal.identity))throw new RequestError(403,'WPS_OWNER_REQUIRED','只有项目所有者可以修改 WPS 成员。');owner=previous.wpsAccess.owner;}
-      try {
-        const members = normalizeWpsMembers(Object.hasOwn(input,'wpsMembers') ? input.wpsMembers : previous?.wpsAccess?.members ?? [], owner);
-        const wpsAccess = normalizeWpsAccess({version:1,appId:wps.appId,owner,members});
-        const retained = currentWpsParticipantNames(previous?.wpsParticipantNames ?? {}, wpsAccess);
-        const wpsParticipantNames = withWpsParticipantName(retained, principal.identity);
-        return {...listing,accessMode:'wps',password:null,readerPassword:null,wpsAccess,wpsParticipantNames};
-      }
-      catch(error){throw new RequestError(400,'INVALID_WPS_MEMBERS',error.message);}
+      const principal=wps.current(request);
+      const owner={companyId:principal.identity.companyId,userId:principal.identity.userId};
+      if([input.wpsMembers,input.wpsGroups].some(list=>list!==undefined&&(!Array.isArray(list)||list.length)))
+        throw new RequestError(403,'WPS_ADMIN_REQUIRED','WPS 人员和用户组权限只能在服务端管理页配置。');
+      // Only an in-process policy provider can provision a preexisting roster.
+      // The deployed service always starts a new WPS project with its owner alone.
+      const members=initialWpsMembers?.({...owner})??[];
+      const wpsAccess=normalizeWpsAccess({version:1,appId:wps.appId,owner,members});
+      return {...listing,accessMode:'wps',password:null,readerPassword:null,wpsAccess,wpsParticipantNames:withWpsParticipantName({},principal.identity)};
     }
     if (mode === 'open') return { ...listing, accessMode: mode, password: null, readerPassword: null };
     async function hash(value, label) {
@@ -501,51 +517,71 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }
     await Promise.allSettled(tickets.map(([,value])=>value.backup.cleanup()));
   }
-  function requirePolicyManager(session){requireEditor(session);const record=getRoom(session.projectId).record;if(accessMode(record)==='wps'&&!wpsOwner(record.wpsAccess,session.wpsIdentity))throw new RequestError(403,'WPS_OWNER_REQUIRED','只有项目所有者可以管理访问设置或删除此工程。');}
-  function sessionAccess(record,session,privateFields=false){const value=projectAccess(record);if(accessMode(record)==='wps'){value.canManageAccess=wpsOwner(record.wpsAccess,session?.wpsIdentity);if(privateFields&&value.canManageAccess){value.wpsOwner={...record.wpsAccess.owner};value.wpsMembers=structuredClone(record.wpsAccess.members);}}return value;}
+  function requirePolicyManager(session){requireEditor(session);
+    if(session.mcpGrantId)throw new RequestError(403,'MCP_CONTENT_ONLY','本机 MCP 授权不包括管理权限或删除工程。');
+    const record=getRoom(session.projectId).record;if(accessMode(record)==='wps'&&!wpsOwner(record.wpsAccess,session.wpsIdentity))throw new RequestError(403,'WPS_OWNER_REQUIRED','只有项目所有者可以管理访问设置或删除此工程。');}
+  function sessionAccess(record,session){
+    const value=projectAccess(record);
+    if(session?.mcpGrantId)value.canManageAccess=false;
+    else if(accessMode(record)==='wps')value.canManageAccess=wpsOwner(record.wpsAccess,session?.wpsIdentity);
+    return value;
+  }
   function requireImportIdentity(request,result){if(result.authProvider!=='wps')return;const principal=wps.current(request);if(principal.identity.appId!==result.wpsIdentity.appId||principal.identity.companyId!==result.wpsIdentity.companyId||principal.identity.userId!==result.wpsIdentity.userId)throw new RequestError(403,'WPS_IMPORT_FORBIDDEN','此导入结果属于另一个已验证的 WPS 账号。');}
 
   async function updateAccess(session, input, request, response) {
     requirePolicyManager(session);
     if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new RequestError(400, 'INVALID_REVISION', '请提供当前项目版本');
     if (!ACCESS_MODES.includes(input.accessMode)) throw new RequestError(400, 'INVALID_ACCESS_MODE', '请选择有效的项目访问模式');
-    for (const key of Object.keys(input)) if (!['expectedRevision', 'accessMode', 'password', 'readerPassword','wpsMembers','discoverable'].includes(key)) throw new RequestError(400, 'INVALID_INPUT', `不支持的参数：${key}`);
+    for (const key of Object.keys(input)) if (!['expectedRevision', 'accessMode', 'password', 'readerPassword','wpsMembers','wpsGroups','discoverable'].includes(key)) throw new RequestError(400, 'INVALID_INPUT', `不支持的参数：${key}`);
     rate(`access:${session.clientId}`, 20);
     const room = getRoom(session.projectId);
-    const work = enqueue(room, async () => {
-      sessionFor(session.token, session.projectId, session.clientId);
-      if (room.storageError) throw new RequestError(503, 'STORAGE_ERROR', '项目存储尚未确认安全，请检查磁盘并重启服务');
-      const previous = room.record;
+    if(accessMode(room.record)==='wps')throw new RequestError(403,'WPS_ADMIN_REQUIRED','WPS 人员和用户组权限只能在服务端管理页配置。');
+    const authorize=()=>requirePolicyManager(sessionFor(session.token,session.projectId,session.clientId));
+    return saveAccess(room,authorize,previous=>{
       if (previous.project.revision !== input.expectedRevision) {
         const error = new RequestError(409, 'STALE_REVISION', '项目已有新修改，请刷新后重新保存访问设置');
         error.revision = previous.project.revision; throw error;
       }
-      const nextCredentials = await credentials(input, previous,request);
-      sessionFor(session.token, session.projectId, session.clientId);
+      return credentials(input,previous,request);
+    },(record,project)=>({project,...issueSession(session.projectId, session.nickname, 'editor', request, response)}),request,session);
+  }
+
+  function saveAccess(room,authorize,changes,describe,request,session){
+    return enqueue(room, async () => {
+      authorize();
+      if (room.storageError) throw new RequestError(503, 'STORAGE_ERROR', '项目存储尚未确认安全，请检查磁盘并重启服务');
+      const previous=room.record;
+      const nextCredentials=await changes(previous);
+      authorize();
+      if(!nextCredentials)return describe(previous);
       const record = { ...previous, ...nextCredentials, accessRevision: (previous.accessRevision ?? 0) + 1,
         project: { ...previous.project, revision: previous.project.revision + 1, updatedAt: new Date().toISOString() } };
-      const responseProject = compatibleProject(record.project,request);
+      const responseProject = session?compatibleProject(record.project,request):undefined;
       if(accessMode(record)!=='wps'){
         delete record.wpsAccess;
         delete record.wpsParticipantNames;
         delete record.wpsMessageRuns;
       }
+      retainMcpGrants(previous,record);
       delete record.wpsCardReceipts;
       attachCommittedNotifications(room, previous, record);
-      try { await storage.save(record, previous, {beforeCommit:()=>requirePolicyManager(sessionFor(session.token,session.projectId,session.clientId))}); }
+      try {
+        const saving=storage.save(record, previous, {beforeCommit:authorize});
+        activity?.track(saving,'修改访问权限',record.project,request,session??{nickname:'服务管理员'});
+        await saving;
+      }
       catch (error) {
         if (error instanceof RequestError && !error.committed) throw error;
         if (error.committed) {
           room.record = record; room.storageError = true;
-          await revokeProjectAccess(session.projectId, room);
+          await revokeProjectAccess(record.project.id, room);
         }
         throw new RequestError(503, 'STORAGE_ERROR', error.committed ? '访问设置已写入但磁盘持久化未确认，旧会话已失效；请检查磁盘并重启服务后重新加入' : '访问设置未保存，请检查数据目录和磁盘空间');
       }
       room.record = record;
-      await revokeProjectAccess(session.projectId, room);
-      return { project:responseProject, ...issueSession(session.projectId, session.nickname, 'editor', request, response) };
+      await revokeProjectAccess(record.project.id, room);
+      return describe(record,responseProject);
     }, () => new RequestError(429, 'RATE_LIMITED', '项目有较多待保存操作，请稍后重试'));
-    return work;
   }
 
   function sessionFor(token, projectId, clientId) {
@@ -555,9 +591,18 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     if (session.projectId !== projectId || (clientId !== undefined && session.clientId !== clientId)) throw new RequestError(403, 'AUTH_FORBIDDEN', '此会话无权访问该项目或客户端');
     if ((rooms.get(projectId)?.record.accessRevision ?? 0) !== session.accessRevision) { sessions.delete(token); throw new RequestError(401, 'AUTH_REQUIRED', '项目访问设置已更改，请重新加入'); }
     const record=getRoom(projectId).record;
-    if(accessMode(record)==='wps'){
+    if(session.mcpGrantId){
+      const grant=record.mcpGrants?.find(item=>item.id===session.mcpGrantId);
+      if(!grant||grant.role!==session.role||grant.nickname!==session.nickname||grant.mode!==accessMode(record))
+        throw new RequestError(401,'MCP_LOGIN_REQUIRED','本机 MCP 授权已失效。');
+      if(grant.identity){
+        wps.assertPolicy(record.wpsAccess);
+        const role=accessDirectory.role(record.wpsAccess,session.wpsIdentity);
+        if(!role||role==='reader'&&session.role==='editor')throw new RequestError(401,'MCP_LOGIN_REQUIRED','WPS 项目权限已失效。');
+      }
+    }else if(accessMode(record)==='wps'){
       wps.assertPolicy(record.wpsAccess);const principal=wps.get(session.wpsSessionId);
-      if(session.authProvider!=='wps'||!principal||wpsRole(record.wpsAccess,principal.identity)!==session.role)throw new RequestError(401,'WPS_LOGIN_REQUIRED','WPS 身份或项目成员权限已失效，请重新登录。');
+      if(session.authProvider!=='wps'||!principal||accessDirectory.role(record.wpsAccess,principal.identity)!==session.role)throw new RequestError(401,'WPS_LOGIN_REQUIRED','WPS 身份或项目成员权限已失效，请重新登录。');
     }else if(session.authProvider==='wps')throw new RequestError(401,'AUTH_REQUIRED','项目访问模式已改变，请重新加入。');
     return session;
   }
@@ -570,8 +615,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   function verifiedWpsProjectMember(record, request) {
     wps.assertPolicy(record.wpsAccess);
     const principal = wps.current(request);
-    const role = wpsRole(record.wpsAccess, principal.identity);
-    if (!role) throw new RequestError(403, 'WPS_NOT_MEMBER', '此 WPS 账号未获此项目授权，请联系项目所有者。');
+    const role = accessDirectory.role(record.wpsAccess, principal.identity);
+    if (!role) throw new RequestError(403, 'WPS_NOT_MEMBER', '此 WPS 账号未获此项目授权，请联系服务器管理员。');
     return { principal, role };
   }
 
@@ -590,11 +635,56 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }
     const session = { token, clientId, nickname, projectId, role, color, accessRevision: room.record.accessRevision ?? 0, expiresAt: Math.min(Date.now() + SESSION_MS,principal?.expiresAt??Infinity),...(principal?{authProvider:'wps',wpsSessionId:principal.id,wpsIdentity:{...principal.identity}}:{}) };
     sessions.set(token, session);
+    activity?.visit(session,request);
     mediaCookie(projectId, token, request, response);
     return { token, clientId, nickname, role, access: sessionAccess(room.record,session),
       ...(request.headers['x-wenshu-resume']==='1'?browserSessions.issue(room.record,session):{}),
       ...(principal?{authProvider:'wps',wpsIdentity:{...principal.identity}}:{}) };
   }
+
+  function issueMcpSession(projectId,grant,request){
+    const record=getRoom(projectId).record;
+    if(!record.mcpGrants?.includes(grant))throw new RequestError(401,'MCP_LOGIN_REQUIRED','请重新授权本机 MCP。');
+    const {nickname,role,identity}=grant;
+    const accessRevision=record.accessRevision??0;
+    let session;
+    for(const existing of sessions.values()){
+      if(existing.mcpGrantId===grant.id&&existing.projectId===projectId&&existing.accessRevision===accessRevision&&existing.expiresAt>Date.now()+60000){
+        session=existing;
+        break;
+      }
+    }
+    if(!session){
+      if(sessions.size>=10000)throw new RequestError(503,'SERVER_BUSY','当前会话已满，请稍后再试');
+      // A resumed device keeps its deduplication scope without disclosing
+      // the management ID or reusing the previous bearer across restarts.
+      const clientId='c_'+createHash('sha256').update(JSON.stringify([browserSessions.mcpScope,projectId,grant.id])).digest('hex').slice(0,24);
+      session={token:randomBytes(32).toString('base64url'),clientId,
+        projectId,nickname,role,mcpGrantId:grant.id,accessRevision,expiresAt:Date.now()+SESSION_MS,
+        ...(identity&&{authProvider:'wps',wpsIdentity:identity})};
+      sessions.set(session.token,session);
+      activity?.log('MCP 登录','mcp',session);
+    }
+    const project=compatibleProject(record.project,request);
+    activity?.visit(session,request,'mcp');
+    return {project,token:session.token,clientId:session.clientId,role,nickname,access:sessionAccess(record,session),
+      ...(identity&&{authProvider:'wps'})};
+  }
+  async function disconnectMcp(grantId){
+    const tokens=new Set();
+    for(const [token,session] of sessions)if(session.mcpGrantId===grantId){
+      activity?.log('撤销 MCP 授权','system',session);
+      sessions.delete(token);tokens.add(token);
+    }
+    const clean=[];
+    for(const [key,entry] of exportTickets)if(tokens.has(entry.sessionToken)){
+      exportTickets.delete(key);
+      clean.push(entry.backup.cleanup());
+    }
+    await Promise.allSettled(clean);
+  }
+  const mcpLogin=createMcpLogin({rooms,getRoom,mcpScope:browserSessions.mcpScope,wps,wpsEnv,accessDirectory,bodyJSON,json,RequestError,rate,
+    verifyProjectPassword,sessionFor,issue:issueMcpSession,saveState:savePrivateState,disconnect:disconnectMcp,trustedProxy:aiProxyAllowed});
 
   async function resumeBrowserSession(id,request,response) {
     const input=await bodyJSON(request,4096);
@@ -610,19 +700,26 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       sessions.set(session.token,session);
     }
     sessionFor(session.token,id,input.clientId);
+    activity?.visit(session,request);
     mediaCookie(id,session.token,request,response);
     const {token,clientId,nickname,role}=session;
     return json(response,200,{token,clientId,nickname,role,access:sessionAccess(room.record,session),...browserSessions.issue(room.record,session)});
   }
 
   async function joinWpsProject(projectId, room, request, response) {
+    // Network reads must not block other participants' writes in the room queue.
+    const policy=room.record.wpsAccess;
+    wps.assertPolicy(policy);
+    await accessDirectory.prepare(policy,wps.current(request).identity);
     const work = enqueue(room, async () => {
       getRoom(projectId);
       const previous = room.record;
       if (accessMode(previous) !== 'wps') throw new RequestError(409, 'ACCESS_CHANGED', '项目访问设置已更改，请重新加入');
       const { principal } = verifiedWpsProjectMember(previous, request);
       if (sessions.size >= 10000) throw new RequestError(503, 'SERVER_BUSY', '当前会话已满，请稍后再试');
-      const wpsParticipantNames = withWpsParticipantName(previous.wpsParticipantNames, principal.identity);
+      // Do not persist group members as individual grantees or retain their names after leaving.
+      const wpsParticipantNames = wpsRole(previous.wpsAccess,principal.identity)
+        ? withWpsParticipantName(previous.wpsParticipantNames, principal.identity) : previous.wpsParticipantNames;
       if (wpsParticipantNames !== previous.wpsParticipantNames) {
         if (room.storageError) throw new RequestError(503, 'STORAGE_ERROR', '项目存储尚未确认安全，请检查磁盘并重启服务');
         const next = { ...previous, wpsParticipantNames };
@@ -648,11 +745,13 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const matches = (request.headers.cookie || '').split(';').map(value => value.trim()).filter(value => value.startsWith(`${cookieName}=`));
       if (matches.length === 1) token = matches[0].slice(cookieName.length + 1);
     }
-    return sessionFor(token, projectId);
+    const session=sessionFor(token, projectId);
+    activity?.visit(session,request);
+    return session;
   }
 
   function requireEditor(session) {
-    if (session.role !== 'editor') throw new RequestError(403, 'READ_ONLY',session.authProvider==='wps'?'当前 WPS 账号只有阅读权限，请联系项目所有者调整成员角色。':'此会话只有阅读权限，请使用编辑密码重新加入后修改');
+    if (session.role !== 'editor') throw new RequestError(403, 'READ_ONLY',session.authProvider==='wps'?'当前 WPS 账号只有阅读权限，请联系服务器管理员调整成员角色。':'此会话只有阅读权限，请使用编辑密码重新加入后修改');
   }
 
   function getRoom(projectId) {
@@ -858,6 +957,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   }
 
   function errorMessage(socket, error, opId, room) {
+    activity?.log('协作连接','web',socket.session,error.code||'INTERNAL_ERROR',error.status||500);
     send(socket, { type: 'error', ...(opId ? { opId } : {}), message: error.message, code: error.code || 'INVALID_OPERATION', ...(room ? { project: room.record.project } : {}) });
   }
 
@@ -1013,7 +1113,11 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           versions:[...(previous.mediaState?.versions ?? []).filter(item => item.id !== assetId),asset],
           receipts:[...receipts,{key,digest,revision:saved.revision,expiresAt:now+MEDIA_RECEIPT_WINDOW,assetId,name,mime,size,sha256}],
         }})});
-        try { await commits.save(room,previous,next,{beforeCommit:authenticate}); }
+        try {
+          const saving=commits.save(room,previous,next,{beforeCommit:authenticate});
+          activity?.track(saving,'替换附件',next.project,request,undefined,undefined,next.project.revision);
+          await saving;
+        }
         catch (error) {
           if (error.code === 'STORAGE_OUTCOME_UNKNOWN') published = true;
           throw error;
@@ -1082,7 +1186,11 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       }
       if (media.projectMediaInUse(projectId)) throw new RequestError(409,'PROJECT_BUSY','项目附件正在读取或换版，请稍后再删除');
       let archived;
-      try { archived = await storage.trashProject(room.record); }
+      try {
+        const saving=storage.trashProject(room.record);
+        activity?.track(saving,'删除项目',room.record.project,request,session);
+        archived=await saving;
+      }
       catch (error) {
         if (error.rollbackFailed) room.storageError = true;
         if (error.code === 'PROJECT_CHANGED_ON_DISK') throw new RequestError(409, error.code, error.message);
@@ -1114,7 +1222,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   }
 
   /** Both transports compile, validate, persist and broadcast inside this one project queue. */
-  async function mutate(session, input, { socket, legacy = false, resume = false, compile, beforeCommit, delegated, compact = false } = {}) {
+  async function mutate(session, input, { socket, request, legacy = false, resume = false, compile, beforeCommit, delegated, compact = false } = {}) {
     const authenticate = delegated?.authorize ?? (() => sessionFor(session.token, session.projectId, session.clientId));
     authenticate();
     requireEditor(session);
@@ -1214,7 +1322,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       if (!ops.length) {
         if (aiReceipt) {
           const { aiReceipts, response } = aiReceipt.finish(previous.project, false, result);
-          await saveAiRecord(room, previous, { ...previous, aiReceipts }, authenticate);
+          await savePrivateRecord(room, previous, { ...previous, aiReceipts }, authenticate);
           authenticate();
           return response;
         }
@@ -1225,8 +1333,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const now = notificationTime();
       let savedAiReceipt;
       const next = commits.prepare(room,project,{now:Date.now(),effectTime:now,clientId:session.clientId,requestId:input.requestId,
-        actor:delegated && {kind:'ai',clientId:delegated.grant.clientId,name:delegated.grant.actor,
-          ...(delegated.grant.subjectId && {subjectId:delegated.grant.subjectId})},
+        actor:mcpActor(session,request,delegated)??(delegated && {kind:'ai',clientId:delegated.grant.clientId,name:delegated.grant.actor,
+          ...(delegated.grant.subjectId && {subjectId:delegated.grant.subjectId})}),
         recordChanges:saved=>{
           savedAiReceipt = aiReceipt && aiReceipt.finish(saved,true,result);
           if (savedAiReceipt) return {aiReceipts:savedAiReceipt.aiReceipts};
@@ -1244,8 +1352,11 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         }
         if (staged) { next.smartNotifications = staged.state; contactReminder = staged.ack; }
       }
-      await commits.save(room,previous,next,{pauseOnFailure:true,
+      const saving=commits.save(room,previous,next,{pauseOnFailure:true,
         beforeCommit:() => { authenticate(); beforeCommit?.(); assertExtensionAvailability(); }});
+      activity?.track(saving,'修改项目',next.project,request,session,
+        socket?'web':delegated?(delegated.grant.resource.endsWith('/mcp')?'mcp':'ai'):undefined,next.project.revision);
+      await saving;
       if (!delegated) remember(contactReminder);
       const smartNotificationRecipientCount = socket && session.authProvider === 'wps'
         ? countNewSmartNotificationRecipients(previous.smartNotifications, next.smartNotifications) : 0;
@@ -1262,7 +1373,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     return work;
   }
 
-  const submitLive=createLiveEdits({
+  const submitLive=createLiveEdits({activity,
     commits,RequestError,historyLimit:DEDUPE_LIMIT,notificationTime,reply:update,
     authenticate(room,socket,committing=false){
       const session=socket.session;
@@ -1391,17 +1502,19 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
 
   const automationAPI = createAutomationAPI({ getRoom, bearerSession, bodyJSON, json, mutate, RequestError, version: VERSION, getRenderer, legacyProject });
 
-  async function saveAiRecord(room, previous, next, authorize) {
-    await commits.save(room,previous,next,{beforeCommit:authorize && (()=>authorize(previous))});
+  async function savePrivateRecord(room, previous, next, authorize) {
+    const saving=commits.save(room,previous,next,{beforeCommit:authorize && (()=>authorize(previous))});
+    if(next.project!==previous.project)activity?.track(saving,'执行自动化规则',next.project,null,null,'system',next.project.revision);
+    await saving;
   }
 
-  function saveAiState(projectId, prepare, authorize) {
+  function savePrivateState(projectId, prepare, authorize) {
     const room = getRoom(projectId);
     const work = enqueue(room, async () => {
       getRoom(projectId);
       if (room.storageError) throw new RequestError(503, 'STORAGE_ERROR', '项目存储出现错误，请检查磁盘并重启服务');
       const previous = room.record;
-      await saveAiRecord(room, previous, prepare(previous), authorize);
+      await savePrivateRecord(room, previous, prepare(previous), authorize);
     }, () => new RequestError(429, 'RATE_LIMITED', '待保存的修改较多，请稍后再试'));
     return work;
   }
@@ -1409,6 +1522,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   async function verifyAiConsent(request, record, role, input) {
     const projectId = record.project.id;
     if (accessMode(record) === 'wps') {
+      wps.assertPolicy(record.wpsAccess);
+      await accessDirectory.prepare(record.wpsAccess,wps.current(request).identity);
       const member = verifiedWpsProjectMember(record, request);
       if (role === 'editor' && member.role !== 'editor') throw new RequestError(403, 'READ_ONLY', '此 WPS 账号只有阅读权限');
       return { actor:`${(member.principal.identity.name.trim() || 'WPS 用户').slice(0, 44)}（AI）`,
@@ -1426,17 +1541,17 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   function verifyAiWpsGrant(record, role, sessionId) {
     if (!wps.available || wps.appId !== record.wpsAccess?.appId) return false;
     const principal = wps.get(sessionId);
-    const current = principal && wpsRole(record.wpsAccess, principal.identity);
+    const current = principal && accessDirectory.role(record.wpsAccess, principal.identity);
     return current === 'editor' || (role === 'reader' && current === 'reader');
   }
 
   let aiAPI;
-  const initAiAPI = () => createAiAPI({ clients:aiClientRegistry, pluginCatalog, origin:publicOrigin, nativeTls:!!serverTls, trustedProxy:aiProxyAllowed, version:VERSION,
-    bodyJSON, json, mutate, prepareAction:actionPreparation.prepare, getRoom, saveState:saveAiState, verifyConsent:verifyAiConsent, verifyWpsGrant:verifyAiWpsGrant,
+  const initAiAPI = () => createAiAPI({ activity,clients:aiClientRegistry, pluginCatalog, origin:publicOrigin, nativeTls:!!serverTls, trustedProxy:aiProxyAllowed, version:VERSION,
+    bodyJSON, json, mutate, prepareAction:actionPreparation.prepare, getRoom, saveState:savePrivateState, verifyConsent:verifyAiConsent, verifyWpsGrant:verifyAiWpsGrant,
     bearerSession, requirePolicyManager, requireCurrentSession:session => sessionFor(session.token, session.projectId, session.clientId),
     serveAsset:(id, assetId, request, response, authorize) => media.serve(id, assetId, request, response, authorize, { download:true }),
     replaceAsset:(...args) => replaceProjectAsset(...args), rate, RequestError });
-  const smartForms = createSmartFormRoutes({ getRoom, bearerSession, sessionFor, requirePolicyManager, bodyJSON, json, rate, media,
+  const smartForms = createSmartFormRoutes({ activity,getRoom, bearerSession, sessionFor, requirePolicyManager, bodyJSON, json, rate, media, accessDirectory,
     commits, wps, readWpsSource:wpsCloudDbsheet && (args => wpsCloudDbsheet.read(args)), wpsSourceSignal:stopWpsCloudFiles.signal,
     clock:notificationTime, publishMutation:publishCommitted });
 
@@ -1518,7 +1633,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         throw new RequestError(400,'INVALID_RULE','请提供插件、规则和启用状态');
       }
       function authorize() { requirePolicyManager(sessionFor(session.token,id,session.clientId)); }
-      await saveAiState(id, previous => {
+      await savePrivateState(id, previous => {
         const stored = previous.pluginRules?.rules.find(rule=>rule.pluginId === pluginId && rule.ruleId === ruleId);
         const defined = resolvePluginRule(pluginId,ruleId) ?? (!enabled && stored && {version:stored.version,template:{trigger:{kind:'project.changed'},actions:[]}});
         if (!defined) throw new RequestError(404,'PLUGIN_RULE_UNAVAILABLE','该插件规则当前不可用');
@@ -1545,12 +1660,12 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           const now = notificationTime(), resolve = resolvePluginRule;
           const timers = stageRuleTimers(previous,{now,resolve});
           if (timers) {
-            await saveAiRecord(room,previous,{...previous,pluginRules:timers});
+            await savePrivateRecord(room,previous,{...previous,pluginRules:timers});
             previous = room.record;
           }
           const job = previous.pluginRules.jobs.find(item=>item.phase === 'pending' || item.phase === 'sending');
           if (!job) return null;
-          const finish = (phase,error) => saveAiRecord(room,previous,{...previous,pluginRules:setRuleJob(previous,job.id,phase,error ? {error}: {})});
+          const finish = (phase,error) => savePrivateRecord(room,previous,{...previous,pluginRules:setRuleJob(previous,job.id,phase,error ? {error}: {})});
           if (job.phase === 'sending') { await finish('unknown','进程中断，外部调用结果未知'); return null; }
           const active = ruleForJob(previous,job,resolve);
           if (!active) { await finish('cancelled'); return null; }
@@ -1578,7 +1693,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           try {
             next = project === previous.project ? {...previous,...changes(project)} :
               commits.prepare(room,project,{now,origin:`plugin:${job.pluginId}`,clientId:'plugin_rule',requestId:job.id,recordChanges:changes});
-            await saveAiRecord(room,previous,next,()=>{
+            await savePrivateRecord(room,previous,next,()=>{
               if (!ruleForJob(room.record,job,resolve)) throw new RequestError(409,'PLUGIN_RULE_UNAVAILABLE','规则已停用');
               assertExtensionAvailability();
             });
@@ -1604,7 +1719,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           await response.body?.cancel();
           if (!response.ok) { phase='failed'; reason=`外部连接返回 HTTP ${response.status}`; }
         } catch { phase='unknown'; reason='无法确认外部调用结果'; }
-        if (rooms.get(id) === room) await saveAiState(id,previous=>({...previous,pluginRules:setRuleJob(previous,job.id,phase,reason ? {error:reason}: {})}));
+        if (rooms.get(id) === room) await savePrivateState(id,previous=>({...previous,pluginRules:setRuleJob(previous,job.id,phase,reason ? {error:reason}: {})}));
       }
       const projects = [...rooms].filter(([,room])=>room.record.pluginRules).values();
       async function drain() {
@@ -1741,13 +1856,19 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     const clientId = 'wps_card', opId = `wps_card_${id}_${index}`;
     const next = commits.prepare(room,project,{now:Date.now(),effectTime:notificationTime(),clientId,requestId:opId,
       recordChanges:()=>({wpsCardReceipts})});
-    await commits.save(room,previous,next,{beforeCommit:assertTime});
+    const saving=commits.save(room,previous,next,{beforeCommit:assertTime});
+    activity?.track(saving,'WPS 互动卡片',next.project,null,null,'system',next.project.revision);
+    await saving;
     publishCommitted(room, previous, opId, clientId);
   }
 
-  async function saveNotificationState(room, smartNotifications) {
+  async function saveNotificationState(room, smartNotifications, request) {
     const previous = room.record, next = { ...previous, smartNotifications };
-    try { await storage.save(next, previous, { backup:false }); }
+    try {
+      const saving=storage.save(next, previous, { backup:false });
+      activity?.track(saving,'更新通知',next.project,request);
+      await saving;
+    }
     catch (error) {
       if (error.committed) { room.record = next; room.storageError = true; }
       throw new RequestError(503, 'STORAGE_ERROR', '智能表格通知未确认保存，请稍后重试');
@@ -2101,7 +2222,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         const next = cancelContactReminder(room.record.smartNotifications, body.batchId, recipientId, notificationTime());
         if (!next) throw new RequestError(404, 'CONTACT_REMINDER_UNAVAILABLE', '此联系人提醒已发送或无法撤销');
         if (room.storageError) throw new RequestError(503, 'STORAGE_ERROR', '项目存储尚未确认安全，请检查磁盘并重启服务');
-        await saveNotificationState(room, next);
+        await saveNotificationState(room, next, request);
         sessionFor(session.token, projectId, session.clientId);
         scheduleContactReminderTick();
         return { canceled:true };
@@ -2122,7 +2243,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const next = markSmartNotificationsRead(prior, recipientId, ids, notificationTime());
       if (next !== prior) {
         if (room.storageError) throw new RequestError(503, 'STORAGE_ERROR', '项目存储尚未确认安全，请检查磁盘并重启服务');
-        await saveNotificationState(room, next);
+        await saveNotificationState(room, next, request);
       }
       sessionFor(session.token, projectId, session.clientId);
       return smartNotificationInbox(room.record.smartNotifications, recipientId);
@@ -2217,6 +2338,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     authorize();
     return json(response, 200, { template });
   }
+
+  const manageWpsAccess=createWpsAdminAccess({rooms,getRoom,wps,accessDirectory,signal:stopDepartmentReads.signal,RequestError,bodyJSON,json,rate,saveAccess});
 
   async function wpsEnterpriseContactsRoute(request, response, projectId, query) {
     if (request.method !== 'GET') throw new RequestError(405, 'METHOD_NOT_ALLOWED', '此请求方法不受支持');
@@ -2662,6 +2785,39 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       if (assetRead) rate('media-read:'+ip,12000);
       else rate('http:'+ip,1200);
       if (url.searchParams.has('token')) throw new RequestError(400, 'URL_TOKEN_FORBIDDEN', '请在 Authorization 标头中传递会话令牌');
+      const consent=/^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/assets\/mcp-login$/.exec(pathname);
+      if(consent||pathname.startsWith('/api/mcp-login/'))return mcpLogin.route(request,response,url,consent?.[1]);
+      if(pathname==='/api/local-admin/wps/check-directory'){
+        if(!isLocalMonitorAuthorized(request))throw new RequestError(404,'NOT_FOUND','找不到此接口');
+        if(request.method!=='POST')throw new RequestError(405,'METHOD_NOT_ALLOWED','此请求方法不受支持');
+        if(url.search)throw new RequestError(400,'INVALID_INPUT','目录检测不接受查询参数。');
+        rate('wps-directory-check',12);
+        const input=await bodyJSON(request,4096);
+        const {appId,companyId='',rootDepartmentId=''}=input;
+        if(Object.keys(input).some(k=>!['appId','companyId','rootDepartmentId'].includes(k))||
+          !validDirectoryCheckIds(appId,companyId,rootDepartmentId))
+          throw new RequestError(400,'INVALID_INPUT','请核对 WPS 应用、企业和部门 ID。');
+        const appSecret=wpsEnv.WENSHU_WPS_APP_SECRET;
+        if(!appSecret||appId!==wpsEnv.WENSHU_WPS_APP_ID)
+          throw new RequestError(409,'WPS_APP_UNAVAILABLE','运行中的服务没有此应用的密钥。请填写密钥后检测，或在保存配置并重启服务后重试。');
+        const disconnected=new AbortController();
+        const cancel=()=>disconnected.abort();
+        response.once('close',cancel);
+        try{
+          const signal=AbortSignal.any([stopDepartmentReads.signal,disconnected.signal]);
+          return json(response,200,await wpsDirectoryCheck({appId,appSecret,companyId,rootDepartmentId,signal}));
+        }finally{response.off('close',cancel);}
+      }
+      if(pathname==='/api/local-admin/mcp-grants'||pathname==='/api/local-admin/mcp-grants/revoke'){
+        if(!isLocalMonitorAuthorized(request))throw new RequestError(404,'NOT_FOUND','找不到此接口');
+        if(request.method==='GET'&&pathname.endsWith('/mcp-grants'))return json(response,200,mcpLogin.list());
+        if(request.method==='POST'&&pathname.endsWith('/revoke')){
+          const {projectId,id}=await bodyJSON(request,1024);
+          if(typeof projectId!=='string'||!ID.test(projectId))throw new RequestError(400,'INVALID_INPUT','无效工程编号。');
+          return json(response,200,await mcpLogin.revoke(projectId,id));
+        }
+        throw new RequestError(405,'METHOD_NOT_ALLOWED','此请求方法不受支持');
+      }
       const renderingRoute = renderingPlugins.routes.get(pathname);
       if (renderingRoute) return renderingRoute(request, response, url, allowLargeBody);
       if (await pluginCatalogRoutes(request, response, pathname.replace(/^\/api\/v1\//, '/api/'))) return;
@@ -2726,6 +2882,11 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       if (buttonDelays) return smartButtonDelayRoute(request, response, buttonDelays[1], buttonDelays[2]);
       const enterpriseTemplates = /^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/smart-field-templates\/enterprise(?:\/(unshare))?$/.exec(pathname);
       if (enterpriseTemplates) return enterpriseFieldTemplateRoute(request, response, enterpriseTemplates[1], enterpriseTemplates[2]);
+      const localAccess=/^\/api\/local-admin\/wps-projects(?:\/([A-Za-z_][A-Za-z0-9_-]{0,63})(\/directory)?)?$/.exec(pathname);
+      if(localAccess){
+        if(!isLocalMonitorAuthorized(request))throw new RequestError(404,'NOT_FOUND','找不到此接口');
+        return manageWpsAccess(request,response,localAccess[1],localAccess[2],url.searchParams);
+      }
       const enterpriseContactsMatch = /^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/wps-enterprise-contacts$/.exec(pathname);
       if (enterpriseContactsMatch) return wpsEnterpriseContactsRoute(request, response, enterpriseContactsMatch[1], url.searchParams);
       const partnerContactsMatch = /^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/wps-partner-contacts$/.exec(pathname);
@@ -2808,7 +2969,9 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
             if (sessions.size >= 10000) throw new RequestError(503, 'SERVER_BUSY', '当前会话已满，请稍后再试');
             const policy = await credentials(body,null,request);
             try {
-              const record = await restoreValidatedBackup({ backup, storage, media, ...policy, name, projectExists: id => rooms.has(id) });
+              const saving=restoreValidatedBackup({ backup, storage, media, ...policy, name, projectExists: id => rooms.has(id) });
+              activity?.track(saving,'导入项目',{name},request,body.accessMode==='wps'?{wpsIdentity:wps.current(request,false)?.identity}:{nickname:body.nickname??'访客'});
+              const record=await saving;
               console.info('项目已导入', JSON.stringify({ projectId: record.project.id, name: record.project.name }));
               return record;
             } catch (error) {
@@ -2852,7 +3015,11 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         const record = { version: 1, project, ...policy, accessRevision: 0, appliedOperations: [], dedupeFloorRevision: 0 };
         const notifications = initialSmartNotifications(record, notificationTime());
         if (notifications) record.smartNotifications = notifications;
-        try { await storage.save(record); }
+        try {
+          const saving=storage.save(record);
+          activity?.track(saving,'创建项目',project,request,nickname?{nickname}:{wpsIdentity:wps.current(request,false)?.identity});
+          await saving;
+        }
         catch { throw new RequestError(503, 'STORAGE_ERROR', '无法保存新项目，请检查数据目录和磁盘空间'); }
         rooms.set(id, { record, clients: new Map(), queue: Promise.resolve(), queued: 0, storageError: false });
         return json(response, 201, { project:responseProject, ...issueSession(id, nickname, 'editor', request, response) });
@@ -2860,7 +3027,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const accessMatch = pathname.match(/^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/access$/);
       if (accessMatch) {
         const id = accessMatch[1];
-        if (request.method === 'GET') {const member=request.headers.authorization?bearerSession(request,id):null;return json(response,200,{projectId:id,access:member?sessionAccess(getRoom(id).record,member,true):projectAccess(getRoom(id).record)});}
+        if (request.method === 'GET') {const member=request.headers.authorization?bearerSession(request,id):null;return json(response,200,{projectId:id,access:member?sessionAccess(getRoom(id).record,member):projectAccess(getRoom(id).record)});}
         if (request.method === 'PUT') {
           const session = bearerSession(request, id);
           requireEditor(session);
@@ -2904,6 +3071,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const profileMatch = pathname.match(/^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/nickname$/);
       if (profileMatch && request.method === 'PUT') {
         const id = profileMatch[1], session = bearerSession(request,id);
+        if (session.mcpGrantId)throw new RequestError(403,'MANAGED_IDENTITY','MCP 署名来自授权账号。');
         if (session.authProvider === 'wps') throw new RequestError(403,'MANAGED_IDENTITY','当前昵称由 WPS 账号提供。');
         const nickname = inputString((await bodyJSON(request))?.nickname, '昵称', 48);
         if (/[\x00-\x1f\x7f]/.test(nickname)) throw new RequestError(400,'INVALID_INPUT','昵称含有不可用字符。');
@@ -2932,6 +3100,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
             if(room.storageError)throw new RequestError(503,'STORAGE_ERROR','项目存储出现错误，请检查后重试');
             return projectMediaIds(getRoom(id).record.project);
           }),()=>new RequestError(429,'RATE_LIMITED','项目有较多待保存操作，请稍后重试'));
+          activity?.track(work,'清理附件',room.record.project,request,session);
           return json(response,200,await work);
         }
         if (assetId && ['GET', 'HEAD'].includes(request.method)) {
@@ -2943,7 +3112,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         if (assetId && request.method === 'PUT') {
           const authenticate = () => requireEditor(sessionFor(session.token,id,session.clientId));
           return json(response,200,await replaceProjectAsset(id,assetId,request,allowLargeBody,
-            {id:session.clientId,nickname:session.nickname},authenticate));
+            {id:session.clientId,nickname:session.nickname,audit:mcpActor(session,request)},authenticate));
         }
         if (!assetId && request.method === 'GET') { const assets = await media.list(id); sessionFor(session.token, id); return json(response, 200, { assets }); }
         if (!assetId && request.method === 'POST') {
@@ -2954,7 +3123,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
             throw new RequestError(400, 'INVALID_UPLOAD_KEY', '上传标识必须是 1–128 位字母、数字、下划线或连字符');
           }
           const uploadId = requestId === undefined ? undefined : 'a_' + createHash('sha256')
-            .update(JSON.stringify(['asset-upload', id, session.token, requestId])).digest('hex').slice(0, 32);
+            .update(JSON.stringify(['asset-upload', id, session.mcpGrantId??session.token, requestId])).digest('hex').slice(0, 32);
           let name = url.searchParams.get('name');
           if (url.pathname.startsWith('/api/v1/')) {
             if (name === null && request.headers['x-file-name'] !== undefined) {
@@ -2987,6 +3156,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
             return publish();
           }, () => new RequestError(429, 'RATE_LIMITED', '项目有较多待保存操作，请稍后重试上传'));
           const upload = media.upload(id, name, request, materialUpload, contentId, commit);
+          activity?.track(upload,'上传附件',room.record.project,request,session);
           (room.uploads ??= new Set()).add(upload);
           try {
             const asset = await upload;
@@ -3044,6 +3214,11 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const etag = 'W/"'+[info.ino,info.size,info.mtimeMs,info.ctimeMs].join('-')+'"';
       response.setHeader('ETag',etag);
       response.setHeader('Cache-Control','no-cache');
+      if(path.basename(actualFile).toLowerCase()==='mcp-login.html'){
+        response.setHeader('Cache-Control','no-store');
+        response.setHeader('X-Frame-Options','DENY');
+        response.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'");
+      }
       if (decoded === '/dwg-attachment-worker.js') {
         response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'");
       }
@@ -3067,6 +3242,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       response.setHeader('Connection', 'close');
       response.once('finish', () => request.destroy());
       const message = '接收请求内容超时，请检查连接后重试。';
+      activity?.error(request,{status:408,code:'REQUEST_BODY_TIMEOUT'});
       json(response, 408, { code:'REQUEST_BODY_TIMEOUT', error:message, message });
     });
     const allowLargeBody = maximumBytes => {
@@ -3075,6 +3251,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       return windowMs;
     };
     const task = route(request, response, allowLargeBody).catch(error => {
+      activity?.error(request,error);
       request.resume();
       const status = error.status || 500;
       const message = error.status ? error.message : '服务器无法处理此请求，请检查本地服务';
@@ -3121,6 +3298,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }, 5000);
     authTimer.unref();
     socket.on('message', async (buffer, binary) => {
+      if(socket.activity)socket.activity.lastSeen=Date.now();
       let message;
       try {
         if (closing) throw new RequestError(503, 'SERVER_CLOSING', '服务正在停止');
@@ -3143,6 +3321,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
             throw new RequestError(401, 'AUTH_REQUIRED', '请提供完整的项目会话和客户端 ID');
           }
           const session = sessionFor(message.token, message.projectId, message.clientId);
+          if(session.mcpGrantId)throw new RequestError(403,'MCP_CONTENT_ONLY','本机 MCP 会话仅限工程接口使用。');
           authenticating=true;
           let room;
           try { room=await openRoom(session.projectId); }
@@ -3155,6 +3334,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           const occupied=new Set([...room.clients.values()].map(client=>client.peer.color));
           if(occupied.has(session.color))session.color=PEER_COLORS.find(c=>!occupied.has(c))||session.color;
           socket.peer = { clientId: session.clientId, nickname: session.nickname, role: session.role, color: session.color, docId: room.record.project.documents[0].id, pageId: null, blockId: null, cursor: null, selection: [] };
+          socket.activity=activity?.visit(session,null,'web');
+          activity?.log('连接项目','web',session);
           room.clients.set(session.clientId, socket);
           if (old && old !== socket) {
             errorMessage(old, new RequestError(401, 'AUTH_REPLACED', '此会话已在另一个连接中打开'));
@@ -3185,18 +3366,45 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       clearTimeout(authTimer);
       if (socket.session) {
         const room = rooms.get(socket.session.projectId);
+        activity?.log('断开连接','web',socket.session);
         clearTimeout(socket.peerCatchup);
         if (room?.clients.get(socket.session.clientId) === socket) { room.clients.delete(socket.session.clientId); publishPeers(room); }
       }
     });
   });
 
+  async function refreshWpsGroupSession(session){
+    const room=rooms.get(session.projectId),policy=room?.record.wpsAccess;
+    if(!policy?.groups?.length||wpsRole(policy,session.wpsIdentity))return;
+    const principal=session.mcpGrantId?{identity:session.wpsIdentity}:wps.get(session.wpsSessionId);
+    if(principal){
+      try{await accessDirectory.prepare(policy,principal.identity,{renew:true});}
+      catch{} // Failed checks invalidate the cached membership. Recheck the role below.
+    }
+    if(sessions.get(session.token)!==session)return;
+    try{sessionFor(session.token,session.projectId,session.clientId);return;}catch{}
+    sessions.delete(session.token);
+    const socket=room.clients.get(session.clientId);
+    if(socket?.session===session){
+      errorMessage(socket,new RequestError(401,'AUTH_REQUIRED','WPS 用户组权限已改变或无法确认，请重新加入。'));
+      socket.close(4001,'Group authorization changed');
+    }
+    for(const [ticket,entry] of exportTickets)if(entry.sessionToken===session.token){
+      exportTickets.delete(ticket);
+      await entry.backup.cleanup().catch(()=>{});
+    }
+  }
+
   const heartbeat = setInterval(() => {
     wps.prune().catch(()=>{});
     rates.prune();
+    mcpLogin.prune();
     pruneExportTickets().catch(() => {});
     imports.prune().catch(() => {});
-    for (const [token, session] of sessions) if (session.expiresAt <= Date.now()) sessions.delete(token);
+    for (const [token, session] of sessions) {
+      if (session.expiresAt <= Date.now()) sessions.delete(token);
+      else if(session.authProvider==='wps')void refreshWpsGroupSession(session).catch(()=>{});
+    }
     for (const [key, receipt] of deletionReceipts) if (receipt.expiresAt <= Date.now()) deletionReceipts.delete(key);
     for (const socket of wss.clients) {
       if (socket.session && socket.session.expiresAt <= Date.now()) {

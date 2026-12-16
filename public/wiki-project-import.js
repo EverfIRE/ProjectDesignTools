@@ -36,7 +36,7 @@ export function createProjectImportWizard({controller,getNickname=()=>'',onOpen=
   }else if(phase==='ready'){
    const s=value.summary;fields.name??=s.name;fields.nickname??=getNickname();fields.accessMode??='protected';
    root().innerHTML=`${summaryHtml(s)}<p class="hint-note">恢复为新的服务器工程，并选择访问方式。现有项目保留。</p><form id="project-import-form"><div class="field-grid"><label class="field"><span>新项目名称</span><input name="name" required maxlength="120" value="${esc(fields.name)}"></label><label class="field"><span>你的昵称</span><input name="nickname" required maxlength="48" autocomplete="nickname" value="${esc(fields.nickname)}"></label></div>${projectAccessFields({accessMode:fields.accessMode,confirmPassword:true})}<div id="project-import-error" class="form-error" role="alert">${esc(error)}</div><div class="modal-actions"><button type="button" class="button quiet" data-import-cancel>重新选择备份</button><button type="submit" class="button primary">导入为服务器工程 ${icon('arrow',14)}</button></div></form>`;
-   for(const name of ['password','confirmPassword','readerPassword','wpsMembers'])if(fields[name])$('#project-import-form').elements[name].value=fields[name];
+   for(const name of ['password','confirmPassword','readerPassword'])if(fields[name])$('#project-import-form').elements[name].value=fields[name];
    accessBinding=bindProjectAccessFields($('#project-import-form'),{session});
   }else if(phase==='committing'){
    root().innerHTML=`<div class="project-import-state" role="status"><span class="spin"></span><h3>正在恢复项目…</h3><p>完成后可在此打开新项目。</p></div><div class="modal-actions"><button class="button quiet" type="button" data-import-close>关闭窗口</button></div>`;

@@ -2,6 +2,8 @@
 const byId=id=>document.getElementById(id);
 const set=(id,value)=>{byId(id).textContent=value??'—';};
 const icons={
+  shield:'M12 2l9 4v6q-1 7-9 10-8-3-9-10V6zM8 12l3 3 5-6',
+  key:'M14 13a6 6 0 1 0-3-3l-9 9v3h4l2-2v-2h2zM17 7h.1',
   network:'M9 2h6v6H9zM12 8v4M5 16v-4h14v4M2 16h6v6H2zM16 16h6v6h-6z',
   grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   sliders:'M3 6h5m4 0h9M3 18h9m4 0h5M8 3h4v6H8zM12 15h4v6h-4z',
@@ -24,7 +26,7 @@ for(const mark of document.querySelectorAll('[data-icon]')){
 const config=byId('config'),field=name=>config.elements.namedItem(name);
 const controls=document.querySelectorAll('[data-control]');
 const labels={running:'运行中',stopped:'已停止',missing:'未安装',starting:'正在启动',stopping:'正在停止',unknown:'状态未知'};
-const time=value=>new Date(value).toLocaleTimeString('zh-CN',{hour12:false});
+const time=value=>new Date(value).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
 function notice(message,error=false) {
   set('notice',message);byId('notice').hidden=!message;byId('notice').classList.toggle('error',error);
 }
@@ -119,6 +121,7 @@ function showLogs(){
 }
 byId('log-search').oninput=showLogs;
 function buttons(){
+  management.buttons();
   const state=snapshot?.state,locked=busy||snapshot?.busy||!['running','stopped'].includes(state);
   for(const b of controls){
     b.hidden=b.dataset.control==='Start'?state!=='stopped':state==='stopped';
@@ -143,38 +146,60 @@ function populate(settings){
 }
 // The monitor itself connects via loopback. Only share an actual service
 // endpoint, using the bound HTTPS port unless the 443 alias really started.
-function showAddresses({settings, runtime, adapters=[]}){
-  const picker=byId('address-choice'), urls=new Map();
-  const host=runtime?.listenHost??settings?.host, port=runtime?.listenPort??settings?.port;
-  const localOnly=host==='127.0.0.1'||host==='::1';
-  const https=address=>new URL('https://'+address+':'+(runtime?.lanPorts?.https?443:port)).origin;
+function serviceEndpoints({settings,runtime,adapters=[],httpsAdapters=adapters}){
+  const host=(runtime?.listenHost??settings?.host??'').replace(/^::ffff:/i,'');
+  const port=runtime?.listenPort??settings?.port;
+  const localOnly=host==='::1'||host==='localhost'||host.startsWith('127.');
+  const candidates=httpsAdapters.filter(o=>['0.0.0.0','::',o.address].includes(host));
+  if(runtime?.listenHost&&!localOnly&&!candidates.length&&/^\d+\.\d+\.\d+\.\d+$/.test(host)&&
+    !/^(0\.|169\.254\.)/.test(host))candidates.push({address:host,label:'服务监听地址'});
+  const parse=value=>{try{return new URL(value);}catch{return null;}};
+  const direct=parse(runtime?.lanHttp?.url);
+  const configured=parse(runtime?.publicUrl||(!runtime&&settings?.enabled&&settings.domain?'https://'+settings.domain+':'+port:null));
+  const origin=configured?.protocol==='https:'&&!['localhost','[::1]','0.0.0.0','[::]'].includes(configured.hostname)&&
+      !configured.hostname.startsWith('127.')?configured.origin:null;
+  const https=(address,p=runtime?.lanPorts?.https?443:port)=>new URL('https://'+address+':'+p).origin;
+  return {localOnly,candidates,port,https,origin,direct};
+}
+function wpsOrigins(data){
+  if(!data.settings&&!data.runtime)return [];
+  const {localOnly,candidates,port,https,origin}=serviceEndpoints(data);
+  if(localOnly)return [https('localhost',port)];
+  const urls=candidates.map(o=>https(o.address,port));
+  if(data.runtime?.lanPorts?.https)urls.push(...candidates.map(o=>https(o.address)));
+  if(origin)urls.push(origin);
+  return [...new Set(urls)];
+}
+function showAddresses(data){
+  const {settings,runtime,adapters=[]}=data;
+  const picker=byId('address-choice'), urls=new Map(),other=new Set();
+  const {localOnly,candidates,port,https,origin,direct}=serviceEndpoints(data);
   if(runtime&&settings&&!localOnly){
-    const direct=runtime.lanHttp?.url;
-    const directAddress=direct&&URL.canParse(direct)?new URL(direct):null;
-    if(directAddress?.protocol==='http:'&&adapters.some(a=>a.address===directAddress.hostname))urls.set(direct,'同子网 HTTP（未加密）');
-    const origin=runtime.publicUrl, publicAddress=origin&&URL.canParse(origin)?new URL(origin):null;
-    if(publicAddress?.protocol==='https:'&&!['localhost','[::1]','0.0.0.0','[::]'].includes(publicAddress.hostname)&&!publicAddress.hostname.startsWith('127.'))
-      urls.set(origin,'服务地址');
-    for(const {address,label} of adapters){
-      if(host!=='0.0.0.0'&&host!=='::'&&host!==address)continue;
+    if(direct?.protocol==='http:'&&adapters.some(a=>a.address===direct.hostname)&&candidates.some(a=>a.address===direct.hostname))
+      urls.set(direct.origin,'同子网 HTTP（未加密）');
+    if(origin)urls.set(origin,'服务地址');
+    for(const {address,label} of candidates){
       const url=https(address);
-      if(!urls.has(url))urls.set(url,label);
+      if(!adapters.some(a=>a.address===address))other.add(url);
+      if(!urls.has(url))urls.set(url,label+(other.has(url)?'（仅 HTTPS 候选）':''));
     }
   }
   const signature=JSON.stringify([...urls]);
   if(picker.dataset.options!==signature){
+    const previous=picker.dataset.selected;
     picker.dataset.options=signature;
     picker.replaceChildren(...[...urls].map(([url,label])=>new Option(label+' · '+url,url)));
+    if(urls.has(previous))picker.value=previous;else delete picker.dataset.selected;
   }
   picker.hidden=urls.size<2;
   const url=picker.value;
-  set('address-kind',url?.startsWith('http://')?'同子网访问地址（未加密）':'局域网访问地址');
+  set('address-kind',url?.startsWith('http://')?'同子网访问地址（未加密）':other.has(url)?'HTTPS 候选地址（请验证可达性）':'局域网访问地址');
   set('url',url||(!runtime?'服务运行状态未确认':localOnly?'仅允许本机访问':'未找到可用的局域网网卡'));
   byId('copy').disabled=!url;
   byId('visit').hidden=!runtime||!settings;
-  if(!byId('visit').hidden)byId('visit').href=localAccessUrl(settings,url||https('127.0.0.1'));
+  if(!byId('visit').hidden)byId('visit').href=localAccessUrl({...settings,port},url||https('127.0.0.1'));
 }
-byId('address-choice').onchange=()=>showAddresses(snapshot);
+byId('address-choice').onchange=function(){this.dataset.selected=this.value;showAddresses(snapshot);};
 function render(data){
   snapshot=data;
   byId('shell').hidden=false;byId('login').hidden=true;
@@ -199,9 +224,10 @@ function render(data){
     (r.lanHttp.standardError?'80 端口不可用，请保留链接中的备用端口。':'')+'请分享完整的 http:// 链接。无需安装客户端，传输未加密。';
   set('lan-ip-status',hint);
   if(!dirty)populate(s);
-  buttons();sample(r);showLogs();
+  buttons();sample(r);showLogs();management.render();
 }
 function logout(message=''){
+  management.reset();
   lanPlan=null;lanRevision++;
   key='';sessionStorage.removeItem('admin-key');byId('shell').hidden=true;byId('login').hidden=false;
   snapshot=null;base=null;dirty=false;samples=[];last=null;set('login-error',message);notice('');
@@ -252,6 +278,7 @@ for(const b of document.querySelectorAll('[data-tab],[data-go]'))b.onclick=()=>{
   }
   window.scrollTo(0,0);draw();
   if(id==='lan')void refreshLan();
+  management.show(id);
 };
 let lanPlan=null,lanRevision=0;
 function localAccessUrl(settings,url){
@@ -353,6 +380,13 @@ config.onsubmit=e=>{
   if(JSON.stringify(base)===JSON.stringify(values)){populate(base);notice('配置没有变化。');return;}
   operate('configure',values);
 };
-if(key)refresh();else logout();
-setInterval(()=>{if(!document.hidden)refresh();},4000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+const management=typeof createManagement==='function'&&typeof wpsPicker!=='undefined'?createManagement():null;
+if(!management){
+  byId('login').hidden=false;
+  for(const el of byId('login-form').elements)el.disabled=true;
+  set('login-error','管理组件未加载。请关闭旧管理页，从新版部署目录重新运行 manage-server.ps1，并检查解压是否完整。');
+}else{
+  if(key)refresh();else logout();
+  setInterval(()=>{if(!document.hidden)refresh();},4000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+}

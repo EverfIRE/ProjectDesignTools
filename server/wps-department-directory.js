@@ -11,7 +11,6 @@ const contactsPageSize = 50;
 const maxPages = 10;
 const maxDirectoryBytes = 512 * 1024;
 const maxTokenBytes = 16 * 1024;
-const requestSpacingMs = 105;
 export const WPS_PERSON_INFO_BATCH_LIMIT = 40;
 const personParts = new Set(Object.keys(SMART_PERSON_INFO_PARTS));
 const controls = /[\u0000-\u001f\u007f-\u009f]/;
@@ -31,6 +30,56 @@ class WpsDirectoryError extends Error {
 const unavailable = () => new WpsDirectoryError('WPS_DIRECTORY_UNAVAILABLE', 'WPS 部门目录未连接');
 const aborted = () => new WpsDirectoryError('WPS_DIRECTORY_ABORTED', '已取消读取 WPS 部门目录');
 const partnerForbidden = () => new WpsDirectoryError('WPS_DIRECTORY_FORBIDDEN', '当前账号没有此企业的 WPS 关联组织通讯录访问权限');
+const accessForbidden = () => new WpsDirectoryError('WPS_DIRECTORY_FORBIDDEN', 'WPS 账号或应用没有此目录的访问权限');
+
+// Only these local templates can reach the administrator. WPS errors may include
+// a raw request, trace, token or personal data, even in the "message" field.
+class DirectoryDiagnostic extends WpsDirectoryError {
+  constructor(message, denied = false) {
+    super(denied ? 'WPS_DIRECTORY_FORBIDDEN' : 'WPS_DIRECTORY_UNAVAILABLE', message);
+  }
+}
+export const directoryAdminMessage = error => error instanceof DirectoryDiagnostic ? error.message : undefined;
+
+function directoryFailure(path, status, data) {
+  const isGroup = path.startsWith('/v7/groups');
+  const isPrincipal = path === '/v7/service_principals/current';
+  const code = Number.isInteger(data?.code) && /^[45]\d{8}$/.test(data.code) ? '（WPS ' + data.code + '）' : '';
+  const deniedScope = [data?.message, data?.msg].some(value => typeof value === 'string' && /\binvalid_scope\b/i.test(value));
+  if (status === 429) return new DirectoryDiagnostic('WPS 请求过于频繁，请稍后重试。');
+  if (status === 403 || deniedScope) {
+    if (isPrincipal) return new DirectoryDiagnostic('WPS 拒绝读取服务主体，请核对企业应用的授权和启用状态。' + code, true);
+    const scope = isGroup ? 'kso.group.read' : 'kso.contact.read';
+    const reason = deniedScope ? '应用授权 ' + scope + ' 未生效，请确认已发布版本包含该权限并已通过企业审核。'
+      : 'WPS 拒绝访问，请检查应用授权 ' + scope + (isGroup ? ' 和用户组可见范围。' : ' 和通讯录数据范围。');
+    return new DirectoryDiagnostic(reason + code, true);
+  }
+  if (path.startsWith('/v7/depts/') && (status === 404 || status === 400)) {
+    return new DirectoryDiagnostic('WPS 无法查询此部门，请核对部门 ID、大小写和应用可见范围。' + code);
+  }
+  return new DirectoryDiagnostic('WPS 目录接口未正常返回，请稍后重试。' + code);
+}
+
+export function validDirectoryCheckIds(appId, companyId, rootDepartmentId) {
+  return typeof appId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(appId)
+    && (companyId === '' || text(companyId, 256) && companyId === companyId.trim())
+    && (rootDepartmentId === '' || pathId(rootDepartmentId) && rootDepartmentId !== '0');
+}
+
+function requestThrottle(spacingMs) {
+  let nextAt = 0;
+  return async signal => {
+    for (;;) {
+      signal.throwIfAborted();
+      const current = performance.now();
+      if (current >= nextAt) {
+        nextAt = current + spacingMs;
+        return;
+      }
+      await delay(Math.ceil(nextAt - current), undefined, { signal });
+    }
+  };
+}
 
 async function bounded(work, timeoutMs, callerSignal) {
   if (callerSignal?.aborted) throw aborted();
@@ -42,7 +91,7 @@ async function bounded(work, timeoutMs, callerSignal) {
     signal.addEventListener('abort', onAbort, { once: true });
   });
   callerSignal?.addEventListener('abort', stop, { once: true });
-  const timer = setTimeout(() => controller.abort(unavailable()), timeoutMs);
+  const timer = setTimeout(() => controller.abort(new DirectoryDiagnostic('读取 WPS 目录超时，请检查网络后重试。')), timeoutMs);
   try { return await Promise.race([Promise.resolve().then(() => work(signal)), cancelled]); }
   finally {
     clearTimeout(timer);
@@ -106,6 +155,25 @@ function parseContact(value) {
   return { userId: value.user_id, departmentId: value.dept_id, name: info.user_name.trim(), ...(avatarUrl ? { avatarUrl } : {}) };
 }
 
+function parseAccessGroup(value, companyId) {
+  if (!object(value)) throw unavailable();
+  if (value.company_id !== companyId || value.source !== 'default' || value.status !== 'enable') return;
+  if (!pathId(value.id) || value.id === '0' || !text(value.name, 128)) throw unavailable();
+  const avatarUrl = normalizeWpsAvatarUrl(value.avatar);
+  const memberCount = value.member_total;
+  return { id:value.id, name:value.name.trim(), ...(avatarUrl ? { avatarUrl } : {}),
+    ...(Number.isSafeInteger(memberCount) && memberCount >= 0 ? { memberCount } : {}) };
+}
+
+function parseAccessGroupUser(value, groupId, companyId) {
+  if (!object(value) || value.group_id !== groupId) throw unavailable();
+  const info = value.user_info;
+  if (value.item_type !== 'normal' || !info || info.company_id !== companyId || info.status !== 'active') return;
+  if (!pathId(info.id) || info.id === '0' || info.id !== value.item_id || !text(info.user_name, 128)) throw unavailable();
+  const avatarUrl = normalizeWpsAvatarUrl(info.avatar);
+  return { id:info.id, name:info.user_name.trim(), ...(avatarUrl ? { avatarUrl } : {}) };
+}
+
 function parsePartner(value) {
   if (!object(value) || !partnerPathId(value.id) || !['active', 'deleted', 'disabled'].includes(value.company_status)) throw unavailable();
   if (value.company_status !== 'active') return undefined;
@@ -118,35 +186,13 @@ function parsePartnerDepartment(value) {
   return { id: value.dept_id, name: value.dept_name.trim() };
 }
 
-/** One self-built application and one explicitly authorised enterprise. */
-export function createWpsDepartmentDirectory({
-  appId, appSecret, companyId, rootDepartmentId, readEnterpriseMailbox = false,
-  fetchImpl = globalThis.fetch, timeoutMs = 10000, now = Date.now,
-} = {}) {
-  if (!text(appId, 128) || !/^[A-Za-z0-9_-]+$/.test(appId) || !text(appSecret, 2048) || !text(companyId, 256)
-    || !pathId(rootDepartmentId) || rootDepartmentId === '0' || typeof readEnterpriseMailbox !== 'boolean'
-    || typeof fetchImpl !== 'function' || typeof now !== 'function'
-    || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) {
-    throw new WpsDirectoryError('WPS_DIRECTORY_CONFIG_INVALID', 'WPS 部门目录配置无效');
-  }
-  const belongsToEnterprise = identity => object(identity) && identity.appId === appId && identity.companyId === companyId && text(identity.userId, 256);
-  const scopedId = id => `wps-dept:${createHash('sha256').update(JSON.stringify([appId, companyId, id])).digest('hex')}`;
+function createDirectoryClient({ appId, appSecret, fetchImpl, timeoutMs, now = Date.now, tokenSignal }) {
   let credential, tokenRequest;
-  let nextRequestAt = 0;
+  // Application access to /groups has a 10/s enterprise limit and a 500/s user-scoped limit.
+  const directoryThrottle = requestThrottle(105);
+  const membershipThrottle = requestThrottle(5);
 
-  async function waitForRequestSlot(signal) {
-    for (;;) {
-      signal.throwIfAborted();
-      const current = performance.now();
-      if (current >= nextRequestAt) {
-        nextRequestAt = current + requestSpacingMs;
-        return;
-      }
-      await delay(Math.ceil(nextRequestAt - current), undefined, { signal });
-    }
-  }
-
-  async function request(path, init, signal, limit, { signed = false, optional = false, partnerDirectory = false } = {}) {
+  async function request(path, init, signal, limit, { signed = false, optional = false, forbidden } = {}) {
     signal.throwIfAborted();
     let response;
     try {
@@ -154,7 +200,16 @@ export function createWpsDepartmentDirectory({
       signal.throwIfAborted();
       if (!(response instanceof Response) || response.redirected) throw unavailable();
       if (signed && response.status === 401) throw tokenRejected;
-      if (partnerDirectory && response.status === 403) throw partnerForbidden();
+      if (!signed && [400, 401, 403].includes(response.status)) {
+        throw new DirectoryDiagnostic('WPS 拒绝应用凭据，请核对应用 ID、密钥和应用状态。');
+      }
+      if (forbidden === accessForbidden) {
+        const data = await readJson(response, response.ok ? limit : maxTokenBytes, signal).catch(() => null);
+        signal.throwIfAborted();
+        if (response.status !== 200 || data?.code !== 0) throw directoryFailure(path, response.status, data);
+        return data;
+      }
+      if (forbidden && response.status === 403) throw forbidden();
       if (optional && (response.status === 403 || response.status === 404)) return null;
       if (response.status !== 200) throw unavailable();
       return await readJson(response, limit, signal);
@@ -177,29 +232,134 @@ export function createWpsDepartmentDirectory({
       const milliseconds = seconds * 1000;
       credential = { bearer, expiresAt: now() + milliseconds - Math.min(30000, milliseconds / 10) };
       return credential;
-    }, timeoutMs).finally(() => { tokenRequest = undefined; });
+    }, timeoutMs, tokenSignal).finally(() => { tokenRequest = undefined; });
     return tokenRequest;
   }
 
-  async function signedRequest(path, signal, { body = '', optional = false, partnerDirectory = false } = {}) {
+  async function signedRequest(path, signal, { body = '', optional = false, forbidden, throttle = directoryThrottle } = {}) {
     const method = body ? 'POST' : 'GET';
     for (let attempt = 0; attempt < 2; attempt++) {
       signal.throwIfAborted();
       const access = await appToken();
-      await waitForRequestSlot(signal);
+      await throttle(signal);
       const ksoDate = new Date(now()).toUTCString(), contentType = 'application/json';
       try {
         return await request(path, { method, ...(body ? { body } : {}), headers: {
           accept: contentType, 'content-type': contentType, authorization: `Bearer ${access.bearer}`,
           'x-kso-date': ksoDate, 'x-kso-authorization': kso1Signature({ appId, appSecret, method, requestUri: path, contentType, ksoDate, body }),
-        } }, signal, maxDirectoryBytes, { signed: true, optional, partnerDirectory });
+        } }, signal, maxDirectoryBytes, { signed: true, optional, forbidden });
       } catch (error) {
         if (error !== tokenRejected) throw error;
         if (credential === access) credential = undefined;
       }
     }
-    throw unavailable();
+    throw new DirectoryDiagnostic('WPS 未接受新获取的应用令牌，请核对应用配置和服务器时间。');
   }
+
+  const safeField = value => !value.includes(appSecret) && (!credential || !value.includes(credential.bearer));
+  return { appToken, signedRequest, directoryThrottle, membershipThrottle, safeField };
+}
+
+// A fresh application token on every run reflects newly approved permissions.
+// Never reuse a user's login or mutate the configured directory and its caches.
+export async function checkWpsDirectory({
+  appId, appSecret, companyId = '', rootDepartmentId = '', fetchImpl = globalThis.fetch, timeoutMs = 14000, signal,
+} = {}) {
+  const checks = [], result = { checks };
+  const report = (label, ok, message) => checks.push({ label, ok, message });
+  if (!validDirectoryCheckIds(appId, companyId, rootDepartmentId) || !text(appSecret, 2048)
+    || typeof fetchImpl !== 'function' || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) {
+    report('应用配置', false, '请核对 WPS 应用 ID、密钥、企业和部门 ID。');
+    return result;
+  }
+  try {
+    await bounded(async requestSignal => {
+      const { appToken, signedRequest, safeField } = createDirectoryClient({
+        appId, appSecret, fetchImpl, timeoutMs, tokenSignal: requestSignal,
+      });
+      const safeName = value => text(value, 128) && safeField(value) ? value.trim() : '';
+      const get = async path => {
+        const { data } = await signedRequest(path, requestSignal, { forbidden: accessForbidden });
+        if (!object(data)) throw unavailable();
+        return data;
+      };
+      async function check(label, test) {
+        requestSignal.throwIfAborted();
+        try {
+          const message = await test();
+          requestSignal.throwIfAborted();
+          report(label, true, message);
+          return true;
+        } catch (error) {
+          requestSignal.throwIfAborted();
+          report(label, false, directoryAdminMessage(error) || '未收到有效的 WPS 响应，请检查服务器网络和应用配置。');
+          return false;
+        }
+      }
+      if (!await check('应用凭据', async () => {
+        await appToken();
+        return '已获取应用令牌。';
+      })) return;
+      if (!await check('服务主体', async () => {
+        const data = await get('/v7/service_principals/current');
+        if (data.app_id !== appId || data.status !== 'active') {
+          throw new DirectoryDiagnostic('WPS 返回的应用 ID 不匹配或服务主体未启用，请核对企业安装的应用。');
+        }
+        if (!text(data.company_id, 256) || data.company_id !== data.company_id.trim() || !safeField(data.company_id)) throw unavailable();
+        result.company = { id: data.company_id, name: '' };
+        return '应用已启用，已识别所属企业。';
+      })) return;
+      if (companyId) {
+        const matches = companyId === result.company.id;
+        report('企业 ID', matches, matches ? '与应用所属企业一致。' : '与应用所属企业不一致，请核对大小写和易混字符，可使用下方的企业 ID。');
+      }
+      await check('企业信息', async () => {
+        const data = await get('/v7/companies/current');
+        if (data.id !== result.company.id) throw new DirectoryDiagnostic('WPS 返回的企业 ID 与服务主体不符，请核对应用配置。');
+        result.company.name = safeName(data.name);
+        return '可查询当前企业。';
+      });
+      await check('根部门', async () => {
+        const data = await get('/v7/depts/root');
+        if (!pathId(data.id) || data.id === '0' || !safeField(data.id) || data.parent_id !== undefined && data.parent_id !== '0') throw unavailable();
+        result.root = { id: data.id, name: safeName(data.name) };
+        return rootDepartmentId && rootDepartmentId !== data.id
+          ? '所填 ID 与企业根部门不同，下方按所填部门检测。' : '已获取企业根部门。';
+      });
+      const list = (label, path) => check(label, async () => {
+        const { items } = await get(path);
+        if (!Array.isArray(items) || items.length > 1) throw unavailable();
+        return items.length ? '可读取列表。' : '接口可访问，当前范围内未返回条目。';
+      });
+      const department = rootDepartmentId || result.root?.id;
+      if (department) {
+        const path = '/v7/depts/' + encodeURIComponent(department);
+        await list('下级部门', path + '/children?recursive=false&page_size=1');
+        await list('部门人员', path + '/members?status=active&recursive=false&with_user_detail=true&page_size=1');
+      }
+      await list('用户组', '/v7/groups?source=default&status=enable&page_size=1');
+    }, timeoutMs, signal);
+  } catch (error) {
+    report('目录检测', false, directoryAdminMessage(error) || (signal?.aborted ? '检测已取消。' : '检测未完成，请稍后重试。'));
+  }
+  return result;
+}
+
+/** One self-built application and one explicitly authorised enterprise. */
+export function createWpsDepartmentDirectory({
+  appId, appSecret, companyId, rootDepartmentId, readEnterpriseMailbox = false,
+  fetchImpl = globalThis.fetch, timeoutMs = 10000, now = Date.now,
+} = {}) {
+  if (!text(appId, 128) || !/^[A-Za-z0-9_-]+$/.test(appId) || !text(appSecret, 2048) || !text(companyId, 256)
+    || !pathId(rootDepartmentId) || rootDepartmentId === '0' || typeof readEnterpriseMailbox !== 'boolean'
+    || typeof fetchImpl !== 'function' || typeof now !== 'function'
+    || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) {
+    throw new WpsDirectoryError('WPS_DIRECTORY_CONFIG_INVALID', 'WPS 部门目录配置无效');
+  }
+  const belongsToEnterprise = identity => object(identity) && identity.appId === appId && identity.companyId === companyId && text(identity.userId, 256);
+  const scopedId = id => `wps-dept:${createHash('sha256').update(JSON.stringify([appId, companyId, id])).digest('hex')}`;
+  const { signedRequest, directoryThrottle, membershipThrottle } =
+    createDirectoryClient({ appId, appSecret, fetchImpl, timeoutMs, now });
 
   async function readCatalogue(signal) {
     const departments = new Map(), cursors = new Set();
@@ -280,16 +440,18 @@ export function createWpsDepartmentDirectory({
     }
   }
 
-  async function readPartnerPage({ identity, cursor, signal }, path, collection, output, parse) {
-    if (!belongsToEnterprise(identity)) throw partnerForbidden();
+  async function readPage({ identity, cursor, signal }, path, {
+    collection = 'items', output = 'items', parse, forbidden, params = {}, throttle,
+  }) {
+    if (!belongsToEnterprise(identity)) throw forbidden();
     if (cursor !== undefined && !text(cursor, 256)) {
       throw new WpsDirectoryError('WPS_DIRECTORY_CURSOR_INVALID', 'WPS 通讯录分页标记无效');
     }
-    const query = new URLSearchParams({ page_size: String(contactsPageSize) });
+    const query = new URLSearchParams({ ...params, page_size: String(contactsPageSize) });
     if (cursor !== undefined) query.set('page_token', cursor);
     try {
       return await bounded(async requestSignal => {
-        const upstream = await signedRequest(`${path}?${query}`, requestSignal, { partnerDirectory: true });
+        const upstream = await signedRequest(`${path}?${query}`, requestSignal, { forbidden, throttle });
         const data = directoryData(upstream, contactsPageSize, collection);
         const next = data.next_page_token;
         if (next !== undefined && next !== '' && (!text(next, 256) || next === cursor)) throw unavailable();
@@ -301,12 +463,59 @@ export function createWpsDepartmentDirectory({
         return { [output]: [...results.values()], ...(next ? { nextCursor: next } : {}) };
       }, timeoutMs, signal);
     } catch (error) {
-      if (error instanceof WpsDirectoryError && ['WPS_DIRECTORY_ABORTED', 'WPS_DIRECTORY_FORBIDDEN'].includes(error.code)) throw error;
+      if (error instanceof DirectoryDiagnostic || error instanceof WpsDirectoryError && ['WPS_DIRECTORY_ABORTED', 'WPS_DIRECTORY_FORBIDDEN'].includes(error.code)) throw error;
       throw unavailable();
     }
   }
 
+  // Raw WPS IDs are only for the owner's access editor and server-side membership checks.
+  // The route binds each parent and cursor to the requesting project session.
+  async function listAccessDirectory({ identity, kind, parentId, cursor, signal } = {}) {
+    if (object(identity) && identity.appId === appId && text(identity.companyId, 256) && identity.companyId !== companyId) {
+      throw new DirectoryDiagnostic('工程所属企业与 WPS 配置的企业 ID 不一致。请在 WPS 配置中检测，核对大小写和易混字符。', true);
+    }
+    if (!belongsToEnterprise(identity) || !pathId(identity.userId) || identity.userId === '0'
+      || (parentId !== undefined && (!pathId(parentId) || parentId === '0'))) throw accessForbidden();
+    const page = (path, params, parse, throttle) =>
+      readPage({ identity, cursor, signal }, path, { params, parse, forbidden:accessForbidden, throttle });
+    if (kind === 'groups' || kind === 'myGroups') {
+      if (parentId !== undefined) throw accessForbidden();
+      const filter = kind === 'myGroups' ? { user_id:identity.userId, joined:'true' } : {};
+      return page('/v7/groups', { source:'default', status:'enable', ...filter }, value => parseAccessGroup(value, companyId),
+        kind === 'myGroups' ? membershipThrottle : directoryThrottle);
+    }
+    if (kind === 'groupUsers') {
+      if (parentId === undefined) throw accessForbidden();
+      return page(`/v7/groups/${encodeURIComponent(parentId)}/members`, { with_expand:'true', with_user_info:'true' },
+        value => parseAccessGroupUser(value, parentId, companyId));
+    }
+    const departmentId = parentId ?? rootDepartmentId;
+    const path = `/v7/depts/${encodeURIComponent(departmentId)}`;
+    if (kind === 'departments') {
+      return page(path + '/children', { recursive:'false' }, value => {
+        const { id, name } = parseDepartment(value);
+        if (!pathId(id) || id === '0' || id === departmentId || id === rootDepartmentId
+          || value.parent_id !== undefined && value.parent_id !== departmentId) throw unavailable();
+        return { id, name:name.trim() };
+      });
+    }
+    if (kind === 'users') {
+      return page(path + '/members', { status:'active', recursive:'false', with_user_detail:'true' }, value => {
+        const person = parseContact(value);
+        if (!person || person.departmentId !== departmentId
+          || value.user_info.company_id !== undefined && value.user_info.company_id !== companyId) return;
+        const { userId:id, name, avatarUrl } = person;
+        return { id, name, ...(avatarUrl ? { avatarUrl } : {}) };
+      });
+    }
+    throw accessForbidden();
+  }
+
   // The application route must bind partner, department, and cursor handles to its own authenticated scope.
+  function readPartnerPage(options, path, collection, output, parse) {
+    return readPage(options, path, { collection, output, parse, forbidden:partnerForbidden });
+  }
+
   function listPartners(options = {}) {
     return readPartnerPage(options, '/v7/partners', 'partners', 'partners', parsePartner);
   }
@@ -398,5 +607,5 @@ export function createWpsDepartmentDirectory({
     }
   }
 
-  return Object.freeze({ listDepartments, listContacts, listPartners, listPartnerDepartments, listPartnerContacts, readPersonInfo });
+  return Object.freeze({ listDepartments, listContacts, listAccessDirectory, listPartners, listPartnerDepartments, listPartnerContacts, readPersonInfo });
 }

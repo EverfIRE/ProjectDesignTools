@@ -48,7 +48,7 @@ export async function startLanAliases({server,host,origin,tlsOptions,attach,bind
 // Only the chosen private interface and its own IPv4 subnet participate.
 // Exact Host checks apply equally to HTTP and websocket upgrades.
 export function lanHttpPolicy(address,interfaces=networkInterfaces()){
-  const adapter=Object.values(interfaces).flat().find(o=>o.address===address&&o.family==='IPv4'&&!o.internal);
+  const adapter=Object.values(interfaces).flat().find(o=>o?.address===address&&(o.family==='IPv4'||o.family===4)&&!o.internal);
   const prefix=Number(adapter?.cidr?.split('/')[1]);
   if(!isLanIPv4(address)||!Number.isInteger(prefix)||prefix<1||prefix>32)throw Error('ADAPTER_MISSING');
   const subnet=new BlockList();

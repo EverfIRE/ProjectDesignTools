@@ -1,3 +1,4 @@
+import {fixtureGrants} from './wps-access-fixture.js';
 import http from 'node:http';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -27,14 +28,16 @@ export async function hostWpsApplication({configured=true,wpsDepartmentDirectory
  if(wpsCloudFiles)client.cloudFilesAuthorizationUrl=state=>`${authorityUrl}/authorize?state=${state}&flow=cloud-files`;
  if(wpsCloudDbsheet)client.cloudRelationsAuthorizationUrl=state=>`${authorityUrl}/authorize?state=${state}&flow=cloud-relations`;
  if(wpsCloudWiki)client.cloudWikiAuthorizationUrl=state=>`${authorityUrl}/authorize?state=${state}&flow=cloud-wiki`;
- try{application=await createApp({dataDir,wpsOAuthClient:configured?client:null,wpsDepartmentDirectory,wpsEnterpriseContacts,wpsPartnerContacts,wpsCloudFiles,wpsCloudDbsheet,wpsCloudRelationFiles,wpsCloudWiki,wpsMessageProvider,wpsMessageGroups,wpsCardCallback,automationNow,automationTickMs});}
+ const grants=fixtureGrants();
+ try{application=await createApp({...grants.options,dataDir,wpsOAuthClient:configured?client:null,wpsDepartmentDirectory,wpsEnterpriseContacts,wpsPartnerContacts,wpsCloudFiles,wpsCloudDbsheet,wpsCloudRelationFiles,wpsCloudWiki,wpsMessageProvider,wpsMessageGroups,wpsCardCallback,automationNow,automationTickMs});}
  catch(error){await new Promise(resolve=>authority.close(resolve));await rm(dataDir,{recursive:true,force:true});throw error;}
  const url=`http://127.0.0.1:${application.port}`;client.redirectUri=url+'/api/auth/wps/callback';
  const request=async(route,{body,token,cookie,method=body===undefined?'GET':'POST'}={})=>{
+  if(route==='/api/projects')body=grants.seed(body);
   const response=await fetch(url+route,{method,redirect:'manual',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`} : {}),...(cookie?{Cookie:cookie}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
   const source=await response.text();let data;try{data=JSON.parse(source);}catch{data=source;}return {status:response.status,data,headers:response.headers};
  };
- return {url,dataDir,authorityUrl,request,tickSmartNotifications:application.tickSmartNotifications,setActor(id){if(!['owner','reader','editor','outsider'].includes(id))throw Error('unknown fixture identity');actor=id;},
+ return {url,dataDir,authorityUrl,request,updateGrants:(projectId,members)=>grants.update(application,projectId,members),tickSmartNotifications:application.tickSmartNotifications,setActor(id){if(!['owner','reader','editor','outsider'].includes(id))throw Error('unknown fixture identity');actor=id;},
   async nodeLogin(id='owner'){
    actor=id;const start=await request('/api/auth/wps/start'),binding=start.headers.getSetCookie()[0].split(';')[0],state=new URL(start.headers.get('location')).searchParams.get('state');
    const accepted=await fetch(`${authorityUrl}/accept?state=${state}`,{redirect:'manual'}),target=new URL(accepted.headers.get('location'));

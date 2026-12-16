@@ -8,8 +8,9 @@ import {fileURLToPath} from 'node:url';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {DEFAULT_LAN_DOMAIN,validateLanDomain,isLanIPv4,lanAddresses} from '../server/lan-domain.js';
-import {diagnoseLan,deploymentKit} from './lan-access.mjs';
+import {DEFAULT_LAN_DOMAIN,validateLanDomain,isLanIPv4} from '../server/lan-domain.js';
+import {diagnoseLan,deploymentKit,serviceAdapters} from './lan-access.mjs';
+import {WpsAdminError,validateWpsSettings,validateDirectoryCheck,readWpsSettings,saveWpsSettings} from './wps-admin.mjs';
 
 const run=promisify(execFile);
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -19,37 +20,86 @@ const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const readOptional=file=>readFile(file).catch(error=>{if(error.code!=='ENOENT')throw error;return null;});
 const parse=bytes=>JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,''));
 const adminAssets=new Map([['/',['index.html','text/html']],['/admin.css',['admin.css','text/css']],['/admin.js',['admin.js','text/javascript']]]);
+for(const file of ['management.js','wps-access-picker.js','wps-access-picker.css']){
+  adminAssets.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
+}
 const json=(res,status,data)=>{
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(data));
 };
+export function redactLog(line){
+  // A truncated first line can begin halfway through a secret. Discard it in logTail.
+  return line.replace(/\?[^\s]*/g,'?[已隐藏]')
+    .replace(/(?:authorization|\bbearer\b|cookie|password|app[_-]?secret|secret|token|access[._-]?key|monitor[._-]?key|密钥|密码|\b(?:code|state|key|grant|verifier|identityKey|sessionid)["']?\s*[:=]).*/i,'[凭据已隐藏]')
+    .replace(/(?:^|[^\w-])[\w-]{43}(?=$|[^\w-])/g,' [已隐藏]')
+    .replace(/\b(?:mg_)?[a-f\d]{32,}\b/gi,'[已隐藏]');
+}
 async function logTail(){
   let file;
   try {
     file=await open(path.join(serviceDir,'logs','service.log'),'r');
     const {size}=await file.stat(), tail=Buffer.alloc(Math.min(size,32768));
     await file.read(tail,0,tail.length,size-tail.length);
-    return tail.toString('utf8').split(/\r?\n/).filter(Boolean).slice(-48).reverse();
+    return tail.toString('utf8').split(/\r?\n/).slice(size>tail.length?1:0).filter(Boolean).slice(-48).reverse().map(redactLog);
   } catch {return [];} finally {await file?.close();}
 }
-async function localRuntime(settings) {
+const projectRoute=/^\/wps-projects(?:\/[A-Za-z_][A-Za-z0-9_-]{0,63}(\/directory\?[a-zA-Z0-9_=&-]{1,256})?)?$/;
+const noMonitor='无法读取本机管理信息。请用启动服务的 Windows 账号打开管理页，升级后先停止再启动服务。';
+async function localService(settings,route,{diagnostic=false,body}={}) {
+  const monitoring=route==='/api/local-runtime';
   const ca=await readFile(path.join(settings.DataDir,'.tls','local-ca.crt'));
+  const secret=diagnostic?'':(await readFile(path.join(serviceDir,'monitor.key'),'utf8').catch(()=>'')).trim();
+  const headers={'X-Luojian-Local-Monitor':'1'};
+  if(/^[a-f0-9]{64}$/.test(secret))headers['X-Luojian-Monitor-Key']=secret;
+  else if(!monitoring)throw new WpsAdminError(noMonitor);
+  if(body)headers['Content-Type']='application/json';
   return new Promise((resolve,reject)=>{
-    const req=https.get('https://127.0.0.1:'+settings.Port+'/api/local-runtime',{
-      ca,agent:false,headers:{'X-Luojian-Local-Monitor':'1'},signal:AbortSignal.timeout(2400)
+    const method=!body?'GET':['/api/local-admin/mcp-grants/revoke','/api/local-admin/wps/check-directory'].includes(route)?'POST':'PUT';
+    const req=https.request({hostname:'127.0.0.1',port:settings.Port,path:route,method,
+      ca,agent:false,headers,signal:AbortSignal.timeout(monitoring?2400:25000)
     },res=>{
-      let body='';
-      res.on('data',chunk=>{body+=chunk;if(body.length>8192)res.destroy(Error('Invalid response'));});
+      const chunks=[];
+      let bytes=0;
+      res.on('data',chunk=>{
+        if((bytes+=chunk.length)>2*1024*1024)res.destroy(Error('Invalid response'));
+        else chunks.push(chunk);
+      });
       res.on('error',reject);
       res.on('end',()=>{try{
-        const data=JSON.parse(body);
-        if(res.statusCode!==200||!data.version||!data.startedAt)throw Error('Offline');
+        const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if(res.statusCode!==200){
+          const message=res.statusCode===404&&data.code==='NOT_FOUND'?noMonitor:data.error||'无法读取项目权限。';
+          if(res.statusCode===401&&data.code==='MCP_LOGIN_REQUIRED')throw Object.assign(new WpsAdminError('该授权已失效，请刷新授权列表。'),{status:409,code:data.code});
+          throw Object.assign(new WpsAdminError(message),{status:res.statusCode,code:data.code});
+        }
+        if(monitoring&&(!data.version||!data.startedAt))throw Error('Offline');
+        if(diagnostic){delete data.activity;delete data.wps;}
         resolve(data);
       }catch(error){reject(error);}});
     });
     req.on('error',reject);
+    req.end(body?JSON.stringify(body):undefined);
   });
 }
+async function projectAccess(route,body){
+  const current=parse(await readFile(path.join(serviceDir,'service.json')));
+  if(path.resolve(current.Root).toLowerCase()!==path.resolve(root).toLowerCase())throw new WpsAdminError('请从安装目录打开管理页面。');
+  return localService(current,'/api/local-admin'+route,{body});
+}
+async function diagnoseDirectory({appId,appSecret,companyId,rootDepartmentId}){
+  // A new secret stays in the local controller. For a saved secret, only
+  // forward the public identifiers over the authenticated loopback channel.
+  if(appSecret){
+    const {checkWpsDirectory}=await import('../server/wps-department-directory.js');
+    return checkWpsDirectory({appId,appSecret,companyId,rootDepartmentId});
+  }
+  try{return await projectAccess('/wps/check-directory',{appId,companyId,rootDepartmentId});}
+  catch(error){
+    if(error instanceof WpsAdminError)throw error;
+    throw new WpsAdminError('无法复用当前服务的应用密钥。请先启动服务，或输入应用密钥后再检测。');
+  }
+}
+
 async function serviceState(){
   const {stdout}=await run(path.join(process.env.SystemRoot,'System32','sc.exe'),['query','LuojianWorkspace'],{windowsHide:true,timeout:5000});
   const state=/:\s*(\d+)\s+(?:STOPPED|START_PENDING|STOP_PENDING|RUNNING|CONTINUE_PENDING|PAUSE_PENDING|PAUSED)\b/.exec(stdout)?.[1];
@@ -68,12 +118,11 @@ async function serviceStatus(directory,diagnostic){
   const current=parse(service);
   if(!diagnostic && path.resolve(current.Root).toLowerCase()!==path.resolve(root).toLowerCase()) throw Error('服务使用另一个程序目录，请从安装目录打开管理页面。');
   const lan=await readOptional(path.join(current.Root,'lan.config.json')),name=lan?parse(lan):{};
-  const [runtime,state,logs]=await Promise.all([localRuntime(current).catch(()=>null),serviceState().catch(()=>'unknown'),diagnostic?[]:logTail()]);
+  const [runtime,state,logs,addresses]=await Promise.all([localService(current,'/api/local-runtime',{diagnostic}).catch(()=>null),serviceState().catch(()=>'unknown'),diagnostic?[]:logTail(),serviceAdapters()]);
   const settings={dataDir:current.DataDir,host:current.Host,port:current.Port,maxClients:current.MaxClients,projectClients:current.ProjectClients,
     domain:name.domain||DEFAULT_LAN_DOMAIN,enabled:!!(current.Lan||(lan&&name.enabled!==false)),standardPorts:name.standardPorts!==false,httpAddress:name.httpAddress||'',
     serviceHash:digest(service),lanHash:lan?digest(lan):''};
-  const adapters=lanAddresses('0.0.0.0').filter(o=>isLanIPv4(o.address));
-  return {runtime,state:runtime?'running':state,settings,dataDir:current.DataDir,logs,adapters};
+  return {runtime,state:runtime?'running':state,settings,dataDir:current.DataDir,logs,...addresses};
 }
 export function validateSettings(input,adminPort) {
   if(!input || typeof input.enabled!=='boolean'||!['127.0.0.1','0.0.0.0'].includes(input.host))throw Error('请选择有效的监听范围。');
@@ -112,8 +161,15 @@ export async function control(action,settings) {
   } catch {throw Error(settings?.httpAddress?'未确认 IP 直连配置。请核对管理员确认、专用或域网络、端口 80 和 3212、防火墙与服务日志。':'操作未完成。请检查 Windows 管理员确认、存储目录权限与剩余空间、端口和服务日志，再刷新核对。');}
 }
 
-export async function createAdmin({port=3211,key,status=readStatus,apply=control,diagnose=diagnoseLan,createKit=deploymentKit}={}) {
+export async function createAdmin({port=3211,key,status=readStatus,apply=control,diagnose=diagnoseLan,createKit=deploymentKit,readWps=readWpsSettings,saveWps=saveWpsSettings,checkDirectory=diagnoseDirectory,projects=projectAccess}={}) {
   if(!/^[a-f0-9]{64}$/.test(key))throw Error('请提供本机管理密钥。');
+  const adminEvents=[];
+  function record(action,status,projectId,code){
+    const level=status>=500?'error':status>=400||code==='WPS_DIRECTORY_CHECK_FAILED'?'warn':'info';
+    adminEvents.unshift({action,at:Date.now(),level,status,projectId,source:'system',
+      ...(typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,63}$/.test(code)?{code}:{})});
+    if(adminEvents.length>48)adminEvents.pop();
+  }
   let busy=false;
   const server=http.createServer({requestTimeout:15000},async(req,res)=>{
     const host='127.0.0.1:'+server.address().port;
@@ -124,27 +180,68 @@ export async function createAdmin({port=3211,key,status=readStatus,apply=control
     if(req.headers.host!==host || req.socket.remoteAddress!=='127.0.0.1' ||
        req.headers.origin && req.headers.origin!=='http://'+host ||
        req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'仅限服务器本机。'});
+    let operation,projectId;
     try {
       if(req.method==='GET' && adminAssets.has(req.url)) {
         const [file,mime]=adminAssets.get(req.url);
         const bytes=await readFile(new URL('./admin/'+file,import.meta.url));
         res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'});res.end(bytes);return;
       }
-      if (req.method==='GET'&&req.url==='/identity')return json(res,200,{fingerprint:digest(key)});
+      if (req.method==='GET'&&req.url==='/identity')return json(res,200,{fingerprint:digest(key),protocol:4});
       const token=Buffer.from(req.headers.authorization||''), expected=Buffer.from('Bearer '+key);
       if(token.length!==expected.length||!timingSafeEqual(token,expected))return json(res,401,{error:'请使用本机管理密钥登录。'});
-      if(req.method==='GET'&&req.url==='/status')return json(res,200,{...await status(),busy});
+      if(req.method==='GET'&&req.url==='/status')return json(res,200,{...await status(),busy,adminEvents});
       if(req.method==='GET'&&req.url==='/lan')return json(res,200,await diagnose(await status()));
-      if(req.method!=='POST'||!['/control','/lan-kit'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
+      if(req.method==='GET'&&req.url==='/mcp-grants'){
+        operation='读取 MCP 授权';
+        return json(res,200,await projects(req.url));
+      }
+      const scope=projectRoute.exec(req.url);
+      if(scope)projectId=req.url.split('/')[2];
+      if(req.method==='GET'&&scope){
+        operation=scope[1]?'查询 WPS 通讯录':'读取项目权限';
+        return json(res,200,await projects(req.url));
+      }
+      const writeProject=scope&&!scope[1]&&req.url!=='/wps-projects';
+      if(req.method!=='POST'||!writeProject&&!['/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
       if(req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json')return json(res,403,{error:'请求来源不匹配。'});
       if(busy)return json(res,409,{error:'已有服务操作正在进行。'});
-      let data='';
-      for await(const part of req){data+=part;if(data.length>4096)return json(res,413,{error:'参数过长。'});}
-      const {action,settings,address,url,fingerprint}=JSON.parse(data);
+      const limit=writeProject?512*1024:['/wps','/wps/check-directory'].includes(req.url)?32768:4096;
+      const chunks=[];
+      let size=0;
+      for await(const part of req){if((size+=part.length)>limit)return json(res,413,{error:'参数过长。'});chunks.push(part);}
+      let data;
+      try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{}
+      if(!data||typeof data!=='object'||Array.isArray(data))return json(res,400,{error:'请求参数格式错误。'});
+      const {action,settings,address,url,fingerprint}=data;
       if(req.url==='/control'&&!['Start','Stop','Restart','configure'].includes(action))return json(res,400,{error:'未知操作。'});
       if(busy)return json(res,409,{error:'已有服务操作正在进行。'});
       busy=true;
       try{
+        if(req.url==='/wps/check-directory'){
+          operation='检测 WPS 通讯录与用户组';
+          const result=await checkDirectory(validateDirectoryCheck(data));
+          const failed=result.checks.filter(check=>!check.ok).length;
+          record(failed?operation+' · '+failed+' 项未通过':operation,200,undefined,failed?'WPS_DIRECTORY_CHECK_FAILED':undefined);
+          return json(res,200,result);
+        }
+        if(req.url==='/mcp-grants/revoke'){
+          operation='撤销 MCP 授权';
+          if(Object.keys(data).length!==2||typeof data.projectId!=='string'||!/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(data.projectId)||
+             typeof data.id!=='string'||!/^mg_[a-f0-9]{32}$/.test(data.id))throw new WpsAdminError('工程编号或授权编号无效。');
+          projectId=data.projectId;
+          const result=await projects(req.url,{projectId,id:data.id});
+          record(operation,200,projectId);
+          return json(res,200,result);
+        }
+        if(writeProject||req.url==='/wps/read'||req.url==='/wps'){
+          const reading=req.url==='/wps/read';
+          operation=writeProject?'保存 WPS 项目权限':reading?'读取 WPS 配置':action==='remove'?'移除 WPS 配置':'保存 WPS 配置';
+          if(reading&&Object.keys(data).length)throw new WpsAdminError('读取配置不接受额外参数。');
+          const result=writeProject?await projects(req.url,data):reading?await readWps():await saveWps(validateWpsSettings(data));
+          record(operation,200,projectId);
+          return json(res,200,result);
+        }
         const current=await status();
         if(current.state==='missing')throw Error('请先在程序目录运行 start.bat 安装服务。');
         if(req.url==='/lan-kit'){
@@ -163,6 +260,12 @@ export async function createAdmin({port=3211,key,status=readStatus,apply=control
         return json(res,200,await status());
       }finally{busy=false;}
     } catch(error){
+      if(req.url.startsWith('/wps')||req.url.startsWith('/mcp-grants')){
+        const failure=error instanceof WpsAdminError;
+        const statusCode=failure?error.status||400:503;
+        if(operation)record(operation,statusCode,projectId,failure?error.code:undefined);
+        return json(res,statusCode,{error:failure?error.message:'无法确认操作结果，请检查服务状态、管理员权限和日志后重新读取。'});
+      }
       const lanError=req.url==='/lan-kit'?'无法通过所选网卡验证 HTTPS 连接，请检查端口、监听范围和证书。':'无法读取服务设置或运行状态。';
       return json(res,400,{error:error.code?lanError:error.message});
     }

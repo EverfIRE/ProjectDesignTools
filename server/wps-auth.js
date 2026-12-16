@@ -15,7 +15,7 @@ function redirect(response,url,status=303){response.writeHead(status,{Location:u
 const validString=(value,max=256)=>typeof value==='string'&&value.trim()===value&&value.length>0&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value);
 
 /** Opaque browser login sessions. Provider codes/tokens are never persisted or returned. */
-export function createWpsAuthentication({client,env=process.env,onLogout=async()=>{},onCloudRelationsAuthorized,now=Date.now,maxIdentities=10000,cloudFilesEnabled=false,cloudRelationsEnabled=false,wikiEnabled=false}={}){
+export function createWpsAuthentication({client,env=process.env,onAuthResult,onLogout=async()=>{},onCloudRelationsAuthorized,now=Date.now,maxIdentities=10000,cloudFilesEnabled=false,cloudRelationsEnabled=false,wikiEnabled=false}={}){
  if(typeof now!=='function'||!Number.isSafeInteger(maxIdentities)||maxIdentities<1||maxIdentities>10000)throw new Error('WPS 身份会话配置无效');
  let configured=client,callbackOrigin='',message='WPS 登录未配置。';
  if(client===undefined){
@@ -147,6 +147,7 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
    }
   }
   function complete(code){
+   onAuthResult?.(code);
    finishLogin();
    if(flow&&stateVerified&&flow.attempts.get(pending.wpsSessionId)===pending){
     flow.attempts.delete(pending.wpsSessionId);
@@ -214,7 +215,7 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
     if(identities.size>=maxIdentities)fail(503,'SERVER_BUSY','WPS 身份会话已满，请稍后重试。');
     finishLogin();
     const id=token();
-    identities.set(id,{id,identity,expiresAt});
+    identities.set(id,{id,identity,expiresAt,since:now()});
     setCookie(request,response,'lw_wps_identity',id,Math.max(1,Math.floor((expiresAt-now())/1000)));
    }
    complete();
@@ -227,6 +228,7 @@ export function createWpsAuthentication({client,env=process.env,onLogout=async()
  }
 
  return {available,configurationError:available?'':message,appId,get,current,prune,
+  forEachLogin(visit){for(const [id,entry] of identities)if(get(id))visit(id,entry.identity.name,entry.since);},
   cloudFilesAvailable:cloudFiles.available,cloudFileGrant:id=>cloudGrant(cloudFiles,id),clearCloudFileGrant:(id,grant)=>clearCloudGrant(cloudFiles,id,grant),
   cloudRelationsAvailable:cloudRelations.available,cloudRelationGrant:id=>cloudGrant(cloudRelations,id),clearCloudRelationGrant:(id,grant)=>clearCloudGrant(cloudRelations,id,grant),
   cloudWikiAvailable:cloudWiki.available,cloudWikiGrant:id=>cloudGrant(cloudWiki,id),clearCloudWikiGrant:(id,grant)=>clearCloudGrant(cloudWiki,id,grant),
