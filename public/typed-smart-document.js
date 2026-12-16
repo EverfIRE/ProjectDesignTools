@@ -494,6 +494,7 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
   mounted=mountEditor(container,{presence,retryRemote:refreshAfterDismiss,discardForRemote,document:base,title:current.title,initialTableId,initialViewId,editable:session.writable,actor:session.nickname||'',actorContact:smartProjectActorContact(session),readViewerContactId,onSave:save,autosave:true,beforeClose:canClose,onClose:()=>{disposed=true;stopDelayWatch();stopSaveObserver();contactReminderReceipts.clear();cloudRelations?.destroy();onClose();},onState:editorState,signatureLibraryKey,
    onAddressPickerDismiss:refreshAfterDismiss,onRichTextDismiss:refreshAfterDismiss,fieldTemplateStorageKey,checkFieldTemplateAccess,...notificationOptions,...wpsOptions,
    formPublication, buttonDelays, resolveRelationSource, resolveWpsRelationSource, listRelationSources, relationSourceUrl, wpsRelationSources:cloudRelations,
+   getFlowSession: () => readRelationProject() ? session : undefined,
    smartImportTargetId: notificationSourceId, getSmartImportProject: () => {
     if(!session.writable||!readRelationProject())throw Error('工程会话或编辑权限已改变，请重新打开智能表格。');
     read();

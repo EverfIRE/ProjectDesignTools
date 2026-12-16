@@ -10,8 +10,8 @@ const contentKeys = [...blockLayout,'content','tone','language','level'];
 const fieldTypes = ['text','longText','number','currency','percent','progress','rating','date','time','checkbox','select','multiSelect','url','email','formula'];
 const fieldProperties = ['id','title','type','options','required','unique','formula'];
 const fieldPatchKeys = fieldProperties.filter(key => !['id','type'].includes(key));
-const viewTypes = ['grid','kanban','calendar','gantt','gallery'];
-const viewOptions = ['hiddenFieldIds','fieldOrder','columnWidths','freezeThroughFieldId','rowHeight','titleFieldId','groupFieldId','dateFieldId','startFieldId','endFieldId','coverFieldId','showFieldNames',
+const viewTypes = ['grid','kanban','calendar','gantt','flow','gallery'];
+const viewOptions = ['flowFieldId','flowDirection','hiddenFieldIds','fieldOrder','columnWidths','freezeThroughFieldId','rowHeight','titleFieldId','groupFieldId','dateFieldId','startFieldId','endFieldId','coverFieldId','showFieldNames',
   'fieldGroups','filters','filterMode','sorts','groups','autoSort','recordOrder','headerColors','timelineColor','shadeWeekends','calendarLayout','conditionalFormats','summaries'];
 const native = new Map(getActionCatalog().map(action => [action.name, action]));
 export const aiActions = new Map();

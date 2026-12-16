@@ -423,3 +423,47 @@ for(const [ext,bytes] of [['ma',Buffer.from(mayaASCII)],['mb',mayaBinary()]])tes
   await click('[data-model-review]:not(:disabled)');
   await wait("!!document.querySelector('.review-note')?.textContent.includes('这里加圆角')");
 });
+
+test('task flow opens the original model for bubble feedback and keeps the linked task after reload',{skip:!executable,timeout:60000},async t=>{
+  const {open,base,token,project}=await fixture(t,()=>computerName('chen','陈明'));
+  const endpoint=base+'/api/v1/projects/'+project.id;
+  const request=async(path,data,mime='application/json')=>{
+    const response=await fetch(endpoint+path,{method:data?'POST':'GET',body:mime==='application/json'?JSON.stringify(data):data,
+      headers:{Authorization:'Bearer '+token,'Content-Type':mime}});
+    const result=await response.json();
+    assert.ok(response.ok,JSON.stringify(result));
+    return result;
+  };
+  const {asset}=await request('/assets?name=part.obj','v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 1 2 3 4\n','model/obj');
+  const create=(expectedRevision,action,args)=>request('/actions',{requestId:'flow_'+expectedRevision,expectedRevision,action,args});
+  await create(0,'page.create',{title:'模型评审',id:'review',blocks:[{type:'model',id:'part',assetId:asset.id,url:asset.url,alt:'样件.obj'}]});
+  const smartTable={version:1,activeTableId:'tasks',tables:[{id:'tasks',title:'产线',fields:[{id:'name',title:'工序',type:'text'}],
+    records:[{id:'a',values:{name:'建模'}},{id:'b',values:{name:'验收'}}],
+    views:[{id:'flow',title:'流程图',type:'flow',options:{}},{id:'grid',title:'表格',type:'grid',options:{}}]}]};
+  await create(1,'resource.create',{id:'pipeline',type:'smartTable',name:'生产',smartTable});
+  await create(2,'page.create',{title:'生产',id:'tasks_page',kind:'smartTable',resourceId:'pipeline'});
+  const {read,send,wait,reload}=await open('/?project='+project.id+'#/page/tasks_page');
+  await send('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
+  const click=async selector=>{
+    await wait('!!document.querySelector('+JSON.stringify(selector)+')');
+    await read('document.querySelector('+JSON.stringify(selector)+').click()');
+  };
+  await click('[data-task=a] [data-flow-out]');
+  await click('[data-task=b] [data-flow-in]');
+  await wait("WenShu.state().revision>=4 && !!document.querySelector('[data-from=a][data-to=b]')");
+  await click('[data-task=a] [data-flow-components]');
+  await read("(()=>{const field=document.querySelector('.sd-flow-dialog select');field.value=[...field.options].find(o=>o.textContent.includes('样件')).value;field.form.requestSubmit()})()");
+  await wait('WenShu.state().revision>=5');
+  await click('.sd-flow-preview [data-model-review]:not(:disabled)');
+  await click('[data-review-mode=bubble]');
+  const point=await read("(()=>{const rect=document.querySelector('.model-review canvas').getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}})()");
+  for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1,...point});
+  await read("(()=>{const field=document.querySelector('.review-form textarea');field.value='复核边缘';field.dispatchEvent(new Event('input'));field.form.requestSubmit()})()");
+  await wait('WenShu.state().revision>=6');
+  const saved=(await request('')).project;
+  assert.equal(saved.pages.find(p=>p.id==='review').blocks[0].modelNotes[0].text,'复核边缘');
+  await reload();
+  await wait("!!document.querySelector('[data-from=a][data-to=b]')");
+  await click('[data-task=a] [data-flow-components]');
+  await wait("document.querySelector('.sd-flow-preview [data-model-pending]')?.textContent.includes('1 条')");
+});

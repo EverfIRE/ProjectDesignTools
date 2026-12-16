@@ -1,3 +1,4 @@
+import { renderTaskFlow } from './smart-document-flow.js';
 import { projectSmartRecords, projectSmartTable, formatSmartValue, smartRecordMetadataValue, formatSmartPerson, hasSmartDisplayFormat, isSmartPersonMetadataField, matchesSmartCondition, matchesSmartViewCondition, smartFormulaIssueLabel, smartKanbanGroupField, smartUnavailableRelationLabel } from './core/smart-document-query.js';
 import { isAutomaticRecordLink, isRetiredSmartField, normalizeSmartPerson, recordLinkTableId, SMART_DOCUMENT_LIMITS, SMART_RATING_MAXIMUM, SMART_PHONE_LENGTH } from './core/smart-document.js';
 import { resolveSmartRelationTarget } from './core/smart-document-relation-sources.js';
@@ -1287,6 +1288,7 @@ export function renderSmartBody(document, { tableId, viewId, search = '', option
   context.linkPresentations = recordLinkPresentations(projection.table, document, projection.table.fields);
   let html;
   switch (projection.view.type) {
+    case 'flow': html = renderTaskFlow(projection, context); break;
     case 'kanban': html = renderKanban(projection, context); break;
     case 'calendar': html = renderCalendar(projection, context); break;
     case 'gantt': html = renderGantt(projection, context); break;

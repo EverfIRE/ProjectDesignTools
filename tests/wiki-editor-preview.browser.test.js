@@ -479,10 +479,11 @@ live('graph toolbar and mouse gestures save the bend and reconnect either endpoi
   return {x:position.x,y:position.y};
  })()`);
  await drag(middle,{x:middle.x+20,y:middle.y+68});
- assert.equal((await edge()).lineType,'polyline');
- assert.ok((await edge()).bend.y>20);
+ assert.equal((await edge()).lineType,'straight','dragging the line itself only selects');
  await choose('curve');
- assert.match(await b.evaluate(`document.querySelector('[data-edge="e"] .edge-line').getAttribute('d')`),/ C .* C /);
+ const untouched=await edge();
+ await drag(middle,{x:middle.x+20,y:middle.y+68});
+ assert.deepEqual(await edge(),untouched);
  const curveStart=await point('[data-route-segment="0"]'),bendTarget={x:curveStart.x+5,y:curveStart.y-38};
  const pathData=()=>b.evaluate(`document.querySelector('[data-edge="e"] .edge-line').getAttribute('d')`);
  const before=await pathData();

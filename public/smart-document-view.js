@@ -1,3 +1,4 @@
+import { bindTaskFlow } from './smart-document-flow.js';
 import { bindSmartPresence } from './smart-document-presence.js';
 import { normalizeSmartDocument } from './core/smart-document.js';
 import { projectSmartLinkedRecords, projectSmartTable, formatSmartValue, isSmartPersonMetadataField } from './core/smart-document-query.js';
@@ -148,7 +149,7 @@ export function mountSmartDocumentViews(root, {
     const target = presenceContext?.(host.dataset.smartBlockId);
     const presence = target?.session?.isShared && target.session.observeCollaboration
       ? bindSmartPresence(host, target, () => ({tableId,viewId}), true) : null;
-    let stopFreezing, stopFittingLinks;
+    let stopFreezing, stopFittingLinks, stopFlow;
     function update(options = local) {
       attachments.dismiss();
       const overrides = fieldGroupOverrides.get(fieldGroupViewKey());
@@ -160,7 +161,10 @@ export function mountSmartDocumentViews(root, {
         printButtons:printingAvailable(), month, ganttStart, collapsed, collapsedParents: parentBranches() });
       stopFreezing?.();
       stopFittingLinks?.();
+      stopFlow?.();
       body.innerHTML = result.html;
+      stopFlow = !disposed && result.projection.view.type === 'flow'
+        ? bindTaskFlow(body, { projection: result.projection, session: target?.session }) : undefined;
       presence?.render(document);
       if (loadActorAvatars) loadSmartActorAvatars(body);
       const grid = body.querySelector('[data-smart-grid]');
@@ -661,7 +665,7 @@ export function mountSmartDocumentViews(root, {
     });
     cleanups.push(dateValueFilters.destroy);
     cleanups.push(() => printPreview?.close());
-    cleanups.push(()=>{disposed=true;closeSourcePreview();linkedRecords?.close({ restoreFocus: false });if(readRuntimeDocument)body.replaceChildren();else if(hasPersonInfo || resolveWpsRelationSource || readViewerContactId)update();stopFreezing?.();stopFittingLinks?.();detachRichText();clearRecordDetail();attachments.destroy();signatures.destroy();personFilters.destroy();detailDialog.removeEventListener('cancel',cancelRecordDetail);authorizeButton?.remove();host.removeEventListener('click',click);host.removeEventListener('change',change);host.removeEventListener('input',input);host.removeEventListener('submit',submit);host.removeEventListener('keydown',keydown);delete host.dataset.sdMounted;});
+    cleanups.push(()=>{disposed=true;closeSourcePreview();linkedRecords?.close({ restoreFocus: false });if(readRuntimeDocument)body.replaceChildren();else if(hasPersonInfo || resolveWpsRelationSource || readViewerContactId)update();stopFreezing?.();stopFittingLinks?.();stopFlow?.();detachRichText();clearRecordDetail();attachments.destroy();signatures.destroy();personFilters.destroy();detailDialog.removeEventListener('cancel',cancelRecordDetail);authorizeButton?.remove();host.removeEventListener('click',click);host.removeEventListener('change',change);host.removeEventListener('input',input);host.removeEventListener('submit',submit);host.removeEventListener('keydown',keydown);delete host.dataset.sdMounted;});
     if (presence) cleanups.push(presence.destroy);
   }
   const cleanup = () => {

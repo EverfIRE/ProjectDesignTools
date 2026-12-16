@@ -9804,3 +9804,70 @@ test('grid header drag handles grouped columns by touch and leaves single click 
   for (const type of ['mousePressed','mouseReleased']) await send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...click});
   assert.equal(await evaluate("!!document.querySelector('[data-panel-form]')"),true);
 });
+
+test('task flow creates and edits real links, opens project media, persists and supports reading', { skip: !executable, timeout: 60000 }, async t => {
+  const { evaluate, send, shot } = await setup(t);
+  await evaluate(`(() => {
+    window.projectSession = { project: { id: 'proj', pages: [{ id:'page', title:'产品设计', blocks:[
+      { id:'img', type:'image', alt:'立面', url:'https://example.invalid/a.png' },
+      { id:'vid', type:'video', caption:'演示', url:'https://example.invalid/demo.mp4' },
+      { id:'obj', type:'model', alt:'样机', url:'https://example.invalid/a.obj' }
+    ] }], resources:[{id:'render', type:'webgl', title:'材质', content:'void main(){}', language:'glsl'}] } };
+    window.q = selector => document.querySelector(selector);
+    return reopen(true, {getFlowSession:()=>projectSession});
+  })()`);
+  const click = selector => evaluate('q(' + JSON.stringify(selector) + ').click()');
+  await click('[data-action=view-add]');
+  await evaluate("(() => {const f=q('[data-panel-form]'); f.elements.type.value='flow'; f.requestSubmit()})()");
+  assert.equal(await evaluate("document.querySelectorAll('[data-task]').length"), 2);
+  const point = selector => evaluate(`(() => { const r=q('${selector}').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+  const from = await point('[data-task=a] [data-flow-out]'), to = await point('[data-task=b]');
+  const mouse = (type, p, buttons) => send('Input.dispatchMouseEvent', { type, ...p, button:'left', buttons, clickCount:1 });
+  await mouse('mousePressed', from, 1);
+  await mouse('mouseMoved', to, 1);
+  await mouse('mouseReleased', to, 0);
+  assert.equal(await evaluate("!!q('[data-from=a][data-to=b]')"), true);
+  await evaluate("window.flowId=editor.getDocument().tables[0].views.at(-1).id");
+  await evaluate("window.depId=editor.getDocument().tables[0].views.at(-1).options.flowFieldId");
+  assert.deepEqual(await evaluate("editor.getDocument().tables[0].records[1].values[depId]"), ['a']);
+  await click('[data-task=b] [data-flow-out]');
+  await click('[data-task=a] [data-flow-in]');
+  assert.match(await evaluate("q('.sd-flow-message').textContent"), /循环依赖/);
+  await click('[data-task=a] [data-flow-components]');
+  assert.equal(await evaluate("q('.sd-flow-dialog select').options.length"), 5);
+  for (const [label, selector] of [['图片','img'],['视频','video'],['渲染预览','[data-webgl-block]'],['模型标注','[data-model-url]']]) {
+    await evaluate(`(() => {const s=q('.sd-flow-dialog select'); s.value=[...s.options].find(o=>o.textContent.includes('${label}')).value; s.form.requestSubmit()})()`);
+    const ready = await evaluate(`(async () => {for(let i=0;i<100;i++) {if(q('.sd-flow-preview ${selector}')) return true; await new Promise(r=>setTimeout(r,20))}return q('.sd-flow-preview')?.textContent})()`);
+    assert.equal(ready, true, label + ' ' + ready);
+  }
+  await click('[data-dismiss]');
+  await shot('task-flow');
+  await evaluate('editor.save()');
+  await evaluate("editor.selectView('grid')");
+  assert.match(await evaluate("q('.sd-grid').textContent"), /前置任务/);
+  await click('[data-record-row=b] [data-action=record-link-remove][data-link-remove=a]');
+  await evaluate("editor.selectView(flowId)");
+  assert.equal(await evaluate("!!q('[data-from=a][data-to=b]')"), false);
+  await click('[data-task=a] [data-flow-out]');
+  await click('[data-task=b] [data-action=record-detail]');
+  assert.equal(await evaluate("!!q('[data-from=a][data-to=b]')"), true);
+  const middle = await point('.sd-flow-edge path');
+  await mouse('mousePressed', middle, 1);
+  await mouse('mouseReleased', middle, 0);
+  assert.equal(await evaluate("q('[data-unlink]').hidden"), false);
+  await click('[data-unlink]');
+  assert.deepEqual(await evaluate('editor.getDocument().tables[0].records[1].values[depId] ?? []'), []);
+  await evaluate("reopen(false, {initialViewId:flowId, getFlowSession:()=>projectSession})");
+  assert.equal(await evaluate("!!q('[data-from=a][data-to=b]') && !q('[data-flow-out]')"), true);
+  await click('[data-task=a] [data-flow-components]');
+  assert.equal(await evaluate("document.querySelectorAll('[data-preview]').length"), 4);
+  assert.equal(await evaluate("!!q('[data-detach]')"), false);
+  await evaluate('editor.destroy()');
+  assert.equal(await evaluate("!!q('.sd-flow-dialog')"), false);
+  await evaluate('showReader()');
+  await evaluate("(() => {const select=q('[data-reader-view]'); select.value=flowId; select.dispatchEvent(new Event('change',{bubbles:true}))})()");
+  assert.equal(await evaluate("!!q('#reader [data-from=a][data-to=b]') && !q('#reader [data-flow-out]')"), true);
+  await click('#reader [data-scale="1"]');
+  assert.equal(await evaluate(`q('#reader [data-scale="0"]').textContent`), '110%');
+  await evaluate('readerCleanup()');
+});

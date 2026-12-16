@@ -22,15 +22,13 @@ test('board attachments and drags use graph geometry, including off-card paths a
     const path = connectionGeometry(link,index);
     const graph = edgeGeometry({...link,source:'a',target:'b'},[left,right].map(boardNode));
     assert.deepEqual(path,graph);
-    const gesture = beginEdgeRoute(link,path,path.label);
-    const target = {x:path.label.x,y:320};
-    const adjusted = {...link,...edgeRoutePatch(link,path,gesture,target)};
-    const elements = board(adjusted).elements;
-    const route = connectionGeometry(adjusted,index);
-    assert.deepEqual(route.label,target);
-    assert.equal(hitTest(elements,{x:target.x+20,y:target.y},4),adjusted);
-    const bounds = boundsOf([adjusted],index);
-    assert.ok(bounds.y+bounds.h>=335);
+    assert.equal(edgeRoutePatch(link,path,beginEdgeRoute(link,path),{x:290,y:320}),null);
+    const handle=routeHandles(link,path,1)[0];
+    const target={x:handle.x,y:320};
+    const adjusted={...link,...edgeRoutePatch(link,path,beginEdgeRoute(link,path,0),target)};
+    const route=connectionGeometry(adjusted,index);
+    assert.equal(hitTest(board(adjusted).elements,target,4),adjusted);
+    assert.ok(boundsOf([adjusted],index).h>=269);
     assert.ok(connectionPoints(route).some(p=>p.y>318));
   }
 });
@@ -84,9 +82,10 @@ test('marquee selects touching edges of cards, ink, routes, labels and arrows wi
   assert.ok(!hit({...line,direction:'none'},409,53));
   for(const lineType of ['curve','polyline']){
     const link={...edge,lineType}, path=connectionGeometry(link,index);
-    const bent={...link,...edgeRoutePatch(link,path,beginEdgeRoute(link,path,path.label),{x:290,y:300})};
-    assert.ok(hit(bent,289,299,2,2));
-    assert.ok(!hit(bent,290,70));
+    const grip=routeHandles(link,path,1)[0],point={x:Math.round(grip.x),y:300};
+    const bent={...link,...edgeRoutePatch(link,path,beginEdgeRoute(link,path,0),point)};
+    assert.ok(hit(bent,point.x,299,2,2));
+    assert.ok(!hit(bent,point.x,70));
   }
 });
 
@@ -115,7 +114,7 @@ test('independent front and back grips preserve the other half, including revers
       const path=connectionGeometry(item,index);
       const handle=routeHandles(item,path,1).find(p=>p.segment===segment);
       assert.ok(handle);
-      const gesture=beginEdgeRoute(item,path,handle,null,segment);
+      const gesture=beginEdgeRoute(item,path,segment);
       const patch=edgeRoutePatch(item,path,gesture,{x:handle.x,y:handle.y+dy});
       return normalizeVisualBoard(board({...item,...patch})).elements.at(-1);
     };
@@ -133,5 +132,18 @@ test('independent front and back grips preserve the other half, including revers
     const points=connectionPoints(connectionGeometry(reversed,index)).reverse(), original=connectionPoints(b);
     assert.equal(points.length,original.length);
     for(const [i,p] of points.entries())assert.ok(Math.hypot(p.x-original[i].x,p.y-original[i].y)<.001);
+  }
+});
+
+test('a segment grip repairs a historical cusp and keeps a common tangent even after extreme drags',()=>{
+  let link={...edge,lineType:'curve',curveControls:[{x:20,y:0},{x:-20,y:40},{x:0,y:0},{x:35,y:10},{x:-24,y:0}]};
+  for(const segment of [0,1]){
+    const path=connectionGeometry(link,index);
+    const patch=edgeRoutePatch(link,path,beginEdgeRoute(link,path,segment),{x:segment?-1e6:1e6,y:200});
+    const [start,before,,after,end]=patch.curveControls;
+    assert.ok(Math.abs(before.x*after.y-before.y*after.x)<1e-6);
+    assert.ok(before.x*after.x+before.y*after.y<0);
+    assert.ok(start.x>=0&&end.x<=0);
+    link=normalizeVisualBoard(board({...link,...patch})).elements.at(-1);
   }
 });

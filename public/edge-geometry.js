@@ -154,42 +154,6 @@ function waypointCurves(points,sourcePort,targetPort){
   });
 }
 
-function globalCurve(geometry,path) {
-  if(geometry.curve)return geometry.curve;
-  const {start,end,sourcePort,targetPort}=geometry;
-  const length=path?.getTotalLength?.();
-  if(!length)return waypointCurves([start,end],sourcePort,targetPort)[0];
-  // Fit legacy multi-segment paths to one cubic, with both endpoints fixed.
-  let aa=0,ab=0,bb=0,ax=0,ay=0,bx=0,by=0;
-  for(let i=1;i<32;i++){
-    const t=i/32,u=1-t,a=3*u*u*t,b=3*u*t*t,point=path.getPointAtLength(t*length);
-    const x=point.x-u**3*start.x-t**3*end.x,y=point.y-u**3*start.y-t**3*end.y;
-    aa+=a*a;ab+=a*b;bb+=b*b;ax+=a*x;ay+=a*y;bx+=b*x;by+=b*y;
-  }
-  const det=aa*bb-ab*ab;
-  return [start,{x:(bb*ax-ab*bx)/det,y:(bb*ay-ab*by)/det},
-    {x:(aa*bx-ab*ax)/det,y:(aa*by-ab*ay)/det},end];
-}
-
-function nearestCurveParameter(curve,point){
-  let best=.5,distance=Infinity;
-  for(let i=2;i<=38;i++){
-    const t=i/40,p=splitCubic(curve,t)[0][3],next=Math.hypot(p.x-point.x,p.y-point.y);
-    if(next<distance){distance=next;best=t;}
-  }
-  return best;
-}
-
-function dragCurveControls(curve,t,point) {
-  const anchor=splitCubic(curve,t)[0][3],weight=3*t*(1-t);
-  const delta={x:(point.x-anchor.x)/weight,y:(point.y-anchor.y)/weight};
-  return [1,2].map(i=>{
-    const control=curve[i],endpoint=curve[i===1?0:3];
-    const offset=axis=>clamp(control[axis]+delta[axis]-endpoint[axis],-EDGE_BEND_LIMIT,EDGE_BEND_LIMIT);
-    return {x:offset('x'),y:offset('y')};
-  });
-}
-
 export function edgeGeometry(edge,nodes,index=0) {
   return routeGeometry(edge,automaticEdgeGeometry(edge,nodes,index));
 }
@@ -268,30 +232,12 @@ export function routeHandles(edge,geometry,zoom){
     .filter(p=>[geometry.start,geometry.end,geometry.label].every(q=>Math.hypot(p.x-q.x,p.y-q.y)*zoom>=14));
 }
 
-// The middle remains a whole-route grip. Away from it, drag only the
-// picked half. A first edit splits an existing cubic exactly at t = 1/2.
-export function beginEdgeRoute(edge,geometry,pos,path,segment){
+// Only the two explicit grips edit the route. Endpoint circles reconnect.
+export function beginEdgeRoute(edge,geometry,segment){
+  if(segment!==0&&segment!==1)return {};
   const knots=routeKnots(edge,geometry);
-  if(knots&&segment!==undefined)return {knots,knot:Number(segment)===0?0:knots.length-1};
-  if(['polyline','straight'].includes(edge.lineType)){
-    if(edge.lineType==='polyline'&&edge.waypoints?.length===3&&edge.bend)return {knots,knot:1};
-    return {};
-  }
-  const halves=curveHalves(geometry);
-  if(halves){
-    const join=halves[0][3];
-    const hits=halves.map((curve,index)=>{
-      const t=nearestCurveParameter(curve,pos);
-      const point=splitCubic(curve,t)[0][3];
-      return {segment:index,t,distance:Math.hypot(point.x-pos.x,point.y-pos.y)};
-    });
-    const hit=hits[segment]??(hits[0].distance<=hits[1].distance?hits[0]:hits[1]);
-    const atJoin=hit.segment===0?hit.t>=.9:hit.t<=.1;
-    if(segment!==undefined||!atJoin)return {halves,segment:hit.segment,t:hit.t};
-    if(edge.curveControls?.length===5)return {join};
-  }
-  const curve=globalCurve(geometry,path);
-  return {curve,t:nearestCurveParameter(curve,pos)};
+  if(knots)return {knots,knot:segment===0?0:knots.length-1};
+  return {halves:curveHalves(geometry),segment};
 }
 
 function relativePoint(p,origin){
@@ -310,28 +256,37 @@ export function edgeRoutePatch(edge,geometry,gesture,pos){
     const bend=lineType==='polyline'&&waypoints.length===3?waypoints[1]:edge.bend??null;
     return {waypoints,bend,curveControls:null,...(lineType&&{lineType})};
   }
-  if(gesture.join||gesture.halves){
-    // Symmetric offsets let reversing the edge reverse the five values.
-    // The two inner controls follow the join when either endpoint moves.
-    let controls=edge.curveControls?.slice();
-    if(gesture.join)controls[2]=relativePoint(pos,center);
-    else{
-      const [left,right]=gesture.halves,join=left[3];
-      const middle=relativePoint(join,mixPoint(left[0],right[3],.5));
-      controls=[relativePoint(left[1],left[0]),relativePoint(left[2],join),middle,
-        relativePoint(right[1],join),relativePoint(right[2],right[3])];
-      const shifted=offsetPoint(center,middle,1);
-      const [start,end]=gesture.segment?[shifted,geometry.end]:[geometry.start,shifted];
-      const i=gesture.segment*3;
-      const curve=[start,offsetPoint(start,controls[i],1),offsetPoint(end,controls[i+1],1),end];
-      controls.splice(i,2,...dragCurveControls(curve,gesture.t,pos));
+  if(!gesture.halves)return null;
+  const [left,right]=gesture.halves,join=left[3];
+  const controls=[relativePoint(left[1],left[0]),relativePoint(left[2],join),
+    relativePoint(join,mixPoint(left[0],right[3],.5)),relativePoint(right[1],join),relativePoint(right[2],right[3])];
+  // Preserve the shared tangent. Moving both controls in a half used to
+  // introduce a sharp corner at the join. Repair old broken tangents on edit.
+  const before=controls[1],after=controls[3];
+  const cross=before.x*after.y-before.y*after.x;
+  if(Math.abs(cross)>1e-5 || before.x*after.x+before.y*after.y>=0){
+    const dx=right[3].x-left[0].x,dy=right[3].y-left[0].y;
+    const size=Math.hypot(dx,dy);
+    if(size){
+      const reach=Math.min(size/6,Math.hypot(before.x,before.y)||size/6,Math.hypot(after.x,after.y)||size/6);
+      controls[1]={x:-dx*reach/size,y:-dy*reach/size};
+      controls[3]={x:dx*reach/size,y:dy*reach/size};
     }
-    return {curveControls:controls,waypoints:[],bend:null};
   }
-  if(gesture.curve){
-    const [,first,second]=gesture.curve,[start,end]=[gesture.curve[0],gesture.curve[3]];
-    const current=[geometry.start,{x:first.x+geometry.start.x-start.x,y:first.y+geometry.start.y-start.y},
-      {x:second.x+geometry.end.x-end.x,y:second.y+geometry.end.y-end.y},geometry.end];
-    return {curveControls:dragCurveControls(current,gesture.t,pos),waypoints:[],bend:null};
-  }else return {bend:point,waypoints:[],curveControls:null,...(edge.lineType==='straight'?{lineType:'polyline'}:{})};
+  const middle=offsetPoint(center,controls[2],1);
+  const i=gesture.segment?4:0;
+  const origin=i?geometry.end:geometry.start;
+  const inner=offsetPoint(middle,controls[i?3:1],1);
+  // At t=1/2 the outer control has weight 3/8. Limit its projection
+  // along the chord so a long drag cannot fold back over the join.
+  const control=relativePoint({x:(8*pos.x-origin.x-middle.x)/3-inner.x,
+    y:(8*pos.y-origin.y-middle.y)/3-inner.y},origin);
+  const dx=middle.x-origin.x,dy=middle.y-origin.y,length=dx*dx+dy*dy;
+  if(length){
+    const ratio=(control.x*dx+control.y*dy)/length;
+    const excess=ratio-clamp(ratio,0,1);
+    control.x-=excess*dx;control.y-=excess*dy;
+  }
+  controls[i]=relativePoint(control,{x:0,y:0});
+  return {curveControls:controls,waypoints:[],bend:null};
 }

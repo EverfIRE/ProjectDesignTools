@@ -576,7 +576,7 @@ export function mountBoardPage(container, {
       if (handle?.endpoint) drag = {...gesture, mode:'reconnect', item:single(), endpoint:handle.endpoint};
       else if (handle?.segment != null) {
         const edge = single(), path = connectionGeometry(edge,byId());
-        drag = {...gesture, mode:'route', item:edge, path, ...beginEdgeRoute(edge,path,start,null,handle.segment)};
+        drag = {...gesture, mode:'route', item:edge, path, ...beginEdgeRoute(edge,path,handle.segment)};
       } else if (handle) drag = {...gesture, mode: 'resize', item: single(), corner: handle.corner};
       else if (item) {
         if (additive) {
@@ -584,10 +584,6 @@ export function mountBoardPage(container, {
           if (selected.has(item.id)) selected.delete(item.id); else selected.add(item.id);
         } else if (!selected.has(item.id)) selected = new Set([item.id]);
         if (selected.has(item.id) && item.kind !== 'edge') drag = {...gesture, mode: 'move', item};
-        else if (!additive && selected.size === 1 && item.kind === 'edge') {
-          const path = connectionGeometry(item,byId());
-          if (path) drag = {...gesture, mode:'route', item, path, ...beginEdgeRoute(item,path,start)};
-        }
       } else {
         drag = {...gesture, mode: 'marquee', previous: selected, additive};
         if (!additive) selected = new Set();

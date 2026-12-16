@@ -111,6 +111,17 @@ test('first visit nickname, independent rename, missing folder removal and publi
   await wait(`document.querySelector('[data-rename-local="${kept}"]')?.closest('.project-row').querySelector('strong').textContent==='我的主工程'`);
   assert.equal(await evaluate("WenShu.call('project.get').then(p=>p.name)"),'保留目录');
   if(process.env.LUOJIAN_NAMES_SCREENSHOT)await writeFile(process.env.LUOJIAN_NAMES_SCREENSHOT,Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:760,deviceScaleFactor:1,mobile:false});
+  await evaluate("document.querySelector('[data-location=server]').click()");
+  assert.equal(await evaluate("document.querySelectorAll('[data-storage=local]:not([hidden])').length"),0);
+  await evaluate("document.querySelector('[data-location=local]').click()");
+  assert.equal(await evaluate("document.querySelectorAll('[data-storage=server]:not([hidden])').length"),0);
+  await evaluate(`document.querySelector('[data-local-delete="${missing}"]').closest('details').querySelector('summary').click()`);
+  await evaluate("document.querySelector('.workspace-tools summary').click()");
+  assert.equal(await evaluate("document.querySelector('.workspace-tools [data-manager-download]').getClientRects().length"),1);
+  assert.equal(await evaluate("document.querySelector('.workspace-projects').scrollWidth <= document.querySelector('.workspace-projects').clientWidth"),true);
+  if(process.env.LUOJIAN_NAMES_SCREENSHOT)await writeFile(process.env.LUOJIAN_NAMES_SCREENSHOT+'.mobile.png',Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await send('Emulation.setDeviceMetricsOverride',{width:1366,height:850,deviceScaleFactor:1,mobile:false});
   await evaluate(`document.querySelector('[data-local-delete="${missing}"]').click()`);
   await wait("document.querySelector('input[name=confirmName]')");
   const remove=name=>evaluate(`{const el=document.querySelector('input[name=confirmName]');el.value=${JSON.stringify(name)};el.form.requestSubmit()}`);

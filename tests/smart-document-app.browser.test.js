@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {useTestNickname} from './helpers/test-nickname.js';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -66,13 +67,14 @@ async function openSharedSmartEditor(t, smartTable, appOptions = {}) {
  }
 
  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+ await useTestNickname(send,'验证编辑者');
  await send('Page.navigate',{url:`${base}/?project=${shared.project.id}#/page/field_page`});
  await wait('document.querySelector("#join-form")');
  await evaluate(`window.q=selector=>document.querySelector(selector)`);
  await evaluate(`(()=>{
   const form=q('#join-form'); form.elements.role.value='editor';
   form.elements.role.dispatchEvent(new Event('change',{bubbles:true}));
-  form.elements.password.value='shared-smart-editor'; form.elements.nickname.value='验证编辑者'; form.requestSubmit();
+  form.elements.password.value='shared-smart-editor'; form.requestSubmit();
  })()`);
  await wait('window.WenShu?.state().writable && q(".sd-editor [data-smart-grid]") && !q("#wiki-modal").open');
  return {evaluate,wait,click,send,reload,durableDocument,base,shared};

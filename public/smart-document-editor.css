@@ -831,3 +831,47 @@
 }
 .sd-editor .sd-grid thead th[data-column-drop=before]::after { left: 0; }
 .sd-editor .sd-grid thead th[data-column-drop=after]::after { right: 0; }
+
+/* Task dependency view */
+.sd-flow{height:100%;display:flex;flex-direction:column;position:relative;background:var(--sd-soft);color:var(--sd-text)}
+.sd-flow-tools,.sd-flow-tools>div,.sd-flow-message{display:flex;align-items:center;gap:8px;background:var(--sd-bg)}
+.sd-flow-tools{border-bottom:1px solid var(--sd-line);padding:7px 12px;overflow-x:auto;flex:none;white-space:nowrap}
+.sd-flow-tools>div{margin-left:auto;gap:2px}
+.sd-flow-tools>span{font-size:12px;color:var(--sd-muted)}
+.sd-flow-tools select{min-width:120px;max-width:220px;border:1px solid var(--sd-line);border-radius:6px;background:var(--sd-bg);padding:5px 7px}
+.sd-flow-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;background:radial-gradient(var(--sd-line) 1px,transparent 1px) 0 0/18px 18px}
+.sd-flow-plane{position:relative;margin:auto;min-height:100%}
+.sd-flow-plane>p{padding:32px;color:var(--sd-muted);text-align:center}
+.sd-flow-plane>svg{position:absolute;inset:0;fill:none;stroke:var(--sd-muted);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.sd-flow-edge[role]{cursor:pointer}
+.sd-flow-edge[role]:is(:focus,:hover,.is-selected),.sd-flow-ghost{stroke:var(--sd-green);stroke-width:3}
+.sd-flow-hit{stroke:transparent;stroke-width:16}
+.sd-flow-ghost{pointer-events:none;stroke-dasharray:5 5}
+.sd-flow-card{position:absolute;display:flex;flex-direction:column;justify-content:space-between;padding:12px 16px;background:var(--sd-bg);border:1px solid var(--sd-line);border-radius:12px;box-shadow:0 3px 9px #1438450a}
+.sd-flow-card.is-cycle{border-color:var(--sd-danger)}
+.sd-flow-card:is(:hover,.is-source){border-color:var(--sd-green);box-shadow:0 0 0 2px var(--sd-green-soft)}
+.sd-flow-card>div{display:flex;align-items:center;gap:6px}
+.sd-flow-card :is(button,small,span){white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.sd-flow-card span{border-radius:5px;padding:3px 6px;background:var(--sd-green-soft);color:var(--sd-green);font-size:12px}
+.sd-flow-card small{color:var(--sd-muted);font-size:12px}
+.sd-flow .sd-flow-card button{min-height:22px;padding:0;text-align:left;line-height:20px;max-width:100%}
+.sd-flow .sd-flow-card [data-action]{font-size:15px;font-weight:600}
+.sd-flow .sd-flow-card [data-flow-components]{font-size:12px;color:var(--sd-green);align-self:flex-start}
+.sd-flow .sd-flow-card :is([data-flow-in],[data-flow-out]){position:absolute;top:50%;transform:translateY(-50%);width:22px;height:22px;text-align:center;border-radius:50%;color:var(--sd-green);font-size:16px;touch-action:none}
+.sd-flow .sd-flow-card [data-flow-in]{left:-12px;font-size:11px}
+.sd-flow .sd-flow-card [data-flow-out]{right:-12px;border:1px solid var(--sd-green);background:var(--sd-bg);cursor:crosshair}
+.sd-flow .sd-flow-card [data-flow-out]:hover{background:var(--sd-green);color:white}
+.sd-flow-message{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);max-width:94%;border-radius:9px;border:1px solid var(--sd-line);box-shadow:0 3px 12px #14384517;padding:6px 12px}
+.sd-flow-message span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.sd-flow-message:has(span:empty){display:none}
+.sd-flow-message [data-unlink]{color:var(--sd-danger)}
+.sd-flow-dialog{margin:auto;width:min(880px,94vw);max-height:90dvh;padding:18px;border:1px solid var(--w-border,#dce4df);border-radius:14px;background:var(--w-surface,#fff);color:var(--w-text,#263934);overflow:auto}
+.sd-flow-dialog::backdrop{background:#12231f60}
+.sd-flow-dialog>:is(header,nav,form){display:flex;align-items:center;gap:8px;margin:0 0 12px;overflow:auto}
+.sd-flow-dialog>header{justify-content:space-between}
+.sd-flow-dialog>:is(header,nav,form) :is(button,select){border:1px solid var(--w-border,#dce4df);border-radius:6px;background:inherit;color:inherit;font:inherit;cursor:pointer;padding:6px 10px;white-space:nowrap}
+.sd-flow-dialog>form select{min-width:0;flex:1}
+.sd-flow-dialog>nav [aria-pressed=true],.sd-flow-dialog>form button{background:var(--w-primary,#197955);color:var(--w-primary-text,#fff)}
+.sd-flow-dialog>nav [data-detach]{margin-left:auto;color:var(--w-danger,#aa4338)}
+.sd-flow-preview>.media-figure{margin:0}
+.sd-flow-preview>.media-figure>img,.sd-flow-preview>.media-figure>.inline-video>video{display:block;max-height:64vh;max-width:100%;margin:auto;object-fit:contain}

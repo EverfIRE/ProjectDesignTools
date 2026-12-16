@@ -685,7 +685,7 @@ export function analyzeGraph(graph) {
   };
 }
 
-function layerRanks(graph) {
+export function layerRanks(graph) {
   const ids = graph.nodes.map(n => n.id), adjacency = new Map(ids.map(id => [id, []])), reverse = new Map(ids.map(id => [id, []]));
   const add = (a, b) => { if (adjacency.has(a) && adjacency.has(b)) { adjacency.get(a).push(b); reverse.get(b).push(a); } };
   for (const e of graph.edges) { add(e.source, e.target); if (e.direction !== 'forward') add(e.target, e.source); }

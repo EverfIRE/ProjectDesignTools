@@ -175,13 +175,47 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
    show('工作空间','', '<p data-workspace-loading role="status">正在读取工程…</p>');const loading=$('[data-workspace-loading]');
    try{const [workspace,locals]=await Promise.all([session.refreshWorkspace(),session.listLocalProjects()]);if(!loading.isConnected||!getDialog().open)return {cancelled:true};
     const active=locals.find(item=>item.id===session.activeLocalProjectId);
-    const localRows=locals.map(record=>`<div class="project-row"><span class="project-row-main">${rowTitle('local',record)}<small>${record.kind==='demo'?'示例工程 · ':''}${record.directoryOnly?'本地文件夹':record.folderBound?'已绑定文件夹':'浏览器副本'}${record===active?' · 当前 · 修订 '+esc(session.project.revision):''}</small></span><button class="button quiet small" data-local-open="${esc(record.id)}">打开</button><button class="button danger small" data-local-delete="${esc(record.id)}" aria-label="${record.folderBound?'移除':'删除'} ${esc(record.name)}">${record.folderBound?'移除':'删除'}</button></div>`).join('');
-    const serverRow=record=>`<div class="project-row" data-server-row="${esc(record.id)}"><span class="project-row-main">${rowTitle('server',record)}<small>${record.access?.discoverable===false?'不公开':'公开'} · ${esc(record.id)}${session.isShared&&record.id===session.room.projectId?' · 当前':''}<span> · ${esc(accessSummary(record.access))}</span></small></span><button class="button quiet small" data-server-open="${esc(record.id)}">${session.room?.projectId===record.id?"当前":"加入"}</button><button class="button danger small" data-server-delete="${esc(record.id)}" aria-label="删除 ${esc(record.name)}">删除</button></div>`;
-    const serverRows=workspace.projects.filter(p=>p.access?.discoverable!==false).map(serverRow).join('');
+    const projectRow=(kind,record)=>{
+     const local=kind==='local',current=local?record===active:session.isShared&&session.room?.projectId===record.id;
+     const id=esc(record.id),name=esc(displayName(kind,record));
+     const detail=local?(record.kind==='demo'?'示例工程':record.directoryOnly?'本地文件夹':record.folderBound?'已绑定文件夹':'浏览器副本'):
+      (record.access?.discoverable===false?'不公开':'公开')+' · '+id;
+     const remove=local&&record.folderBound?'移除':'删除';
+     return `<div class="project-row" data-storage="${kind}" ${local?'':'data-server-row="'+id+'"'} ${current?'data-current':''}>
+      <span class="project-row-main">${rowTitle(kind,record)}<small>${local?'本地':'服务器'} · ${detail}${local&&current?' · 修订 '+esc(session.project.revision):''}</small></span>
+      <button class="button quiet small" data-${kind}-open="${id}">${current?'当前':local?'打开':'加入'}</button>
+      <details class="project-more"><summary aria-label="${name} 更多操作">•••</summary>
+      <div>${local?'':'<small>'+esc(accessSummary(record.access))+'</small>'}
+       <button class="button danger small" data-${kind}-delete="${id}" aria-label="${remove} ${name}">${remove}</button>
+      </div></details></div>`;
+    };
+    const servers=workspace.projects.filter(p=>p.access?.discoverable!==false);
     const hiddenCurrent=workspace.projects.find(p=>p.access?.discoverable===false&&session.isShared&&p.id===session.room?.projectId);
-    show('工作空间','',`<div class="project-manager"><h3>本地工程</h3>${localRows||'<p class="modal-note">暂无本地工程</p>'}<h3>服务器工程</h3>${hiddenCurrent?serverRow(hiddenCurrent):''}<div class="discovery-head"><strong>发现公开工程</strong><input data-discovery-query type="search" placeholder="搜索工程名称或编号" aria-label="搜索公开工程"></div>
- <div data-discovery-results>${serverRows||'<p class="modal-note">暂无公开工程，可通过工程编号加入。</p>'}</div>
- <p class="modal-note" data-discovery-empty hidden>没有匹配的工程。</p><div class="modal-actions project-manager-actions"><button class="button primary" data-manager-create>新建工程</button><button class="button outline" data-manager-join>加入工程</button><button class="button outline" data-manager-open-folder>导入工程文件夹</button><button class="button outline" data-manager-import>导入工程 ZIP</button>${session.workspace?.demoOnServer||!locals.some(p=>p.kind==='demo')?'<button class="button quiet" data-manager-demo>'+(session.workspace?.demoOnServer&&!session.demoRemoved?'打开示例工程':'恢复示例工程')+'</button>':''}</div>${session.project?`<hr><h3>当前工程：${esc(active?displayName('local',active):displayName('server',session.project))}</h3><div class="modal-actions project-manager-actions">${session.activeLocalProjectId?`<button class="button outline" data-manager-copy ${session.writable?'':'disabled'}>复制到服务器</button>`:''}<button class="button outline" data-manager-migrate ${session.writable?'':'disabled'}>${session.isShared?'迁移到本地':'迁移到服务器'}</button><button class="button outline" data-manager-download>${session.status==='expired'?'导出恢复副本':'下载完整 ZIP'}</button>${onExportMarkdown?'<button class="button outline" data-manager-export-md>导出工程 Markdown</button>':''}${onImportMarkdown&&session.writable?'<button class="button outline" data-manager-import-md>导入 Markdown</button>':''}${session.isShared&&canManageCurrent()?`<button class="button outline" data-manager-access ${session.writable?'':'disabled'}>访问设置</button>`:''}${!session.isShared?'<button class="button quiet" data-manager-folder>'+(session.isDirectoryProject?'从文件夹重新读取':'保存到本地文件夹')+'</button>':''}</div>`:''}<p data-project-error class="form-error" role="alert"></p></div>`);
+    const demo=session.workspace?.demoOnServer||!locals.some(p=>p.kind==='demo');
+    show('工作空间','',`<div class="project-manager">
+     <div class="workspace-actions">
+      <button class="button primary" data-manager-create>新建工程</button>
+      <button class="button outline" data-manager-join>加入工程</button>
+      <details class="workspace-extra"><summary class="button quiet">导入与示例 ⌄</summary>
+       <div><button class="button quiet" data-manager-open-folder>导入工程文件夹</button>
+       <button class="button quiet" data-manager-import>导入工程 ZIP</button>
+       ${demo?'<button class="button quiet" data-manager-demo>'+(session.workspace?.demoOnServer&&!session.demoRemoved?'打开示例工程':'恢复示例工程')+'</button>':''}</div>
+      </details>
+     </div>
+     <div class="workspace-filter"><div role="group" aria-label="按位置筛选">
+      <button data-location="all" aria-pressed="true">全部</button>
+      <button data-location="local" aria-pressed="false">本地</button>
+      <button data-location="server" aria-pressed="false">服务器</button>
+     </div><input data-discovery-query type="search" placeholder="搜索名称或编号" aria-label="搜索工程名称或编号"></div>
+     <div class="workspace-projects">
+      ${active?projectRow('local',active):''}${hiddenCurrent?projectRow('server',hiddenCurrent):''}
+      ${locals.filter(p=>p!==active).map(p=>projectRow('local',p)).join('')}
+      <div data-discovery-results>${servers.map(p=>projectRow('server',p)).join('')}</div>
+      <p class="modal-note" data-discovery-empty hidden>没有匹配的工程。</p>
+     </div>
+     ${session.project?`<details class="workspace-tools"><summary>当前工程操作<span>${esc(active?displayName('local',active):displayName('server',session.project))}</span></summary>
+      <div class="project-manager-actions">${session.activeLocalProjectId?`<button class="button outline" data-manager-copy ${session.writable?'':'disabled'}>复制到服务器</button>`:''}<button class="button outline" data-manager-migrate ${session.writable?'':'disabled'}>${session.isShared?'迁移到本地':'迁移到服务器'}</button><button class="button outline" data-manager-download>${session.status==='expired'?'导出恢复副本':'下载完整 ZIP'}</button>${onExportMarkdown?'<button class="button outline" data-manager-export-md>导出工程 Markdown</button>':''}${onImportMarkdown&&session.writable?'<button class="button outline" data-manager-import-md>导入 Markdown</button>':''}${session.isShared&&canManageCurrent()?`<button class="button outline" data-manager-access ${session.writable?'':'disabled'}>访问设置</button>`:''}${!session.isShared?'<button class="button quiet" data-manager-folder>'+(session.isDirectoryProject?'从文件夹重新读取':'保存到本地文件夹')+'</button>':''}</div></details>`:''}
+     <p data-project-error class="form-error" role="alert"></p></div>`);
     const priorEdits=session.priorEdits?.()||[];
     if(priorEdits.length) {
      const count=priorEdits.reduce((total,entry)=>total+entry.pending.length,0);
@@ -204,12 +238,32 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
      $('[data-original-folder]').onclick=event=>manager.openFolder(event.currentTarget,active.id);
     }
     const search=$('[data-discovery-query]');
-    if(search)search.oninput=()=>{
-     const query=search.value.trim().toLowerCase();
-     const rows=[...getDialog().querySelectorAll('[data-discovery-results] [data-server-row]')];
-     for(const row of rows)row.hidden=!(row.querySelector('strong').textContent+' '+row.dataset.serverRow).toLowerCase().includes(query);
-     $('[data-discovery-empty]').hidden=!rows.length||rows.some(row=>!row.hidden);
-    };
+    const managerNode=$('.project-manager');
+    if(search&&managerNode){
+     let location='all';
+     const filters=[...managerNode.querySelectorAll('[data-location]')];
+     const rows=[...managerNode.querySelectorAll('[data-storage]')];
+     const filter=()=>{
+      const query=search.value.trim().toLowerCase();
+      for(const row of rows){
+       const id=row.dataset.serverRow||row.querySelector('[data-local-open]').dataset.localOpen;
+       row.hidden=(location!=='all'&&row.dataset.storage!==location)||
+        !(row.querySelector('.project-row-main').textContent+' '+id).toLowerCase().includes(query);
+      }
+      const empty=$('[data-discovery-empty]');
+      empty.hidden=rows.some(row=>!row.hidden);
+      empty.textContent=query?'没有匹配的工程。':location==='local'?'暂无本地工程。':'暂无可见工程，可通过编号加入。';
+     };
+     for(const button of filters)button.onclick=()=>{
+      location=button.dataset.location;
+      for(const item of filters)item.setAttribute('aria-pressed',String(item===button));
+      filter();
+     };
+     managerNode.addEventListener('click',event=>{
+      for(const item of managerNode.querySelectorAll('details[open]'))if(!item.contains(event.target))item.open=false;
+     });
+     search.oninput=filter;filter();
+    }
     for(const button of getDialog().querySelectorAll('[data-local-open]'))button.onclick=()=>openFromList(button.dataset.localOpen);
     for(const button of getDialog().querySelectorAll('[data-local-delete]'))button.onclick=()=>manager.remove('local',locals.find(p=>p.id===button.dataset.localDelete));
     for(const button of getDialog().querySelectorAll('[data-server-open]'))button.onclick=()=>{if(session.isShared&&session.ready&&!session.blocked&&button.dataset.serverOpen===session.room.projectId){run(opened).catch(formError);}else manager.join(button.dataset.serverOpen,{auto:true});};

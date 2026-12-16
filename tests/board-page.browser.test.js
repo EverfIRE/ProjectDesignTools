@@ -521,12 +521,11 @@ test('board link handles, label, styles and focus on selected content survive sa
   await b.wait("document.activeElement.matches('.board-edit-input[aria-label=编辑连线说明]')");
   await b.send('Input.insertText',{text:'依赖'});await key('Enter');
   await drag({x,y},{x,y:y+110});
-  const curved = (await persisted('els[3].curveControls?.length === 2 && els[3].label === "依赖"'))[3];
+  const curved = (await persisted('!els[3].curveControls && els[3].label === "依赖"'))[3];
   assert.deepEqual([curved.style,curved.direction,curved.stroke],['dashed','both','#cc1122']);
-  await tool('reset-edge');
-  await drag({x:x-79,y},{x:x-79,y:y-60});
+  await drag({x:x-55,y},{x:x-55,y:y-60});
   const firstHalf = (await persisted('els[3].curveControls?.length === 5'))[3].curveControls;
-  await drag({x:x+79,y},{x:x+79,y:y+65});
+  await drag({x:x+55,y},{x:x+55,y:y+65});
   const secondHalf = (await persisted('els[3].curveControls?.[4]?.y > 0'))[3].curveControls;
   assert.deepEqual(firstHalf.slice(0,3),secondHalf.slice(0,3));
   assert.notDeepEqual(firstHalf.slice(3),secondHalf.slice(3));
@@ -535,7 +534,9 @@ test('board link handles, label, styles and focus on selected content survive sa
   await tool('reset-edge');
   await format('lineType','straight');
   await drag({x,y},{x,y:y+110});
-  await persisted('els[3].lineType==="polyline"&&els[3].bend?.y===110');
+  await persisted('els[3].lineType==="straight"&&!els[3].bend');
+  await drag({x:x-65,y},{x:x-65,y:y+110});
+  await persisted('els[3].lineType==="polyline"&&els[3].waypoints[0].y===110');
   await drag({x:right.x-110,y},{x:other.x-107,y:other.y});
   const edited = await persisted('els[3].to===els[2].id&&els[3].targetPort==="left"');
   await tool('reverse-edge');

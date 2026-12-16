@@ -61614,6 +61614,7 @@
                                   "kanban",
                                   "calendar",
                                   "gantt",
+                                  "flow",
                                   "gallery",
                                   "form"
                                 ]
@@ -61622,6 +61623,114 @@
                                 "type": "object",
                                 "additionalProperties": false,
                                 "properties": {
+                                  "flowFieldId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                      },
+                                      {
+                                        "const": ""
+                                      }
+                                    ]
+                                  },
+                                  "flowDirection": {
+                                    "enum": [
+                                      "predecessors",
+                                      "successors"
+                                    ]
+                                  },
+                                  "flowEmbeds": {
+                                    "type": "array",
+                                    "maxItems": 1000,
+                                    "uniqueItems": true,
+                                    "items": {
+                                      "oneOf": [
+                                        {
+                                          "type": "object",
+                                          "additionalProperties": false,
+                                          "required": [
+                                            "recordId",
+                                            "pageId",
+                                            "blockId"
+                                          ],
+                                          "properties": {
+                                            "recordId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]+$"
+                                            },
+                                            "pageId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]+$"
+                                            },
+                                            "blockId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]+$"
+                                            }
+                                          }
+                                        },
+                                        {
+                                          "type": "object",
+                                          "additionalProperties": false,
+                                          "required": [
+                                            "recordId",
+                                            "homeModuleId",
+                                            "blockId"
+                                          ],
+                                          "properties": {
+                                            "recordId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]+$"
+                                            },
+                                            "homeModuleId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]+$"
+                                            },
+                                            "blockId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]+$"
+                                            }
+                                          }
+                                        },
+                                        {
+                                          "type": "object",
+                                          "additionalProperties": false,
+                                          "required": [
+                                            "recordId",
+                                            "resourceId"
+                                          ],
+                                          "properties": {
+                                            "recordId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]+$"
+                                            },
+                                            "resourceId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]+$"
+                                            }
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  },
                                   "hiddenFieldIds": {
                                     "type": "array",
                                     "maxItems": 100,
@@ -104687,6 +104796,7 @@
                               "kanban",
                               "calendar",
                               "gantt",
+                              "flow",
                               "gallery",
                               "form"
                             ]
@@ -104695,6 +104805,114 @@
                             "type": "object",
                             "additionalProperties": false,
                             "properties": {
+                              "flowFieldId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                  },
+                                  {
+                                    "const": ""
+                                  }
+                                ]
+                              },
+                              "flowDirection": {
+                                "enum": [
+                                  "predecessors",
+                                  "successors"
+                                ]
+                              },
+                              "flowEmbeds": {
+                                "type": "array",
+                                "maxItems": 1000,
+                                "uniqueItems": true,
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "pageId",
+                                        "blockId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "pageId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "homeModuleId",
+                                        "blockId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "homeModuleId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "resourceId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "resourceId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
                               "hiddenFieldIds": {
                                 "type": "array",
                                 "maxItems": 100,
@@ -146367,6 +146585,7 @@
                               "kanban",
                               "calendar",
                               "gantt",
+                              "flow",
                               "gallery",
                               "form"
                             ]
@@ -146375,6 +146594,114 @@
                             "type": "object",
                             "additionalProperties": false,
                             "properties": {
+                              "flowFieldId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                  },
+                                  {
+                                    "const": ""
+                                  }
+                                ]
+                              },
+                              "flowDirection": {
+                                "enum": [
+                                  "predecessors",
+                                  "successors"
+                                ]
+                              },
+                              "flowEmbeds": {
+                                "type": "array",
+                                "maxItems": 1000,
+                                "uniqueItems": true,
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "pageId",
+                                        "blockId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "pageId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "homeModuleId",
+                                        "blockId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "homeModuleId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "resourceId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "resourceId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
                               "hiddenFieldIds": {
                                 "type": "array",
                                 "maxItems": 100,
@@ -189006,6 +189333,7 @@
                                         "kanban",
                                         "calendar",
                                         "gantt",
+                                        "flow",
                                         "gallery",
                                         "form"
                                       ]
@@ -189014,6 +189342,114 @@
                                       "type": "object",
                                       "additionalProperties": false,
                                       "properties": {
+                                        "flowFieldId": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]+$"
+                                            },
+                                            {
+                                              "const": ""
+                                            }
+                                          ]
+                                        },
+                                        "flowDirection": {
+                                          "enum": [
+                                            "predecessors",
+                                            "successors"
+                                          ]
+                                        },
+                                        "flowEmbeds": {
+                                          "type": "array",
+                                          "maxItems": 1000,
+                                          "uniqueItems": true,
+                                          "items": {
+                                            "oneOf": [
+                                              {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                  "recordId",
+                                                  "pageId",
+                                                  "blockId"
+                                                ],
+                                                "properties": {
+                                                  "recordId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 64,
+                                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                                  },
+                                                  "pageId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 64,
+                                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                                  },
+                                                  "blockId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 64,
+                                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                                  }
+                                                }
+                                              },
+                                              {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                  "recordId",
+                                                  "homeModuleId",
+                                                  "blockId"
+                                                ],
+                                                "properties": {
+                                                  "recordId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 64,
+                                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                                  },
+                                                  "homeModuleId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 64,
+                                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                                  },
+                                                  "blockId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 64,
+                                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                                  }
+                                                }
+                                              },
+                                              {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                  "recordId",
+                                                  "resourceId"
+                                                ],
+                                                "properties": {
+                                                  "recordId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 64,
+                                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                                  },
+                                                  "resourceId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 64,
+                                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        },
                                         "hiddenFieldIds": {
                                           "type": "array",
                                           "maxItems": 100,
@@ -232440,6 +232876,7 @@
                               "kanban",
                               "calendar",
                               "gantt",
+                              "flow",
                               "gallery",
                               "form"
                             ]
@@ -232448,6 +232885,114 @@
                             "type": "object",
                             "additionalProperties": false,
                             "properties": {
+                              "flowFieldId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                  },
+                                  {
+                                    "const": ""
+                                  }
+                                ]
+                              },
+                              "flowDirection": {
+                                "enum": [
+                                  "predecessors",
+                                  "successors"
+                                ]
+                              },
+                              "flowEmbeds": {
+                                "type": "array",
+                                "maxItems": 1000,
+                                "uniqueItems": true,
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "pageId",
+                                        "blockId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "pageId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "homeModuleId",
+                                        "blockId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "homeModuleId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "resourceId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "resourceId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
                               "hiddenFieldIds": {
                                 "type": "array",
                                 "maxItems": 100,
@@ -274142,6 +274687,7 @@
                               "kanban",
                               "calendar",
                               "gantt",
+                              "flow",
                               "gallery",
                               "form"
                             ]
@@ -274150,6 +274696,114 @@
                             "type": "object",
                             "additionalProperties": false,
                             "properties": {
+                              "flowFieldId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                  },
+                                  {
+                                    "const": ""
+                                  }
+                                ]
+                              },
+                              "flowDirection": {
+                                "enum": [
+                                  "predecessors",
+                                  "successors"
+                                ]
+                              },
+                              "flowEmbeds": {
+                                "type": "array",
+                                "maxItems": 1000,
+                                "uniqueItems": true,
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "pageId",
+                                        "blockId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "pageId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "homeModuleId",
+                                        "blockId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "homeModuleId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "blockId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "recordId",
+                                        "resourceId"
+                                      ],
+                                      "properties": {
+                                        "recordId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        },
+                                        "resourceId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
                               "hiddenFieldIds": {
                                 "type": "array",
                                 "maxItems": 100,
@@ -319546,6 +320200,7 @@
                                       "kanban",
                                       "calendar",
                                       "gantt",
+                                      "flow",
                                       "gallery",
                                       "form"
                                     ]
@@ -319554,6 +320209,114 @@
                                     "type": "object",
                                     "additionalProperties": false,
                                     "properties": {
+                                      "flowFieldId": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          {
+                                            "const": ""
+                                          }
+                                        ]
+                                      },
+                                      "flowDirection": {
+                                        "enum": [
+                                          "predecessors",
+                                          "successors"
+                                        ]
+                                      },
+                                      "flowEmbeds": {
+                                        "type": "array",
+                                        "maxItems": 1000,
+                                        "uniqueItems": true,
+                                        "items": {
+                                          "oneOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "recordId",
+                                                "pageId",
+                                                "blockId"
+                                              ],
+                                              "properties": {
+                                                "recordId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "pageId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "blockId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "recordId",
+                                                "homeModuleId",
+                                                "blockId"
+                                              ],
+                                              "properties": {
+                                                "recordId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "homeModuleId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "blockId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "recordId",
+                                                "resourceId"
+                                              ],
+                                              "properties": {
+                                                "recordId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "resourceId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                }
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      },
                                       "hiddenFieldIds": {
                                         "type": "array",
                                         "maxItems": 100,
@@ -361850,6 +362613,7 @@
                                           "kanban",
                                           "calendar",
                                           "gantt",
+                                          "flow",
                                           "gallery",
                                           "form"
                                         ]
@@ -361858,6 +362622,114 @@
                                         "type": "object",
                                         "additionalProperties": false,
                                         "properties": {
+                                          "flowFieldId": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64,
+                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                              },
+                                              {
+                                                "const": ""
+                                              }
+                                            ]
+                                          },
+                                          "flowDirection": {
+                                            "enum": [
+                                              "predecessors",
+                                              "successors"
+                                            ]
+                                          },
+                                          "flowEmbeds": {
+                                            "type": "array",
+                                            "maxItems": 1000,
+                                            "uniqueItems": true,
+                                            "items": {
+                                              "oneOf": [
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "pageId",
+                                                    "blockId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "pageId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "blockId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "homeModuleId",
+                                                    "blockId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "homeModuleId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "blockId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "resourceId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "resourceId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                }
+                                              ]
+                                            }
+                                          },
                                           "hiddenFieldIds": {
                                             "type": "array",
                                             "maxItems": 100,
@@ -403753,6 +404625,7 @@
                                             "kanban",
                                             "calendar",
                                             "gantt",
+                                            "flow",
                                             "gallery",
                                             "form"
                                           ]
@@ -403761,6 +404634,114 @@
                                           "type": "object",
                                           "additionalProperties": false,
                                           "properties": {
+                                            "flowFieldId": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                {
+                                                  "const": ""
+                                                }
+                                              ]
+                                            },
+                                            "flowDirection": {
+                                              "enum": [
+                                                "predecessors",
+                                                "successors"
+                                              ]
+                                            },
+                                            "flowEmbeds": {
+                                              "type": "array",
+                                              "maxItems": 1000,
+                                              "uniqueItems": true,
+                                              "items": {
+                                                "oneOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": [
+                                                      "recordId",
+                                                      "pageId",
+                                                      "blockId"
+                                                    ],
+                                                    "properties": {
+                                                      "recordId": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 64,
+                                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                                      },
+                                                      "pageId": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 64,
+                                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                                      },
+                                                      "blockId": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 64,
+                                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                                      }
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": [
+                                                      "recordId",
+                                                      "homeModuleId",
+                                                      "blockId"
+                                                    ],
+                                                    "properties": {
+                                                      "recordId": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 64,
+                                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                                      },
+                                                      "homeModuleId": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 64,
+                                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                                      },
+                                                      "blockId": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 64,
+                                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                                      }
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": [
+                                                      "recordId",
+                                                      "resourceId"
+                                                    ],
+                                                    "properties": {
+                                                      "recordId": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 64,
+                                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                                      },
+                                                      "resourceId": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 64,
+                                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                                      }
+                                                    }
+                                                  }
+                                                ]
+                                              }
+                                            },
                                             "hiddenFieldIds": {
                                               "type": "array",
                                               "maxItems": 100,
@@ -447336,6 +448317,7 @@
                                       "kanban",
                                       "calendar",
                                       "gantt",
+                                      "flow",
                                       "gallery",
                                       "form"
                                     ]
@@ -447344,6 +448326,114 @@
                                     "type": "object",
                                     "additionalProperties": false,
                                     "properties": {
+                                      "flowFieldId": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          {
+                                            "const": ""
+                                          }
+                                        ]
+                                      },
+                                      "flowDirection": {
+                                        "enum": [
+                                          "predecessors",
+                                          "successors"
+                                        ]
+                                      },
+                                      "flowEmbeds": {
+                                        "type": "array",
+                                        "maxItems": 1000,
+                                        "uniqueItems": true,
+                                        "items": {
+                                          "oneOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "recordId",
+                                                "pageId",
+                                                "blockId"
+                                              ],
+                                              "properties": {
+                                                "recordId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "pageId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "blockId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "recordId",
+                                                "homeModuleId",
+                                                "blockId"
+                                              ],
+                                              "properties": {
+                                                "recordId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "homeModuleId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "blockId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "recordId",
+                                                "resourceId"
+                                              ],
+                                              "properties": {
+                                                "recordId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "resourceId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                }
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      },
                                       "hiddenFieldIds": {
                                         "type": "array",
                                         "maxItems": 100,
@@ -489135,6 +490225,7 @@
                                           "kanban",
                                           "calendar",
                                           "gantt",
+                                          "flow",
                                           "gallery",
                                           "form"
                                         ]
@@ -489143,6 +490234,114 @@
                                         "type": "object",
                                         "additionalProperties": false,
                                         "properties": {
+                                          "flowFieldId": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64,
+                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                              },
+                                              {
+                                                "const": ""
+                                              }
+                                            ]
+                                          },
+                                          "flowDirection": {
+                                            "enum": [
+                                              "predecessors",
+                                              "successors"
+                                            ]
+                                          },
+                                          "flowEmbeds": {
+                                            "type": "array",
+                                            "maxItems": 1000,
+                                            "uniqueItems": true,
+                                            "items": {
+                                              "oneOf": [
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "pageId",
+                                                    "blockId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "pageId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "blockId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "homeModuleId",
+                                                    "blockId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "homeModuleId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "blockId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "resourceId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "resourceId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                }
+                                              ]
+                                            }
+                                          },
                                           "hiddenFieldIds": {
                                             "type": "array",
                                             "maxItems": 100,
@@ -534948,6 +536147,7 @@
                                                     "kanban",
                                                     "calendar",
                                                     "gantt",
+                                                    "flow",
                                                     "gallery",
                                                     "form"
                                                   ]
@@ -534956,6 +536156,114 @@
                                                   "type": "object",
                                                   "additionalProperties": false,
                                                   "properties": {
+                                                    "flowFieldId": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "minLength": 1,
+                                                          "maxLength": 64,
+                                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                                        },
+                                                        {
+                                                          "const": ""
+                                                        }
+                                                      ]
+                                                    },
+                                                    "flowDirection": {
+                                                      "enum": [
+                                                        "predecessors",
+                                                        "successors"
+                                                      ]
+                                                    },
+                                                    "flowEmbeds": {
+                                                      "type": "array",
+                                                      "maxItems": 1000,
+                                                      "uniqueItems": true,
+                                                      "items": {
+                                                        "oneOf": [
+                                                          {
+                                                            "type": "object",
+                                                            "additionalProperties": false,
+                                                            "required": [
+                                                              "recordId",
+                                                              "pageId",
+                                                              "blockId"
+                                                            ],
+                                                            "properties": {
+                                                              "recordId": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 64,
+                                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                                              },
+                                                              "pageId": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 64,
+                                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                                              },
+                                                              "blockId": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 64,
+                                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                                              }
+                                                            }
+                                                          },
+                                                          {
+                                                            "type": "object",
+                                                            "additionalProperties": false,
+                                                            "required": [
+                                                              "recordId",
+                                                              "homeModuleId",
+                                                              "blockId"
+                                                            ],
+                                                            "properties": {
+                                                              "recordId": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 64,
+                                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                                              },
+                                                              "homeModuleId": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 64,
+                                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                                              },
+                                                              "blockId": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 64,
+                                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                                              }
+                                                            }
+                                                          },
+                                                          {
+                                                            "type": "object",
+                                                            "additionalProperties": false,
+                                                            "required": [
+                                                              "recordId",
+                                                              "resourceId"
+                                                            ],
+                                                            "properties": {
+                                                              "recordId": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 64,
+                                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                                              },
+                                                              "resourceId": {
+                                                                "type": "string",
+                                                                "minLength": 1,
+                                                                "maxLength": 64,
+                                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                                              }
+                                                            }
+                                                          }
+                                                        ]
+                                                      }
+                                                    },
                                                     "hiddenFieldIds": {
                                                       "type": "array",
                                                       "maxItems": 100,
@@ -576993,6 +578301,7 @@
                                           "kanban",
                                           "calendar",
                                           "gantt",
+                                          "flow",
                                           "gallery",
                                           "form"
                                         ]
@@ -577001,6 +578310,114 @@
                                         "type": "object",
                                         "additionalProperties": false,
                                         "properties": {
+                                          "flowFieldId": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64,
+                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                              },
+                                              {
+                                                "const": ""
+                                              }
+                                            ]
+                                          },
+                                          "flowDirection": {
+                                            "enum": [
+                                              "predecessors",
+                                              "successors"
+                                            ]
+                                          },
+                                          "flowEmbeds": {
+                                            "type": "array",
+                                            "maxItems": 1000,
+                                            "uniqueItems": true,
+                                            "items": {
+                                              "oneOf": [
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "pageId",
+                                                    "blockId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "pageId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "blockId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "homeModuleId",
+                                                    "blockId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "homeModuleId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "blockId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "resourceId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "resourceId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                }
+                                              ]
+                                            }
+                                          },
                                           "hiddenFieldIds": {
                                             "type": "array",
                                             "maxItems": 100,
@@ -619119,6 +620536,7 @@
                                           "kanban",
                                           "calendar",
                                           "gantt",
+                                          "flow",
                                           "gallery",
                                           "form"
                                         ]
@@ -619127,6 +620545,114 @@
                                         "type": "object",
                                         "additionalProperties": false,
                                         "properties": {
+                                          "flowFieldId": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64,
+                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                              },
+                                              {
+                                                "const": ""
+                                              }
+                                            ]
+                                          },
+                                          "flowDirection": {
+                                            "enum": [
+                                              "predecessors",
+                                              "successors"
+                                            ]
+                                          },
+                                          "flowEmbeds": {
+                                            "type": "array",
+                                            "maxItems": 1000,
+                                            "uniqueItems": true,
+                                            "items": {
+                                              "oneOf": [
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "pageId",
+                                                    "blockId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "pageId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "blockId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "homeModuleId",
+                                                    "blockId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "homeModuleId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "blockId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "recordId",
+                                                    "resourceId"
+                                                  ],
+                                                  "properties": {
+                                                    "recordId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    },
+                                                    "resourceId": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                                    }
+                                                  }
+                                                }
+                                              ]
+                                            }
+                                          },
                                           "hiddenFieldIds": {
                                             "type": "array",
                                             "maxItems": 100,
@@ -630925,6 +632451,7 @@
                             "kanban",
                             "calendar",
                             "gantt",
+                            "flow",
                             "gallery",
                             "form"
                           ]
@@ -630933,6 +632460,114 @@
                           "type": "object",
                           "additionalProperties": false,
                           "properties": {
+                            "flowFieldId": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64,
+                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                },
+                                {
+                                  "const": ""
+                                }
+                              ]
+                            },
+                            "flowDirection": {
+                              "enum": [
+                                "predecessors",
+                                "successors"
+                              ]
+                            },
+                            "flowEmbeds": {
+                              "type": "array",
+                              "maxItems": 1000,
+                              "uniqueItems": true,
+                              "items": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "recordId",
+                                      "pageId",
+                                      "blockId"
+                                    ],
+                                    "properties": {
+                                      "recordId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                      },
+                                      "pageId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                      },
+                                      "blockId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "recordId",
+                                      "homeModuleId",
+                                      "blockId"
+                                    ],
+                                    "properties": {
+                                      "recordId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                      },
+                                      "homeModuleId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                      },
+                                      "blockId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "recordId",
+                                      "resourceId"
+                                    ],
+                                    "properties": {
+                                      "recordId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                      },
+                                      "resourceId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            },
                             "hiddenFieldIds": {
                               "type": "array",
                               "maxItems": 100,
@@ -637831,6 +639466,7 @@
                                       "kanban",
                                       "calendar",
                                       "gantt",
+                                      "flow",
                                       "gallery",
                                       "form"
                                     ]
@@ -637839,6 +639475,114 @@
                                     "type": "object",
                                     "additionalProperties": false,
                                     "properties": {
+                                      "flowFieldId": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          {
+                                            "const": ""
+                                          }
+                                        ]
+                                      },
+                                      "flowDirection": {
+                                        "enum": [
+                                          "predecessors",
+                                          "successors"
+                                        ]
+                                      },
+                                      "flowEmbeds": {
+                                        "type": "array",
+                                        "maxItems": 1000,
+                                        "uniqueItems": true,
+                                        "items": {
+                                          "oneOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "recordId",
+                                                "pageId",
+                                                "blockId"
+                                              ],
+                                              "properties": {
+                                                "recordId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "pageId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "blockId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "recordId",
+                                                "homeModuleId",
+                                                "blockId"
+                                              ],
+                                              "properties": {
+                                                "recordId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "homeModuleId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "blockId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "recordId",
+                                                "resourceId"
+                                              ],
+                                              "properties": {
+                                                "recordId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "resourceId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                }
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      },
                                       "hiddenFieldIds": {
                                         "type": "array",
                                         "maxItems": 100,
@@ -644838,6 +646582,7 @@
                                 "kanban",
                                 "calendar",
                                 "gantt",
+                                "flow",
                                 "gallery",
                                 "form"
                               ]
@@ -644846,6 +646591,114 @@
                               "type": "object",
                               "additionalProperties": false,
                               "properties": {
+                                "flowFieldId": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64,
+                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                    },
+                                    {
+                                      "const": ""
+                                    }
+                                  ]
+                                },
+                                "flowDirection": {
+                                  "enum": [
+                                    "predecessors",
+                                    "successors"
+                                  ]
+                                },
+                                "flowEmbeds": {
+                                  "type": "array",
+                                  "maxItems": 1000,
+                                  "uniqueItems": true,
+                                  "items": {
+                                    "oneOf": [
+                                      {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "recordId",
+                                          "pageId",
+                                          "blockId"
+                                        ],
+                                        "properties": {
+                                          "recordId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          "pageId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          "blockId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          }
+                                        }
+                                      },
+                                      {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "recordId",
+                                          "homeModuleId",
+                                          "blockId"
+                                        ],
+                                        "properties": {
+                                          "recordId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          "homeModuleId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          "blockId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          }
+                                        }
+                                      },
+                                      {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "recordId",
+                                          "resourceId"
+                                        ],
+                                        "properties": {
+                                          "recordId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          "resourceId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          }
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
                                 "hiddenFieldIds": {
                                   "type": "array",
                                   "maxItems": 100,

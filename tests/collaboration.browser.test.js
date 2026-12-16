@@ -422,11 +422,13 @@ test('whiteboard links show peer selections and routing previews, merge first la
  const [a,b]=await pair(t,{pages:[page],resources:[operations[0].resource]},'/page/links');
  for(const u of [a,b])await u.wait("document.querySelector('.board-canvas')?.width>500");
  const [x,y]=await pt(a,0,0),board="(await WenShu.call('project.get')).resources[0].board.elements[2]";
- await mouse(a,'mousePressed',x,y);await mouse(a,'mouseMoved',x,y+80);
+ await mouse(a,'mousePressed',x,y);await mouse(a,'mouseReleased',x,y);
+ const [grip]=await pt(a,-45,0);
+ await mouse(a,'mousePressed',grip,y);await mouse(a,'mouseMoved',grip,y+80);
  await b.wait("document.querySelector('.board-stage .peer-selection')&&document.querySelector('.board-stage .peer-caret')&&document.querySelector('.board-stage .peer-label')?.textContent==='小林'");
- await mouse(a,'mouseReleased',x,y+80);
- await b.wait(board+'.curveControls?.length===2');
- await Promise.all([dbl(a,[x,y+80]),dbl(b,await pt(b,0,80))]);
+ await mouse(a,'mouseReleased',grip,y+80);
+ await b.wait(board+'.curveControls?.length===5');
+ await Promise.all([dbl(a,[x,y]),dbl(b,await pt(b,0,0))]);
  await delayWrite(b);await insert(b,0,'乙');await b.wait('window.releaseWrite');
  await insert(a,0,'甲');await a.wait(board+".label==='甲'&&WenShu.state().status==='synced'");
  await b.run('releaseWrite()');
@@ -674,6 +676,7 @@ test('Markdown UI: board, spreadsheet, independent smart table and workspace exp
  assert.equal(project.pages.find(p=>p.title==='外部文档').blocks.at(-1).type,'callout');
  await u.click('[data-action=workspace]');
  await u.wait("document.querySelector('[data-manager-export-md]')");
+ await u.click('.workspace-tools summary');
  await u.click('[data-manager-export-md]');
  const workspace=await read();
  await importTexts(u,'#markdown-file',{'workspace.md':workspace});

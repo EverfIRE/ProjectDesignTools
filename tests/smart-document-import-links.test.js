@@ -162,3 +162,19 @@ test('standalone imports, project merge, and ZIP restore never rewrite WPS links
   const restored = await readProjectBackup(backup.blob);
   assertCloudLink(restored.project.resources.find(resource => resource.id === linked.id).smartTable);
 });
+
+test('flow imports remap page and rendering references and detach missing sources', () => {
+  const smartTable = sourceDocument('设计');
+  smartTable.tables[0].views = [{ id:'flow', type:'flow', title:'流程图', options:{ flowEmbeds:[
+    {recordId:'row', pageId:'art', blockId:'image'}, {recordId:'row',resourceId:'render'}, {recordId:'row',resourceId:'missing'},
+  ] } }];
+  const resource = createResource('smartTable',{ name:'流程', id:'tasks', smartTable });
+  const rendering = createResource('webgl',{ name:'材质', id:'render', content:'void main(){}',language:'glsl' });
+  const page = createPage('参考',{ id:'art',blocks:[createBlock('image',{id:'image',url:'/assets/knowledge-overview.png'})] });
+  const plan = prepareProjectImport(project('SOURCE',[resource,rendering],[page]), destination());
+  const [image,preview,missing] = plan.resources[0].smartTable.tables[0].views[0].options.flowEmbeds;
+  assert.deepEqual(image,{recordId:'row',pageId:plan.pages[0].id,blockId:plan.pages[0].blocks[0].id});
+  assert.equal(preview.resourceId,plan.resources[1].id);
+  assert.match(missing.resourceId,/^-detached-/);
+  assert.match(plan.warnings.join(' '),/流程图/);
+});

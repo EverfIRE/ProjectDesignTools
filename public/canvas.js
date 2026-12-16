@@ -414,12 +414,11 @@ export class GraphCanvas {
     if(!this.options.onRoute||reconnect)return;
     const zoom=this.view.zoom;
     const handles=routeHandles(edge,geometry,zoom);
-    if(edge.lineType==='polyline')handles.push(geometry.label);
     for(const {x,y,segment} of handles){
       if([geometry.start,geometry.end].some(p=>Math.hypot(p.x-x,p.y-y)*zoom<14))continue;
       const title=element('title');
-      title.textContent=segment===undefined?'拖动调整连线走向':segment?'拖动调整后半段连线':'拖动调整前半段连线';
-      const part=segment===undefined?{}:{'data-route-segment':segment};
+      title.textContent=segment?'拖动调整后半段连线':'拖动调整前半段连线';
+      const part={'data-route-segment':segment};
       this.endpointLayer.append(element('g',{'data-edge':edge.id,...part,class:'edge-bend','aria-label':title.textContent,'pointer-events':'all'},[
         element('circle',{cx:x,cy:y,r:10/zoom,fill:'transparent'}),
         element('rect',{x:x-4/zoom,y:y-4/zoom,width:8/zoom,height:8/zoom,rx:1/zoom,fill:'#fff',stroke:'#258374','stroke-width':1.5/zoom,transform:`rotate(45 ${x} ${y})`}),title,
@@ -580,11 +579,11 @@ export class GraphCanvas {
       this.gesture={type:'nodes',ids,pos,screen,groupFrames,original:Object.fromEntries(this.graph.nodes.filter(n=>ids.includes(n.id)).map(n=>[n.id,{x:n.x,y:n.y}]))};
     }else if(ed){
       this.select([],ed.dataset.edge);
-      if(this.options.onRoute&&this.tool==='select'){
+      if(this.options.onRoute&&this.tool==='select'&&ed.hasAttribute('data-route-segment')){
         const edge=this.edgesById.get(ed.dataset.edge);
         const geometry=edge&&!edge.collectionBoundary&&edgeGeometry(edge,this.nodesById,this.edgeElements.get(edge.id)?.lane||0);
         if(geometry){
-          this.gesture={type:'route',edgeId:edge.id,screen,...beginEdgeRoute(edge,geometry,pos,this.edgeElements.get(edge.id)?.path,ed.dataset.routeSegment),patch:null};
+          this.gesture={type:'route',edgeId:edge.id,screen,...beginEdgeRoute(edge,geometry,Number(ed.dataset.routeSegment)),patch:null};
         }
       }
     }

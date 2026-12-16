@@ -93,7 +93,7 @@ export const SMART_TIME_FORMATS = Object.freeze(['HH:mm', 'HH:mm:ss', 'hh:mm:ss 
 export const SMART_METADATA_TIME_FORMATS = Object.freeze([...SMART_TIME_FORMATS, 'h:mm:ss AM/PM', 'h:mm AM/PM']);
 export const SMART_CURRENCIES = Object.freeze({ CNY: '¥', JPY: '¥', USD: '$', EUR: '€', GBP: '£' });
 export const SMART_CURRENCY_MAX_PRECISION = 3;
-export const SMART_VIEW_TYPES = Object.freeze({ grid: '表格', kanban: '看板', calendar: '日历', gantt: '甘特', gallery: '画册', form: '表单' });
+export const SMART_VIEW_TYPES = Object.freeze({ grid: '表格', kanban: '看板', calendar: '日历', gantt: '甘特', flow: '流程图', gallery: '画册', form: '表单' });
 export const SMART_FILTER_OPERATORS = Object.freeze({ eq: '等于', ne: '不等于', contains: '包含', notContains: '不包含', startsWith: '开头是', endsWith: '结尾是', gt: '大于', gte: '大于等于', lt: '小于', lte: '小于等于', empty: '为空', notEmpty: '不为空', in: '属于任一', notIn: '不属于任一' });
 const forbidden = new Set(['__proto__', 'prototype', 'constructor']);
 const recognitionParents = new Set(['invoiceRecognition', 'ocrRecognition']);
@@ -943,7 +943,7 @@ function normalizeField(input, path) {
   }
   return out;
 }
-const optionKeys = ['hiddenFieldIds', 'fieldOrder', 'fieldGroups', 'columnWidths', 'headerColors', 'freezeThroughFieldId', 'filters', 'filterMode', 'sorts', 'autoSort', 'recordOrder', 'groups', 'rowHeight', 'titleFieldId', 'groupFieldId', 'dateFieldId', 'startFieldId', 'endFieldId', 'coverFieldId', 'showFieldNames', 'conditionalFormats', 'summaries', 'timelineColor', 'shadeWeekends', 'calendarLayout'];
+const optionKeys = ['flowFieldId', 'flowDirection', 'flowEmbeds', 'hiddenFieldIds', 'fieldOrder', 'fieldGroups', 'columnWidths', 'headerColors', 'freezeThroughFieldId', 'filters', 'filterMode', 'sorts', 'autoSort', 'recordOrder', 'groups', 'rowHeight', 'titleFieldId', 'groupFieldId', 'dateFieldId', 'startFieldId', 'endFieldId', 'coverFieldId', 'showFieldNames', 'conditionalFormats', 'summaries', 'timelineColor', 'shadeWeekends', 'calendarLayout'];
 const titleColorPattern = /^#[0-9a-fA-F]{6}$/;
 const isOperandObject = value => value !== null && typeof value === 'object';
 const hasTypedPersonOperand = value => Array.isArray(value) ? value.some(isOperandObject) : isOperandObject(value);
@@ -1138,6 +1138,24 @@ export function normalizeSmartViewOptions(input = {}, fields = [], path = 'view.
   if (input.autoSort !== undefined) {
     if (typeof input.autoSort !== 'boolean') fail('自动排序设置须为布尔值', `${path}.autoSort`);
     out.autoSort = input.autoSort;
+  }
+  if (input.flowFieldId !== undefined) out.flowFieldId = input.flowFieldId === '' ? '' : ref(input.flowFieldId, path + '.flowFieldId');
+  if (input.flowDirection !== undefined) {
+    if (!['predecessors', 'successors'].includes(input.flowDirection)) fail('依赖方向无效', path);
+    out.flowDirection = input.flowDirection;
+  }
+  if (input.flowEmbeds !== undefined) {
+    const location = path + '.flowEmbeds';
+    out.flowEmbeds = list(input.flowEmbeds, 1000, location).map((item, index) => {
+      const p = location + '[' + index + ']';
+      const source = item?.resourceId !== undefined ? ['resourceId'] : [item?.pageId !== undefined ? 'pageId' : 'homeModuleId', 'blockId'];
+      const keys = ['recordId', ...source];
+      object(item, keys, p);
+      const entry = Object.fromEntries(keys.map(key => [key, identifier(item[key], p + '.' + key)]));
+      if (recordIds && !recordIds.has(entry.recordId)) fail('嵌入组件引用的记录不存在', p);
+      return entry;
+    });
+    unique(out.flowEmbeds.map(item => JSON.stringify(item)), location, '任务组件不能重复');
   }
   if (input.recordOrder !== undefined) {
     const orderPath = `${path}.recordOrder`;
@@ -2323,6 +2341,7 @@ function cleanFieldReferences(table, id) {
   }
   for (const view of table.views) { const options = view.options;
     for (const key of ['hiddenFieldIds', 'fieldOrder']) if (options[key]) options[key] = options[key].filter(value => value !== id);
+    if (options.flowFieldId === id) options.flowFieldId = '';
     removeFieldFromGroups(options, id);
     removeFieldFromGroups(options, table.fields[0].id);
     for (const key of ['filters', 'sorts', 'groups', 'conditionalFormats']) if (options[key]) options[key] = options[key].filter(value => value.fieldId !== id);
@@ -2770,7 +2789,10 @@ export function applySmartDocumentOperations(input, operations, context = {}) {
             for (const { id } of linkFields) if (record.values[id]) record.values[id] = record.values[id].map(target => ids.get(target));
             stampRecord(record, context, true);
           }
-          for (const view of next.views) if (view.options.recordOrder) view.options.recordOrder = view.options.recordOrder.map(id => ids.get(id));
+          for (const { options } of next.views) {
+            if (options.recordOrder) options.recordOrder = options.recordOrder.map(id => ids.get(id));
+            for (const item of options.flowEmbeds ?? []) item.recordId = ids.get(item.recordId);
+          }
           for (const field of next.fields) {
             const pair = reciprocalRecordLink(doc, field);
             if (pair) createReciprocalRecordLink(doc, next, field, context, pair.field.recordLinkSettings);
@@ -3049,7 +3071,10 @@ export function applySmartDocumentOperations(input, operations, context = {}) {
           const parents = new Map(table.records.map(record => [record.id, record.parentId]));
           table.records = table.records.filter(record => !removed.has(record.id));
           if (table.numbering) for (const sequence of Object.values(table.numbering)) for (const id of removed) delete sequence.assignments[id];
-          for (const view of table.views) if (view.options.recordOrder) view.options.recordOrder = view.options.recordOrder.filter(id => !removed.has(id));
+          for (const { options } of table.views) {
+            if (options.recordOrder) options.recordOrder = options.recordOrder.filter(id => !removed.has(id));
+            if (options.flowEmbeds) options.flowEmbeds = options.flowEmbeds.filter(item => !removed.has(item.recordId));
+          }
           for (const item of doc.tables) {
             const linkFields = item.fields.filter(field => field.type === 'recordLink' && localRecordLinkTableId(field, item.id) === table.id);
             if (item !== table && !linkFields.length) continue;
@@ -3297,6 +3322,11 @@ const SMART_BUTTON_SETTINGS_SCHEMA = createSmartButtonSettingsSchema(
 const sortSchema = { type: 'object', additionalProperties: false, required: ['fieldId'], properties: { fieldId: idSchema, direction: { enum: ['asc', 'desc'] } } };
 const titleColorSchema = { type: 'string', pattern: titleColorPattern.source };
 const optionsSchema = { type: 'object', additionalProperties: false, properties: {
+  flowFieldId: { anyOf: [idSchema, { const: '' }] }, flowDirection: { enum: ['predecessors', 'successors'] },
+  flowEmbeds: { type: 'array', maxItems: 1000, uniqueItems: true, items: { oneOf:
+    [['recordId', 'pageId', 'blockId'], ['recordId', 'homeModuleId', 'blockId'], ['recordId', 'resourceId']].map(required => ({
+      type: 'object', additionalProperties: false, required, properties: Object.fromEntries(required.map(key => [key, idSchema])),
+    })) } },
   hiddenFieldIds: { type: 'array', maxItems: 100, items: idSchema }, fieldOrder: { type: 'array', maxItems: 100, items: idSchema }, columnWidths: { type: 'object', additionalProperties: { type: 'integer', minimum: 60, maximum: 1200 } },
   fieldGroups: { type: 'array', maxItems: SMART_DOCUMENT_LIMITS.fields - 1, items: { type: 'object', additionalProperties: false, required: ['id', 'title', 'fieldIds'], properties: {
     id: idSchema, title: titleSchema, fieldIds: { type: 'array', minItems: 1, maxItems: SMART_DOCUMENT_LIMITS.fields - 1, uniqueItems: true, items: idSchema }, collapsed: { type: 'boolean' }, headerColor: titleColorSchema,

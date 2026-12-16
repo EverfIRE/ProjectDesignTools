@@ -295,10 +295,6 @@ export function drawBoard(ctx, elements, zoom, {
             const radius = (endpoint ? 6 : 4)/zoom;
             rect(ctx,{x:x-radius,y:y-radius,w:radius*2,h:radius*2},endpoint ? radius : 1/zoom,palette.surface,accent);
           }
-          if (item.lineType === 'polyline' && !item.label) {
-            const {x,y} = path.label;
-            rect(ctx,{x:x-4/zoom,y:y-4/zoom,w:8/zoom,h:8/zoom},2/zoom,palette.surface,accent);
-          }
         }
         continue;
       }

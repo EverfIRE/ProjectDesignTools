@@ -88,7 +88,7 @@ function references(sourcePages, pageMap, docMap, current, fresh, warnings, reso
   return {
     pageId, docId, resourceId: id => resourceMap.get(id) ?? id,
     smartTable: document => rewriteImportedSmartRelationSources(document, {
-      mapSourceId: id => smartResourceMap?.get(id), onWarning: warnings.add,
+      mapSourceId: id => smartResourceMap?.get(id), resourceRouteMap, onWarning: warnings.add,
     }),
     wiki(target) {
       if (byId.has(target) || mappedPages.has(target)) return { value: pageId(target), label: false };
@@ -816,14 +816,6 @@ function prepareAppend(source,current,hasHome,warnings,target){
   }
   const smartResourceMap = new Map((source.resources || []).filter(item => item.type === 'smartTable')
     .map(item => [item.id, resourceMap.get(item.id)]));
-  const resources = (source.resources || []).map(item => {
-    const resource = { ...item, id: resourceMap.get(item.id) };
-    if (item.workbook) resource.workbook = remapWorkbookViews(item.workbook, id => resourceMap.get(id) ?? id);
-    if (item.smartTable) resource.smartTable = rewriteImportedSmartRelationSources(item.smartTable, {
-      mapSourceId: id => id !== item.id ? smartResourceMap.get(id) : undefined, onWarning: warnings.add,
-    });
-    return resource;
-  });
   // Block IDs are scoped to their page or home module, so route keys include both.
   const pageBlockMap = new Map(source.pages.map(page => [page.id, new Map(page.blocks.map(block => [block.id, fresh('block')]))]));
   const homeModuleMap = new Map(source.home.modules.map(module => [module.id, fresh('home')]));
@@ -833,6 +825,14 @@ function prepareAppend(source,current,hasHome,warnings,target){
     ...source.pages.flatMap(page => page.blocks.map(block => [`page:${page.id}:${block.id}`, `page:${pageMap.get(page.id)}:${pageBlockMap.get(page.id).get(block.id)}`])),
     ...source.home.modules.filter(module => module.block).map(module => [`home:${module.id}:${module.block.id}`, `home:${homeModuleMap.get(module.id)}:${homeBlockMap.get(module.id)}`]),
   ]);
+  const resources = (source.resources || []).map(item => {
+    const resource = { ...item, id: resourceMap.get(item.id) };
+    if (item.workbook) resource.workbook = remapWorkbookViews(item.workbook, id => resourceMap.get(id) ?? id);
+    if (item.smartTable) resource.smartTable = rewriteImportedSmartRelationSources(item.smartTable, {
+      mapSourceId: id => id !== item.id ? smartResourceMap.get(id) : undefined, resourceRouteMap, onWarning: warnings.add,
+    });
+    return resource;
+  });
   const refs = references(source.pages, pageMap, docMap, current, fresh, warnings, resourceMap, resourceRouteMap, smartResourceMap);
   const pages = source.pages.map(item => {
     const page = { ...item, id: pageMap.get(item.id), parentId: item.parentId === null ? null : pageMap.get(item.parentId), blocks: item.blocks.map(block => ({ ...block, id: pageBlockMap.get(item.id).get(block.id) })) };

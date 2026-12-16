@@ -1,3 +1,5 @@
+import { bindTaskFlow } from './smart-document-flow.js';
+import { initialFlowOptions } from './core/smart-document-flow.js';
 import { bindSmartPresence } from './smart-document-presence.js';
 import { applySmartDocumentOperations, copiedFieldTitle, createSmartDocument, SMART_DOCUMENT_LIMITS, SMART_VIEW_TYPES, validateSmartRecord, isAutomaticRecordLink, isRetiredSmartField, smartPrintTemplateHasContent } from './core/smart-document.js';
 import { parseSmartFormula } from './core/smart-document-formula.js';
@@ -626,9 +628,9 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const { document } = current();
     const viewMenu = (table, view) => editable || view.type === 'grid'
       ? button('view-menu', '⋯', `data-table-id="${esc(table.id)}" data-view-id="${esc(view.id)}" aria-label="视图操作"`) : '';
-    return `<div class="sd-nav-search"><input type="search" data-nav-search value="${esc(navSearch)}" aria-label="搜索数据表和视图" placeholder="搜索数据表 / 视图"></div><div class="sd-nav-items">${document.tables.filter(table => !navSearch || `${table.title} ${table.views.map(v => v.title).join(' ')}`.toLocaleLowerCase().includes(navSearch.toLocaleLowerCase())).map(table => `<section class="sd-nav-table"><div class="sd-nav-table-heading"><strong>${esc(table.title)}</strong>${editable ? `${button('view-add','＋',`data-table-id="${esc(table.id)}" title="添加视图" aria-label="添加视图"`)}${button('table-menu','⋯',`data-table-id="${esc(table.id)}" aria-label="数据表操作"`)}` : ''}</div>${table.views.map(view => `<div class="sd-nav-view${table.id === tableId && view.id === viewId ? ' is-active' : ''}"><button type="button" data-select-table="${esc(table.id)}" data-select-view="${esc(view.id)}" aria-current="${table.id === tableId && view.id === viewId}"><span>${({ grid:'▦', kanban:'▥',calendar:'▣',gantt:'▤',gallery:'▧',form:'▢' })[view.type]}</span>${esc(view.title)}</button>${viewMenu(table, view)}</div>`).join('')}</section>`).join('')}</div>${editable ? button('table-add','＋ 新建数据表','class="sd-new-table" data-write') : ''}`;
+    return `<div class="sd-nav-search"><input type="search" data-nav-search value="${esc(navSearch)}" aria-label="搜索数据表和视图" placeholder="搜索数据表 / 视图"></div><div class="sd-nav-items">${document.tables.filter(table => !navSearch || `${table.title} ${table.views.map(v => v.title).join(' ')}`.toLocaleLowerCase().includes(navSearch.toLocaleLowerCase())).map(table => `<section class="sd-nav-table"><div class="sd-nav-table-heading"><strong>${esc(table.title)}</strong>${editable ? `${button('view-add','＋',`data-table-id="${esc(table.id)}" title="添加视图" aria-label="添加视图"`)}${button('table-menu','⋯',`data-table-id="${esc(table.id)}" aria-label="数据表操作"`)}` : ''}</div>${table.views.map(view => `<div class="sd-nav-view${table.id === tableId && view.id === viewId ? ' is-active' : ''}"><button type="button" data-select-table="${esc(table.id)}" data-select-view="${esc(view.id)}" aria-current="${table.id === tableId && view.id === viewId}"><span>${({ grid:'▦', kanban:'▥',calendar:'▣',gantt:'▤',flow:'⇢',gallery:'▧',form:'▢' })[view.type]}</span>${esc(view.title)}</button>${viewMenu(table, view)}</div>`).join('')}</section>`).join('')}</div>${editable ? button('table-add','＋ 新建数据表','class="sd-new-table" data-write') : ''}`;
   }
-  let stopFreezing, stopFittingLinks;
+  let stopFreezing, stopFittingLinks, stopFlow, flowViewport = {};
   function render({ detailFullscreen } = {}) {
     cascadeCells.close();
     if (disposed) return;
@@ -702,7 +704,28 @@ export function mountSmartDocumentEditor(container, options = {}) {
     stopFittingLinks?.();
     clearGridCellRange();
     gridCellDrag = undefined;
+    stopFlow?.();
+    stopFlow = undefined;
     stage.innerHTML = result.html;
+    if (context.view.type === 'flow') {
+      if (viewKey !== renderedView) flowViewport = {};
+      stopFlow = bindTaskFlow(stage, {
+        projection: result.projection, viewport: flowViewport, session: options.getFlowSession?.(),
+        change: editable && ((operation, failed) => {
+          try {
+            if (disposed || viewKey !== JSON.stringify([tableId, viewId])) return;
+            const latest = current();
+            if (latest.view.id !== context.view.id || latest.table.id !== context.table.id ||
+              latest.view.type !== 'flow' || JSON.stringify(latest.view.options) !== JSON.stringify(context.view.options))
+              throw Error('流程图已改变，请重新选择');
+            const update = operation(latest);
+            if (Array.isArray(update)) state.apply(update);
+            else state.setViewOptions(tableId, viewId, update);
+            render();
+          } catch (error) { failed(error); }
+        }),
+      });
+    }
     if (editable && context.view.type === 'grid') stage.append(cellFeedback);
     loadSmartActorAvatars(stage);
     scheduleFormPreview(stage.querySelector('[data-record-form]'));
@@ -1016,7 +1039,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     autosaveInFlight = undefined;
     if (disposed) return saved;
     personInfo?.refresh();
-    if (saved && !state.pending().length && !panel && !gridFieldPopover && !choiceCells.isOpen() && !contactPicker.isOpen()) {
+    if (saved && !element.querySelector('.sd-flow[data-preview-open]') && !state.pending().length && !panel && !gridFieldPopover && !choiceCells.isOpen() && !contactPicker.isOpen()) {
       // Complex controls apply visibly before persistence. Keep their focus;
       // refresh computed cells immediately when an ordinary input completes.
       const active = owner.activeElement;
@@ -2079,6 +2102,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     if (disposed) return;
     win.clearTimeout(autosaveTimer);
     win.clearTimeout(deferredTimer);
+    stopFlow?.();
     presence?.destroy();
     detachAutomationStatusTooltips();
     clearButtonPrompts();
@@ -3499,7 +3523,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
         const patch = { title, ...(kind === 'table' ? { description:data.get('description') || '' } : {}) };
         const existing = new Set((kind === 'table' ? c.document.tables : table.views).map(item => item.id));
         state.apply([{ type:`${kind}:${object?'update':'add'}`, ...(kind === 'view' ? { tableId:targetTableId } : {}),
-          ...(object ? { [`${kind}Id`]:object.id, patch } : kind === 'table' ? { table:patch } : { view:{ ...patch, type, options:{} } }) }]);
+          ...(object ? { [`${kind}Id`]:object.id, patch } : kind === 'table' ? { table:patch } : { view:{ ...patch, type, options:type === 'flow' ? initialFlowOptions(table) : {} } }) }]);
         if (!object) {
           const tables = state.getDocument().tables;
           const destination = kind === 'table' ? tables.find(item => !existing.has(item.id)) : tables.find(item => item.id === targetTableId);
