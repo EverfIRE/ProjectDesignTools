@@ -1,4 +1,5 @@
 start.bat text eol=crlf
+remote-admin.cmd text eol=crlf
 stop.bat text eol=crlf
 start-lan.bat text eol=crlf
 setup-lan-client.bat text eol=crlf

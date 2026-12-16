@@ -148,7 +148,7 @@ export function renderResourceLibrary(records, options = {}) {
       <label class="resource-library__sort"><span>排序</span><select data-resource-sort aria-label="资料排序"><option value="recent"${state.sort === 'recent' ? ' selected' : ''}>最近更新</option><option value="name"${state.sort === 'name' ? ' selected' : ''}>名称</option><option value="type"${state.sort === 'type' ? ' selected' : ''}>类型</option></select></label>
       <div class="resource-library__views" role="group" aria-label="显示方式">${[['list', '列表'], ['grid', '网格'], ['grouped', '分类']].map(([view, label]) => `<button type="button" data-resource-view="${view}" aria-label="${label}视图" aria-pressed="${pressed(state.view === view)}" title="${label}视图">${icon(view, 17)}<span>${label}</span></button>`).join('')}</div>
     </div>
-    ${options.filterRecord?'':`<div class="resource-library__filters" role="group" aria-label="资料类型">${[{ kind: 'all', label: '全部' }, ...RESOURCE_TYPES].map(type => `<button type="button" data-resource-category="${type.kind}" aria-pressed="${pressed(state.category === type.kind)}">${type.kind === 'all' ? '' : icon(type.kind, 15)}<span>${type.label}</span><span class="resource-library__category-count" data-resource-category-count="${type.kind}">${counts.get(type.kind) || 0}</span></button>`).join('')}</div>`}
+    ${options.filterRecord?'':`<div class="resource-library__filters" role="group" aria-label="资料类型">${[{ kind: 'all', label: '全部' }, ...RESOURCE_TYPES].map(type => `<button type="button" data-resource-category="${type.kind}" aria-pressed="${pressed(state.category === type.kind)}"${type.kind !== 'all' && type.kind !== state.category && !counts.get(type.kind) ? ' hidden' : ''}>${type.kind === 'all' ? '' : icon(type.kind, 15)}<span>${type.label}</span><span class="resource-library__category-count" data-resource-category-count="${type.kind}">${counts.get(type.kind) || 0}</span></button>`).join('')}</div>`}
     <div class="resource-library__result-bar"><span data-resource-count role="status" aria-live="polite">${options.unavailable ? '项目数据不可用' : countText(data)}</span><span data-resource-status role="status" aria-live="polite" hidden></span></div>
     <div class="resource-library__results" data-resource-results${options.isContextCurrent?' tabindex="0" role="region" aria-label="资料列表"':''}>${resultsHTML(records, state, data, options)}</div>
     <nav class="resource-library__pagination" data-resource-pagination aria-label="资料分页"${data.pages > 1 ? '' : ' hidden'}>${paginationHTML(data)}</nav>
@@ -207,7 +207,11 @@ export function mountResourceLibrary(container, options = {}) {
     const sort = query('[data-resource-sort]'); if (sort) sort.value = state.sort;
     for (const button of container.querySelectorAll('[data-resource-view]')) button.setAttribute('aria-pressed', pressed(button.dataset.resourceView === state.view));
     const counts = categoryCounts(records, state.query);
-    for (const button of container.querySelectorAll('[data-resource-category]')) button.setAttribute('aria-pressed', pressed(button.dataset.resourceCategory === state.category));
+    for (const button of container.querySelectorAll('[data-resource-category]')) {
+      const kind = button.dataset.resourceCategory;
+      button.setAttribute('aria-pressed', pressed(kind === state.category));
+      button.hidden = kind !== 'all' && kind !== state.category && !counts.get(kind);
+    }
     for (const count of container.querySelectorAll('[data-resource-category-count]')) count.textContent = String(counts.get(count.dataset.resourceCategoryCount) || 0);
     const resultCount = query('[data-resource-count]'); if (resultCount) resultCount.textContent = unavailable ? '项目数据不可用' : countText(data);
     const results = query('[data-resource-results]'); if (results) { results.innerHTML = resultsHTML(records, state, data, settings()); if (resetScroll) results.scrollTop = 0; options.onResults?.(); }

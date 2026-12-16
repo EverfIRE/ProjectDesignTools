@@ -18,7 +18,7 @@ const ASSET_ID = /^a_[a-f0-9]{32}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const SCRIPT_PATHS = new Set([
-  '/core/smart-document.js','/core/smart-document-query.js','/core/smart-document-relation-sources.js','/core/smart-document-formula.js','/core/smart-document-lookup.js','/core/smart-document-tenure.js','/core/smart-document-duplicate-mark.js','/core/smart-document-accumulation.js','/smart-document-view.js','/smart-document-render.js','/smart-document-flow.js','/core/smart-document-flow.js','/smart-document-rating.js','/smart-document-editor-state.js',
+  '/core/smart-document.js','/core/smart-document-query.js','/core/smart-document-relation-sources.js','/core/smart-document-formula.js','/core/smart-document-lookup.js','/core/smart-document-tenure.js','/core/smart-document-duplicate-mark.js','/core/smart-document-accumulation.js','/smart-document-view.js','/smart-document-render.js','/smart-document-ui.js','/smart-document-flow.js','/core/smart-document-flow.js','/smart-document-rating.js','/smart-document-editor-state.js',
   '/core/smart-document-media.js',
   '/smart-document-contact-actor.js',
   '/core/smart-document-contact-actor.js','/core/wps-identity.js','/core/escape-html.js',

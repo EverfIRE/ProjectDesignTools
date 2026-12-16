@@ -21,10 +21,11 @@ const suffix = profile === 'source' ? 'source' : profile === 'runtime' ? 'runtim
 const output = resolve(outputFlag >= 0 ? args[outputFlag + 1] || '' : join(root, '..', `LuojianWorkspace_v${APP_VERSION}_${suffix}.zip`));
 const asPosix = value => value.split(sep).join('/');
 const skippedDirectories = new Set(['.git', '.svn', '.hg', '.cache', '.venv', '.tls', '__pycache__', 'test-data', 'test-results', 'playwright-report', 'coverage']);
-const rootFiles = new Set(['.dockerignore', '.gitattributes', '.gitignore', 'AGENTS.md', 'compose.https.yaml', 'compose.yaml',
+const rootFiles = new Set(['remote-admin.cmd', '.dockerignore', '.gitattributes', '.gitignore', 'AGENTS.md', 'compose.https.yaml', 'compose.yaml',
   'Dockerfile', 'LICENSE', 'package-lock.json', 'package.json', 'README.md', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd','start.bat', 'stop.bat', 'start-lan.bat', 'setup-lan-client.bat', 'start.sh', 'THIRD_PARTY_NOTICES.md']);
 const sourceDirectories = new Set(['docs', 'examples', 'public', 'scripts', 'server', 'tests', 'third-party']);
-const runtimeScripts = new Set(['scripts/server-admin.mjs','scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
+const runtimeScripts = new Set(['scripts/remote-admin.mjs','scripts/app-update.mjs','scripts/remote-admin.ps1',
+  'scripts/admin/remote.html','scripts/admin/remote.css','scripts/admin/remote.js','scripts/server-admin.mjs','scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
   'scripts/lan-access.mjs','scripts/repair-lan.mjs','scripts/LanCertificateProbe.cs','scripts/connect-browser.ps1','scripts/allow-lan.ps1',
   'scripts/lan-ip.mjs','scripts/diagnose-lan.ps1','scripts/lan-target.ps1',
   'scripts/admin/index.html','scripts/admin/admin.css','scripts/admin/admin.js','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','scripts/restore-backup.mjs', 'scripts/wps-dbsheet-snapshot.mjs','scripts/wps-preflight.mjs',
@@ -197,7 +198,7 @@ async function validateRelease() {
     'docs/AUTOMATION_API.md', 'docs/api/openapi.json', 'docs/api/automation-schema.json', 'docs/api/action-catalog.json',
     'examples/wenshu-client.mjs', 'examples/project-edit.mjs', 'examples/Caddyfile', 'scripts/api-docs.mjs',
     'package.json', 'package-lock.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-    'stop.bat','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','public/profile.js','public/profile.css','docs/AI-INSTALL.md',...mcpFiles,
+    'remote-admin.cmd','docs/REMOTE_UPDATES.md','public/smart-document-ui.js','stop.bat','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','public/profile.js','public/profile.css','docs/AI-INSTALL.md',...mcpFiles,
     'start.bat', 'start.sh', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd', ...runtimeScripts, 'server/windows-local-https.js', 'Dockerfile', 'compose.yaml', 'compose.https.yaml', '.dockerignore',
     'start-lan.bat', 'setup-lan-client.bat', 'server/lan-domain.js', 'server/lan-listeners.js', 'scripts/lan-client.mjs',
     'scripts/set-lan-host.ps1', 'scripts/export-lan-client.mjs','scripts/device-launcher.mjs', 'examples/lan.config.json', 'docs/LAN_DOMAIN.md',
@@ -362,6 +363,11 @@ async function main() {
   const temporaryOutput = `${output}.tmp-${process.pid}.zip`;
   try {
     const generated = { 'RELEASE_MANIFEST.json': JSON.stringify(manifest, null, 2) + '\n' };
+    if (profile === 'runtime' && process.env.LUOJIAN_SIGNING_PUBLIC) {
+      const publicKey = process.env.LUOJIAN_SIGNING_PUBLIC;
+      if (!/^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$/.test(publicKey)) throw Error('发布公钥无效');
+      generated['UPDATE_PUBLIC_KEY'] = publicKey + '\n';
+    }
     if (profile !== 'source') generated['data/README.md'] = dataReadme;
     await createArchive(files, generated, temporaryOutput);
     await rename(temporaryOutput, output);

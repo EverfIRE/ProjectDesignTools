@@ -95,6 +95,7 @@ test('smart table editor imports another project smart table as a saved independ
   id:'import_source',name:'已创建智能表格',type:'smartTable',smartTable:incoming,
  })},{expectedRevision:WenShu.state().revision})`);
  assert.ok(created);
+ await click('.sd-more-tools summary');
  await click('.sd-toolbar [data-action=import-smart-table]');
  await wait('q("[data-smart-import-picker] [data-resource-open=\\"resource:import_source\\"]")');
  assert.equal(await evaluate('q("[data-smart-import-picker] [data-resource-open=\\"resource:field_resource\\"]") !== null'),false);
@@ -102,6 +103,7 @@ test('smart table editor imports another project smart table as a saved independ
  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
  await wait('!q("[data-smart-import-picker]")');
  assert.equal((await durableDocument()).tables.length,1);
+ await click('.sd-more-tools summary');
  await click('.sd-toolbar [data-action=import-smart-table]');
  await click('[data-smart-import-picker] [data-resource-open="resource:import_source"]');
  await wait('!q("[data-smart-import-picker]") && q(".sd-table-tabs [aria-current=true]")?.textContent.includes("导入记录")');

@@ -119,7 +119,7 @@ export function environmentTls(env = process.env) {
 }
 
 /** Called under the project data-directory lock. Only the CA certificate is public. */
-export async function loadServerTls(dataDir, host, { certFile, keyFile, names = '' }) {
+export async function loadServerTls(dataDir, host, { certFile, keyFile, names = '', existingOnly = false }) {
   if (certFile || keyFile) {
     if (!certFile || !keyFile) throw Error('请同时配置 WENSHU_TLS_CERT 和 WENSHU_TLS_KEY');
     const [cert, key] = await Promise.all([readFile(certFile), readFile(keyFile)]);
@@ -129,7 +129,7 @@ export async function loadServerTls(dataDir, host, { certFile, keyFile, names = 
   const directory = path.join(dataDir, LOCAL_CA_DIRECTORY);
   const rootFile = path.join(directory, 'local-ca.pem');
   const caPath = path.join(directory, LOCAL_CA_CERTIFICATE);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  if(!existingOnly) await mkdir(directory, { recursive: true, mode: 0o700 });
   let caKey, caCert;
   try {
     const pem = await readFile(rootFile, 'utf8');
@@ -143,6 +143,7 @@ export async function loadServerTls(dataDir, host, { certFile, keyFile, names = 
   }
   const caName = commonName('Luojian Workspace Local CA');
   if (!caCert || Date.parse(caCert.validTo) <= Date.now()) {
+    if(existingOnly)throw Error('请先从服务器本机启动服务并确认 HTTPS 证书有效');
     const { publicKey, privateKey } = newKeys();
     caKey = privateKey;
     const pem = certificate({ subject: caName, issuer: caName, publicKey, signer: caKey,
@@ -158,7 +159,10 @@ export async function loadServerTls(dataDir, host, { certFile, keyFile, names = 
   if (await readFile(caPath, 'utf8').catch(error => {
     if (error.code === 'ENOENT') return '';
     throw error;
-  }) !== publicCertificate) await replaceFile(caPath, publicCertificate, 0o644);
+  }) !== publicCertificate) {
+    if(existingOnly)throw Error('本机证书不匹配，请在服务器本机检查 HTTPS 配置');
+    await replaceFile(caPath, publicCertificate, 0o644);
+  }
 
   const { publicKey, privateKey } = newKeys();
   const cert = certificate({ subject: commonName('Luojian Workspace'), issuer: caName, publicKey, signer: caKey,

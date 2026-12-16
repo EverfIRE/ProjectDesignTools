@@ -3,30 +3,33 @@ import { button, esc } from './smart-document-render.js';
 import { showFieldPickerPopup } from './smart-document-field-popup.js';
 
 const heights = { compact: '低', standard: '中', comfortable: '高', extra: '超高' };
-const tool = (action, name, label, attrs = '') => button(action, icon(name, 15) + '<span>' + esc(label) + '</span>', attrs);
+const tool = (action, name, label, attrs = '') => button(action, icon(name, 15) + '<span>' + esc(label) + '</span>', `title="${esc(label)}" aria-label="${esc(label)}" ${attrs}`);
 
 export function smartToolbar({ view, options, editable, inlineChildRecords = false, batchAttachmentAvailable = false, projectImportAvailable = false }) {
   const hidden = options.hiddenFieldIds?.length;
   const fields = ['kanban', 'gallery'].includes(view.type) ? '卡片管理' : '字段管理';
   const count = (label, rules) => rules?.length ? label + ' · ' + rules.length : label;
-  return [
-    editable && tool('add-record', 'plus', '添加记录', 'class="sd-record-tool" data-write'),
+  const more = [
     editable && projectImportAvailable && tool('import-smart-table', 'upload', '导入智能表格', 'aria-haspopup="dialog" data-write'),
-    view.type === 'grid' && editable && tool('child-records', 'layout', '子记录', `aria-haspopup="menu" aria-expanded="false"${inlineChildRecords ? ' data-child-add-enabled' : ''}`),
+    view.type === 'grid' && tool('conditionalFormats', 'palette', '条件格式'),
+    tool('custom-print', 'printer', '自定义打印'),
+    editable && tool('batch', 'code', '批处理脚本', 'data-write'),
+  ].filter(Boolean).join('');
+  const primary = [
+    editable && tool('add-record', 'plus', '添加记录', 'class="sd-record-tool" data-write'),
     view.type !== 'flow' && tool('fields', 'grid', hidden ? fields + ' (' + hidden + ' 隐藏)' : fields, view.type === 'grid' ? 'aria-haspopup="dialog" aria-expanded="false"' : ''),
     tool('filters', 'filter', count('筛选', options.filters)),
     tool('sorts', 'sort', count('排序', options.sorts)),
     view.type !== 'flow' && tool('groups', 'folder', count('分组', options.groups)),
+    view.type === 'grid' && editable && tool('child-records', 'layout', '子记录', `aria-haspopup="menu" aria-expanded="false"${inlineChildRecords ? ' data-child-add-enabled' : ''}`),
     view.type === 'grid' && tool('rowHeight', 'rowHeight', '行高', 'aria-haspopup="menu"'),
-    view.type === 'grid' && tool('conditionalFormats', 'palette', '条件格式'),
     tool('find', 'search', '查找'),
-    tool('custom-print', 'printer', '自定义打印'),
     view.type === 'grid' && editable && batchAttachmentAvailable
       && tool('plugins', 'down', '插件', 'aria-haspopup="menu" aria-expanded="false" data-write'),
-    tool('export', 'download', '导出数据'),
-    editable && tool('batch', 'code', '批处理脚本', 'data-write'),
     tool('settings', 'settings', '视图设置')
   ].filter(Boolean).join('');
+  return `<div class="sd-tools-main">${primary}</div><details class="sd-more-tools">
+    <summary aria-label="更多操作">更多 ${icon('down',13)}</summary><div>${more}</div></details>`;
 }
 
 export function tableTabs(tables, tableId, editable, expanded) {

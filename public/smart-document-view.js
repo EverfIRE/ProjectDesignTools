@@ -1,3 +1,4 @@
+import { bindDetailTools, viewSymbol } from './smart-document-ui.js';
 import { bindTaskFlow } from './smart-document-flow.js';
 import { bindSmartPresence } from './smart-document-presence.js';
 import { normalizeSmartDocument } from './core/smart-document.js';
@@ -163,6 +164,10 @@ export function mountSmartDocumentViews(root, {
       stopFittingLinks?.();
       stopFlow?.();
       body.innerHTML = result.html;
+      host.dataset.viewKind=result.projection.view.type;
+      const picker=host.querySelector('[data-reader-view]');
+      picker.parentElement.querySelector('.sd-view-icon')?.remove();
+      picker.insertAdjacentHTML('beforebegin',viewSymbol(result.projection.view.type));
       stopFlow = !disposed && result.projection.view.type === 'flow'
         ? bindTaskFlow(body, { projection: result.projection, session: target?.session }) : undefined;
       presence?.render(document);
@@ -241,7 +246,7 @@ export function mountSmartDocumentViews(root, {
       const closeText = back?.label ? '返回' : '关闭';
       const from = source ? detailSourceMarkup(detailTable,
         relationSourceUrl?.({ ...source, table:detailTable }, source.viewId, host.dataset.smartBlockId)) : '';
-      const title = esc(source ? linkedRecordDetailTitle(projection.table, record) : '记录详情');
+      const title = esc(linkedRecordDetailTitle(projection.table, record));
       const modal = Boolean(source && !isInitialSourceDetail(source));
       if (modal && !detailHost.contains(detailDialog)) detailHost.replaceChildren(detailDialog);
       if (!modal) closeDetailDialog();
@@ -250,6 +255,8 @@ export function mountSmartDocumentViews(root, {
         <summary><span class="sd-detail-title" title="${title}">${title}</span>${detailFullscreenButton()}<button type="button" data-reader-detail-close aria-label="${closeLabel}">${closeText}</button></summary>
         <div class="sd-reader-detail-content">${from}${record.issues?.length ? `<p class="sd-error" data-smart-issue>${esc(record.issues.map(i => i.message).join('；'))}</p>` : ''}${fields}${detailChildrenMarkup(projection, recordId)}</div>
       </details>`;
+      bindDetailTools(surface.firstElementChild, detailTable.fields, record,
+        previous?.dataset.detailRecord === record.id && previous.dataset.detailTable === detailTable.id ? previous.detailFilter : null);
       if (ownerDocument === document) {
         surface.firstElementChild.dataset.detailTable = detailTable.id;
         surface.firstElementChild.dataset.detailRecord = record.id;

@@ -1,4 +1,5 @@
-import { SMART_VIEW_TYPES, SMART_FILTER_OPERATORS } from './core/smart-document.js';
+import { viewChoices } from './smart-document-ui.js';
+import { SMART_FILTER_OPERATORS } from './core/smart-document.js';
 import { SMART_KANBAN_GROUP_TYPES, smartKanbanGroupField } from './core/smart-document-query.js';
 import { esc, fieldIcons, fieldOption, button } from './smart-document-render.js';
 import { smartPersonFilterInputAttrs } from './smart-document-person-filter.js';
@@ -219,7 +220,7 @@ export { fieldPanel } from './smart-document-field-settings.js';
 export function objectPanel(kind, object) {
   const newView = kind === 'view' && !object;
   return { title: `${object ? '重命名' : '新建'}${kind === 'table' ? '数据表' : '视图'}`,
-    body: newView ? `<label>视图类型${select('type', SMART_VIEW_TYPES, 'grid')}</label>`
+    body: newView ? `<input name="type" type="hidden" value="grid">${viewChoices()}`
       : `<label>名称<input name="title" value="${esc(object?.title || '')}" required maxlength="100" autofocus></label>${kind === 'table' ? `<label>说明<textarea name="description" rows="3">${esc(object?.description || '')}</textarea></label>` : ''}`,
     submit: '确定' };
 }

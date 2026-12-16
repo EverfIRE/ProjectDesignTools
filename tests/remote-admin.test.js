@@ -1,0 +1,131 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import https from 'node:https';
+import { openRemoteAdmin, permittedPeer } from '../scripts/remote-admin.mjs';
+import { loadServerTls } from '../server/local-tls.js';
+import { launchChromium, connectCDP } from '../server/render-cdp.js';
+
+async function fixture(t){
+  const store=await mkdtemp(join(tmpdir(),'luojian-maintenance-'));
+  const {options,publicCertificate}=await loadServerTls(store,'127.0.0.1',{});
+  let at=Date.now();
+  const actions=[];
+  const {server,bootstrap}=await openRemoteAdmin({tls:options,store,host:'127.0.0.1',port:0,now:()=>at,
+    updater:{info:async()=>({previous:null}), install:async bytes=>{actions.push(bytes.length);return '1.26.1';}},
+    status:async()=>({state:'running',runtime:{version:'1.26.0',clients:0,queued:0,uploads:0},logs:['sensitive']}),
+    control:async action=>actions.push(action)});
+  t.after(async()=>{server.closeAllConnections();server.close();await rm(store,{recursive:true,force:true});});
+  const url='https://127.0.0.1:'+server.address().port;
+  const request=(path,data,token,origin=url)=>new Promise((ok,bad)=>{
+    const upload=Buffer.isBuffer(data);
+    const headers={Origin:origin,'Content-Type':upload?'application/octet-stream':'application/json'};
+    if(token)headers.Authorization='Bearer '+token;
+    const req=https.request(url+path,{ca:publicCertificate,agent:false,method:data?'POST':'GET',headers},res=>{
+      let text='';res.on('data',chunk=>text+=chunk);
+      res.on('end',()=>ok({code:res.statusCode,...JSON.parse(text)}));
+    });
+    req.on('error',bad);req.end(upload?data:data?JSON.stringify(data):undefined);
+  });
+  return {url,request,store,bootstrap,actions,publicCertificate,advance:ms=>{at+=ms;}};
+}
+test('remote console restricts access to the directly attached private IPv4 subnet',()=>{
+  const interfaces={en0:[{address:'192.168.8.5',netmask:'255.255.255.0'}]};
+  assert.equal(permittedPeer('192.168.8.5','192.168.8.23',interfaces),true);
+  for(const peer of ['192.168.7.3','127.0.0.1','10.0.0.5','203.0.113.10'])assert.equal(permittedPeer('192.168.8.5',peer,interfaces),false);
+  assert.equal(permittedPeer('127.0.0.1','192.168.8.23',interfaces),false);
+});
+test('HTTPS administrator provisioning, authorization, audit, expiry, throttling and revocation',async t=>{
+  const {request,bootstrap:key,store,actions,advance}=await fixture(t);
+  const user={name:'维护组',password:'test-only-password-4321'};
+  assert.equal((await request('/status')).code,401);
+  assert.equal((await request('/setup',{key},null,'https://other.invalid')).code,403);
+  const owner=await request('/setup',{key});assert.equal(owner.owner,true);
+  assert.equal((await request('/setup',{key})).code,403);
+  assert.equal((await request('/account',user,owner.token)).code,200);
+  const login=async()=>(await request('/login',user)).token;
+  const token=await login();assert.ok(token);
+  const status=await request('/status',null,token);
+  assert.equal(status.version,'1.26.0');assert.equal(status.logs,undefined);assert.equal(status.accounts,undefined);
+  assert.equal((await request('/remove',user,token)).code,403);
+  assert.equal((await request('/control',{action:'configure'},token)).code,400);
+  assert.equal((await request('/control',{action:'Restart'},token)).code,200);
+  assert.equal((await request('/update',Buffer.from('bytes'),token)).code,200);
+  assert.deepEqual(actions,['Restart',5]);
+  await request('/remove',{name:user.name},owner.token);
+  assert.equal((await request('/status',null,token)).code,401);
+  await request('/account',user,owner.token);
+  const second=await login();
+  advance(901000);
+  assert.equal((await request('/status',null,second)).code,401);
+  for(let i=0;i<6;i++)assert.equal((await request('/login',{...user,password:'wrong'})).code,401);
+  assert.equal((await request('/login',user)).code,429);
+  for(const name of ['administrators.json','maintenance.log']){
+    const text=await readFile(join(store,name),'utf8');
+    for(const value of [token,user.password,key,owner.token])assert.equal(text.includes(value),false);
+  }
+});
+
+const executable=process.env.WENSHU_TEST_BROWSER_PATH;
+test('remote maintenance browser creates an account and signs in without persisting the token',{skip:!executable,timeout:30000},async t=>{
+  const {url,bootstrap}=await fixture(t);
+  const browser=await launchChromium({executable}),cdp=await connectCDP(browser.webSocketUrl);
+  t.after(async()=>{cdp.close();await browser.dispose();});
+  const {targetId}=await cdp.send('Target.createTarget',{url:'about:blank'});
+  const {sessionId}=await cdp.send('Target.attachToTarget',{targetId,flatten:true});
+  const send=(method,params={})=>cdp.send(method,params,sessionId);
+  const read=async expression=>{
+    const result=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+    if(result.exceptionDetails)throw Error(result.exceptionDetails.exception.description);
+    return result.result.value;
+  };
+  const wait=async expression=>{
+    for(let i=0;i<120;i++){if(await read(expression))return;await new Promise(r=>setTimeout(r,40));}
+    assert.fail(expression+': '+await read('document.body.innerText'));
+  };
+  // Isolated browser only, with a newly created test CA.
+  await send('Security.enable');await send('Security.setIgnoreCertificateErrors',{ignore:true});
+  await send('Page.navigate',{url:url+'/#'+bootstrap});
+  await wait('document.querySelector("#local")?.hidden===false && location.hash===""');
+  const submit=id=>read("(()=>{const form=document.getElementById('"+id+"');form.elements.username.value='管理员';form.elements.password.value='temporary-test-password';form.requestSubmit()})()");
+  await submit('add');
+  await wait("document.querySelector('#accounts').textContent.includes('管理员')");
+  await read("document.querySelector('#logout').click()");
+  await wait("!document.querySelector('#login').hidden");
+  await submit('login');
+  await wait("!document.querySelector('#panel').hidden && document.querySelector('#local').hidden");
+  assert.equal(await read('localStorage.length+sessionStorage.length'),0);
+  assert.equal(await read("document.querySelector('#version').textContent"),'1.26.0');
+  if(process.env.LUOJIAN_ADMIN_SCREENSHOTS)await writeFile(join(process.env.LUOJIAN_ADMIN_SCREENSHOTS,'remote.png'),Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
+});
+
+test('maintenance locks before buffering, rechecks login on completion and releases on expiry',async t=>{
+  const {url,request,bootstrap:key,actions,publicCertificate,advance}=await fixture(t);
+  const {token}=await request('/setup',{key});
+  const req=https.request(url+'/update',{method:'POST',agent:false,ca:publicCertificate,
+    headers:{Origin:url,'Content-Type':'application/octet-stream','Content-Length':2,Authorization:'Bearer '+token}});
+  const done=new Promise((ok,bad)=>{
+    req.on('response',res=>{res.resume();ok(res.statusCode);});
+    req.on('error',bad);
+  });
+  req.write('a');
+  let busy;
+  for(let i=0;i<30&&!busy;i++)busy=(await request('/status',null,token)).busy;
+  assert.equal(busy,'update');
+  assert.equal((await request('/update',Buffer.from('other'),token)).code,409);
+  advance(901000);
+  req.end('b');
+  assert.equal(await done,401);
+  assert.deepEqual(actions,[]);
+});
+test('maintenance never initializes a missing certificate store',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'luojian-readonly-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await assert.rejects(loadServerTls(dir,'0.0.0.0',{existingOnly:true}),/证书/);
+  await assert.rejects(readFile(join(dir,'.tls','local-ca.pem')),{code:'ENOENT'});
+  const original=await loadServerTls(dir,'0.0.0.0',{});
+  const reuse=await loadServerTls(dir,'0.0.0.0',{existingOnly:true});
+  assert.equal(original.caFingerprint,reuse.caFingerprint);
+});

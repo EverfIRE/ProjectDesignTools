@@ -1015,15 +1015,19 @@ function card(record, projection, context, draggable = false) {
   const value = field && record.values[field.id];
   const title = field && (['select', 'multiSelect'].includes(field.type) ? choiceTags(field, value)
     : recordTitleMarkup(field, record, context.linkPresentations.get(field.id), context.personHints));
-  const fields = projection.fields.filter(f => f.id !== field?.id && f.id !== cover?.id).map(f => {
+  const visible = [], overflow = [];
+  for (const f of projection.fields.filter(f => f.id !== field?.id && f.id !== cover?.id)) {
     const value = record.values[f.id];
     const display = formulaErrorMarkup(f, record) || (f.type === 'automation' ? automationStatusMarkup(f, record, context.automationNow, context.fieldsById, context.notificationsAvailable, context.unavailableAutomationFields.get(f.id), context.notificationsProjectInbox)
       : f.type === 'parentRecord' ? parentRecordMarkup(record, value, projection.table.id)
       : f.type === 'button' ? smartButtonMarkup(f, record, context.editable, context.fieldsById, context.printButtons)
       : f.type === 'attachment' || isSmartLookupField(f) && isSmartAttachmentList(value) ? attachmentCellMarkup(f, value)
       : displayValue(f, value, context.linkPresentations.get(f.id), { tableId: projection.table.id, recordId: record.id }, context.personHints)) || '—';
-    return `<div class="sd-card-field">${context.options.showFieldNames !== false ? `<span>${esc(f.title)}${fieldDescriptionMarkup(f)}</span>` : ''}<div>${display}</div></div>`;
-  }).join('');
+    const group = visible.length < 3 || ['button','automation'].includes(f.type) ? visible : overflow;
+    group.push(`<div class="sd-card-field">${context.options.showFieldNames !== false ? `<span>${esc(f.title)}${fieldDescriptionMarkup(f)}</span>` : ''}<div>${display}</div></div>`);
+  }
+  if (overflow.length===1) visible.push(overflow.pop());
+  const fields = visible.join('') + (overflow.length ? `<details class="sd-card-more"><summary>更多字段 · ${overflow.length}</summary>${overflow.join('')}</details>` : '');
   const coverImage = safeCover ? attachmentImageMarkup(attachmentCover || {}, rawCover, { cover: true }) : '';
   return `<article class="sd-record-card" data-card-record="${esc(record.id)}"${draggable && context.editable ? ' draggable="true"' : ''}>${coverImage}<button type="button" class="sd-card-title" data-action="record-detail" data-record-id="${esc(record.id)}">${title || '未命名记录'}</button>${record.issues?.length ? `<p class="sd-error" data-smart-issue>${esc(record.issues.map(i=>i.message).join('；'))}</p>` : ''}${fields}</article>`;
 }
@@ -1105,7 +1109,7 @@ function renderCalendar(projection, context) {
   function dateCell({ iso, day }, records, attributes = '') {
     const addRecord = context.editable ? button('add-record', '＋', `data-default-field="${esc(dateField)}" data-default-value="${iso}" aria-label="在 ${iso} 添加记录"`) : '';
     const outside = iso.slice(0, 7) !== month ? ' is-outside' : '', todayClass = iso === currentDate ? ' is-today' : '';
-    return `<div class="sd-calendar-day${outside}${todayClass}"${attributes} data-calendar-date="${iso}"><span>${day}</span>${records}${addRecord}</div>`;
+    return `<div class="sd-calendar-day${outside}${todayClass}"${[0,6].includes(new Date(iso).getUTCDay()) ? ' data-weekend' : ''}${attributes} data-calendar-date="${iso}"><span>${day}</span>${records}${addRecord}</div>`;
   }
   const weekBars = context.options.calendarLayout === 'weekBars';
   const grid = weekBars ? renderCalendarWeeks(dates, intervals, dateCell, recordButton) : dates.map(date => {
@@ -1179,13 +1183,15 @@ function renderGantt(projection, context) {
     }).join('');
   }
 
+  const todayIndex = (Date.parse(today()) - origin) / dayMilliseconds;
+  const todayStyle = todayIndex >= 0 && todayIndex < days ? `;--sd-today-x:${(todayIndex + .5) * dayWidth}px` : '';
   const header = Array.from({ length: days }, (_, i) => {
     const date = new Date(origin + i * dayMilliseconds);
     const weekend = shadeWeekends && (mondayOffset + i) % 7 >= 5 ? ' class="sd-gantt-weekend"' : '';
-    return `<span${weekend}>${date.getUTCMonth() + 1}/${date.getUTCDate()}</span>`;
+    return `<span${weekend}${i === todayIndex ? ' aria-current="date"' : ''}>${date.getUTCMonth() + 1}/${date.getUTCDate()}</span>`;
   }).join('');
   const rows = projection.groups.length ? renderGroups(projection.groups) : hierarchy.rows(projection.records).map(record => renderRow(record)).join('');
-  return `<div class="sd-gantt" data-smart-gantt${shadeWeekends ? ' data-gantt-shade-weekends' : ''}${timelineStyle(context.options.timelineColor)}><div class="sd-date-nav">${button('gantt-prev', '‹', 'aria-label="向前两周"')}${button('gantt-today', '今天')}<label>起始 <input type="date" data-gantt-start value="${esc(begin)}"></label>${button('gantt-next', '›', 'aria-label="向后两周"')}<span>${projection.records.length - valid.length} 条无开始日期</span></div><div class="sd-gantt-scroll"><div class="sd-gantt-content" style="--sd-days:${days};--sd-gantt-lead-width:${leadWidth}px;--sd-gantt-lead-columns:${leadColumns};--sd-gantt-lead-count:${lead.length}${weekendStyle}"><div class="sd-gantt-header"><div class="sd-gantt-lead">${leadHeader}</div><div>${header}</div></div>${rows}</div></div></div>`;
+  return `<div class="sd-gantt" data-smart-gantt${shadeWeekends ? ' data-gantt-shade-weekends' : ''}${timelineStyle(context.options.timelineColor)}><div class="sd-date-nav">${button('gantt-prev', '‹', 'aria-label="向前两周"')}${button('gantt-today', '今天')}<label>起始 <input type="date" data-gantt-start value="${esc(begin)}"></label>${button('gantt-next', '›', 'aria-label="向后两周"')}<span>${projection.records.length - valid.length} 条无开始日期</span></div><div class="sd-gantt-scroll"><div class="sd-gantt-content" style="--sd-days:${days};--sd-gantt-lead-width:${leadWidth}px;--sd-gantt-lead-columns:${leadColumns};--sd-gantt-lead-count:${lead.length}${weekendStyle}${todayStyle}"><div class="sd-gantt-header"><div class="sd-gantt-lead">${leadHeader}</div><div>${header}</div></div>${rows}</div></div></div>`;
 }
 const recordCreatorNote = actorContact => actorContact ? '提交时使用添加记录的人' : '当前会话没有可用的联系人身份';
 

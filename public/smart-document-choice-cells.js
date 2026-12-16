@@ -220,6 +220,19 @@ export function bindSmartChoiceCells(editor, { addOption, loadOptions, onDismiss
     open(event.target);
   }, { signal: lifetime.signal });
   editor.addEventListener('keydown', event => {
+    const select = event.target;
+    if (!event.defaultPrevented && !event.isComposing && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
+        && ['Home','End'].includes(event.key) && select.matches('.sd-choice-control:not([multiple],[disabled],[data-lazy-choice-options])')) {
+      const options = [...select.options].filter(option=>!option.disabled && !option.hidden);
+      const next = event.key === 'Home' ? options[0] : options.at(-1);
+      event.preventDefault();
+      if (next && !next.selected) {
+        next.selected = true;
+        select.dispatchEvent(new Event('input',{bubbles:true}));
+        select.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+      return;
+    }
     const keys = event.target.multiple || event.altKey || event.target.hasAttribute('data-lazy-choice-options')
       ? ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'F4'] : ['Enter', ' ', 'F4'];
     if (event.isComposing || !event.target.matches(choiceControl) || !keys.includes(event.key)) return;

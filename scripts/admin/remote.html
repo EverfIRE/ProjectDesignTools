@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>络简 · 服务器维护</title><link rel="stylesheet" href="/remote.css"><script defer src="/remote.js"></script></head>
+<body><main>
+<header><h1>络简 · 服务器维护</h1><div id="user" hidden><span id="name"></span><button id="logout">退出</button></div></header>
+<p id="notice" role="status" aria-live="polite"></p>
+<form id="login" hidden><h2>管理员登录</h2>
+<label>维护账号<input name="username" required autocomplete="username" maxlength="40"></label>
+<label>密码<input type="password" name="password" required autocomplete="current-password" maxlength="256"></label>
+<button class="primary">登录</button></form>
+<div id="panel" hidden>
+<section><header><h2>工作空间服务</h2><button id="refresh">刷新状态</button></header>
+<dl><div><dt>当前版本</dt><dd id="version"></dd></div><div><dt>运行状态</dt><dd id="state"></dd></div><div><dt>在线连接</dt><dd id="clients"></dd></div><div><dt>上传 / 写入队列</dt><dd id="pending"></dd></div></dl>
+<div class="actions"><button data-control="Start">启动服务</button><button data-control="Restart">重启服务</button><button data-control="Stop">停止服务</button></div></section>
+<section><h2>版本更新</h2>
+<p>上传开发端生成的签名包。确认所有人已保存并关闭工作空间。升级时会短暂停服，检查失败将尝试自动回退。</p>
+<form id="update" class="actions"><input type="file" name="file" aria-label="签名更新包" accept=".lju" required><button class="primary">校验并更新</button></form>
+<button id="rollback" hidden></button></section>
+<section id="local" hidden><h2>局域网管理员</h2>
+<div id="links"></div><div id="accounts"></div>
+<details><summary>新增账号或重置密码</summary><form id="add"><label>维护账号<input name="username" required maxlength="40" autocomplete="off"></label>
+<label>密码，至少 15 个字符<input name="password" type="password" required minlength="15" maxlength="256" autocomplete="new-password"></label>
+<button class="primary">保存账号</button></form></details></section>
+</div></main></body></html>

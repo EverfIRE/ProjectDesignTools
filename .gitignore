@@ -23,6 +23,10 @@ desktop.ini
 /dist/
 /lan.config.json
 /RELEASE_MANIFEST.json
+/UPDATE_PUBLIC_KEY
+/.luojian-maintenance/
+.luojian-write-*/
+*.lju
 .tls/
 .env
 .env.*

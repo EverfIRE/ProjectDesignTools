@@ -1,3 +1,4 @@
+import { bindSmartTools, bindDetailTools, viewSymbol } from './smart-document-ui.js';
 import { bindTaskFlow } from './smart-document-flow.js';
 import { initialFlowOptions } from './core/smart-document-flow.js';
 import { bindSmartPresence } from './smart-document-presence.js';
@@ -191,6 +192,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
   const lastView = new Map();
   let navigationOpen = true, dismissMenu, renderedView, gridFieldPopover, headerColorPopover;
   const element = owner.createElement('section'); element.className = 'sd-editor'; element.setAttribute('aria-label', '智能表格编辑器');
+  bindSmartTools(element,recipientLifetime.signal);
   const buttonPromptNotice = owner.createElement('div');
   buttonPromptNotice.className = 'sd-button-prompt-notice';
   buttonPromptNotice.dataset.buttonPromptNotice = '';
@@ -628,7 +630,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const { document } = current();
     const viewMenu = (table, view) => editable || view.type === 'grid'
       ? button('view-menu', '⋯', `data-table-id="${esc(table.id)}" data-view-id="${esc(view.id)}" aria-label="视图操作"`) : '';
-    return `<div class="sd-nav-search"><input type="search" data-nav-search value="${esc(navSearch)}" aria-label="搜索数据表和视图" placeholder="搜索数据表 / 视图"></div><div class="sd-nav-items">${document.tables.filter(table => !navSearch || `${table.title} ${table.views.map(v => v.title).join(' ')}`.toLocaleLowerCase().includes(navSearch.toLocaleLowerCase())).map(table => `<section class="sd-nav-table"><div class="sd-nav-table-heading"><strong>${esc(table.title)}</strong>${editable ? `${button('view-add','＋',`data-table-id="${esc(table.id)}" title="添加视图" aria-label="添加视图"`)}${button('table-menu','⋯',`data-table-id="${esc(table.id)}" aria-label="数据表操作"`)}` : ''}</div>${table.views.map(view => `<div class="sd-nav-view${table.id === tableId && view.id === viewId ? ' is-active' : ''}"><button type="button" data-select-table="${esc(table.id)}" data-select-view="${esc(view.id)}" aria-current="${table.id === tableId && view.id === viewId}"><span>${({ grid:'▦', kanban:'▥',calendar:'▣',gantt:'▤',flow:'⇢',gallery:'▧',form:'▢' })[view.type]}</span>${esc(view.title)}</button>${viewMenu(table, view)}</div>`).join('')}</section>`).join('')}</div>${editable ? button('table-add','＋ 新建数据表','class="sd-new-table" data-write') : ''}`;
+    return `<div class="sd-nav-search"><input type="search" data-nav-search value="${esc(navSearch)}" aria-label="搜索数据表和视图" placeholder="搜索数据表 / 视图"></div><div class="sd-nav-items">${document.tables.filter(table => !navSearch || `${table.title} ${table.views.map(v => v.title).join(' ')}`.toLocaleLowerCase().includes(navSearch.toLocaleLowerCase())).map(table => `<section class="sd-nav-table"><div class="sd-nav-table-heading"><strong>${esc(table.title)}</strong>${editable ? `${button('view-add','＋',`data-table-id="${esc(table.id)}" title="添加视图" aria-label="添加视图"`)}${button('table-menu','⋯',`data-table-id="${esc(table.id)}" aria-label="数据表操作"`)}` : ''}</div>${table.views.map(view => `<div class="sd-nav-view${table.id === tableId && view.id === viewId ? ' is-active' : ''}"><button type="button" data-select-table="${esc(table.id)}" data-select-view="${esc(view.id)}" aria-current="${table.id === tableId && view.id === viewId}">${viewSymbol(view.type)}<span class="sd-view-name">${esc(view.title)}</span></button>${viewMenu(table, view)}</div>`).join('')}</section>`).join('')}</div>${editable ? button('table-add','＋ 新建数据表','class="sd-new-table" data-write') : ''}`;
   }
   let stopFreezing, stopFittingLinks, stopFlow, flowViewport = {};
   function render({ detailFullscreen } = {}) {
@@ -653,7 +655,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     emailControls.dismiss();
     signatureControls.close();
     const oldScroll = element.querySelector('.sd-grid-scroll'), scroll = oldScroll ? [oldScroll.scrollLeft,oldScroll.scrollTop] : null;
-    const toolbarScroll = element.querySelector('.sd-toolbar')?.scrollLeft || 0;
+    const toolbarScroll = element.querySelector('.sd-tools-main')?.scrollLeft || 0;
     const fieldTriggerFocused = gridFieldPopover && owner.activeElement?.matches('.sd-toolbar [data-action=fields]');
     if (!element.querySelector('.sd-main')) element.innerHTML = `<header class="sd-topbar"><div class="sd-document-title"></div><span class="sd-permission"></span><div class="sd-top-actions">${button('undo','↶','title="撤销 Ctrl+Z" aria-label="撤销"')}${button('redo','↷','title="重做 Ctrl+Shift+Z" aria-label="重做"')}${button('export','导出')}${button('save','保存','class="sd-primary" data-write')}${options.onClose ? button('close','关闭') : ''}</div></header><div class="sd-workspace"><aside class="sd-navigation" aria-label="数据表与视图"></aside><div class="sd-main"><header class="sd-view-heading"></header><div class="sd-toolbar"></div><div class="sd-searchbar" hidden><label>查找 <input type="search" data-record-search aria-label="查找记录" placeholder="搜索当前表中的内容"></label>${button('search-clear','清除')}</div><div class="sd-selectionbar" hidden></div><div class="sd-stage"></div><footer class="sd-footer"><span data-smart-count></span><span data-smart-status role="status" aria-live="polite"></span></footer></div></div><div class="sd-detail-host"></div><div class="sd-panel-host"></div>`;
     if (!buttonPromptNotice.parentElement) element.append(buttonPromptNotice);
@@ -684,13 +686,15 @@ export function mountSmartDocumentEditor(container, options = {}) {
     element.querySelector('.sd-document-title').textContent = title;
     element.querySelector('.sd-permission').textContent = editable ? '' : '只读';
     element.querySelector('.sd-navigation').innerHTML = renderNavigation();
-    element.querySelector('.sd-view-heading').innerHTML = `<h2>${esc(context.view.title)}</h2><span>${esc(context.table.title)}${context.table.description ? ` · ${esc(context.table.description)}` : ''}</span>`;
+    element.dataset.viewKind = context.view.type;
+    element.toggleAttribute('data-smart-readonly', !editable);
+    element.querySelector('.sd-view-heading').innerHTML = `${viewSymbol(context.view.type)}<h2>${esc(context.view.title)}</h2><span>${esc(context.table.title)}${context.table.description ? ` · ${esc(context.table.description)}` : ''}</span>`;
     const inlineChildRecords = inlineChildTables.has(tableId);
     const toolbar = element.querySelector('.sd-toolbar');
     const batchAttachmentAvailable = Boolean(options.uploadAttachment);
     toolbar.innerHTML = smartToolbar({ ...context, inlineChildRecords, batchAttachmentAvailable, projectImportAvailable: Boolean(options.getSmartImportProject) });
     if (gridFieldPopover && (context.view.type !== 'grid' || gridFieldPopover.scope !== viewKey)) gridFieldPopover.close();
-    if (viewKey === renderedView) toolbar.scrollLeft = toolbarScroll;
+    if (viewKey === renderedView) toolbar.querySelector('.sd-tools-main').scrollLeft = toolbarScroll;
     const result = renderSmartBody(context.document, { tableId, viewId, search, options: context.options, viewerContactId:context.viewerContactId, editable, printButtons:true, selected, selectedGridFields, collapsed, collapsedParents: parentBranches(tableId), inlineChildRecords, month, ganttStart, pending: state.input, formValues: state.getDraft(`form:${tableId}`), actorContact: state.getActorContact(), notificationsAvailable, notificationsProjectInbox });
     if (options.wpsRelationSources) {
       const actions = element.querySelector('.sd-top-actions');
@@ -1568,12 +1572,16 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const closeLabel = relatedDetail?.backLabel ?? '关闭记录详情';
     const source = relatedDetail?.source;
     const from = source ? detailSourceMarkup(table, options.relationSourceUrl?.({ table }, source.viewId)) : '';
-    const title = esc(source ? linkedRecordDetailTitle(projection.table, computed) : '记录详情');
+    const title = esc(linkedRecordDetailTitle(projection.table, computed));
+    const previous = host.firstElementChild;
+    const sameRecord = previous?.dataset.detailRecord === record.id && previous.dataset.detailTable === table.id;
     host.innerHTML = `<aside class="sd-record-detail" aria-label="记录详情" data-detail-table="${esc(table.id)}" data-detail-view="${esc(view.id)}" data-detail-record="${esc(record.id)}">
       <header><h3 class="sd-detail-title" title="${title}">${title}</h3>${button('detail-prev','↑','aria-label="上一条记录"')}${button('detail-next','↓','aria-label="下一条记录"')}${detailFullscreenButton()}${button('detail-close',relatedDetail?.backLabel ? '‹' : '×',`aria-label="${closeLabel}"`)}</header>
-      <div class="sd-detail-fields">${from}${computed.issues?.length?`<p class="sd-error" data-smart-issue>${esc(computed.issues.map(i=>i.message).join('；'))}</p>`:''}${fields}${children}<dl><dt>记录 ID</dt><dd>${esc(record.id)}</dd><dt>创建时间</dt><dd>${formatDate(record.createdAt)}</dd><dt>最后修改</dt><dd>${formatDate(record.updatedAt)}</dd><dt>创建人 / 修改人</dt><dd>${smartActorMarkup(record.createdBy, personHints) || '未记录'} / ${smartActorMarkup(record.updatedBy, personHints) || '未记录'}</dd></dl></div>
+      <div class="sd-detail-fields">${from}${computed.issues?.length?`<p class="sd-error" data-smart-issue>${esc(computed.issues.map(i=>i.message).join('；'))}</p>`:''}${fields}${children}<details class="sd-history"><summary>创建与修改信息</summary><dl><dt>记录 ID</dt><dd>${esc(record.id)}</dd><dt>创建时间</dt><dd>${formatDate(record.createdAt)}</dd><dt>最后修改</dt><dd>${formatDate(record.updatedAt)}</dd><dt>创建人 / 修改人</dt><dd>${smartActorMarkup(record.createdBy, personHints) || '未记录'} / ${smartActorMarkup(record.updatedBy, personHints) || '未记录'}</dd></dl></details></div>
       <footer>${editable ? button('detail-apply','应用输入','class="sd-primary" data-write') : ''}${button('record-menu','记录操作',`data-record-id="${esc(record.id)}"`)}</footer>
     </aside>`;
+    bindDetailTools(host.firstElementChild, table.fields, computed, sameRecord ? previous.detailFilter : null, id=>state.input(table.id, record.id, id));
+    if (sameRecord && previous.querySelector('.sd-history')?.open) host.querySelector('.sd-history').open=true;
     presence?.schedule();
     loadSmartActorAvatars(host);
     if (relatedDetail) relatedControls.set(host.firstElementChild, relatedDetail);

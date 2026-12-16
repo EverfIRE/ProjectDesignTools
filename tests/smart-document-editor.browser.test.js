@@ -3289,7 +3289,7 @@ test('opening an owner record while related detail is open selects the owner rec
   await send('Input.dispatchKeyEvent', { ...escape, type:'rawKeyDown' });
   await send('Input.dispatchKeyEvent', { ...escape, type:'keyUp' });
   assert.equal(await evaluate(detailTitle), '第一条');
-  assert.equal(await evaluate(heading), '记录详情');
+  assert.equal(await evaluate(heading), '第一条', 'heading follows the restored owner record');
   assert.equal(await evaluate(`Boolean(document.querySelector('${detail}[data-detail-fullscreen]'))`), true);
   await click(list + ' [data-linked-records-close]');
   await click(detail + ' [data-action=detail-fullscreen]');
@@ -9870,4 +9870,40 @@ test('task flow creates and edits real links, opens project media, persists and 
   await click('#reader [data-scale="1"]');
   assert.equal(await evaluate(`q('#reader [data-scale="0"]').textContent`), '110%');
   await evaluate('readerCleanup()');
+});
+
+test('view picker, disclosure and detail filters keep editable fields and drafts', {skip:!executable,timeout:30000}, async t=>{
+  const {evaluate,shot}=await setup(t);
+  await evaluate(`(async()=>{
+    window.q=s=>document.querySelector(s);
+    for(let n=1;n<=3;n++)sample.tables[0].fields.push({id:'extra'+n,title:'备注'+n,type:'text'});
+    await reopen();
+    editor.selectView('gallery');
+  })()`);
+  const click=selector=>evaluate('q('+JSON.stringify(selector)+').click()');
+  await click('.sd-card-more summary');
+  assert.equal(await evaluate("q('.sd-card-more').open"),true);
+  await click('.sd-more-tools summary');
+  assert.equal(await evaluate("q('.sd-more-tools').open"),true);
+  await click('[data-action=view-add]');
+  await click('[data-choose-view=flow]');
+  assert.equal(await evaluate("q('[data-panel-form]').elements.type.value"),'flow');
+  await shot('smart-picker');
+  await evaluate("q('[data-panel-form]').requestSubmit()");
+  await click('[data-task=a] [data-action=record-detail]');
+  const count=()=>evaluate("Array.from(document.querySelectorAll('[data-detail-field]')).filter(el=>el.offsetWidth).length");
+  await click('[data-no-empty]');
+  assert.equal(await count(),5);
+  await click('.sd-history summary');
+  assert.equal(await evaluate("q('.sd-history').open"),true);
+  await shot('smart-filtered');
+  const search=text=>evaluate(`(()=>{const el=q('.sd-detail-tools input');el.value=${JSON.stringify(text)};el.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  await search('备注1');
+  assert.equal(await count(),1);
+  await evaluate(`(()=>{const field=q('.sd-record-detail [data-cell-field=extra1]');field.value='保留输入';field.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  await search('');
+  assert.equal(await count(),6);
+  assert.equal(await evaluate("q('.sd-record-detail [data-cell-field=extra1]').value"),'保留输入');
+  await click('[data-action=detail-close]');
+  assert.equal(await evaluate("!!q('.sd-record-detail')"),false);
 });
