@@ -12,6 +12,7 @@ import {DEFAULT_LAN_DOMAIN,validateLanDomain,isLanIPv4} from '../server/lan-doma
 import {diagnoseLan,deploymentKit,serviceAdapters} from './lan-access.mjs';
 import {WpsAdminError,validateWpsSettings,validateDirectoryCheck,readWpsSettings,saveWpsSettings} from './wps-admin.mjs';
 
+import {APP_VERSION} from '../public/core/app-version.js';
 import {readAdminAsset} from './admin-assets.mjs';
 import {createUpdater,maxUpload} from './app-update.mjs';
 
@@ -209,7 +210,7 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
     const current=await status();
     const maintenance=await updater.info(current).catch(()=>({unavailable:'无法读取更新记录，请检查服务器安装目录与权限。'}));
     return {...current,logs:current.logs?.map(redactLog),adminEvents,busy:completed?false:lock.busy,
-      maintenance:{...maintenance,forceUpdate:true},...extra?.(current,maintenance)};
+      maintenance:{...maintenance,forceUpdate:true,controllerVersion:APP_VERSION,duckdns:true},...extra?.(current,maintenance)};
   }
   return async function handle(req,res,{origin,port,extra,valid=()=>true,audit=async()=>{},remote=false}){
     let operation,projectId;
@@ -269,7 +270,7 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
             return json(res,409,{error:'运行状态未确认或仍有在线用户及未完成操作。'});
         }
         if(req.url==='/duckdns'){
-          operation='更新 DuckDNS 域名';
+          operation=data.action==='status'?'检测 DuckDNS 接口':'更新 DuckDNS 域名';
           return json(res,200,await projects('/duckdns',data));
         }
         if(req.url==='/wps/check-directory'){
@@ -359,7 +360,7 @@ export async function createAdmin({port=3211,key,...options}={}) {
        req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'仅限服务器本机。'});
     try{
       if(await serveConsoleAsset(req,res))return;
-      if (req.method==='GET'&&req.url==='/identity')return json(res,200,{fingerprint:digest(key),protocol:5});
+      if (req.method==='GET'&&req.url==='/identity')return json(res,200,{fingerprint:digest(key),protocol:6});
       const token=Buffer.from(req.headers.authorization||''), expected=Buffer.from('Bearer '+key);
       if(token.length!==expected.length||!timingSafeEqual(token,expected))return json(res,401,{error:'请使用本机管理密钥登录。'});
       await handle(req,res,{origin:'http://'+host,port:server.address().port});

@@ -213,11 +213,44 @@ function showAddresses(data){
   if(!byId('visit').hidden)byId('visit').href=localAccessUrl({...settings,port},url||https('127.0.0.1'));
 }
 byId('address-choice').onchange=function(){this.dataset.selected=this.value;showAddresses(snapshot);};
-let duckConfig=null,duckSending=false;
+let duckConfig=null,duckSending=false,duckProbe=null;
+const reopenConsole=remoteConsole?
+  '请在服务器上关闭远程管理窗口，重新双击安装目录中的 remote-admin.cmd，然后刷新此页并登录。':
+  '请关闭服务器上的本机管理标签页，等待 10 秒，再从安装目录运行 manage-server.ps1。';
+const missingDuckRoute='当前管理进程没有 DuckDNS 接口。'+reopenConsole+'无需重启工作空间。';
+function duckSupported(data){
+  return data?.maintenance?.duckdns===true||duckProbe?.supported===true;
+}
+// An old console can read new HTML and runtime status after an in-place
+// upgrade. Verify the forwarding route before even enabling the secret field.
+async function probeDuck(){
+  if(!key||!snapshot?.runtime?.duckdns||snapshot.maintenance?.duckdns||duckProbe?.pending)return;
+  const current=key,probe=duckProbe={pending:true};
+  renderDuck(snapshot);
+  try{
+    const response=await fetch('/duckdns',{method:'POST',headers:{Authorization:'Bearer '+current,'Content-Type':'application/json'},
+      redirect:'error',body:JSON.stringify({action:'status'}),signal:AbortSignal.timeout(12000)});
+    if(current!==key||probe!==duckProbe)return;
+    if(response.status===401)return logout('登录已过期，请重新登录。');
+    if(response.status===404){probe.error=missingDuckRoute;return;}
+    if(response.status===409){probe.error='管理工具正在执行其他操作，请稍后重试。';return;}
+    if(!response.ok||(await response.json()).supported!==true)throw Error();
+    probe.supported=true;
+  }catch{probe.error='未能确认 DuckDNS 接口，请检查服务状态后重试。';}
+  finally{
+    probe.pending=false;
+    if(current===key&&probe===duckProbe)renderDuck(snapshot);
+  }
+}
 function renderDuck(data){
   const state=data.runtime?.duckdns,edit=byId('duck-edit'),name=byId('duck-name'),token=byId('duck-token');
   const ready=!!state?.url,configured=!!state?.configured;
-  const locked=!state||duckSending||state.busy||data.maintenance?.interrupted;
+  const supported=duckSupported(data);
+  const locked=!state||!supported||duckSending||state.busy||data.maintenance?.interrupted;
+  byId('duck-retry').hidden=!state||supported||!duckProbe?.error;
+  token.disabled=!!locked;
+  byId('duck-agree').disabled=!!locked;
+  if(!supported)token.value='';
   const addresses=data.adapters?.filter(o=>['0.0.0.0','::',o.address].includes(data.runtime?.listenHost??data.settings?.host))||[];
   const selector=byId('duck-address');
   const signature=JSON.stringify([addresses,state?.domain,state?.address]);
@@ -246,7 +279,8 @@ function renderDuck(data){
     (ready?'服务器已核验解析与 443 证书，请在其他设备上试开链接。':'等待检测。'):'使用已注册的域名访问工作空间，同事无需安装本地证书。';
   set('duck-status',(configured?state.domain+' → '+state.address+' · ':'')+(state?.stage||state?.message||fallback)+
     (state?.message&&state.nextCheck?' 下次检查 '+date(state.nextCheck):''));
-  byId('duck-status').classList.toggle('failure',!!state?.message);
+  if(state&&!supported)set('duck-status',duckProbe?.error||'正在检查管理工具的 DuckDNS 接口…');
+  byId('duck-status').classList.toggle('failure',!!state?.message||!!duckProbe?.error&&!supported);
   byId('duck-entry').hidden=byId('duck-wps').hidden=!ready;
   byId('duck-cert').hidden=!state?.expires;
   if(state?.expires)set('duck-cert','证书到期 '+date(state.expires)+' · 自动续签起始 '+date(state.renewAt)+'（北京时间）');
@@ -255,7 +289,7 @@ function renderDuck(data){
   set('duck-callback',ready?state.url+'/api/auth/wps/callback':'');
 }
 async function changeDuck(action){
-  if(duckSending||!key)return;
+  if(duckSending||!key||!duckSupported(snapshot)||!snapshot?.runtime?.duckdns||byId('duck-token').disabled)return;
   const current=key,token=byId('duck-token');
   const input=action==='apply'?{action,domain:byId('duck-name').value,address:byId('duck-address').value,
     token:token.value.trim(),agree:byId('duck-agree').checked}:{action};
@@ -263,16 +297,18 @@ async function changeDuck(action){
   set('duck-error','');duckSending=true;token.value='';renderDuck(snapshot);
   try{
     const res=await fetch('/duckdns',{method:'POST',headers:{Authorization:'Bearer '+current,'Content-Type':'application/json'},
-      body:JSON.stringify(input),signal:AbortSignal.timeout(30000)});
+      body:JSON.stringify(input),redirect:'error',signal:AbortSignal.timeout(30000)});
     const state=await res.json();
     if(current!==key)return;
     if(res.status===401)return logout(state.error);
+    if(res.status===404)throw Error(missingDuckRoute);
     if(!res.ok)throw Error(state.error||'请重新打开新版管理工具。');
     byId('duck-agree').checked=false;
     if(snapshot.runtime)snapshot.runtime.duckdns=state;
   }catch(e){if(current===key)set('duck-error',e.message);}
   finally{if(current===key){duckSending=false;renderDuck(snapshot);void refresh();}}
 }
+byId('duck-retry').onclick=probeDuck;
 byId('duck-copy').onclick=()=>copyAddress('duck-url');
 byId('duck-form').onsubmit=e=>{e.preventDefault();void changeDuck('apply');};
 byId('duck-check').onclick=()=>changeDuck('check');
@@ -301,14 +337,16 @@ function render(data){
     (r.lanHttp.standardError?'80 端口不可用，请保留链接中的备用端口。':'')+'请分享完整的 http:// 链接。无需安装客户端，传输未加密。';
   set('lan-ip-status',hint);
   byId('monitor-warning').hidden=!r||!!r.activity;
+  if(!r?.duckdns||snapshot.maintenance?.duckdns)duckProbe=null;
   renderDuck(data);
+  if(!byId('lan').hidden&&!duckProbe)void probeDuck();
   maintenance.render(data);
   if(!dirty)populate(s);
   buttons();sample(r);showLogs();management.render();
 }
 function logout(message=''){
   management.reset();maintenance.reset();
-  byId('duck-form').reset();duckConfig=null;duckSending=false;set('duck-error','');
+  byId('duck-form').reset();duckConfig=null;duckSending=false;duckProbe=null;set('duck-error','');
   lanPlan=null;lanRevision++;
   key='';if(!remoteConsole)sessionStorage.removeItem('admin-key');byId('shell').hidden=true;byId('login').hidden=false;
   snapshot=null;base=null;dirty=false;samples=[];last=null;set('login-error',message);notice('');
@@ -378,7 +416,7 @@ for(const b of document.querySelectorAll('[data-tab],[data-go]'))b.onclick=()=>{
     else tab.removeAttribute('aria-current');
   }
   window.scrollTo(0,0);draw();
-  if(id==='lan')void refreshLan();
+  if(id==='lan'){void refreshLan();if(!duckSupported(snapshot))void probeDuck();}
   management.show(id);
 };
 let lanPlan=null,lanRevision=0;

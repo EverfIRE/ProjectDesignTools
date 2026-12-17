@@ -138,16 +138,19 @@ test('only local monitor can manage DuckDNS, loopback-only deployment cannot pub
   const app=await createApp({dataDir,tls:{},monitorKey});
   t.after(async()=>{await app.close();await rm(dataDir,{recursive:true,force:true});});
   const ca=await readFile(app.caPath);
-  const call=headers=>new Promise((resolve,reject)=>{
+  const call=(headers,input=apply)=>new Promise((resolve,reject)=>{
     const req=https.request({host:'127.0.0.1',port:app.port,ca,path:'/api/local-admin/duckdns',method:'POST',agent:false,
       headers:{...headers,'Content-Type':'application/json'}},res=>{
       let body='';res.on('data',c=>body+=c);res.on('end',()=>resolve({status:res.statusCode,body}));
     });
-    req.once('error',reject);req.end(JSON.stringify(apply));
+    req.once('error',reject);req.end(JSON.stringify(input));
   });
   const headers={'x-luojian-monitor-key':monitorKey,'x-luojian-local-monitor':'1'};
   assert.equal((await call({})).status,404);
   assert.equal((await call({...headers,Origin:'https://example.org'})).status,403);
+  assert.equal((await call({},{action:'status'})).status,404);
+  assert.deepEqual(await call(headers,{action:'status'}),{status:200,body:'{"supported":true}'});
+  assert.equal((await call(headers,{action:'status',token})).status,400);
   const result=await call(headers);
   assert.equal(result.status,400);
   assert.match(result.body,/网卡/);

@@ -2928,8 +2928,11 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       if(pathname==='/api/local-admin/duckdns'){
         if(!duck||!isLocalMonitorAuthorized(request))throw new RequestError(404,'NOT_FOUND','找不到此接口');
         if(request.method!=='POST'||url.search)throw new RequestError(400,'INVALID_INPUT','仅接受域名配置请求。');
-        rate('duckdns',10);
         const input=await bodyJSON(request,4096);
+        // 1.26.11 controllers can forward this read-only check, but older
+        // processes reject the route before passing any data to the service.
+        if(input?.action==='status'&&Object.keys(input).length===1)return json(response,200,{supported:true});
+        rate('duckdns',10);
         try{return json(response,200,duck.submit(input));}
         catch(error){
           if(error instanceof DomainError)throw new RequestError(400,'INVALID_INPUT',error.message);

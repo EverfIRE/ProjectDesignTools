@@ -429,6 +429,28 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   assert.equal(await evaluate("document.querySelector('#visit').href"),'https://sdc.project.docment/');
   assert.equal(await evaluate("document.querySelector('#lan-download').disabled"),false);
   await screenshot('lan');
+  // Old controllers can serve new files from disk. Match only the authenticated
+  // read-only probe and verify no user credentials go to an unsupported route.
+  const legacy=await evaluate(`(async()=>{
+    const original=window.fetch, saved=snapshot, sent=[];
+    try{
+      window.fetch=async(url,options)=>{
+        if(url!=='/duckdns')return original(url,options);
+        sent.push(JSON.parse(options.body));
+        return sent.length===1?Response.json({error:'找不到此操作。'},{status:404}):Response.json({supported:true});
+      };
+      snapshot={...saved,maintenance:{forceUpdate:true}};
+      await probeDuck();
+      const message=byId('duck-status').textContent;
+      const disabled=byId('duck-token').disabled&&byId('duck-apply').disabled;
+      await changeDuck('apply');
+      await probeDuck();
+      return {message,disabled,sent,ready:!byId('duck-apply').disabled};
+    }finally{window.fetch=original;render(saved);}
+  })()`);
+  assert.ok(legacy.message.includes(remote?'remote-admin.cmd':'manage-server.ps1'));
+  assert.ok(legacy.disabled&&legacy.ready);
+  assert.deepEqual(legacy.sent,[{action:'status'},{action:'status'}]);
   await evaluate(`{byId('duck-name').value='https://projectdoc.duckdns.org';
     byId('duck-token').value='test-token-123456789';byId('duck-agree').click();byId('duck-apply').click()}`);
   await wait("!byId('duck-entry').hidden");

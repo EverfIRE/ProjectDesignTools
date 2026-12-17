@@ -125,6 +125,9 @@ function createMaintenance(windowButtons){
   function render(s){
     const m=s.maintenance||{},r=s.runtime;
     set('version',r?.version?'v'+r.version:'未取得运行版本');
+    const mismatch=r?.version&&m.controllerVersion!==r.version;
+    byId('controller-warning').hidden=!mismatch;
+    if(mismatch)set('controller-warning',(m.controllerVersion?'管理工具 v'+m.controllerVersion+' 与服务版本不同。':'管理工具版本未确认。')+reopenConsole);
     byId('recovery').hidden=!m.previous;
     rollback.textContent=(m.interrupted?'恢复到 ':'回退到 ')+(m.previous||'');
     set('admin-name',s.administrator||'本机管理密钥登录');
@@ -159,7 +162,7 @@ function createMaintenance(windowButtons){
       const result=await post(action,data,current,force);
       if(key!==current)return;
       if(upgrading)update.reset();else add.reset();
-      notice(upgrading?'服务运行检查通过，当前版本 '+result.result+'。请重新打开管理工具以加载对应版本。':'维护账号已更新。');
+      notice(upgrading?'服务运行检查通过，当前版本 '+result.result+'。'+reopenConsole:'维护账号已更新。');
     }catch(error){if(key===current)notice(error.message,true);}
     finally{uploading=false;busy=false;windowButtons();if(key===current)await refresh();}
   }

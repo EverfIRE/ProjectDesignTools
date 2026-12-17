@@ -38,8 +38,8 @@ function Stop-LuojianLegacyConsole {
         if ($item.CommandLine -notmatch ('^(?:"'+$exe+'"|'+$exe+')\s+(?:"scripts/server-admin\.mjs"|scripts/server-admin\.mjs)$')) { throw $manual }
         $again=Get-LuojianConsole
         $consoleKey=Get-LuojianConsoleKey $again
-        if (($again.PSObject.Properties['protocol'] -and $again.protocol -notin @(2,3,4)) -or (Get-LuojianConsoleListener) -ne $ownerId -or $target.HasExited) { throw $manual }
-        if ($again.protocol -in @(2,3,4)) {
+        if (($again.PSObject.Properties['protocol'] -and $again.protocol -notin @(2,3,4,5)) -or (Get-LuojianConsoleListener) -ne $ownerId -or $target.HasExited) { throw $manual }
+        if ($again.protocol -in @(2,3,4,5)) {
             $state=Invoke-RestMethod -Uri ($address+'status') -Headers @{Authorization=('Bearer '+$consoleKey)} -TimeoutSec 6 -MaximumRedirection 0 -DisableKeepAlive
             if ($state.busy -isnot [bool] -or $state.busy -or (Get-LuojianConsoleListener) -ne $ownerId -or $target.HasExited) { throw $manual }
         }
@@ -54,7 +54,7 @@ function Stop-LuojianLegacyConsole {
 $identity=Get-LuojianConsole
 if ($identity) {
     [void](Get-LuojianConsoleKey $identity)
-    if (!$identity.PSObject.Properties['protocol'] -or $identity.protocol -in @(2,3,4)) {
+    if (!$identity.PSObject.Properties['protocol'] -or $identity.protocol -in @(2,3,4,5)) {
         Stop-LuojianLegacyConsole
         $identity=$null
     }
@@ -69,5 +69,5 @@ if (!$identity) {
     }
 }
 $key=Get-LuojianConsoleKey $identity
-if ($identity.protocol -ne 5) { throw $manual }
+if ($identity.protocol -ne 6) { throw $manual }
 Start-Process -FilePath ($address+'#'+$key)

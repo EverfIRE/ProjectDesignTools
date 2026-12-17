@@ -82,6 +82,7 @@
   <div class="line between"><h2>DuckDNS · 可信 HTTPS</h2><button type="button" class="link" id="duck-check" hidden>重新检测</button></div>
   <div class="line between" id="duck-entry" hidden><a id="duck-url" target="_blank" rel="noreferrer"></a><button type="button" id="duck-copy">复制链接</button></div>
   <p id="duck-status" role="status"></p>
+  <button type="button" id="duck-retry" class="link" hidden>重新检查管理接口</button>
   <p id="duck-cert" hidden></p>
   <p id="duck-wps" hidden>请在 WPS 开放平台和<button type="button" class="link" data-go="wps">WPS 配置</button>中同步回调地址<br><code id="duck-callback"></code></p>
   <details id="duck-edit" open>
@@ -233,6 +234,7 @@
 <section id="maintenance" class="view" hidden>
   <div class="card group">
     <div class="line between"><h2>工作空间服务</h2><strong class="badge" id="version"></strong></div>
+    <p id="controller-warning" class="failure" hidden></p>
     <p id="update-state" role="status"></p>
     <form id="update"><label>签名更新包<input type="file" name="file" accept=".lju" required></label>
       <label class="check" id="force-option" hidden><input type="checkbox" name="force" autocomplete="off" aria-describedby="update-state">强制更新，不等在线用户退出</label>
