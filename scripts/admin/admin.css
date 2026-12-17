@@ -127,6 +127,7 @@ fieldset.card{margin:0;min-inline-size:0}
   .grant-row button{grid-column:2;grid-row:1/4}
 }
 
+#wps-root{margin-top:12px}
 .directory-check{display:flex;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
 .directory-check small{flex:1 1 230px;color:var(--mute)}
 #wps-org input[name=companyId],#wps-org input[name=rootDepartmentId],#wps-directory-ids span{font-family:Consolas,Menlo,monospace}

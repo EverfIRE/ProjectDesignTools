@@ -142,10 +142,13 @@
       <p>请在 WPS 开放平台登记完整回调地址，客户端用同一协议、地址和端口打开工作空间。登录需要 kso.user_base.read 权限。</p>
       <label class="check"><input name="directory" type="checkbox">启用企业通讯录与用户组</label>
       <div id="wps-org" hidden>
-        <div class="pair"><label>企业 ID<input name="companyId" maxlength="256" spellcheck="false" autocapitalize="off"></label><label>根部门 ID<input name="rootDepartmentId" maxlength="128" spellcheck="false" autocapitalize="off"></label></div>
+        <div class="pair"><label>企业 ID<input name="companyId" maxlength="256" spellcheck="false" autocapitalize="off"></label>
+          <label>通讯录入口<select name="departmentMode"><option value="single">指定根部门</option><option value="scope">按 WPS 授权范围</option></select></label></div>
+        <label id="wps-root">根部门 ID<input name="rootDepartmentId" maxlength="128" spellcheck="false" autocapitalize="off"></label>
+        <p id="wps-scope" hidden>以 WPS 授权的各个部门为入口。应用的部门授权变动后，目录范围随之变化。</p>
         <div class="directory-check">
           <button id="wps-check-directory" type="button" aria-controls="wps-directory-result">检测通讯录与用户组</button>
-          <small>企业 ID 和根部门 ID 可留空查询。密钥留空时使用运行中服务的应用凭据。检测不会保存或重启服务。</small>
+          <small>ID 可留空查询。密钥留空时使用运行中服务的应用凭据。检测不会保存或重启服务。</small>
         </div>
         <div id="wps-directory-result" hidden>
           <div id="wps-directory-checks"></div>
@@ -153,7 +156,7 @@
           <button type="button" id="wps-fill-directory" hidden>填入两个 ID</button>
           <p id="wps-directory-status" role="status"></p>
         </div>
-        <p>请在 WPS 应用授权中开通 kso.contact.read 和 kso.group.read，确认数据范围并发布版本，由企业管理员审核。关闭通讯录后无法新增成员，依赖用户组授权的成员可能无法加入。</p>
+        <p>应用需有 kso.contact.read 和 kso.group.read 权限。关闭通讯录后无法新增成员，依赖用户组授权的成员可能无法加入。</p>
         <label class="check"><input name="mailbox" type="checkbox">允许查询企业邮箱</label>
       </div>
     </fieldset>

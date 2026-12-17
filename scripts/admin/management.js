@@ -57,6 +57,9 @@ function createManagement(){
     checks.replaceChildren();ids.replaceChildren();fillBoth.onclick=null;
     report('wps-directory-status','');
   }
+  const authorizedRoots='@wps:org';
+  const useScope=()=>fields.departmentMode.value==='scope';
+  const selectedRoot=()=>useScope()?authorizedRoots:fields.rootDepartmentId.value.trim();
   function showChecks(data){
     for(const check of data.checks){
       const row=document.createElement('div'),label=document.createElement('strong'),message=document.createElement('span');
@@ -67,7 +70,7 @@ function createManagement(){
     }
     function apply(values){
       for(const [name,id] of Object.entries(values))fields[name].value=id;
-      editing=true;
+      editing=true;syncInput();
       report('wps-result','通讯录 ID 尚未保存。');
       report('wps-directory-status','已填入表单。请核对通讯录范围，保存配置后生效。上方结果来自填入前的检测。');
     }
@@ -85,6 +88,10 @@ function createManagement(){
       fillBoth.hidden=false;
       fillBoth.onclick=()=>apply(values);
     }
+    if(useScope()){
+      report('wps-directory-status',data.company&&!fields.companyId.value?'可填入企业 ID 后重新检测。':'');
+      return;
+    }
     report('wps-directory-status',ids.childElementCount
       ?'如需限定在某个子部门，请保留手填的部门 ID。填入后仍需保存配置。'
       :'检测完成，未返回可填入的 ID。');
@@ -94,7 +101,7 @@ function createManagement(){
     clearChecks();
     const task=checking=new AbortController();
     const input={appId:fields.appId.value.trim(),appSecret:fields.appSecret.value,
-      companyId:fields.companyId.value.trim(),rootDepartmentId:fields.rootDepartmentId.value.trim()};
+      companyId:fields.companyId.value.trim(),rootDepartmentId:selectedRoot()};
     results.hidden=false;statusButtons();report('wps-directory-status','正在检查 WPS 应用和通讯录权限…');
     try{
       const data=await call('/wps/check-directory',input,AbortSignal.any([task.signal,AbortSignal.timeout(60000)]));
@@ -114,7 +121,12 @@ function createManagement(){
   };
   function syncInput(){
     org.hidden=!fields.directory.checked;
-    fields.companyId.required=fields.rootDepartmentId.required=!org.hidden;
+    fields.companyId.required=!org.hidden;
+    fields.rootDepartmentId.required=!org.hidden&&!useScope();
+    fields.rootDepartmentId.disabled=useScope();
+    byId('wps-root').hidden=useScope();
+    byId('wps-scope').hidden=!useScope();
+    fields.rootDepartmentId.setCustomValidity(!useScope()&&selectedRoot()===authorizedRoots?'请从通讯录入口选择「按 WPS 授权范围」。':'');
     fields.appSecret.required=!saved?.configured||fields.appId.value.trim()!==saved.appId;
     fields.appSecret.placeholder=fields.appSecret.required?'请输入密钥':'留空沿用已保存的密钥';
   }
@@ -123,6 +135,10 @@ function createManagement(){
     const addresses=wpsOrigins(snapshot).map(url=>url+'/api/auth/wps/callback');
     origin.replaceChildren(new Option('自定义地址',''),...addresses.map(url=>new Option(new URL(url).origin,url)));
     for(const name of ['appId','companyId','rootDepartmentId'])fields[name].value=data[name]||'';
+    if(data.rootDepartmentId===authorizedRoots){
+      fields.departmentMode.value='scope';
+      fields.rootDepartmentId.value='';
+    }
     fields.redirectUri.value=data.redirectUri||addresses[0]||'';
     origin.value=addresses.includes(fields.redirectUri.value)?fields.redirectUri.value:'';
     fields.directory.checked=data.directory;fields.mailbox.checked=data.mailbox;
@@ -131,7 +147,7 @@ function createManagement(){
   }
   form.oninput=event=>{
     editing=true;
-    if(['directory','appId','appSecret','companyId','rootDepartmentId'].includes(event.target.name))clearChecks();
+    if(['directory','departmentMode','appId','appSecret','companyId','rootDepartmentId'].includes(event.target.name))clearChecks();
     if(event.target===fields.redirectUri)origin.value='';
     syncInput();
   };
@@ -152,12 +168,14 @@ function createManagement(){
     const switching=saved?.configured&&appId!==saved.appId;
     if(!readingConfig){
       const impact=remove?'移除后将无法登录 WPS 或加入 WPS 工程。':switching?'更换应用 ID 后，原有 WPS 工程将无法访问。':'请确认回调地址已在 WPS 开放平台登记。';
+      const scopeChange=!remove&&fields.directory.checked&&useScope()&&saved.rootDepartmentId!==authorizedRoots
+        ?'将按 WPS 授权的所有部门开放目录，可能超出原来指定的部门范围。':'';
       const restart=snapshot.state==='running'?'保存后将重启服务，在线连接会暂时断开。':'保存后需启动服务才能生效。';
-      if(!await confirmAction(remove?'移除 WPS 配置':switching?'更换 WPS 应用':'保存 WPS 配置',impact+restart,remove?'移除配置':'保存配置'))return;
+      if(!await confirmAction(remove?'移除 WPS 配置':switching?'更换 WPS 应用':'保存 WPS 配置',impact+scopeChange+restart,remove?'移除配置':'保存配置'))return;
     }
     const request=readingConfig?{}:{action,version:saved.version};
     if(action==='save')Object.assign(request,{appId,redirectUri:fields.redirectUri.value.trim(),appSecret:fields.appSecret.value,
-      directory:fields.directory.checked,companyId:fields.companyId.value.trim(),rootDepartmentId:fields.rootDepartmentId.value.trim(),
+      directory:fields.directory.checked,companyId:fields.companyId.value.trim(),rootDepartmentId:selectedRoot(),
       mailbox:fields.directory.checked&&fields.mailbox.checked,confirmAppChange:!!switching});
     fields.appSecret.value='';
     busy=true;buttons();report('wps-result',remoteConsole?'正在处理服务器上的 WPS 配置…':'正在等待管理员确认，请查看 Windows 提示。');
@@ -325,7 +343,7 @@ function createManagement(){
   function render(){
     const runtime=snapshot?.runtime,a=runtime?.activity,w=runtime?.wps;
     const missing=runtime?'请用启动服务的 Windows 账号打开管理页，升级后需先停止再启动服务。':'尚未取得运行数据，请检查服务和证书。';
-    set('wps-runtime',!w?missing:w.available?'服务已加载应用 '+w.appId+' · '+(w.directory?'已启用企业通讯录':'未启用企业通讯录')+'。实际登录和目录权限需通过 WPS 验证。':w.message||'当前服务未配置 WPS 登录。');
+    set('wps-runtime',!w?missing:w.available?'服务已加载应用 '+w.appId+' · '+(w.directory?(w.rootDepartmentId===authorizedRoots?'通讯录按 WPS 授权范围开放':'已启用企业通讯录'):'未启用企业通讯录')+'。实际登录和目录权限需通过 WPS 验证。':w.message||'当前服务未配置 WPS 登录。');
     set('wps-uri',w?.redirectUri?'生效回调地址 '+w.redirectUri:'');
     let loginAddress='';
     if(w?.available&&w.redirectUri){

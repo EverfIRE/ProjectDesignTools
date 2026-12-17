@@ -19,7 +19,7 @@ async function probe(options = {}, override = () => undefined) {
     const url = new URL(address);
     calls.push({ url, init });
     const path = url.pathname;
-    const replacement = override(path);
+    const replacement = override(path, url, init);
     if (replacement) return replacement;
     if (path === tokenPath) return Response.json({ access_token:token, token_type:'Bearer', expires_in:7200 });
     if (path === principalPath) return ok({ company_id:company.id, app_id:appId, status:'active', id:'private-principal' });
@@ -44,11 +44,12 @@ async function probe(options = {}, override = () => undefined) {
       });
       continue;
     }
-    assert.equal(init.method ?? 'GET', 'GET');
-    assert.ok(!init.body);
+    const batch = url.pathname === '/v7/depts/batch_read';
+    assert.equal(init.method, batch ? 'POST' : 'GET');
+    if (!batch) assert.ok(!init.body);
     assert.equal(headers.get('authorization'), 'Bearer ' + token);
     assert.equal(headers.get('x-kso-authorization'), kso1Signature({
-      appId, appSecret, method:'GET', requestUri:url.pathname + url.search,
+      appId, appSecret, method:init.method, requestUri:url.pathname + url.search, body:init.body,
       contentType:headers.get('content-type'), ksoDate:headers.get('x-kso-date'),
     }));
   }
@@ -151,6 +152,43 @@ test('a hidden root does not mask a usable selected department, or report missin
   assert.doesNotMatch(failures[0].message, /未生效/);
   assert.ok(paths.includes('/v7/depts/AD_Visible/members'));
   assert.ok(paths.includes(groupsPath));
+});
+
+test('automatic scope diagnoses visible departments with the application token and never probes the enterprise root', async () => {
+  const { failures, paths, result } = await probe({ rootDepartmentId:'@wps:org' }, (path, url, init) => {
+    if (path === '/v7/contacts/permissions_scope' && url.search === '?scopes=org') return ok({ items:[
+      { scope:'org', permission_type:'visit', dept_ids:['AD_B','AD_A','AD_A'], user_ids:['private-user'] },
+      { scope:'partner', permission_type:'visit', dept_ids:['private-partner'] },
+    ] });
+    if (path === '/v7/depts/batch_read' && init.body === JSON.stringify({ dept_ids:['AD_A','AD_B'] }))
+      return ok({ items:[{ id:'AD_A', name:'成都' }, { id:'AD_B', name:'美术' }] });
+    if (path === rootPath) return forbidden();
+  });
+  assert.deepEqual(failures, []);
+  assert.equal(result.root, undefined);
+  assert.ok(!paths.includes(rootPath));
+  assert.match(result.checks.find(item=>item.label==='通讯录数据范围').message, /2.*成都.*美术/);
+  for (const id of ['AD_A','AD_B']) for (const resource of ['children','members'])
+    assert.ok(paths.includes('/v7/depts/'+id+'/'+resource));
+});
+
+test('no department grants, invalid scope and a rejected department produce distinct diagnostics', async () => {
+  for (const [response, expected] of [
+    [() => ok({ items:[{ scope:'org', permission_type:'visit', user_ids:['private-user'] }] }), /个人授权/],
+    [() => ok({ items:[] }), /未返回可用/],
+    [forbidden, /kso.contact.read 未生效/],
+  ]) {
+    const { paths, failures } = await probe({ rootDepartmentId:'@wps:org' },
+      path => path === '/v7/contacts/permissions_scope' ? response() : undefined);
+    assert.equal(failures.length, 1);
+    assert.match(failures[0].message, expected);
+    assert.ok(!paths.some(path=>path.startsWith('/v7/depts/')));
+    assert.ok(paths.includes(groupsPath));
+  }
+  const denied = await probe({}, path => path === rootPath
+    ? Response.json({ code:403000001 }, { status:403 }) : undefined);
+  assert.match(denied.failures[0].message, /企业根部门.*数据范围.*403000001/);
+  assert.doesNotMatch(denied.failures[0].message, /未生效/);
 });
 
 test('diagnostics honor cancellation, deadlines, unsafe input and rate limits', async () => {

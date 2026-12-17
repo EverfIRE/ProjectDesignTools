@@ -58,6 +58,10 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
       diagnostics.push({...input});
       if(holdCheck)await holdCheck;
       if(failCheck)throw new WpsAdminError('请核对应用凭据后重试。');
+      if(input.rootDepartmentId==='@wps:org')return {company:{id:'enterprise',name:'测试企业'},checks:[
+        {label:'通讯录数据范围',ok:true,message:'可浏览 2 个授权部门。成都、美术。'},
+        {label:'用户组',ok:true,message:'可读取列表。'},
+      ]};
       if(partial)return {company:{id:'enterprise',name:''},checks:[
         {label:'企业',ok:true,message:'已查询到企业 ID'},{label:'部门',ok:false,message:'请授予 kso.contact.read 权限。'},
       ]};
@@ -241,6 +245,24 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await click('#wps-directory-ids button');
   assert.deepEqual(await directoryIds(),['enterprise','rd']);
   partial=false;
+  const mode=value=>evaluate("(()=>{const select=byId('wps-config').elements.departmentMode;select.value='"+value+"';select.dispatchEvent(new Event('input',{bubbles:true}))})()");
+  await mode('scope');
+  assert.equal(await evaluate('byId("wps-root").hidden && byId("wps-directory-result").hidden'),true);
+  await click('#wps-check-directory');
+  await wait('!byId("wps-check-directory").disabled && byId("wps-directory-checks").innerText.includes("成都、美术")');
+  assert.equal(diagnostics.at(-1).rootDepartmentId,'@wps:org');
+  await screenshot('wps-authorized-departments');
+  await mode('single');
+  assert.deepEqual(await directoryIds(),['enterprise','rd']);
+  await mode('scope');
+  await click('#wps-save');
+  await wait('byId("confirm").open && byId("impact").textContent.includes("所有部门")');
+  await click('#continue');
+  await wait('!busy && byId("wps-root").hidden && byId("wps-config").elements.rootDepartmentId.value==="" && byId("wps-config").elements.departmentMode.value==="scope"');
+  assert.equal(submitted.rootDepartmentId,'@wps:org');
+  assert.deepEqual(await directoryIds(),['enterprise','']);
+  assert.doesNotMatch(await evaluate('document.body.innerText'),/@wps:org/);
+  await mode('single');
   await click('#wps-check-directory');
   await checkDone();
   directoryFailures.set('departments','缺少部门权限');

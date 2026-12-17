@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { createBoundedCache } from '../public/core/bounded-cache.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { kso1Signature } from './wps-oauth-client.js';
 import { SMART_PERSON_INFO_PARTS } from '../public/core/smart-document-person-info.js';
@@ -6,6 +7,8 @@ import { smartAutomationContactId } from '../public/core/smart-document-contact-
 import { normalizeWpsAvatarUrl } from '../public/core/wps-identity.js';
 
 const base = 'https://openapi.wps.cn';
+// Reserved value in the existing protected Windows/Node root configuration.
+const authorizedRoots = '@wps:org';
 const pageSize = 100;
 const contactsPageSize = 50;
 const maxPages = 10;
@@ -47,8 +50,18 @@ function directoryFailure(path, status, data) {
   const code = Number.isInteger(data?.code) && /^[45]\d{8}$/.test(data.code) ? '（WPS ' + data.code + '）' : '';
   const deniedScope = [data?.message, data?.msg].some(value => typeof value === 'string' && /\binvalid_scope\b/i.test(value));
   if (status === 429) return new DirectoryDiagnostic('WPS 请求过于频繁，请稍后重试。');
-  if (status === 403 || deniedScope) {
+  const department = path.startsWith('/v7/depts/');
+  const scopeLookup = path.startsWith('/v7/contacts/permissions_scope?');
+  if (status === 403 || deniedScope || (data?.code === 403000001 && (department || scopeLookup))) {
     if (isPrincipal) return new DirectoryDiagnostic('WPS 拒绝读取服务主体，请核对企业应用的授权和启用状态。' + code, true);
+    if (!deniedScope && scopeLookup)
+      return new DirectoryDiagnostic('WPS 拒绝查询应用授权范围，请核对已发布版本的 kso.contact.read 应用授权和数据权限。' + code, true);
+    if (!deniedScope && department) {
+      const reason = path === '/v7/depts/root'
+        ? '企业根部门不可访问。若通讯录数据范围仅包含部分部门，请选择「按 WPS 授权范围」。'
+        : 'WPS 拒绝读取部门，请核对通讯录数据范围是否覆盖该部门。';
+      return new DirectoryDiagnostic(reason + code, true);
+    }
     const scope = isGroup ? 'kso.group.read' : 'kso.contact.read';
     const reason = deniedScope ? '应用授权 ' + scope + ' 未生效，请确认已发布版本包含该权限并已通过企业审核。'
       : 'WPS 拒绝访问，请检查应用授权 ' + scope + (isGroup ? ' 和用户组可见范围。' : ' 和通讯录数据范围。');
@@ -260,6 +273,42 @@ function createDirectoryClient({ appId, appSecret, fetchImpl, timeoutMs, now = D
   return { appToken, signedRequest, directoryThrottle, membershipThrottle, safeField };
 }
 
+// Resolve only explicit organisation grants. Never infer an enterprise root from
+// an empty list, a personal grant or an inaccessible department.
+async function readAuthorizedRoots(client, signal) {
+  const get = (path, body) => client.signedRequest(path, signal, { body, forbidden:accessForbidden });
+  const grants = directoryData(await get('/v7/contacts/permissions_scope?scopes=org'), 3);
+  const ids = new Set();
+  let individual = false;
+  for (const grant of grants.items) {
+    if (grant?.scope !== 'org' || grant.permission_type !== 'visit') continue;
+    const departments = grant.dept_ids ?? [];
+    if (!Array.isArray(departments) || departments.length > 300) throw unavailable();
+    if (Array.isArray(grant.user_ids) && grant.user_ids.length) individual = true;
+    for (const id of departments) {
+      if (!pathId(id) || id === '0' || id === authorizedRoots || !client.safeField(id)) throw unavailable();
+      ids.add(id);
+    }
+  }
+  if (!ids.size) throw new DirectoryDiagnostic(individual
+    ? 'WPS 仅返回个人授权，没有部门入口。请在通讯录数据权限中选择部门。'
+    : 'WPS 未返回可用的授权部门。请核对数据权限，若已授权整个企业可改用企业根部门 ID。', true);
+  if (ids.size > 300) throw unavailable();
+  const roots = new Map(), ordered = [...ids].sort();
+  for (let i = 0; i < ordered.length; i += 50) {
+    const batch = ordered.slice(i, i + 50);
+    const result = await get('/v7/depts/batch_read', JSON.stringify({ dept_ids:batch }));
+    const { items } = directoryData(result, batch.length);
+    for (const item of items) {
+      const { id, name } = parseDepartment(item);
+      if (!batch.includes(id) || roots.has(id) || !client.safeField(name)) throw unavailable();
+      roots.set(id, { id, name:name.trim() });
+    }
+  }
+  if (!roots.size) throw new DirectoryDiagnostic('应用有部门授权记录，但没有可读取的部门，请检查 WPS 数据范围。', true);
+  return ordered.filter(id => roots.has(id)).map(id => roots.get(id));
+}
+
 // A fresh application token on every run reflects newly approved permissions.
 // Never reuse a user's login or mutate the configured directory and its caches.
 export async function checkWpsDirectory({
@@ -274,9 +323,8 @@ export async function checkWpsDirectory({
   }
   try {
     await bounded(async requestSignal => {
-      const { appToken, signedRequest, safeField } = createDirectoryClient({
-        appId, appSecret, fetchImpl, timeoutMs, tokenSignal: requestSignal,
-      });
+      const client = createDirectoryClient({ appId, appSecret, fetchImpl, timeoutMs, tokenSignal:requestSignal });
+      const { appToken, signedRequest, safeField } = client;
       const safeName = value => text(value, 128) && safeField(value) ? value.trim() : '';
       const get = async path => {
         const { data } = await signedRequest(path, requestSignal, { forbidden: accessForbidden });
@@ -319,7 +367,16 @@ export async function checkWpsDirectory({
         result.company.name = safeName(data.name);
         return '可查询当前企业。';
       });
-      await check('根部门', async () => {
+      const automatic = rootDepartmentId === authorizedRoots;
+      let roots;
+      if (automatic) {
+        await check('通讯录数据范围', async () => {
+          roots = await readAuthorizedRoots(client, requestSignal);
+          const names = roots.slice(0, 4).map(item => item.name).join('、');
+          return '已读取 ' + roots.length + ' 个授权部门。' + names + (roots.length > 4 ? '等。' : '。')
+            + (roots.length > 5 ? '仅抽查前 5 个部门的下级部门和人员。' : '');
+        });
+      } else await check('根部门', async () => {
         const data = await get('/v7/depts/root');
         if (!pathId(data.id) || data.id === '0' || !safeField(data.id) || data.parent_id !== undefined && data.parent_id !== '0') throw unavailable();
         result.root = { id: data.id, name: safeName(data.name) };
@@ -331,11 +388,13 @@ export async function checkWpsDirectory({
         if (!Array.isArray(items) || items.length > 1) throw unavailable();
         return items.length ? '可读取列表。' : '接口可访问，当前范围内未返回条目。';
       });
-      const department = rootDepartmentId || result.root?.id;
-      if (department) {
-        const path = '/v7/depts/' + encodeURIComponent(department);
-        await list('下级部门', path + '/children?recursive=false&page_size=1');
-        await list('部门人员', path + '/members?status=active&recursive=false&with_user_detail=true&page_size=1');
+      const targets = automatic ? (roots || []).slice(0, 5) : [{ id:rootDepartmentId || result.root?.id }];
+      for (const { id, name } of targets) {
+        if (!id) continue;
+        const prefix = automatic ? name + ' · ' : '';
+        const path = '/v7/depts/' + encodeURIComponent(id);
+        await list(prefix + '下级部门', path + '/children?recursive=false&page_size=1');
+        await list(prefix + '部门人员', path + '/members?status=active&recursive=false&with_user_detail=true&page_size=1');
       }
       await list('用户组', '/v7/groups?source=default&status=enable&page_size=1');
     }, timeoutMs, signal);
@@ -358,13 +417,43 @@ export function createWpsDepartmentDirectory({
   }
   const belongsToEnterprise = identity => object(identity) && identity.appId === appId && identity.companyId === companyId && text(identity.userId, 256);
   const scopedId = id => `wps-dept:${createHash('sha256').update(JSON.stringify([appId, companyId, id])).digest('hex')}`;
-  const { signedRequest, directoryThrottle, membershipThrottle } =
-    createDirectoryClient({ appId, appSecret, fetchImpl, timeoutMs, now });
+  const client = createDirectoryClient({ appId, appSecret, fetchImpl, timeoutMs, now });
+  const { signedRequest, directoryThrottle, membershipThrottle } = client;
+  const automatic = rootDepartmentId === authorizedRoots;
+  const positions = createBoundedCache({ maxEntries:1024, maxWeight:1024 });
+  const invalidCursor = () => new WpsDirectoryError('WPS_DIRECTORY_CURSOR_INVALID', '通讯录范围已变化或翻页已失效，请重新打开。');
+  // Both consumers wrap our cursors in session-specific handles. Keep upstream
+  // tokens here so the 256-byte limit also works for multi-department paging.
+  async function rootPage(kind, cursor, signal) {
+    const position = cursor === undefined ? { index:0 } : positions.get(cursor);
+    if (!position || cursor !== undefined && (position.kind !== kind || position.until <= now())) throw invalidCursor();
+    const roots = await readAuthorizedRoots(client, signal);
+    const revision = createHash('sha256').update(JSON.stringify(roots.map(root => root.id))).digest('hex');
+    if (cursor !== undefined && revision !== position.revision) throw invalidCursor();
+    function next(index, token) {
+      if (index >= roots.length) return {};
+      const nextCursor = randomBytes(16).toString('hex');
+      positions.set(nextCursor, { kind, revision, index, token, until:now()+600000 });
+      return { nextCursor };
+    }
+    return { roots, index:position.index, token:position.token, next };
+  }
 
   async function readCatalogue(signal) {
-    const departments = new Map(), cursors = new Set();
+    const roots = automatic ? await readAuthorizedRoots(client, signal) : [{ id:rootDepartmentId }];
+    const departments = new Map();
+    for (const root of roots) {
+      if (automatic) departments.set(root.id, root);
+      await addChildren(root.id, departments, signal);
+      if (departments.size > pageSize * maxPages) throw unavailable();
+    }
+    return departments;
+  }
+
+  async function addChildren(id, departments, signal) {
+    const cursors = new Set();
     const query = new URLSearchParams({ recursive: 'true', page_size: String(pageSize) });
-    const path = `/v7/depts/${encodeURIComponent(rootDepartmentId)}/children`;
+    const path = '/v7/depts/' + encodeURIComponent(id) + '/children';
     for (let page = 0; page < maxPages; page++) {
       const data = directoryData(await signedRequest(`${path}?${query}`, signal), pageSize);
       for (const value of data.items) {
@@ -372,7 +461,7 @@ export function createWpsDepartmentDirectory({
         if (!departments.has(department.id)) departments.set(department.id, department);
       }
       const cursor = data.next_page_token;
-      if (cursor === undefined || cursor === '') return departments;
+      if (cursor === undefined || cursor === '') return;
       if (!text(cursor, 256) || cursors.has(cursor)) throw unavailable();
       cursors.add(cursor);
       query.set('page_token', cursor);
@@ -396,7 +485,7 @@ export function createWpsDepartmentDirectory({
           const matches = new Map();
           for (const value of data.items) {
             const department = parseDepartment(value);
-            const visible = catalogue.get(department.id) ?? (department.id === rootDepartmentId ? department : undefined);
+            const visible = catalogue.get(department.id) ?? (!automatic && department.id === rootDepartmentId ? department : undefined);
             if (visible && !matches.has(department.id)) matches.set(department.id, visible);
           }
           departments = [...matches.values()];
@@ -416,25 +505,32 @@ export function createWpsDepartmentDirectory({
     if (cursor !== undefined && !text(cursor, 256)) {
       throw new WpsDirectoryError('WPS_DIRECTORY_CURSOR_INVALID', 'WPS 通讯录分页标记无效');
     }
-    const path = `/v7/depts/${encodeURIComponent(rootDepartmentId)}/members`;
-    const query = new URLSearchParams({ status: 'active', recursive: 'true', with_user_detail: 'true', page_size: String(contactsPageSize) });
-    if (cursor !== undefined) query.set('page_token', cursor);
     try {
       return await bounded(async requestSignal => {
+        const page = automatic ? await rootPage('contacts', cursor, requestSignal) : null;
+        const currentId = page ? page.roots[page.index].id : rootDepartmentId;
+        const token = page ? page.token : cursor;
+        const path = '/v7/depts/' + encodeURIComponent(currentId) + '/members';
+        const query = new URLSearchParams({ status:'active', recursive:'true', with_user_detail:'true', page_size:String(contactsPageSize) });
+        if (token !== undefined) query.set('page_token', token);
         const data = directoryData(await signedRequest(`${path}?${query}`, requestSignal), contactsPageSize);
         const next = data.next_page_token;
-        if (next !== undefined && next !== '' && (!text(next, 256) || next === cursor)) throw unavailable();
-        const people = data.items.map(parseContact).filter(Boolean);
-        const catalogue = people.some(person => person.departmentId !== rootDepartmentId) ? await readCatalogue(requestSignal) : new Map();
+        if (next !== undefined && next !== '' && (!text(next, 256) || next === token)) throw unavailable();
+        const people = data.items.filter(item => item?.user_info?.company_id === undefined || item.user_info.company_id === companyId)
+          .map(parseContact).filter(Boolean);
+        const catalogue = new Map();
+        if (people.some(person => person.departmentId !== currentId)) await addChildren(currentId, catalogue, requestSignal);
         const contacts = new Map();
         for (const { userId, departmentId, name, avatarUrl } of people) {
-          if (departmentId !== rootDepartmentId && !catalogue.has(departmentId)) continue;
+          if (departmentId !== currentId && !catalogue.has(departmentId)) continue;
           const id = smartAutomationContactId({ appId, companyId, userId });
           if (!contacts.has(id)) contacts.set(id, { id, name, ...(avatarUrl ? { avatarUrl } : {}) });
         }
-        return { contacts: [...contacts.values()], ...(next ? { nextCursor: next } : {}) };
+        const more = page ? page.next(next ? page.index : page.index + 1, next) : next ? { nextCursor:next } : {};
+        return { contacts:[...contacts.values()], ...more };
       }, timeoutMs, signal);
     } catch (error) {
+      if (error?.code === 'WPS_DIRECTORY_CURSOR_INVALID') throw error;
       if (error instanceof WpsDirectoryError && error.code === 'WPS_DIRECTORY_ABORTED') throw error;
       throw unavailable();
     }
@@ -488,6 +584,15 @@ export function createWpsDepartmentDirectory({
       if (parentId === undefined) throw accessForbidden();
       return page(`/v7/groups/${encodeURIComponent(parentId)}/members`, { with_expand:'true', with_user_info:'true' },
         value => parseAccessGroupUser(value, parentId, companyId));
+    }
+    if (automatic && parentId === undefined) {
+      if (kind === 'users' && cursor === undefined) return { items:[] };
+      if (kind !== 'departments') throw accessForbidden();
+      return bounded(async requestSignal => {
+        const { roots, index, next } = await rootPage('departments', cursor, requestSignal);
+        const end = index + contactsPageSize;
+        return { items:roots.slice(index, end), ...next(end) };
+      }, timeoutMs, signal);
     }
     const departmentId = parentId ?? rootDepartmentId;
     const path = `/v7/depts/${encodeURIComponent(departmentId)}`;
@@ -549,7 +654,7 @@ export function createWpsDepartmentDirectory({
       if (!Array.isArray(value.depts) || value.depts.length > pageSize * maxPages) continue;
       const departments = new Map();
       for (const { id, name } of value.depts.map(parseDepartment)) {
-        const visible = catalogue.get(id) ?? (id === rootDepartmentId ? { name } : undefined);
+        const visible = catalogue.get(id) ?? (!automatic && id === rootDepartmentId ? { name } : undefined);
         if (visible) departments.set(id, visible.name);
       }
       if (departments.size) users.set(value.id, {

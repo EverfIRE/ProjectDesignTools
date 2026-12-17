@@ -576,3 +576,96 @@ test('an entirely invisible WPS user batch resolves to an empty directory projec
   const requests = [{ id: 'outside', contactIdentity, parts: ['department', 'manager', 'email', 'employeeId'] }];
   assert.deepEqual(await directory.readPersonInfo({ identity, requests }), { people: [] });
 });
+
+function scopedProvider(ids, respond) {
+  const calls = [];
+  const directory = provider(async (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    calls.push(pathname);
+    if (pathname === '/oauth2/token') return token();
+    if (pathname === '/v7/contacts/permissions_scope') return page([
+      { scope:'org', permission_type:'visit', dept_ids:ids, user_ids:['private-user'] },
+      { scope:'partner', permission_type:'visit', dept_ids:['private-partner'] },
+    ]);
+    if (pathname === '/v7/depts/batch_read') {
+      const { dept_ids } = JSON.parse(init.body);
+      assert.ok(dept_ids.length <= 50);
+      return page(dept_ids.reverse().map(id => item(id, '部门' + id)));
+    }
+    return respond(pathname, searchParams);
+  }, { rootDepartmentId:'@wps:org' });
+  return { directory, calls };
+}
+
+test('application scope supplies project roots, children, selectable people, department fields and person info', async () => {
+  const { directory, calls } = scopedProvider(['B','A','B'], (path, query) => {
+    if (path === '/v7/depts/A/children') return page([{ ...item('sub','视觉'), parent_id:'A' }]);
+    if (path === '/v7/depts/B/children') return page([]);
+    if (path === '/v7/depts/sub/members') return page([
+      { dept_id:'sub', user_id:'one', user_info:{ id:'one', status:'active', user_name:'测试用户' } },
+      { dept_id:'other', user_id:'two', user_info:{ id:'two', status:'active', user_name:'范围外' } },
+    ]);
+    if (path === '/v7/users/AU_target/depts') return page([item('B','B'),item('other','范围外')]);
+    if (path === '/v7/users/batch_read') return page([{ id:'AU_target', depts:[item('sub','视觉'),item('other','范围外')] }]);
+    throw Error('unexpected '+path+'?'+query);
+  });
+  const access = createWpsProjectDirectory({ provider:directory });
+  const session = { clientId:'admin', wpsIdentity:identity };
+  const browse = (kind, parent) => access.browse(session, new URLSearchParams({ kind,
+    ...(parent ? { parentId:parent.handle } : {}) }), undefined, () => {});
+  const { items } = await browse('departments');
+  assert.deepEqual(items.map(item=>item.name), ['部门A','部门B']);
+  assert.deepEqual((await browse('users')).items, []);
+  const child = (await browse('departments', items[0])).items[0];
+  assert.equal(child.name, '视觉');
+  const people = (await browse('users', child)).items;
+  assert.deepEqual(people.map(p=>p.name), ['测试用户']);
+  assert.deepEqual(access.selections(session, null, [{ companyId,userId:'one' }], identity).memberNames,
+    [{ companyId,userId:'one',name:'测试用户' }]);
+  const catalogue = await directory.listDepartments({identity});
+  assert.deepEqual(catalogue.departments.map(d=>d.id).sort(), [key('A'),key('B'),key('sub')].sort());
+  assert.deepEqual((await directory.listDepartments({identity,contactIdentity})).departments, [{ id:key('B'),name:'部门B' }]);
+  assert.deepEqual(await directory.readPersonInfo({identity,requests:[{id:'cell',contactIdentity,parts:['department']}]}),
+    { people:[{id:'cell',values:{department:'视觉'}}] });
+  assert.ok(!calls.some(path=>path.includes('root') || path.includes('wps') || path.includes('private')));
+});
+
+test('enterprise contacts page within one authorized root, advance to the next, and invalidate on scope change', async () => {
+  const ids = ['A','B'];
+  const member = (dept_id, user_id) => ({ dept_id, user_id, user_info:{id:user_id,status:'active',user_name:user_id} });
+  const { directory } = scopedProvider(ids, (path, query) => {
+    if (path === '/v7/depts/A/members') {
+      if (query.has('page_token')) {
+        assert.equal(query.get('page_token'), 'private-upstream');
+        return page([member('A','second')]);
+      }
+      return page([member('A','first')], 'private-upstream');
+    }
+    if (path === '/v7/depts/B/members') {
+      assert.ok(!query.has('page_token'));
+      return page([member('B','third')]);
+    }
+    throw Error('out of scope');
+  });
+  const list = cursor => directory.listContacts({ identity, cursor });
+  const first = await list();
+  assert.doesNotMatch(JSON.stringify(first), /private/);
+  const second = await list(first.nextCursor);
+  const third = await list(second.nextCursor);
+  assert.deepEqual([first,second,third].map(p=>p.contacts[0].name), ['first','second','third']);
+  assert.equal(third.nextCursor, undefined);
+  ids.pop();
+  await assert.rejects(list(second.nextCursor), {code:'WPS_DIRECTORY_CURSOR_INVALID'});
+});
+
+test('authorized departments use bounded batches, opaque paging and reject arbitrary cursors', async () => {
+  const { directory, calls } = scopedProvider(Array.from({length:51}, (_,i)=>'d'+i));
+  const get = cursor => directory.listAccessDirectory({ identity,kind:'departments',cursor });
+  const first = await get();
+  assert.equal(first.items.length, 50);
+  assert.equal(calls.filter(path=>path.endsWith('batch_read')).length, 2);
+  const last = await get(first.nextCursor);
+  assert.equal(last.nextCursor, undefined);
+  assert.equal(new Set([...first.items,...last.items].map(item=>item.id)).size, 51);
+  await assert.rejects(get('fake'), {code:'WPS_DIRECTORY_CURSOR_INVALID'});
+});

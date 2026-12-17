@@ -32,9 +32,10 @@ https://luojian.example.com/api/auth/wps/callback
 
 1. 在“WPS 配置”中，企业 ID 和根部门 ID 可先留空，点击“检测通讯录与用户组”。填写密钥时使用表单内的应用凭据，密钥留空时使用运行中服务的同一应用凭据。检测只读，不保存配置、不重启服务。
 2. 先看应用凭据与[服务主体](https://open.wps.cn/documents/app-integration-dev/wps365/server/app/get-sp)的检测结果，核对应用所属企业及启用状态。**企业 ID 区分大小写**，注意 `I`、`l`、`1` 和 `O`、`0`。确认企业无误后优先点击“填入企业 ID”。即使部分通讯录接口未通过，服务主体仍可能返回企业 ID。
-3. 从企业根部门开始浏览时，可点击“填入两个 ID”。若只需某个子部门，请保留其实际 ID，勿填 `0` 或用企业根部门覆盖。再次检测会检查指定部门的子部门和成员，指定 ID 无效时不会自动切换范围。用户组单独检测，可见范围可能超出该部门。填入后请重新检测，核对通过后点击“保存配置”。
+3. 应用只获准查看部分部门时，选择「通讯录入口 → 按 WPS 授权范围」再检测。服务使用应用令牌[读取组织架构授权范围](https://open.wps.cn/documents/app-integration-dev/wps365/server/address-book/range/get-range)，[批量查询部门](https://open.wps.cn/documents/app-integration-dev/wps365/server/address-book/dept/batch-dept-info)，不请求企业根部门。检测会列出可读的部门数量，并抽查最多 5 个部门的下级部门和人员。WPS 只返回个人、没有返回部门时，页面会提示检查数据权限。保存后「项目权限」会按部门显示入口，联系人和部门字段使用同一范围。此选项会跟随 WPS 数据授权变化，不会自动授予任何人项目权限。
+4. 若要限制在单一部门，请选择「指定根部门」。从企业根部门开始浏览时，可点击“填入两个 ID”。若只需某个子部门，请保留其实际 ID，勿填 `0` 或用企业根部门覆盖。再次检测会检查指定部门的子部门和成员，指定 ID 无效时不会自动切换范围。用户组单独检测，可见范围可能超出该部门。填入后请重新检测，核对通过后点击“保存配置”。
 
-若出现 `invalid_scope`，按失败项核对企业自建应用的**只读应用权限**。部门与成员需要 `kso.contact.read`，用户组需要 `kso.group.read`。个人登录授权无法代替应用授权。若检测通过但列表为空或缺人，请核对指定部门、通讯录数据范围和应用可用范围。按 WPS 的[权限申请说明](https://open.wps.cn/documents/app-integration-dev/guide/self-app/develop-app)调整后，[提交版本发布](https://open.wps.cn/documents/app-integration-dev/guide/self-app/release-app)，待企业管理员审核通过、版本已发布后重新检测。
+[获取根部门](https://open.wps.cn/documents/app-integration-dev/wps365/server/address-book/dept/get-root-dept)返回 `403000001` 时，还应核对「权限管理 → 数据权限 → 通讯录权限范围」是否覆盖企业根部门。用户身份调试成功无法证明应用也能读取此部门。若出现 `invalid_scope`，按失败项核对企业自建应用的**只读应用权限**。部门与成员需要 `kso.contact.read`，用户组需要 `kso.group.read`。个人登录授权无法代替应用授权。若检测通过但列表为空或缺人，请核对指定部门、通讯录数据范围和应用可用范围。按 WPS 的[权限申请说明](https://open.wps.cn/documents/app-integration-dev/guide/self-app/develop-app)调整后，[提交版本发布](https://open.wps.cn/documents/app-integration-dev/guide/self-app/release-app)，待企业管理员审核通过、版本已发布后重新检测。
 
 ### Node.js 和容器部署
 
@@ -102,7 +103,7 @@ Windows 服务与交互式终端可能使用不同的环境变量，重点核对
 
 在第 2 节的基础上启用企业通讯录。Windows 服务在“WPS 配置”中设置，或使用 `scripts/configure-wps.ps1 -Directory`，其他部署设置 `WENSHU_WPS_ENTERPRISE_CONTACTS=1`、`WENSHU_WPS_DIRECTORY_COMPANY_ID` 和 `WENSHU_WPS_DIRECTORY_ROOT_ID` 并重启服务。详见第 6 节。仅配置基础登录时可创建个人独享的 WPS 工程并调整既有授权。关闭目录后不能新增人员和组，依赖组授权的成员可能无法加入。
 
-- 组织架构依赖应用权限 `kso.contact.read`，从配置的根部门开始，按可见范围查询[部门人员](https://open.wps.cn/documents/app-integration-dev/wps365/server/address-book/user/get-dept-user)。
+- 组织架构依赖应用权限 `kso.contact.read`，从指定部门或授权部门列表开始，按可见范围查询[部门人员](https://open.wps.cn/documents/app-integration-dev/wps365/server/address-book/user/get-dept-user)。
 - 整组授权依赖应用权限 `kso.group.read`。使用当前企业向应用开放的 [WPS 通讯录用户组](https://open.wps.cn/documents/app-integration-dev/wps365/server/group/mgr/get-group-list)和[组成员](https://open.wps.cn/documents/app-integration-dev/wps365/server/group/member/get-member-list)。组的可见范围由 WPS 决定，可能超出上述根部门。WPS 协作聊天群和通知推送目标不会自动获得工程权限。
 - 企业 ID、根部门 ID 和应用密钥均由管理员配置。项目所有者无需手填人员编号。
 
@@ -133,7 +134,7 @@ WPS 工程不接受密码提权。绑定后，包括所有者在内的客户端�
 | 变量 | 内容 |
 | --- | --- |
 | `WENSHU_WPS_DIRECTORY_COMPANY_ID` | 此应用获准查询通讯录的企业 ID |
-| `WENSHU_WPS_DIRECTORY_ROOT_ID` | 此应用获准读取的实际部门 ID，使用具体 ID |
+| `WENSHU_WPS_DIRECTORY_ROOT_ID` | 单一部门用实际部门 ID。按应用授权的部门范围浏览时使用 `@wps:org` |
 
 同企业 WPS 项目的编辑者可以选择该范围下的部门。自动获取使用单选联系人字段与同项目的已验证 WPS 成员，部门超出授权范围时留空。目录凭证仅在服务端内存中缓存，表格保存部门名、稳定标识及可用路径。部署前需用真实企业应用核验通讯录范围及账号 ID，当前测试使用模拟租户响应。 [应用凭证](https://open.wps.cn/documents/app-integration-dev/wps365/server/certification-authorization/get-token/selfapp-tenant-access-token) · [子部门查询](https://open.wps.cn/documents/app-integration-dev/wps365/server/address-book/dept/get-dept-list) · [用户部门查询](https://open.wps.cn/documents/app-integration-dev/wps365/server/address-book/user/get-user-dept)
 
@@ -195,7 +196,7 @@ WPS 登录工程的所有者已有多维表读取授权时，保存启用「内�
 
 ## 10. 联系人企业通讯录
 
-设置 `WENSHU_WPS_ENTERPRISE_CONTACTS=1` 并沿用第 6 节的企业 ID、根部门 ID 和自建应用凭据。管理员在 WPS 授予应用 `kso.contact.read`，将通讯录可见范围覆盖需要读取的部门。当前企业的 WPS 项目编辑者可在联系人选择器浏览该根部门及范围内的子部门成员。 [WPS 部门成员查询](https://open.wps.cn/documents/app-integration-dev/wps365/server/address-book/user/get-dept-user)
+设置 `WENSHU_WPS_ENTERPRISE_CONTACTS=1` 并沿用第 6 节的企业 ID、根部门 ID 和自建应用凭据。管理员在 WPS 授予应用 `kso.contact.read`，将通讯录可见范围覆盖需要读取的部门。当前企业的 WPS 项目编辑者可在联系人选择器浏览所选入口及范围内的子部门成员。 [WPS 部门成员查询](https://open.wps.cn/documents/app-integration-dev/wps365/server/address-book/user/get-dept-user)
 
 从「从通讯录选择」进入后，切换到「企业通讯录」。每页读取最多 50 位活跃成员，可搜索已加载名单。选择器使用符合限制的 WPS HTTPS 头像地址，缺失或加载失败时显示姓名首字。保存的联系人包含姓名及作用域内的稳定标识。工程访问和文枢通知接收资格仍由项目成员授权决定，部门自动同步和人员扩展沿用各自的授权规则。
 
