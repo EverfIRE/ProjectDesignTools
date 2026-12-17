@@ -1,7 +1,48 @@
 'use strict';
 function createMaintenance(windowButtons){
   const login=byId('login-form'),update=byId('update'),add=byId('add'),rollback=byId('rollback');
-  const updateButton=update.querySelector('button');
+  const updateButton=update.querySelector('[type=submit]'),picker=update.elements.file,cancel=byId('cancel-update');
+  const waitLimit=5*60*1000;
+  const timedOut='等待已超时，请重新确认更新。';
+  let pending=null,uploading=false;
+  function fileError(file){
+    if(!file)return '请选择新版 .lju 签名更新包。';
+    if(!/\.lju$/i.test(file.name))return '请选择 .lju 签名更新包，不能使用完整安装 ZIP。';
+    if(!file.size||file.size>256*1024*1024)return '更新包不能为空或超过 256 MiB。';
+    return '';
+  }
+  function readiness(s){
+    if(!s)return '正在读取服务状态。';
+    const {state,runtime:r,maintenance:m}=s;
+    if(s.busy)return '服务器正在执行管理操作，请稍后重试。';
+    if(m?.unavailable)return m.unavailable;
+    if(m?.interrupted)return '上次更新中断，请先恢复程序。';
+    if(state==='stopped')return '服务已停止。请先启动服务，运行状态正常后再确认更新。';
+    if(state!=='running'||!r)return '未取得运行状态，请刷新状态并检查服务日志。';
+    if(![r.clients,r.uploads,r.queued].every(n=>Number.isSafeInteger(n)&&n>=0))
+      return '未取得完整的连接、上传和写入数量，请刷新状态并检查服务日志。';
+    if(r.clients||r.uploads||r.queued)
+      return '在线连接 '+r.clients+'，上传 '+r.uploads+'，排队写入 '+r.queued+'。请保存并关闭所有工作空间，保留管理页。';
+    return '';
+  }
+  function cancelWaiting(message){
+    if(!pending)return;
+    clearTimeout(pending.timer);
+    pending=null;
+    if(message)notice(message,true);
+  }
+  // Only a status request started after this confirmation may trigger the upload.
+  function check(ticket){
+    if(!ticket||pending!==ticket)return;
+    const s=snapshot;
+    if(Date.now()>=ticket.until)return cancelWaiting(timedOut);
+    if(ticket.file!==picker.files[0]||ticket.version&&s.runtime?.version!==ticket.version)
+      return cancelWaiting('更新包或运行版本已变化，请重新确认更新。');
+    if(!readiness(s)){
+      cancelWaiting();
+      void change('update',ticket.file);
+    }
+  }
   let lastRows='',authenticating=false;
   async function post(path,data,token=key){
     const binary=data instanceof File;
@@ -40,21 +81,29 @@ function createMaintenance(windowButtons){
     return button;
   }
   function buttons(){
-    const s=snapshot,r=s?.runtime,m=s?.maintenance;
+    const s=snapshot,m=s?.maintenance;
     const locked=busy||!!s?.busy||!s;
-    const idle=s?.state==='running'&&r?.clients===0&&r.queued===0&&r.uploads===0;
-    updateButton.disabled=locked||!idle||!!m?.unavailable||!!m?.interrupted;
-    update.elements.file.disabled=locked||!!m?.unavailable||!!m?.interrupted;
-    rollback.disabled=locked||!m?.previous||(!idle&&!m.interrupted);
+    const reason=readiness(s),error=fileError(picker.files[0]);
+    const unavailable=!!m?.unavailable||!!m?.interrupted;
+    if(pending&&(locked||unavailable||s.state!=='running')){
+      cancelWaiting('服务状态已变化，已取消等待。请重新确认更新。');
+    }
+    const stopped=s?.state==='stopped';
+    picker.required=!stopped;
+    updateButton.disabled=locked||unavailable||!!pending||(!stopped&&!!error);
+    updateButton.textContent=uploading?'正在更新…':pending?'等待空闲…':stopped?'启动服务':'校验并更新';
+    picker.disabled=locked||unavailable||!!pending;
+    cancel.hidden=!pending;
+    set('update-state',uploading?'正在上传、校验并安装更新包，请勿关闭管理工具。':
+      busy?'正在执行管理操作。':locked||unavailable||stopped?reason:
+      pending?'将在空闲后自动上传。'+(reason||'正在确认服务状态。'):
+      picker.files.length&&error?error:reason||error||'已选择更新包。确认后将校验签名和文件，短暂停服并自动重启。');
+    rollback.disabled=locked||!!pending||!m?.previous||(!m.interrupted&&!!reason);
     for(const button of byId('local').querySelectorAll('button'))button.disabled=locked;
   }
   function render(s){
     const m=s.maintenance||{},r=s.runtime;
     set('version',r?.version?'v'+r.version:'未取得运行版本');
-    set('update-state',m.unavailable||(m.interrupted?'上次更新中断，请先恢复程序。':
-      s.busy?'服务器正在执行管理操作。':!r?'请启动服务并确认运行状态。':
-      r.clients||r.uploads||r.queued?'仍有在线连接、上传或排队写入。请先让所有人保存并关闭工作空间。':
-      '更新会校验签名和文件，短暂停服后自动启动。运行检查失败时将尝试恢复原版本。'));
     byId('recovery').hidden=!m.previous;
     rollback.textContent=(m.interrupted?'恢复到 ':'回退到 ')+(m.previous||'');
     set('admin-name',s.administrator||'本机管理密钥登录');
@@ -83,7 +132,7 @@ function createMaintenance(windowButtons){
   async function change(action,data){
     if(!key||busy||snapshot?.busy)return;
     const current=key,upgrading=action==='update'||action==='rollback';
-    busy=true;windowButtons();
+    uploading=action==='update';busy=true;windowButtons();
     notice(upgrading?'正在校验和处理程序文件，请勿关闭管理工具。':'正在保存账号…');
     try{
       const result=await post(action,data);
@@ -91,7 +140,7 @@ function createMaintenance(windowButtons){
       if(upgrading)update.reset();else add.reset();
       notice(upgrading?'服务运行检查通过，当前版本 '+result.result+'。请重新打开管理工具以加载对应版本。':'维护账号已更新。');
     }catch(error){if(key===current)notice(error.message,true);}
-    finally{busy=false;windowButtons();if(key===current)await refresh();}
+    finally{uploading=false;busy=false;windowButtons();if(key===current)await refresh();}
   }
   add.onsubmit=event=>{
     event.preventDefault();
@@ -101,15 +150,22 @@ function createMaintenance(windowButtons){
     if(snapshot.owner)data.manageAccounts=add.elements.manageAccounts.checked;
     if(!snapshot.accounts.includes(data.name)||confirm('按当前勾选的权限重置该账号并结束已有会话？'))void change('account',data);
   };
+  picker.onchange=picker.oninput=()=>{cancelWaiting();buttons();};
+  cancel.onclick=()=>{cancelWaiting();buttons();notice('已取消等待，尚未上传更新包。');};
   update.onsubmit=event=>{
     event.preventDefault();
-    const file=update.elements.file.files[0];
-    if(!file||updateButton.disabled)return;
-    if(!file.size||file.size>256*1024*1024)return notice('请选择有效的更新包，文件不能超过 256 MiB。',true);
-    if(confirm('确认已备份数据，校验并安装 '+file.name+'？服务将短暂停止。'))void change('update',file);
+    if(updateButton.disabled||!key)return;
+    if(snapshot.state==='stopped')return void operate('Start');
+    const file=picker.files[0];
+    if(fileError(file))return buttons();
+    if(!confirm('确认已备份数据，校验并安装 '+file.name+'？服务空闲后将自动上传并短暂停服，最多等待 5 分钟。'))return;
+    pending={file,version:snapshot.runtime?.version,until:Date.now()+waitLimit,
+      timer:setTimeout(()=>{cancelWaiting(timedOut);buttons();},waitLimit)};
+    notice('');buttons();void refresh();
   };
   rollback.onclick=()=>{if(confirm('确认恢复程序文件并重启服务？项目数据保持不变。'))void change('rollback',{});};
-  return {render,buttons,authenticate,signOut,reset(){
+  return {render,buttons,authenticate,signOut,check,cancelWaiting,get pending(){return pending;},reset(){
+    cancelWaiting();
     lastRows='';add.reset();update.reset();
     byId('accounts').replaceChildren();byId('links').replaceChildren();byId('local').hidden=true;
     set('admin-name','');set('admin-scope','');

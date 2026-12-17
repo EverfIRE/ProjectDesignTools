@@ -113,7 +113,10 @@ export function createUpdater({root, dataDir, control, status, healthy = tag=>wa
   async function checkIdle() {
     const current = await status();
     if (current.state !== 'running' || !current.runtime) throw Error('请先启动服务并确认运行状态');
-    if (current.runtime.clients || current.runtime.queued || current.runtime.uploads)
+    const {clients,queued,uploads}=current.runtime;
+    if (![clients,queued,uploads].every(n=>Number.isSafeInteger(n)&&n>=0))
+      throw Error('无法确认在线连接、上传与写入数量，请检查服务运行状态');
+    if (clients || queued || uploads)
       throw Error('仍有用户在线或写入正在进行，请通知用户关闭工作空间后重试');
     if (resolve(current.settings.dataDir) !== resolve(dataDir)) throw Error('数据目录发生变化，请重新打开管理工具');
     return current.runtime.version;

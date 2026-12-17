@@ -185,7 +185,8 @@
     <div class="line between"><h2>工作空间服务</h2><strong class="badge" id="version"></strong></div>
     <p id="update-state" role="status"></p>
     <form id="update"><label>签名更新包<input type="file" name="file" accept=".lju" required></label>
-      <div class="buttons"><small>仅支持新版 .lju 文件，最大 256 MiB。</small><button type="submit" class="primary">校验并更新</button></div>
+      <div class="buttons"><small>仅支持新版 .lju 文件，最大 256 MiB。</small><button type="submit" class="primary" disabled>校验并更新</button>
+        <button type="button" id="cancel-update" hidden>取消等待</button></div>
     </form>
   </div>
   <div class="card group" id="recovery" hidden><h2>程序恢复</h2>

@@ -84,8 +84,13 @@ test('invalid signatures, checksums, protected destinations and active clients f
   await assert.rejects(updater.install(await bundle('1.26.0',{},p=>{p['public/index.html']='bad';})),/清单/);
   await assert.rejects(updater.install(await bundle('1.26.0',{'data/sentinel':'overwrite'})));
   await assert.rejects(updater.install(await bundle('1.26.0',{'scripts/LuojianService.cs':'changed'})),/宿主/);
-  runtime.clients=1;
-  await assert.rejects(updater.install(await bundle()),/在线/);
+  for(const counter of ['clients','uploads','queued']){
+    runtime[counter]=1;
+    await assert.rejects(updater.install(await bundle()),/在线/);
+    runtime[counter]=null;
+    await assert.rejects(updater.install(await bundle()),/无法确认/);
+    runtime[counter]=0;
+  }
   assert.deepEqual(calls,[]);
   assert.equal(await read('data/sentinel'),'user content');
 });

@@ -12,11 +12,11 @@ async function fixture(t){
   const store=await mkdtemp(join(tmpdir(),'luojian-maintenance-'));
   const {options,publicCertificate}=await loadServerTls(store,'127.0.0.1',{});
   let at=Date.now();
-  const actions=[];
+  const service={state:'running'},actions=[],runtime={clients:0,queued:0,uploads:0};
   const {server,bootstrap}=await openRemoteAdmin({tls:options,store,host:'127.0.0.1',port:0,now:()=>at,
     updater:{info:async()=>({previous:null}), install:async bytes=>{actions.push(bytes.length);return '1.26.1';}},
-    status:async()=>({state:'running',runtime:{version:'1.26.0',startedAt:at-10000,at,clients:0,queued:0,uploads:0,activity:{users:[],writes:[],recent:[],events:[],userCount:0,writeCount:0}},logs:['Started','secret=should-never-leak']}),
-    control:async action=>actions.push(action)});
+    status:async()=>({state:service.state,runtime:service.state==='stopped'?null:{version:'1.26.0',startedAt:at-10000,at,...runtime,activity:{users:[],writes:[],recent:[],events:[],userCount:0,writeCount:0}},logs:['Started','secret=should-never-leak']}),
+    control:async action=>{actions.push(action);if(action==='Start')service.state='running';}});
   t.after(async()=>{server.closeAllConnections();server.close();await rm(store,{recursive:true,force:true});});
   const url='https://127.0.0.1:'+server.address().port;
   const request=(path,data,token,origin=url)=>new Promise((ok,bad)=>{
@@ -29,7 +29,7 @@ async function fixture(t){
     });
     req.on('error',bad);req.end(upload?data:data?JSON.stringify(data):undefined);
   });
-  return {url,request,store,bootstrap,actions,publicCertificate,advance:ms=>{at+=ms;}};
+  return {url,request,store,bootstrap,actions,runtime,service,publicCertificate,advance:ms=>{at+=ms;}};
 }
 test('remote console restricts access to the directly attached private IPv4 subnet',()=>{
   const interfaces={en0:[{address:'192.168.8.5',netmask:'255.255.255.0'}]};
@@ -69,8 +69,8 @@ test('HTTPS administrator provisioning, authorization, audit, expiry, throttling
 });
 
 const executable=process.env.WENSHU_TEST_BROWSER_PATH;
-test('remote maintenance browser creates an account and signs in without persisting the token',{skip:!executable,timeout:30000},async t=>{
-  const {url,bootstrap}=await fixture(t);
+test('remote console signs in without persisting the token and waits for idle before uploading once',{skip:!executable,timeout:30000},async t=>{
+  const {url,bootstrap,actions,runtime,service,advance}=await fixture(t);
   const browser=await launchChromium({executable}),cdp=await connectCDP(browser.webSocketUrl);
   t.after(async()=>{cdp.close();await browser.dispose();});
   const {targetId}=await cdp.send('Target.createTarget',{url:'about:blank'});
@@ -99,7 +99,53 @@ test('remote maintenance browser creates an account and signs in without persist
   await wait("!document.querySelector('#shell').hidden && document.querySelector('#local').hidden");
   assert.equal(await read('localStorage.length+sessionStorage.length'),0);
   assert.equal(await read("document.querySelector('#version').textContent"),'v1.26.0');
+  await read("document.querySelector('[data-tab=maintenance]').click();window.confirm=()=>true");
+  const choose=name=>read(['{const transfer=new DataTransfer();',
+    'transfer.items.add(new File(["test"],'+JSON.stringify(name)+'));',
+    'const picker=byId("update").elements.file;picker.files=transfer.files;',
+    'picker.dispatchEvent(new Event("change",{bubbles:true}));}'].join(''));
+  const submitUpdate="byId('update').querySelector('[type=submit]')";
+  Object.assign(runtime,{clients:1,queued:2,uploads:3});
+  await read("refresh()");
+  await choose('test.zip');
+  assert.equal(await read(submitUpdate+'.disabled'),true);
+  await choose('test.lju');
+  assert.equal(await read(submitUpdate+'.disabled'),false,'valid package can be confirmed while occupied');
+  await read(submitUpdate+'.click()');
+  await wait("!byId('cancel-update').hidden && byId('update-state').textContent.includes('在线连接 1')");
+  assert.match(await read("byId('update-state').textContent"),/上传 3.*写入 2/);
+  await read("byId('cancel-update').click()");
+  Object.assign(runtime,{clients:0,queued:0,uploads:0});
+  await read('refresh()');
+  assert.deepEqual(actions,[]);
+  runtime.queued=1;
+  await read(submitUpdate+'.click()');
+  await wait("byId('update-state').textContent.includes('写入 1') && !byId('cancel-update').hidden");
+  assert.deepEqual(actions,[]);
+  runtime.queued=0;
+  await wait("byId('update').elements.file.files.length===0 && !busy");
+  assert.deepEqual(actions,[4]);
+  assert.equal(await read(submitUpdate+'.disabled'),true);
+  service.state='stopped';
+  await read('refresh()');
+  assert.equal(await read(submitUpdate+'.textContent'),'启动服务');
+  await read(submitUpdate+'.click()');
+  await wait("byId('confirm').open");
+  await read("byId('continue').click()");
+  await wait("!busy && snapshot.state==='running'");
+  assert.deepEqual(actions,[4,'Start']);
+  runtime.uploads=null;
+  await read('refresh()');
+  await choose('test.lju');
+  await read(submitUpdate+'.click()');
+  await wait("!loading && !byId('cancel-update').hidden && byId('update-state').textContent.includes('未取得完整')");
+  assert.deepEqual(actions,[4,'Start']);
   if(process.env.LUOJIAN_ADMIN_SCREENSHOTS)await writeFile(join(process.env.LUOJIAN_ADMIN_SCREENSHOTS,'remote.png'),Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
+  runtime.uploads=0;
+  advance(901000);
+  await read('refresh(false,true)');
+  await wait("!byId('login').hidden && !maintenance.pending");
+  assert.deepEqual(actions,[4,'Start']);
 });
 
 test('maintenance locks before buffering, rechecks login on completion and releases on expiry',async t=>{

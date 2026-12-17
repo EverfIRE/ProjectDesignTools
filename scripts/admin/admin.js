@@ -262,7 +262,7 @@ async function request(payload,poll=false){
 }
 async function refresh(reset=false,poll=false){
   if(!key||loading||busy)return;
-  const current=key;
+  const current=key,ticket=maintenance.pending;
   loading=true;buttons();
   try{
     const data=await request(null,poll);
@@ -270,10 +270,16 @@ async function refresh(reset=false,poll=false){
     if(reset){dirty=false;notice('');}
     if(!remoteConsole)sessionStorage.setItem('admin-key',key);
     byId('login-form').reset();render(data);
+    maintenance.check(ticket);
   }catch(e){
     if(key!==current)return;
     if(!snapshot)logout(e.message);
-    else {set('updated','更新失败');notice('未能刷新，仍显示上次数据。'+e.message,true);}
+    else {
+      const waiting=ticket&&ticket===maintenance.pending;
+      if(waiting)maintenance.cancelWaiting();
+      set('updated','刷新失败');
+      notice((waiting?'已取消等待，尚未上传更新包。':'')+'未能刷新，仍显示上次数据。'+e.message,true);
+    }
   }finally{loading=false;buttons();}
 }
 byId('login-form').onsubmit=e=>{
@@ -420,6 +426,6 @@ if(!management||!maintenance){
   if(remoteConsole&&initialKey)void maintenance.authenticate(initialKey);
   else if(key)refresh();else logout();
   initialKey='';
-  setInterval(()=>{if(!document.hidden)refresh(false,true);},4000);
+  setInterval(()=>{if(!document.hidden||maintenance.pending)refresh(false,true);},4000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(false,true);});
 }
