@@ -435,9 +435,15 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
       const publicUrl='https://projectdoc.duckdns.org';
       render({...saved,runtime:{...saved.runtime,publicUrl}});
       const local=[byId('duck-name').value,byId('duck-status').textContent,byId('address-kind').textContent];
+      const pending={domain:'projectdoc.duckdns.org',address:'192.168.10.14',configured:true};
+      render({...saved,runtime:{...saved.runtime,publicUrl,duckdns:{...pending,pendingCertificate:true}}});
+      const check=byId('duck-check').textContent;
+      render({...saved,runtime:{...saved.runtime,publicUrl,duckdns:{...pending,expires:Date.now()+86400000,renewAt:Date.now(),
+        message:'公开证书已安装，443 自检失败（ECONNREFUSED）'}}});
+      const waiting=[check,byId('duck-status').textContent,byId('duck-entry').hidden,byId('address-kind').textContent];
       render({...saved,runtime:{...saved.runtime,publicUrl,duckdns:{domain:'projectdoc.duckdns.org',configured:true,
         url:publicUrl,expires:Date.now()+86400000,renewAt:Date.now(),issuer:'Test Issuer'}}});
-      return [...local,byId('duck-cert').textContent,byId('address-choice').selectedOptions[0].textContent];
+      return [...local,byId('duck-cert').textContent,byId('address-choice').selectedOptions[0].textContent,...waiting];
     }finally{render(saved);}
   })()`);
   assert.equal(localOnlyDuck[0],'projectdoc.duckdns.org');
@@ -445,6 +451,10 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   assert.match(localOnlyDuck[2],/本地证书/);
   assert.match(localOnlyDuck[3],/Test Issuer/);
   assert.match(localOnlyDuck[4],/可信 HTTPS/);
+  assert.equal(localOnlyDuck[5],'重新验证证书');
+  assert.match(localOnlyDuck[6],/ECONNREFUSED/);
+  assert.equal(localOnlyDuck[7],true);
+  assert.match(localOnlyDuck[8],/待核验 HTTPS/);
   // Old controllers can serve new files from disk. Match only the authenticated
   // read-only probe and verify no user credentials go to an unsupported route.
   const legacy=await evaluate(`(async()=>{

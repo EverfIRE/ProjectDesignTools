@@ -199,7 +199,7 @@ function showAddresses(data){
       urls.set(direct.origin,'同子网 HTTP（未加密）');
     if(origin&&!urls.has(origin)){
       const local=localDuckName(runtime);
-      urls.set(origin,local&&(runtime.duckdns.domain!==local||!runtime.duckdns.expires)?'本地证书':'服务地址');
+      urls.set(origin,!local?'服务地址':runtime.duckdns.domain===local&&runtime.duckdns.expires?'待核验 HTTPS':'本地证书');
     }
     for(const {address,label} of candidates){
       const url=https(address);
@@ -216,7 +216,7 @@ function showAddresses(data){
   }
   picker.hidden=urls.size<2;
   const url=picker.value;
-  set('address-kind',urls.get(url)==='本地证书'?'此域名仍使用本地证书，未信任的设备会报警':url?.startsWith('http://')?'同子网访问地址（未加密）':other.has(url)?'HTTPS 候选地址（请验证可达性）':'局域网访问地址');
+  set('address-kind',urls.get(url)==='待核验 HTTPS'?'待核验 HTTPS，请在局域网接入中查看检测结果':urls.get(url)==='本地证书'?'此域名仍使用本地证书，未信任的设备会报警':url?.startsWith('http://')?'同子网访问地址（未加密）':other.has(url)?'HTTPS 候选地址（请验证可达性）':'局域网访问地址');
   set('url',url||(!runtime?'服务运行状态未确认':localOnly?'仅允许本机访问':'未找到可用的局域网网卡'));
   byId('copy').disabled=!url;
   byId('visit').hidden=!runtime||!settings||(remoteConsole&&location.hostname!=='127.0.0.1'&&(!url||localOnly));
@@ -284,7 +284,7 @@ function renderDuck(data){
     byId(id).disabled=locked;
   }
   byId('duck-apply').disabled=locked||!addresses.length;
-  byId('duck-check').textContent=configured&&!state.expires?'重试申请证书':'重新检测';
+  byId('duck-check').textContent=state?.pendingCertificate?'重新验证证书':configured&&!state.expires?'重试申请证书':'重新检测';
   byId('duck-apply').textContent=configured?'重新应用并检查证书':'更新解析并申请证书';
   const date=ms=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
   const fallback=!state?'请启动新版工作空间服务并重开管理工具。':configured?

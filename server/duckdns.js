@@ -1,7 +1,8 @@
 import {generateKeyPairSync,X509Certificate} from 'node:crypto';
 import {lstat,mkdir,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
-import {connect,createSecureContext,rootCertificates} from 'node:tls';
+import {createSecureContext} from 'node:tls';
+import {completeChain,tlsReason,validateChain,verifyListener} from './duckdns-tls.js';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {isLanIPv4,lanAddresses} from './lan-domain.js';
@@ -41,42 +42,46 @@ function identity({domain,address,cert,key}){
     issuer:leaf.issuer.split('\n').find(field=>field.startsWith('CN='))?.slice(3),fingerprint:leaf.fingerprint256};
 }
 
-// Probe the actual 443 socket without following DNS to an unverified host.
-// Use Node's built-in trust roots, never the application's local CA.
-export function verifyListener({address,domain,fingerprint}){
-  return new Promise((resolve,reject)=>{
-    const socket=connect({host:address,port:443,servername:domain,ca:rootCertificates,rejectUnauthorized:true,signal:AbortSignal.timeout(6000)});
-    socket.once('error',reject);
-    socket.once('secureConnect',()=>{
-      const valid=socket.authorized&&socket.getPeerCertificate().fingerprint256===fingerprint;
-      socket.destroy();
-      if(valid)resolve();else reject(Error());
-    });
-  });
-}
-
 export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>lanAddresses(host),
-  update=updateDuck,lookup=records,matches=addressMatches,issue=issueCertificate,verify=verifyListener,wait=waitForRecord,now=Date.now}){
-  let saved,active,testing,task,timer,message='',stage='',dns=false,nextCheck=0,stopped=false;
+  update=updateDuck,lookup=records,matches=addressMatches,issue=issueCertificate,validate=validateChain,verify=verifyListener,wait=waitForRecord,now=Date.now}){
+  let saved,active,task,timer,message='',stage='',dns=false,nextCheck=0,stopped=false;
   const shutdown=new AbortController();
   const available=address=>isLanIPv4(address)&&addresses().some(a=>a.address===address);
   const current=()=>active?.expires>now()?active:null;
   const origin=()=>dns&&current()?'https://'+active.domain:'';
-  const status=()=>({domain:saved?.domain,address:saved?.address,configured:!!saved,busy:!!task,stage,message,
+  const status=()=>({domain:saved?.domain,address:saved?.address,configured:!!saved,pendingCertificate:!!saved?.candidate,busy:!!task,stage,message,
     expires:current()?.expires,renewAt:current()?.renewAt,issuer:current()?.issuer,url:origin(),nextCheck});
   const persist=async settings=>{
     await replaceFile(file(data),JSON.stringify(settings),0o600);
     saved=settings;
   };
-  async function activate(settings){
+  async function activate(pair){
+    stage='验证公开证书链';
+    let entry,cert;
+    const key=pair.key;
     try{
-      try{testing=identity(settings);}
-      catch{fail('证书与域名、有效期或私钥不匹配，请检查系统时间和域名配置。');}
-      try{await verify(testing);}
-      catch{fail('443 未返回受信任的完整证书链，请检查系统时间、端口占用和反向代理。');}
-      if(settings!==saved)await persist(settings);
-      active=testing;
-    }finally{testing=null;}
+      cert=completeChain(pair.cert);
+      entry=identity({domain:saved.domain,address:saved.address,cert,key});
+    }catch{fail('证书与域名、有效期或私钥不匹配，请检查系统时间和域名配置。');}
+    try{await validate(entry);}
+    catch(error){fail('公开证书未启用，'+tlsReason(error)+'。已保留证书供重新验证。');}
+    // Only validated keys are visible to the separate maintenance listener.
+    if(pair===saved){
+      if(cert!==saved.cert)await persist({...saved,cert});
+    }else await persist({...saved,cert,key,candidate:undefined});
+    active=entry;
+    dns=false;
+  }
+  async function checkEndpoint(){
+    stage='核对内网 443 证书';
+    try{await verify(active);}
+    catch(error){
+      dns=false;
+      fail('公开证书已安装，服务器自检 '+active.address+':443 未通过，'+tlsReason(error)+'。请从另一台内网设备验证域名。');
+    }
+    stage='检查内网解析';
+    dns=await matches(saved);
+    if(!dns)message=resolutionWarning;
   }
   async function run(input,signal){
     if(input.action==='disable'){
@@ -101,19 +106,21 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
       await persist({...saved,domain,address,token:options.token,accountKey});
       dns=false;
     }
-    // DNS-01 proves ownership with TXT. A proxy or rebinding filter on the
-    // server can mask a working LAN A record and must not prevent renewal.
+    // Restore the last verified pair first so a failed renewal never exposes
+    // an unverified candidate or displaces the working identity.
     if(!current()&&saved.cert&&Date.parse(new X509Certificate(saved.cert).validTo)>now())await activate(saved);
-    else if(current()){
-      stage='检查 443 证书';
-      try{await verify(active);}catch{dns=false;fail('443 证书验证失败，请检查系统时间和端口占用。');}
+    if(saved.candidate&&Date.parse(new X509Certificate(saved.candidate.cert).validTo)<=now())
+      await persist({...saved,candidate:undefined});
+    try{
+      if(saved.candidate)await activate(saved.candidate);
+      else if(!current()||active.renewAt<=now())await requestCertificate(domain,signal);
+    }catch(error){
+      // A blocked NIC probe must not prevent future renewal. Recheck the
+      // existing identity even if obtaining or validating its replacement fails.
+      if(current())await checkEndpoint();
+      throw error;
     }
-    const renew=current()&&active.renewAt<=now();
-    if(!current())await requestCertificate(domain,signal);
-    stage='检查内网解析';
-    dns=await matches(saved);
-    if(renew)await requestCertificate(domain,signal);
-    if(!dns)message=resolutionWarning;
+    await checkEndpoint();
   }
   async function requestCertificate(domain,signal){
     stage='向 Let’s Encrypt 申请证书';
@@ -136,9 +143,11 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
       await persist({...saved,pending:undefined});
     };
     const pair=await issue(saved,signal,present,remove);
+    // Persist immediately after issuance, before any fallible TLS or NIC probe.
+    // Rechecking or restarting must not place a second order for this pair.
+    await persist({...saved,candidate:{cert:pair.cert.toString(),key:pair.key.toString()}});
     signal.throwIfAborted();
-    stage='验证 HTTPS 证书链';
-    await activate({...saved,cert:pair.cert,key:pair.key});
+    await activate(saved.candidate);
   }
   function launch(input){
     clearTimeout(timer);
@@ -160,7 +169,7 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
   return {
     status,origin,
     sni(name,callback){
-      const entry=testing||current();
+      const entry=current();
       callback(null,entry?.domain===name.toLowerCase()?entry.context:null);
     },
     async start(){

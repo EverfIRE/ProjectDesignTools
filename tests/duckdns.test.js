@@ -1,3 +1,5 @@
+import {X509Certificate} from 'node:crypto';
+import {createSecureContext} from 'node:tls';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,stat,readFile} from 'node:fs/promises';
@@ -5,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import https from 'node:https';
 import {loadServerTls} from '../server/local-tls.js';
+import {completeChain,validateChain,verifyListener} from '../server/duckdns-tls.js';
 import {createApp} from '../server/app.js';
 import {createDuckDns,maintenanceDomain} from '../server/duckdns.js';
 import {duckName,updateDuck,issuanceError} from '../server/duckdns-provider.js';
@@ -49,7 +52,7 @@ async function fixture(t){
       writes.push(value?clear?'clear':'txt':'ip');
       if(value)entries=clear?[]:[value];
     },
-    verify:async()=>{},issue:async(_settings,_signal,present,remove)=>{
+    validate:entry=>validateChain(entry,base.publicCertificate),verify:async()=>{},issue:async(_settings,_signal,present,remove)=>{
       await present(txt);await remove(txt);
       return other.options;
     }};
@@ -157,7 +160,7 @@ test('DuckDNS refuses conflicts and failed TLS trust checks',async t=>{
     [{ensurePort:async()=>{throw Error();}},/443/],
     [{lookup:async()=>['::1']},/IPv6/],
     [{lookup:async type=>type==='TXT'?['existing']:[]},/其他 TXT/],
-    [{verify:async()=>{throw Error();}},/443.*受信任.*证书链/]
+    [{verify:async()=>{throw Error();}},/公开证书已安装.*443.*握手失败/]
   ]){
     const s=open(overrides);
     s.submit(apply);await s.idle();
@@ -225,4 +228,108 @@ test('ACME uses an exact DNS-01 challenge, signs a CSR and cleans up on an offli
   assert.deepEqual(operations.find(([k])=>k==='order')[1].identifiers,[{type:'dns',value:domain}]);
   assert.ok(operations.find(([k])=>k==='finalize')[1].csr);
   assert.ok(!operations.some(([k])=>k==='http-01'));
+});
+
+test('untrusted candidates stay private and survive retries, restarts and token refresh without another order',async t=>{
+  const {open,writes,data,base}=await fixture(t);
+  const service=open({validate:validateChain});
+  service.submit(apply);await service.idle();
+  assert.match(service.status().message,/未启用.*UNABLE_TO_VERIFY_LEAF_SIGNATURE/);
+  assert.equal(service.status().pendingCertificate,true);
+  assert.equal(service.status().expires,undefined);
+  assert.equal(service.origin(),'');
+  const context=sni=>new Promise(resolve=>sni(domain,(_error,value)=>resolve(value)));
+  assert.equal(await context(service.sni),null);
+  assert.equal(await context(maintenanceDomain(data).sni),null);
+  service.submit({...apply,token:''});await service.idle();
+  assert.doesNotMatch(JSON.stringify(service.status()),/example-token|BEGIN|PRIVATE KEY/);
+  await service.close();
+  const restart=open({validate:entry=>validateChain(entry,base.publicCertificate)});
+  await restart.start();await restart.idle();
+  assert.equal(restart.origin(),'https://'+domain,restart.status().message);
+  assert.equal(restart.status().pendingCertificate,false);
+  assert.ok(await context(maintenanceDomain(data).sni));
+  assert.deepEqual(writes,['ip','txt','clear','ip']);
+});
+
+test('a blocked 443 self-connection retains the verified domain certificate across restart and withholds the link',async t=>{
+  const {open,writes,data,base,other}=await fixture(t);
+  const fingerprint=new X509Certificate(other.options.cert).fingerprint256;
+  const service=open({verify:async()=>{throw Object.assign(Error(token),{code:'ECONNREFUSED'});}});
+  service.submit(apply);await service.idle();
+  assert.match(service.status().message,/公开证书已安装.*ECONNREFUSED/);
+  assert.ok(service.status().expires);
+  assert.equal(service.origin(),'');
+  assert.ok(!JSON.stringify(service.status()).includes(token));
+  async function probe(sni){
+    const listener=https.createServer({...base.options,SNICallback:sni});
+    await new Promise(done=>listener.listen(0,'127.0.0.1',done));
+    try{
+      const check=pin=>verifyListener({address:'127.0.0.1',domain,fingerprint:pin},listener.address().port,base.publicCertificate);
+      await check(fingerprint);
+      await assert.rejects(check('wrong'),{code:'CERT_FINGERPRINT_MISMATCH'});
+    }finally{listener.close();}
+  }
+  await probe(service.sni);
+  await probe(maintenanceDomain(data).sni);
+  await service.close();
+  const restart=open();
+  await restart.start();await restart.idle();
+  assert.equal(restart.origin(),'https://'+domain);
+  assert.deepEqual(writes,['ip','txt','clear']);
+});
+
+test('a failed renewal preflight preserves the previous verified identity and never serves the candidate',async t=>{
+  const {open,base,time,writes}=await fixture(t);
+  let allow=true;
+  const service=open({validate:entry=>validateChain(entry,allow?base.publicCertificate:undefined)});
+  service.submit(apply);await service.idle();
+  const current=()=>new Promise(resolve=>service.sni(domain,(_error,ctx)=>resolve(ctx)));
+  const initial=await current();
+  assert.ok(initial);
+  allow=false;time(service.status().renewAt+1);
+  for(let i=0;i<2;i++){
+    service.submit({action:'check'});await service.idle();
+    assert.equal(service.status().pendingCertificate,true);
+    assert.equal(service.origin(),'https://'+domain);
+    assert.equal(await current(),initial);
+  }
+  assert.deepEqual(writes,['ip','txt','clear','txt','clear']);
+});
+
+test('a real RSA chain needs its intermediate, rejects an unrelated issuer and works with the EC local default',async t=>{
+  const {default:forge}=await import('node-forge');
+  const {pki}=forge;
+  let serial=0;
+  function make(name,parent){
+    const keys=pki.rsa.generateKeyPair(2048),cert=pki.createCertificate();
+    cert.publicKey=keys.publicKey;
+    cert.serialNumber='0'+(++serial);
+    cert.validity.notBefore=new Date(Date.now()-60000);
+    cert.validity.notAfter=new Date(Date.now()+86400000);
+    cert.setSubject([{name:'commonName',value:name}]);
+    cert.setIssuer(parent?parent.cert.subject.attributes:cert.subject.attributes);
+    cert.setExtensions(name===domain?[{name:'subjectAltName',altNames:[{type:2,value:name}]},{name:'extKeyUsage',serverAuth:true}]:
+      [{name:'basicConstraints',cA:true},{name:'keyUsage',keyCertSign:true}]);
+    cert.sign(parent?.keys.privateKey||keys.privateKey,forge.md.sha256.create());
+    return {keys,cert,pem:pki.certificateToPem(cert)};
+  }
+  const root=make('Test Root'),intermediate=make('Intermediate',root),unrelated=make('Intermediate',root),leaf=make(domain,intermediate);
+  const key=pki.privateKeyToPem(leaf.keys.privateKey);
+  const fingerprint=new X509Certificate(leaf.pem).fingerprint256;
+  const entry=cert=>({domain,fingerprint,context:createSecureContext({key,cert})});
+  await assert.rejects(validateChain(entry(leaf.pem),root.pem));
+  const chain=completeChain(leaf.pem+root.pem+unrelated.pem,[intermediate.pem]);
+  assert.equal(chain,(leaf.pem+intermediate.pem).replaceAll('\r',''));
+  await assert.rejects(validateChain(entry(chain)));
+  await validateChain(entry(chain),root.pem);
+  const {open,base}=await fixture(t);
+  let listener;
+  const service=open({issue:async()=>({cert:chain,key}),validate:item=>validateChain(item,root.pem),
+    verify:item=>verifyListener({...item,address:'127.0.0.1'},listener.address().port,root.pem)});
+  listener=https.createServer({...base.options,SNICallback:service.sni});
+  await new Promise(done=>listener.listen(0,'127.0.0.1',done));
+  t.after(()=>listener.close());
+  service.submit(apply);await service.idle();
+  assert.equal(service.origin(),'https://'+domain,service.status().message);
 });
