@@ -182,6 +182,13 @@ function wpsOrigins(data){
   if(data.runtime?.duckdns?.url)urls.unshift(data.runtime.duckdns.url);
   return [...new Set(urls)];
 }
+function localDuckName(runtime){
+  if(!runtime?.duckdns||!runtime.publicUrl)return '';
+  try{
+    const name=new URL(runtime.publicUrl).hostname;
+    return /^[a-z0-9-]+\.duckdns\.org$/.test(name)?name:'';
+  }catch{return '';}
+}
 function showAddresses(data){
   const {settings,runtime,adapters=[]}=data;
   const picker=byId('address-choice'), urls=new Map(),other=new Set();
@@ -190,7 +197,10 @@ function showAddresses(data){
     if(runtime.duckdns?.url)urls.set(runtime.duckdns.url,'可信 HTTPS');
     if(direct?.protocol==='http:'&&adapters.some(a=>a.address===direct.hostname)&&candidates.some(a=>a.address===direct.hostname))
       urls.set(direct.origin,'同子网 HTTP（未加密）');
-    if(origin)urls.set(origin,'服务地址');
+    if(origin&&!urls.has(origin)){
+      const local=localDuckName(runtime);
+      urls.set(origin,local&&(runtime.duckdns.domain!==local||!runtime.duckdns.expires)?'本地证书':'服务地址');
+    }
     for(const {address,label} of candidates){
       const url=https(address);
       if(!adapters.some(a=>a.address===address))other.add(url);
@@ -206,7 +216,7 @@ function showAddresses(data){
   }
   picker.hidden=urls.size<2;
   const url=picker.value;
-  set('address-kind',url?.startsWith('http://')?'同子网访问地址（未加密）':other.has(url)?'HTTPS 候选地址（请验证可达性）':'局域网访问地址');
+  set('address-kind',urls.get(url)==='本地证书'?'此域名仍使用本地证书，未信任的设备会报警':url?.startsWith('http://')?'同子网访问地址（未加密）':other.has(url)?'HTTPS 候选地址（请验证可达性）':'局域网访问地址');
   set('url',url||(!runtime?'服务运行状态未确认':localOnly?'仅允许本机访问':'未找到可用的局域网网卡'));
   byId('copy').disabled=!url;
   byId('visit').hidden=!runtime||!settings||(remoteConsole&&location.hostname!=='127.0.0.1'&&(!url||localOnly));
@@ -253,14 +263,15 @@ function renderDuck(data){
   if(!supported)token.value='';
   const addresses=data.adapters?.filter(o=>['0.0.0.0','::',o.address].includes(data.runtime?.listenHost??data.settings?.host))||[];
   const selector=byId('duck-address');
-  const signature=JSON.stringify([addresses,state?.domain,state?.address]);
+  const localName=localDuckName(data.runtime);
+  const signature=JSON.stringify([addresses,state?.domain,state?.address,localName]);
   if(duckConfig!==signature){
     duckConfig=signature;
     selector.replaceChildren(...addresses.map(o=>new Option(o.label+' · '+o.address,o.address)));
     if(state?.address&&!addresses.some(o=>o.address===state.address))selector.add(new Option(state.address+' · 网卡不可用',state.address));
     if(state?.address)selector.value=state.address;
     else if(addresses.length!==1)selector.add(new Option(addresses.length?'请选择服务器网卡':'请先允许局域网访问','',true,true),0);
-    name.value=state?.domain||'';
+    name.value=state?.domain||localName;
     token.value='';byId('duck-agree').checked=false;
     edit.open=!configured;
   }
@@ -273,17 +284,19 @@ function renderDuck(data){
     byId(id).disabled=locked;
   }
   byId('duck-apply').disabled=locked||!addresses.length;
+  byId('duck-check').textContent=configured&&!state.expires?'重试申请证书':'重新检测';
   byId('duck-apply').textContent=configured?'重新应用并检查证书':'更新解析并申请证书';
   const date=ms=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
   const fallback=!state?'请启动新版工作空间服务并重开管理工具。':configured?
-    (ready?'服务器已核验解析与 443 证书，请在其他设备上试开链接。':'等待检测。'):'使用已注册的域名访问工作空间，同事无需安装本地证书。';
+    (ready?'服务器已核验解析与 443 证书，请在其他设备上试开链接。':'等待检测。'):localName?
+    '该域名当前使用本地证书。请在下方申请公开证书，通过 443 验证后再分享给同事。':'填写已注册的域名并申请公开证书，同事无需安装本地证书。';
   set('duck-status',(configured?state.domain+' → '+state.address+' · ':'')+(state?.stage||state?.message||fallback)+
     (state?.message&&state.nextCheck?' 下次检查 '+date(state.nextCheck):''));
   if(state&&!supported)set('duck-status',duckProbe?.error||'正在检查管理工具的 DuckDNS 接口…');
   byId('duck-status').classList.toggle('failure',!!state?.message||!!duckProbe?.error&&!supported);
   byId('duck-entry').hidden=byId('duck-wps').hidden=!ready;
   byId('duck-cert').hidden=!state?.expires;
-  if(state?.expires)set('duck-cert','证书到期 '+date(state.expires)+' · 自动续签起始 '+date(state.renewAt)+'（北京时间）');
+  if(state?.expires)set('duck-cert',(state.issuer?'签发者 '+state.issuer+' · ':'')+'证书到期 '+date(state.expires)+' · 自动续签起始 '+date(state.renewAt)+'（北京时间）');
   set('duck-url',state?.url||'');
   byId('duck-url').href=state?.url||'';
   set('duck-callback',ready?state.url+'/api/auth/wps/callback':'');

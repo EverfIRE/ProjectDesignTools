@@ -9,6 +9,7 @@ import {publicHttpsOrigin,replaceFile} from './local-tls.js';
 import {DomainError,duckName,updateDuck,records,addressMatches,issueCertificate,waitForRecord} from './duckdns-provider.js';
 
 const hour=3600000;
+const resolutionWarning='443 已通过公开证书验证，但服务器本机解析与目标地址不符。请核对代理或 DNS 缓存，并从其他内网设备测试域名。';
 const fail=message=>{throw new DomainError(message);};
 const directory=data=>join(data,'.tls','duckdns');
 const file=data=>join(directory(data),'settings.json');
@@ -37,7 +38,7 @@ function identity({domain,address,cert,key}){
   if(!leaf.checkHost(domain,{wildcards:false,subject:'never'})||leaf.ca)throw Error();
   return {domain,address,context:createSecureContext({cert,key}),expires:Date.parse(leaf.validTo),
     renewAt:Date.parse(leaf.validTo)-Math.min(30*24*hour,(Date.parse(leaf.validTo)-Date.parse(leaf.validFrom))/3),
-    fingerprint:leaf.fingerprint256};
+    issuer:leaf.issuer.split('\n').find(field=>field.startsWith('CN='))?.slice(3),fingerprint:leaf.fingerprint256};
 }
 
 // Probe the actual 443 socket without following DNS to an unverified host.
@@ -62,19 +63,19 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
   const current=()=>active?.expires>now()?active:null;
   const origin=()=>dns&&current()?'https://'+active.domain:'';
   const status=()=>({domain:saved?.domain,address:saved?.address,configured:!!saved,busy:!!task,stage,message,
-    expires:current()?.expires,renewAt:current()?.renewAt,url:origin(),nextCheck});
+    expires:current()?.expires,renewAt:current()?.renewAt,issuer:current()?.issuer,url:origin(),nextCheck});
   const persist=async settings=>{
     await replaceFile(file(data),JSON.stringify(settings),0o600);
     saved=settings;
   };
   async function activate(settings){
     try{
-      testing=identity(settings);
-      await verify(testing);
+      try{testing=identity(settings);}
+      catch{fail('证书与域名、有效期或私钥不匹配，请检查系统时间和域名配置。');}
+      try{await verify(testing);}
+      catch{fail('443 未返回受信任的完整证书链，请检查系统时间、端口占用和反向代理。');}
       if(settings!==saved)await persist(settings);
       active=testing;
-    }catch{
-      fail('证书安装或 443 信任链检查失败，请检查系统时间、端口和数据目录权限。');
     }finally{testing=null;}
   }
   async function run(input,signal){
@@ -100,15 +101,21 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
       await persist({...saved,domain,address,token:options.token,accountKey});
       dns=false;
     }
+    // DNS-01 proves ownership with TXT. A proxy or rebinding filter on the
+    // server can mask a working LAN A record and must not prevent renewal.
     if(!current()&&saved.cert&&Date.parse(new X509Certificate(saved.cert).validTo)>now())await activate(saved);
+    else if(current()){
+      stage='检查 443 证书';
+      try{await verify(active);}catch{dns=false;fail('443 证书验证失败，请检查系统时间和端口占用。');}
+    }
+    const renew=current()&&active.renewAt<=now();
+    if(!current())await requestCertificate(domain,signal);
     stage='检查内网解析';
     dns=await matches(saved);
-    if(!dns&&input.action==='apply')dns=await wait(()=>matches(saved),signal);
-    if(!dns)fail('本机解析与目标地址不符。请检查 DNS 缓存、代理、重绑定保护或其他 DDNS 客户端，再重新检测。');
-    if(current()&&active.renewAt>now()){
-      try{await verify(active);}catch{dns=false;fail('443 证书验证失败，请检查系统时间和端口占用。');}
-      return;
-    }
+    if(renew)await requestCertificate(domain,signal);
+    if(!dns)message=resolutionWarning;
+  }
+  async function requestCertificate(domain,signal){
     stage='向 Let’s Encrypt 申请证书';
     const challenge='_acme-challenge.'+domain;
     const present=async txt=>{
@@ -143,7 +150,7 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
     }).finally(()=>{
       task=null;stage='';
       if(!saved||stopped)return;
-      const delay=message?hour:Math.min(6*hour,Math.max(60000,active.renewAt-now()));
+      const delay=message||!current()?hour:Math.min(6*hour,Math.max(60000,active.renewAt-now()));
       nextCheck=now()+delay;
       timer=setTimeout(()=>launch({action:'check'}),delay);
       timer.unref();

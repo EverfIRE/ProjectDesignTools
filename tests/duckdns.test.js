@@ -7,7 +7,7 @@ import https from 'node:https';
 import {loadServerTls} from '../server/local-tls.js';
 import {createApp} from '../server/app.js';
 import {createDuckDns,maintenanceDomain} from '../server/duckdns.js';
-import {duckName,updateDuck} from '../server/duckdns-provider.js';
+import {duckName,updateDuck,issuanceError} from '../server/duckdns-provider.js';
 
 const domain='projectdoc.duckdns.org',address='10.128.33.180',token='example-token-12345678',txt='a'.repeat(43);
 const apply={action:'apply',domain:'https://'+domain+'/',address,token,agree:true};
@@ -74,7 +74,22 @@ test('DuckDNS binds only a listening adapter, requires consent, redacts secrets 
   assert.equal(service.origin(),'');
   assert.match(service.status().message,/本机解析/);
   assert.ok(!JSON.stringify(service.status()).includes(token));
-  assert.deepEqual(writes,['ip']);
+  assert.deepEqual(writes,['ip','txt','clear']);
+  assert.ok(service.status().expires);
+  assert.match(service.status().message,/443 已通过/);
+  service.submit({action:'check'});await service.idle();
+  assert.deepEqual(writes,['ip','txt','clear']);
+});
+
+test('ACME failures identify the failing check without exposing request details',()=>{
+  for(const [code,reason,expected] of [
+    ['ETIMEDOUT','',/出站/],['ENOTFOUND','',/无法解析/],['UNABLE_TO_VERIFY_LEAF_SIGNATURE','',/HTTPS 证书/],
+    ['','SERVFAIL looking up CAA',/CAA/],['','Incorrect TXT record',/公开 DNS/],['','too many certificates',/限制/]
+  ]){
+    const failure=issuanceError({code,message:reason+' '+token});
+    assert.match(failure.message,expected);
+    assert.ok(!failure.message.includes(token));
+  }
 });
 
 test('DuckDNS SNI preserves IP TLS, reloads after restart and keeps the last verified certificate on renewal failure',async t=>{
@@ -116,13 +131,33 @@ test('DuckDNS SNI preserves IP TLS, reloads after restart and keeps the last ver
   await assert.rejects(stat(file),{code:'ENOENT'});
 });
 
+test('local DNS filtering does not prevent renewal, and only a verified 443 endpoint is recommended',async t=>{
+  const {open,writes,time}=await fixture(t);
+  let matches=true;
+  const service=open({matches:async()=>matches});
+  service.submit(apply);await service.idle();
+  assert.equal(service.origin(),'https://'+domain);
+  assert.ok(service.status().issuer);
+  matches=false;
+  time(service.status().renewAt+1);
+  service.submit({action:'check'});await service.idle();
+  assert.deepEqual(writes,['ip','txt','clear','txt','clear']);
+  assert.equal(service.origin(),'');
+  assert.match(service.status().message,/本机解析/);
+  matches=true;
+  time(Date.now());
+  service.submit({action:'check'});await service.idle();
+  assert.equal(service.origin(),'https://'+domain);
+  assert.equal(service.status().message,'');
+});
+
 test('DuckDNS refuses conflicts and failed TLS trust checks',async t=>{
   const {open,writes}=await fixture(t);
   for(const [overrides,expected] of [
     [{ensurePort:async()=>{throw Error();}},/443/],
     [{lookup:async()=>['::1']},/IPv6/],
     [{lookup:async type=>type==='TXT'?['existing']:[]},/其他 TXT/],
-    [{verify:async()=>{throw Error();}},/信任链/]
+    [{verify:async()=>{throw Error();}},/443.*受信任.*证书链/]
   ]){
     const s=open(overrides);
     s.submit(apply);await s.idle();

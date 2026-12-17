@@ -50,6 +50,26 @@ export async function addressMatches({domain,address}){
   finally{clearTimeout(timer);}
 }
 
+// ACME errors may contain request details. Translate known failures without
+// returning raw messages, challenge values, account URLs or transport headers.
+export function issuanceError(error){
+  if(error instanceof DomainError)return error;
+  const reason=String(error?.message||'');
+  const code=error?.code||error?.cause?.code;
+  if(error?.response?.status===429||/rateLimited|too many/i.test(reason))
+    return new DomainError('证书机构暂时限制了申请频率，请等待自动重试。');
+  if(/\bCAA\b/i.test(reason))return new DomainError('证书机构无法通过 CAA 检查，请检查 DuckDNS 的 CAA 记录和权威 DNS 响应。');
+  if(/TXT|NXDOMAIN|SERVFAIL|DNS problem|_acme-challenge/i.test(reason))
+    return new DomainError('Let’s Encrypt 未能验证公开 DNS 记录，请等待 TXT 记录同步，再重试申请证书。');
+  if(/CERT|TLS|SSL|ISSUER|SELF_SIGNED|LEAF_SIGNATURE/.test(code))
+    return new DomainError('服务器无法验证 Let’s Encrypt 的 HTTPS 证书，请检查系统时间和网络代理的证书设置。');
+  if(['ENOTFOUND','EAI_AGAIN'].includes(code))
+    return new DomainError('服务器无法解析 acme-v02.api.letsencrypt.org，请检查服务器 DNS。');
+  if(['ECONNABORTED','ETIMEDOUT','ECONNREFUSED','ECONNRESET','EHOSTUNREACH','ENETUNREACH'].includes(code))
+    return new DomainError('服务器无法连接 acme-v02.api.letsencrypt.org，请检查服务器出站 HTTPS 连接。');
+  return new DomainError('Let’s Encrypt 签发失败，请检查服务器时间、外网 HTTPS 和 DNS 验证记录。');
+}
+
 export async function issueCertificate({domain,accountKey},signal,present,remove){
   const {default:acme}=await import('./acme.cjs');
   const client=new acme.Client({directoryUrl:acme.directory.letsencrypt.production,accountKey});
@@ -68,9 +88,8 @@ export async function issueCertificate({domain,accountKey},signal,present,remove
       },challengeRemoveFn:async(_auth,_challenge,txt)=>remove(txt)});
     return {cert:cert.toString(),key:key.toString()};
   }catch(e){
-    if(e instanceof DomainError)throw e;
-    if(e.response?.status===429||/rateLimited|too many/i.test(e.message))throw new DomainError('证书机构暂时限制了申请频率，请等待自动重试。');
-    throw new DomainError('Let’s Encrypt 签发失败，请检查服务器时间、外网 HTTPS 和 DNS 验证记录。');
+    signal.throwIfAborted();
+    throw issuanceError(e);
   }finally{acme.axios.interceptors.request.eject(guard);}
 }
 

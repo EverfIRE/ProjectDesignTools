@@ -429,6 +429,22 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   assert.equal(await evaluate("document.querySelector('#visit').href"),'https://sdc.project.docment/');
   assert.equal(await evaluate("document.querySelector('#lan-download').disabled"),false);
   await screenshot('lan');
+  const localOnlyDuck=await evaluate(`(()=>{
+    const saved=snapshot;
+    try{
+      const publicUrl='https://projectdoc.duckdns.org';
+      render({...saved,runtime:{...saved.runtime,publicUrl}});
+      const local=[byId('duck-name').value,byId('duck-status').textContent,byId('address-kind').textContent];
+      render({...saved,runtime:{...saved.runtime,publicUrl,duckdns:{domain:'projectdoc.duckdns.org',configured:true,
+        url:publicUrl,expires:Date.now()+86400000,renewAt:Date.now(),issuer:'Test Issuer'}}});
+      return [...local,byId('duck-cert').textContent,byId('address-choice').selectedOptions[0].textContent];
+    }finally{render(saved);}
+  })()`);
+  assert.equal(localOnlyDuck[0],'projectdoc.duckdns.org');
+  assert.match(localOnlyDuck[1],/本地证书/);
+  assert.match(localOnlyDuck[2],/本地证书/);
+  assert.match(localOnlyDuck[3],/Test Issuer/);
+  assert.match(localOnlyDuck[4],/可信 HTTPS/);
   // Old controllers can serve new files from disk. Match only the authenticated
   // read-only probe and verify no user credentials go to an unsupported route.
   const legacy=await evaluate(`(async()=>{
