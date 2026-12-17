@@ -1,5 +1,5 @@
 import {wpsPicker} from './wps-access-picker.js';
-import {esc} from './core/escape-html.js';
+import {esc} from '../core/escape-html.js';
 
 export async function showPermissions({session,show,close,getDialog,toast,guard,pageId,versions=false}){
   const {token,projectId}=session.room;
@@ -13,7 +13,7 @@ export async function showPermissions({session,show,close,getDialog,toast,guard,
   };
   if(!document.querySelector('link[data-wps-picker]')){
     const css=document.createElement('link');
-    css.rel='stylesheet';css.href='/wps-access-picker.css';css.dataset.wpsPicker='';document.head.append(css);
+    css.rel='stylesheet';css.href='/permissions/wps-access-picker.css';css.dataset.wpsPicker='';document.head.append(css);
   }
   show(title,name,'<div data-wps-loading role="status">正在读取…</div>');
   const dialog=getDialog(),loading=dialog.querySelector('[data-wps-loading]');

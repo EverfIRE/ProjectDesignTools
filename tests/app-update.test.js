@@ -130,3 +130,27 @@ test('manual rollback refuses incompatible WPS grants before stopping the curren
   assert.deepEqual(calls,['Stop','Start']);
   assert.equal((await installed.info()).previous,'1.25.0');
 });
+
+test('picker upgrade preserves untracked legacy copies and distinguishes collisions, missing files and modified files',async t=>{
+  const {root,make,bundle,read,calls}=await fixture(t);
+  const oldPath='public/wps-access-picker.css';
+  const nextPath='public/permissions/wps-access-picker.css';
+  const updater=make();
+  await writeFile(join(root,oldPath),'local copy');
+  await assert.rejects(updater.install(await bundle('1.26.6',{[oldPath]:'new'}),{force:true}),/清单外.*public\/wps-access-picker\.css/);
+  const next=await bundle('1.26.7',{[nextPath]:'new'});
+  await rm(join(root,'public/index.html'));
+  await assert.rejects(updater.install(next),/文件缺失.*1\.25\.0.*public\/index\.html/);
+  await writeFile(join(root,'public/index.html'),'changed');
+  await assert.rejects(updater.install(next),/清单不一致.*public\/index\.html/);
+  assert.deepEqual(calls,[]);
+  assert.equal(await read('public/index.html'),'changed');
+  await writeFile(join(root,'public/index.html'),'content');
+  assert.equal(await updater.install(next),'1.26.7');
+  assert.equal(await read(nextPath),'new');
+  assert.equal(await read(oldPath),'local copy');
+  assert.equal(await updater.rollback(),'1.25.0');
+  await assert.rejects(read(nextPath),{code:'ENOENT'});
+  assert.equal(await read(oldPath),'local copy');
+  assert.equal(await read('data/sentinel'),'user content');
+});

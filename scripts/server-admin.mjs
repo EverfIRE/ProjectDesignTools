@@ -166,7 +166,7 @@ export async function control(action,settings) {
 export async function serveConsoleAsset(req,res){
   if(req.method!=='GET'||!adminAssets.has(req.url))return false;
   const [file,mime]=adminAssets.get(req.url);
-  const bytes=await readFile(new URL((file.startsWith('wps-access-picker.')?'../public/':'./admin/')+file,import.meta.url));
+  const bytes=await readFile(new URL((file.startsWith('wps-access-picker.')?'../public/permissions/':'./admin/')+file,import.meta.url));
   res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'});
   res.end(bytes);
   return true;

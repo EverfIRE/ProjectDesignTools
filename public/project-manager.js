@@ -319,7 +319,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
    if(!canShow()||session.room?.access?.mode!=='wps')return;
    const token=session.room.token;
    try{
-    const {showPermissions}=await import('./wps-permissions.js');
+    const {showPermissions}=await import('./permissions/wps-permissions.js');
     if(token===session.room?.token)await showPermissions({session,show,close,getDialog,toast,guard,pageId,versions});
    }catch(error){toast(error.message,'error');}
   },

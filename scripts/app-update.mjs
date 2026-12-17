@@ -189,7 +189,12 @@ export function createUpdater({root, dataDir, control, status, healthy = tag=>wa
       for (const name of new Set([...before.hashes.keys(),...after.hashes.keys()])) {
         const old = before.hashes.get(name) ?? null, next = after.hashes.get(name) ?? null;
         if (next !== null && sha(await readFile(join(stage,name))) !== next) throw Error('更新包内容与清单不一致');
-        if (await checkedFile(root,name,dataDir) !== old) throw Error('程序文件已被修改或缺失，请先核对 '+name);
+        const installed = await checkedFile(root,name,dataDir);
+        if (installed !== old) {
+          if (old === null) throw Error('新增文件与安装目录中清单外的同名文件冲突，未覆盖。请备份并核对 '+name);
+          if (installed === null) throw Error('已安装的程序文件缺失，请从 '+before.tag+' 原版完整包恢复 '+name);
+          throw Error('已安装的程序文件与 '+before.tag+' 清单不一致，请备份并核对 '+name);
+        }
         if (old !== next) changes.push({name,old,next});
       }
       const disk = await statfs(root);
