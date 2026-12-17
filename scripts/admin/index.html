@@ -66,7 +66,7 @@
 <label class="check"><input type="checkbox" name="enabled">启用局域网域名</label>
 <label>局域网域名<input name="domain" required maxlength="253" spellcheck="false" placeholder="luojian.Project.home"></label>
 <label class="check"><input type="checkbox" name="standardPorts" checked>优先使用不带端口号的 HTTPS 地址，保留原端口</label>
-<p>只填写域名。保存后请到<button type="button" class="link" data-go="lan">局域网接入</button>检查解析并更新客户端接入包。</p></div>
+<p>此处使用内网 DNS 和本地证书。配置 DuckDNS 公开可信证书请前往<button type="button" class="link" data-go="lan">局域网接入</button>。</p></div>
 <div class="card group"><h2>并发连接</h2><div class="pair">
 <label>全站连接上限<input type="number" name="maxClients" min="1" max="10000" required></label>
 <label>单工程连接上限<input type="number" name="projectClients" min="1" max="10000" required></label></div>
@@ -78,6 +78,25 @@
 <div class="buttons"><button id="reset" type="button">重新读取</button><button class="primary" id="apply" type="submit">保存配置</button></div>
 </form></section>
 <section id="lan" class="view" hidden>
+<form id="duck-form" class="card group" autocomplete="off">
+  <div class="line between"><h2>DuckDNS · 可信 HTTPS</h2><button type="button" class="link" id="duck-check" hidden>重新检测</button></div>
+  <div class="line between" id="duck-entry" hidden><a id="duck-url" target="_blank" rel="noreferrer"></a><button type="button" id="duck-copy">复制链接</button></div>
+  <p id="duck-status" role="status"></p>
+  <p id="duck-cert" hidden></p>
+  <p id="duck-wps" hidden>请在 WPS 开放平台和<button type="button" class="link" data-go="wps">WPS 配置</button>中同步回调地址<br><code id="duck-callback"></code></p>
+  <details id="duck-edit" open>
+    <summary>域名与证书设置</summary>
+    <div class="pair">
+      <label>DuckDNS 域名<input id="duck-name" required placeholder="projectdoc.duckdns.org" spellcheck="false" maxlength="96"></label>
+      <label>内网 IPv4<select id="duck-address" required></select></label>
+    </div>
+    <label>DuckDNS Token<input type="password" autocomplete="new-password" spellcheck="false" id="duck-token" maxlength="128"></label>
+    <p>请在服务器本机或受信任的 HTTPS 管理页输入 <a class="link" href="https://www.duckdns.org/" target="_blank" rel="noreferrer">DuckDNS</a> 账户的 Token。服务会保存凭据用于自动续签。</p>
+    <label class="check"><input id="duck-agree" type="checkbox" required><span>同意覆盖此域名的公开 IPv4 记录，使用 TXT 验证并接受 <a class="link" href="https://letsencrypt.org/repository/" target="_blank" rel="noreferrer">Let’s Encrypt 订户协议</a>。域名和内网地址将公开可查。</span></label>
+    <div class="buttons"><button type="submit" class="primary" id="duck-apply">更新解析并申请证书</button><button type="button" id="duck-disable" hidden>停用并清除凭据</button></div>
+  </details>
+  <p role="alert" id="duck-error" class="failure"></p>
+</form>
 <div class="card group">
   <div class="line between"><h2>同子网 IP 直连</h2><button type="button" class="link" data-go="settings">设置网卡</button></div>
   <div class="line between" id="lan-ip-row" hidden><a id="lan-ip-url" target="_blank" rel="noreferrer"></a><button type="button" id="copy-ip">复制链接</button></div>

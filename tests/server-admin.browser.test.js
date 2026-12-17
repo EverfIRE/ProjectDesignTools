@@ -36,7 +36,13 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   let holdCheck,failCheck=false,partial=false;
   const restored=[],trashId='r_'+'a'.repeat(32);
   const deleted=[];
+  let duckdns={configured:false},duckForm;
   const projectRoute=async(route,body)=>{
+    if(route==='/duckdns'){
+      duckForm=body;
+      duckdns={domain:'projectdoc.duckdns.org',address:body.address,configured:true,url:'https://projectdoc.duckdns.org'};
+      return duckdns;
+    }
     if(route.startsWith('/server-projects?'))return deleted.length?{items:[],total:0}:{total:1,items:[{
       name:'权限项目',id:'P_DEMO',revision:3,listed:false,mode:'wps',online:1,updatedAt:new Date().toISOString()}]};
     if(route==='/server-projects/delete'){deleted.push(body);return {ok:true,projectId:body.projectId};}
@@ -85,7 +91,7 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
     }};
   const options={port:0,...wpsControls,status:async()=>({state:'running',settings,dataDir:settings.dataDir,
       adapters:[{address:'192.168.10.14',label:'以太网'}],
-      runtime:{activity,wps:{available:false},version:'1.24.2',publicUrl:'https://sdc.project.docment',lanPorts:{https:true,redirect:false},clients:38,projects:15,listed:7,uploads:3,connections:51,queued:1,maxClients:1024,rss:117440512,pid:1234,startedAt,
+      runtime:{duckdns,activity,wps:{available:false},version:'1.24.2',publicUrl:'https://sdc.project.docment',lanPorts:{https:true,redirect:false},clients:38,projects:15,listed:7,uploads:3,connections:51,queued:1,maxClients:1024,rss:117440512,pid:1234,startedAt,
         lanHttp:settings.httpAddress?{url:'http://192.168.10.14'}:undefined,
         at:Date.now(),inbound:Date.now()-startedAt,outbound:(Date.now()-startedAt)*3},
       logs:['2026-12-14T13:35:17 Server listening, child PID 1234','2026-12-14T13:35:16 局域网地址 https://sdc.project.docment','2026-12-14T13:35:16 服务器已启动']}),
@@ -423,6 +429,15 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   assert.equal(await evaluate("document.querySelector('#visit').href"),'https://sdc.project.docment/');
   assert.equal(await evaluate("document.querySelector('#lan-download').disabled"),false);
   await screenshot('lan');
+  await evaluate(`{byId('duck-name').value='https://projectdoc.duckdns.org';
+    byId('duck-token').value='test-token-123456789';byId('duck-agree').click();byId('duck-apply').click()}`);
+  await wait("!byId('duck-entry').hidden");
+  assert.deepEqual(duckForm,{action:'apply',domain:'https://projectdoc.duckdns.org',address:'192.168.10.14',
+    token:'test-token-123456789',agree:true});
+  assert.equal(await evaluate("byId('duck-token').value"),'');
+  assert.equal(await evaluate("byId('duck-callback').textContent"),'https://projectdoc.duckdns.org/api/auth/wps/callback');
+  assert.equal(await evaluate("wpsOrigins(snapshot)[0]"),'https://projectdoc.duckdns.org');
+  duckdns={configured:false};
   await evaluate("document.querySelector('[data-tab=settings]').click()");
   assert.equal(await evaluate("document.querySelector('[name=standardPorts]').checked"),true);
   await screenshot('settings');

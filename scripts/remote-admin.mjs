@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { readFile, writeFile, rename, appendFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { networkInterfaces } from 'node:os';
+import {maintenanceDomain} from '../server/duckdns.js';
 import { loadServerTls } from '../server/local-tls.js';
 import { isLanIPv4 } from '../server/lan-domain.js';
 import { readStatus, createConsoleApi, serveConsoleAsset, installedUpdates, control as applySettings } from './server-admin.mjs';
@@ -43,7 +44,7 @@ function credentials(data,setup=false){
   return data;
 }
 
-export async function openRemoteAdmin({tls,store,updater,status,control,bootstrap=random(),host='0.0.0.0',port=3213,now=Date.now,...options}) {
+export async function openRemoteAdmin({tls,domain,store,updater,status,control,bootstrap=random(),host='0.0.0.0',port=3213,now=Date.now,...options}) {
   const file=join(store,'administrators.json');
   let accounts=await readFile(file,'utf8').then(JSON.parse).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
   const failures=new Map(),sessions=new Map(),setupExpiry=now()+5*60000;
@@ -59,8 +60,10 @@ export async function openRemoteAdmin({tls,store,updater,status,control,bootstra
     sessions.set(digest(token),{name,ip,owner,until:now()+15*60000,expires:now()+3600000});
     return {token,name,owner};
   }
-  const server=https.createServer({...tls,minVersion:'TLSv1.2',requestTimeout:180000,headersTimeout:10000},async(req,res)=>{
-    const ip=req.socket.remoteAddress,addr=req.socket.localAddress,origin='https://'+addr+':'+server.address().port;
+  const server=https.createServer({...tls,...(domain&&{SNICallback:domain.sni}),minVersion:'TLSv1.2',requestTimeout:180000,headersTimeout:10000},async(req,res)=>{
+    const ip=req.socket.remoteAddress,addr=req.socket.localAddress;
+    const authority=domain?.accepts(req.socket)?req.socket.servername:addr;
+    const origin='https://'+authority+':'+server.address().port;
     const reply=(code,data)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
     res.setHeader('Cache-Control','no-store');
     res.setHeader('Referrer-Policy','no-referrer');
@@ -112,8 +115,9 @@ export async function openRemoteAdmin({tls,store,updater,status,control,bootstra
         previous:maintenance.previous,interrupted:maintenance.interrupted,
         administrator:actor.name,
         ...(accountAdmin&&{owner:actor.owner,accounts:accounts.map(a=>a.name),
-          managers:accounts.filter(a=>a.manageAccounts).map(a=>a.name),addresses:Object.values(networkInterfaces()).flat()
-          .filter(i=>isLanIPv4(i.address)).map(i=>'https://'+i.address+':'+server.address().port+'/')}),
+          managers:accounts.filter(a=>a.manageAccounts).map(a=>a.name),addresses:[
+            ...(domain&&runtime?.duckdns?.url?[runtime.duckdns.url+':'+server.address().port+'/']:[]),
+            ...Object.values(networkInterfaces()).flat().filter(i=>isLanIPv4(i.address)).map(i=>'https://'+i.address+':'+server.address().port+'/')]}),
       });
       if(!post||!['/account','/remove'].includes(route)){
         return await handle(req,res,{origin,port:server.address().port,valid,extra,remote:true,
@@ -177,7 +181,7 @@ async function main(){
       ['-NoProfile','-NonInteractive','-Command',script],{timeout:130000,windowsHide:true});
   }
   const updater=installedUpdates(readStatus,control);
-  const {bootstrap}=await openRemoteAdmin({tls:options,store,status:readStatus,control:applySettings,updater});
+  const {bootstrap}=await openRemoteAdmin({tls:options,domain:maintenanceDomain(settings.dataDir),store,status:readStatus,control:applySettings,updater});
   const address='https://127.0.0.1:3213/#'+bootstrap;
   console.log('局域网维护已开启。关闭此窗口会结束远程管理，请勿在升级中途关闭。');
   execFile(join(system,'rundll32.exe'),['url.dll,FileProtocolHandler',address],error=>{

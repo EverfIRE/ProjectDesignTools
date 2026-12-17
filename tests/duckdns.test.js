@@ -1,0 +1,190 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,stat,readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import https from 'node:https';
+import {loadServerTls} from '../server/local-tls.js';
+import {createApp} from '../server/app.js';
+import {createDuckDns,maintenanceDomain} from '../server/duckdns.js';
+import {duckName,updateDuck} from '../server/duckdns-provider.js';
+
+const domain='projectdoc.duckdns.org',address='10.128.33.180',token='example-token-12345678',txt='a'.repeat(43);
+const apply={action:'apply',domain:'https://'+domain+'/',address,token,agree:true};
+const settings={domain,address,token};
+
+test('DuckDNS binds only one exact name and sends an explicit private IPv4, never a WAN inference',async()=>{
+  assert.equal(duckName(apply.domain),domain);
+  for(const name of ['x.duckdns.org:443','a.b.duckdns.org','a.duckdns.org/path','other.org','x@x.duckdns.org','https://.duckdns.org','a.duckdns.org.evil.org','-a.duckdns.org'])
+    assert.throws(()=>duckName(name));
+  const {signal}=new AbortController();
+  const sent=[];
+  const send=async(url,options)=>{
+    assert.equal(url.origin,'https://www.duckdns.org');
+    assert.equal(options.redirect,'error');
+    sent.push(Object.fromEntries(url.searchParams));
+    return new Response('OK\n'+address+'\n\nNOCHANGE');
+  };
+  await updateDuck(settings,signal,undefined,false,send);
+  await updateDuck(settings,signal,txt,false,send);
+  await updateDuck(settings,signal,txt,true,send);
+  assert.deepEqual(sent,[{domains:'projectdoc',token,ip:address,verbose:'true'},
+    {domains:'projectdoc',token,txt},{domains:'projectdoc',token,txt,clear:'true'}]);
+  await assert.rejects(updateDuck(settings,signal,undefined,true,send),/参数/);
+  await assert.rejects(updateDuck(settings,signal,undefined,false,async()=>new Response('KO')),/拒绝/);
+  await assert.rejects(updateDuck(settings,signal,undefined,false,async()=>new Response('OK\n8.8.8.8')),/未确认/);
+  await assert.rejects(updateDuck(settings,signal,undefined,false,async u=>{throw Error(u.href);}),e=>!e.message.includes(token));
+});
+
+async function fixture(t){
+  const data=await mkdtemp(join(tmpdir(),'duck-'));
+  const base=await loadServerTls(data,'127.0.0.1',{});
+  const other=await loadServerTls(data,'127.0.0.1',{names:domain});
+  const writes=[];
+  let entries=[],clock=Date.now();
+  const options={data,addresses:()=>[{address}],ensurePort:async()=>{},releasePort:()=>{},now:()=>clock,
+    lookup:async type=>type==='TXT'?entries:[],matches:async()=>true,wait:async check=>check(),
+    update:async(config,_signal,value,clear)=>{
+      assert.equal(config.token,token);
+      writes.push(value?clear?'clear':'txt':'ip');
+      if(value)entries=clear?[]:[value];
+    },
+    verify:async()=>{},issue:async(_settings,_signal,present,remove)=>{
+      await present(txt);await remove(txt);
+      return other.options;
+    }};
+  const instances=[];
+  function open(overrides={}){
+    const instance=createDuckDns({...options,...overrides});
+    instances.push(instance);
+    return instance;
+  }
+  t.after(async()=>{for(const i of instances)await i.close();await rm(data,{recursive:true,force:true});});
+  return {base,other,open,data,writes,time:value=>{clock=value;}};
+}
+test('DuckDNS binds only a listening adapter, requires consent, redacts secrets and blocks concurrent runs',async t=>{
+  const {open,writes}=await fixture(t);
+  const service=open({matches:async()=>false});
+  for(const input of [{agree:false},{address:'192.168.0.5'},{address:'8.8.8.8'},{token:''},{domain:'evil.com'}])
+    assert.throws(()=>service.submit({...apply,...input}));
+  assert.deepEqual(writes,[]);
+  assert.equal(service.submit(apply).busy,true);
+  assert.throws(()=>service.submit(apply),/正在进行/);
+  await service.idle();
+  assert.equal(service.origin(),'');
+  assert.match(service.status().message,/本机解析/);
+  assert.ok(!JSON.stringify(service.status()).includes(token));
+  assert.deepEqual(writes,['ip']);
+});
+
+test('DuckDNS SNI preserves IP TLS, reloads after restart and keeps the last verified certificate on renewal failure',async t=>{
+  const {open,writes,data,base,other,time}=await fixture(t);
+  const service=open();
+  service.submit(apply);
+  await service.idle();
+  assert.equal(service.origin(),'https://'+domain,service.status().message);
+  assert.deepEqual(writes,['ip','txt','clear']);
+  const file=join(data,'.tls','duckdns','settings.json');
+  if(process.platform!=='win32')assert.equal((await stat(file)).mode&0o777,0o600);
+  assert.doesNotMatch(JSON.stringify(service.status()),/PRIVATE KEY|example-token/);
+  const probe=async (sni,servername,pin)=>{
+    const srv=https.createServer({...base.options,SNICallback:sni},(req,res)=>res.end('ok'));
+    await new Promise(done=>srv.listen(0,'127.0.0.1',done));
+    try{
+      await new Promise((resolve,reject)=>https.get({host:'127.0.0.1',port:srv.address().port,ca:base.publicCertificate,
+        agent:false,servername},res=>{
+          assert.equal(res.socket.getPeerCertificate().raw.toString('base64'),pin.cert.split('\n').slice(1,-2).join(''));
+          res.resume();res.once('end',resolve);
+        }).once('error',reject));
+    }finally{srv.close();}
+  };
+  await probe(service.sni,domain,other.options);
+  await probe(service.sni,'localhost',base.options);
+  await probe(maintenanceDomain(data).sni,domain,other.options);
+  await service.close();
+  const restarted=open({issue:async()=>{throw Error(token);}});
+  await restarted.start();await restarted.idle();
+  assert.equal(restarted.origin(),service.origin());
+  assert.deepEqual(writes,['ip','txt','clear']);
+  time(restarted.status().renewAt+1);
+  restarted.submit({action:'check'});await restarted.idle();
+  assert.ok(restarted.status().message);
+  assert.ok(!JSON.stringify(restarted.status()).includes(token));
+  assert.equal(restarted.origin(),'https://'+domain);
+  restarted.submit({action:'disable'});await restarted.idle();
+  assert.equal(restarted.origin(),'');
+  await assert.rejects(stat(file),{code:'ENOENT'});
+});
+
+test('DuckDNS refuses conflicts and failed TLS trust checks',async t=>{
+  const {open,writes}=await fixture(t);
+  for(const [overrides,expected] of [
+    [{ensurePort:async()=>{throw Error();}},/443/],
+    [{lookup:async()=>['::1']},/IPv6/],
+    [{lookup:async type=>type==='TXT'?['existing']:[]},/其他 TXT/],
+    [{verify:async()=>{throw Error();}},/信任链/]
+  ]){
+    const s=open(overrides);
+    s.submit(apply);await s.idle();
+    assert.match(s.status().message,expected);
+    assert.equal(s.origin(),'');
+    await s.close();
+  }
+  assert.deepEqual(writes,['ip','ip','txt','clear']);
+});
+
+test('only local monitor can manage DuckDNS, loopback-only deployment cannot publish a LAN address',async t=>{
+  const dataDir=await mkdtemp(join(tmpdir(),'duck-service-')),monitorKey='b'.repeat(64);
+  const app=await createApp({dataDir,tls:{},monitorKey});
+  t.after(async()=>{await app.close();await rm(dataDir,{recursive:true,force:true});});
+  const ca=await readFile(app.caPath);
+  const call=headers=>new Promise((resolve,reject)=>{
+    const req=https.request({host:'127.0.0.1',port:app.port,ca,path:'/api/local-admin/duckdns',method:'POST',agent:false,
+      headers:{...headers,'Content-Type':'application/json'}},res=>{
+      let body='';res.on('data',c=>body+=c);res.on('end',()=>resolve({status:res.statusCode,body}));
+    });
+    req.once('error',reject);req.end(JSON.stringify(apply));
+  });
+  const headers={'x-luojian-monitor-key':monitorKey,'x-luojian-local-monitor':'1'};
+  assert.equal((await call({})).status,404);
+  assert.equal((await call({...headers,Origin:'https://example.org'})).status,403);
+  const result=await call(headers);
+  assert.equal(result.status,400);
+  assert.match(result.body,/网卡/);
+  assert.ok(!result.body.includes(token));
+});
+
+test('ACME uses an exact DNS-01 challenge, signs a CSR and cleans up on an offline ACME exchange',async t=>{
+  const {issueCertificate}=await import('../server/duckdns-provider.js');
+  const {default:acme}=await import('../server/acme.cjs');
+  const base='https://acme-v02.api.letsencrypt.org/';
+  const original=acme.axios.defaults.adapter;
+  t.after(()=>{acme.axios.defaults.adapter=original;});
+  const operations=[];
+  acme.axios.defaults.adapter=async config=>{
+    const endpoint=config.url.slice(base.length);
+    const headers={location:base+endpoint+'-id','replay-nonce':'nonce'};
+    const payload=config.data&&JSON.parse(config.data).payload;
+    const value=payload&&JSON.parse(Buffer.from(payload,'base64url'));
+    const responses={
+      directory:{newNonce:base+'nonce',newAccount:base+'account',newOrder:base+'order'},
+      nonce:'',account:{status:'valid'},order:{status:'pending',finalize:base+'finalize',authorizations:[base+'auth']},
+      auth:{identifier:{type:'dns',value:domain},status:'pending',challenges:['http-01','dns-01'].map(type=>({type,token:'challenge-token',url:base+type}))},
+      'dns-01':{status:'valid'},finalize:{status:'valid',certificate:base+'cert'},cert:'mock chain'
+    };
+    operations.push([endpoint,value]);
+    return {config,headers,status:['account','order'].includes(endpoint)?201:200,data:responses[endpoint]};
+  };
+  const accountKey=await acme.crypto.createPrivateEcdsaKey();
+  const values=[];
+  const result=await issueCertificate({accountKey,domain},new AbortController().signal,
+    async value=>values.push(value),async value=>values.push(value));
+  assert.equal(result.cert,'mock chain');
+  assert.match(result.key,/PRIVATE KEY/);
+  assert.equal(values.length,2);
+  assert.equal(values[0],values[1]);
+  assert.match(values[0],/^[\w-]{43}$/);
+  assert.deepEqual(operations.find(([k])=>k==='order')[1].identifiers,[{type:'dns',value:domain}]);
+  assert.ok(operations.find(([k])=>k==='finalize')[1].csr);
+  assert.ok(!operations.some(([k])=>k==='http-01'));
+});

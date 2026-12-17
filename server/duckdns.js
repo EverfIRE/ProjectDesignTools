@@ -1,0 +1,202 @@
+import {generateKeyPairSync,X509Certificate} from 'node:crypto';
+import {lstat,mkdir,readFile,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {connect,createSecureContext,rootCertificates} from 'node:tls';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {isLanIPv4,lanAddresses} from './lan-domain.js';
+import {publicHttpsOrigin,replaceFile} from './local-tls.js';
+import {DomainError,duckName,updateDuck,records,addressMatches,issueCertificate,waitForRecord} from './duckdns-provider.js';
+
+const hour=3600000;
+const fail=message=>{throw new DomainError(message);};
+const directory=data=>join(data,'.tls','duckdns');
+const file=data=>join(directory(data),'settings.json');
+async function protect(data){
+  const folder=directory(data);
+  if(!(await lstat(join(data,'.tls'))).isDirectory())throw Error();
+  await mkdir(folder,{mode:0o700}).catch(e=>{if(e.code!=='EEXIST')throw e;});
+  if(!(await lstat(folder)).isDirectory())throw Error();
+  if(process.platform==='win32'){
+    await promisify(execFile)(join(process.env.SystemRoot,'System32','icacls.exe'),[folder,'/inheritance:r','/grant:r',
+      '*S-1-5-32-544:(OI)(CI)F','*S-1-5-18:(OI)(CI)F','NT SERVICE\\LuojianWorkspace:(OI)(CI)F'],{windowsHide:true,timeout:10000});
+  }
+}
+async function readSaved(data){
+  for(const path of [join(data,'.tls'),directory(data)])if(!(await lstat(path)).isDirectory())throw Error();
+  const info=await lstat(file(data));
+  if(!info.isFile()||info.size>65536||info.nlink!==1)throw Error();
+  const settings=JSON.parse(await readFile(file(data),'utf8'));
+  if(duckName(settings.domain)!==settings.domain||!isLanIPv4(settings.address)||!settings.token||!settings.accountKey)throw Error();
+  return settings;
+}
+
+function identity({domain,address,cert,key}){
+  publicHttpsOrigin('https://'+domain,cert);
+  const leaf=new X509Certificate(cert);
+  if(!leaf.checkHost(domain,{wildcards:false,subject:'never'})||leaf.ca)throw Error();
+  return {domain,address,context:createSecureContext({cert,key}),expires:Date.parse(leaf.validTo),
+    renewAt:Date.parse(leaf.validTo)-Math.min(30*24*hour,(Date.parse(leaf.validTo)-Date.parse(leaf.validFrom))/3),
+    fingerprint:leaf.fingerprint256};
+}
+
+// Probe the actual 443 socket without following DNS to an unverified host.
+// Use Node's built-in trust roots, never the application's local CA.
+export function verifyListener({address,domain,fingerprint}){
+  return new Promise((resolve,reject)=>{
+    const socket=connect({host:address,port:443,servername:domain,ca:rootCertificates,rejectUnauthorized:true,signal:AbortSignal.timeout(6000)});
+    socket.once('error',reject);
+    socket.once('secureConnect',()=>{
+      const valid=socket.authorized&&socket.getPeerCertificate().fingerprint256===fingerprint;
+      socket.destroy();
+      if(valid)resolve();else reject(Error());
+    });
+  });
+}
+
+export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>lanAddresses(host),
+  update=updateDuck,lookup=records,matches=addressMatches,issue=issueCertificate,verify=verifyListener,wait=waitForRecord,now=Date.now}){
+  let saved,active,testing,task,timer,message='',stage='',dns=false,nextCheck=0,stopped=false;
+  const shutdown=new AbortController();
+  const available=address=>isLanIPv4(address)&&addresses().some(a=>a.address===address);
+  const current=()=>active?.expires>now()?active:null;
+  const origin=()=>dns&&current()?'https://'+active.domain:'';
+  const status=()=>({domain:saved?.domain,address:saved?.address,configured:!!saved,busy:!!task,stage,message,
+    expires:current()?.expires,renewAt:current()?.renewAt,url:origin(),nextCheck});
+  const persist=async settings=>{
+    await replaceFile(file(data),JSON.stringify(settings),0o600);
+    saved=settings;
+  };
+  async function activate(settings){
+    try{
+      testing=identity(settings);
+      await verify(testing);
+      if(settings!==saved)await persist(settings);
+      active=testing;
+    }catch{
+      fail('证书安装或 443 信任链检查失败，请检查系统时间、端口和数据目录权限。');
+    }finally{testing=null;}
+  }
+  async function run(input,signal){
+    if(input.action==='disable'){
+      await rm(file(data),{force:true});
+      saved=active=null;dns=false;nextCheck=0;
+      releasePort();
+      message='已停用并移除本机凭据。DuckDNS 上的记录未删除。';
+      return;
+    }
+    const options=input.action==='apply'?input:saved;
+    const {domain,address}=options;
+    if(!available(address)){dns=false;fail('目标网卡已不可用，请检查服务监听范围和内网地址。');}
+    stage='检查 HTTPS 443 端口';
+    try{await ensurePort(address);}catch{dns=false;fail('无法监听 HTTPS 443，请检查端口占用和服务权限。');}
+    if(input.action==='apply'){
+      stage='核对网卡和 DuckDNS 记录';
+      try{await protect(data);}catch{fail('无法保护证书目录，请检查服务账户和数据目录权限。');}
+      if((await lookup('AAAA',domain)).length)fail('已有 IPv6 记录，请先在 DuckDNS 核对并移除冲突的 AAAA 记录。');
+      const accountKey=saved?.accountKey||generateKeyPairSync('ec',{namedCurve:'prime256v1',
+        privateKeyEncoding:{type:'pkcs8',format:'pem'}}).privateKey;
+      await update(options,signal);
+      await persist({...saved,domain,address,token:options.token,accountKey});
+      dns=false;
+    }
+    if(!current()&&saved.cert&&Date.parse(new X509Certificate(saved.cert).validTo)>now())await activate(saved);
+    stage='检查内网解析';
+    dns=await matches(saved);
+    if(!dns&&input.action==='apply')dns=await wait(()=>matches(saved),signal);
+    if(!dns)fail('本机解析与目标地址不符。请检查 DNS 缓存、代理、重绑定保护或其他 DDNS 客户端，再重新检测。');
+    if(current()&&active.renewAt>now()){
+      try{await verify(active);}catch{dns=false;fail('443 证书验证失败，请检查系统时间和端口占用。');}
+      return;
+    }
+    stage='向 Let’s Encrypt 申请证书';
+    const challenge='_acme-challenge.'+domain;
+    const present=async txt=>{
+      const existing=await lookup('TXT',challenge);
+      if(existing.some(value=>value!==saved.pending&&value!==txt))fail('域名已有其他 TXT 记录，已停止签发以免覆盖。请核对 DuckDNS 记录。');
+      await persist({...saved,pending:txt});
+      await update(saved,signal,txt);
+      stage='等待 DNS 验证记录生效';
+      if(!await wait(async()=>(await lookup('TXT',challenge)).includes(txt),signal))
+        fail('验证记录未及时生效，请稍后重新检测。');
+      stage='等待 Let’s Encrypt 验证并签发';
+    };
+    const remove=async txt=>{
+      if(saved.pending!==txt)return;
+      const existing=await lookup('TXT',challenge);
+      if(existing.length!==1||existing[0]!==txt)return;
+      await update(saved,signal,txt,true);
+      await persist({...saved,pending:undefined});
+    };
+    const pair=await issue(saved,signal,present,remove);
+    signal.throwIfAborted();
+    stage='验证 HTTPS 证书链';
+    await activate({...saved,cert:pair.cert,key:pair.key});
+  }
+  function launch(input){
+    clearTimeout(timer);
+    message='';stage='处理中';nextCheck=0;
+    const signal=AbortSignal.any([shutdown.signal,AbortSignal.timeout(480000)]);
+    task=Promise.resolve().then(()=>run(input,signal)).catch(error=>{
+      message=error instanceof DomainError?error.message:signal.aborted?'操作超时，请检查外网和 DNS 后重试。':'操作未完成，请检查服务账户和证书目录权限。';
+      if(!saved)releasePort();
+    }).finally(()=>{
+      task=null;stage='';
+      if(!saved||stopped)return;
+      const delay=message?hour:Math.min(6*hour,Math.max(60000,active.renewAt-now()));
+      nextCheck=now()+delay;
+      timer=setTimeout(()=>launch({action:'check'}),delay);
+      timer.unref();
+    });
+    return status();
+  }
+  return {
+    status,origin,
+    sni(name,callback){
+      const entry=testing||current();
+      callback(null,entry?.domain===name.toLowerCase()?entry.context:null);
+    },
+    async start(){
+      try{saved=await readSaved(data);}
+      catch(e){if(e.code!=='ENOENT')message='无法读取 DuckDNS 配置，请核对证书目录。';return;}
+      launch({action:'check'});
+    },
+    submit(input){
+      if(task||stopped)fail('已有域名操作正在进行，请稍后重试。');
+      if(input?.action==='apply'){
+        const domain=duckName(input.domain),address=input.address;
+        if(!available(address))fail('请选择服务正在监听的内网 IPv4 网卡。');
+        if(saved&&(domain!==saved.domain||address!==saved.address))fail('更换域名或网卡前请先停用原配置。');
+        if(input.agree!==true)fail('请确认修改解析并接受证书订户协议。');
+        const token=input.token===''?saved?.token:input.token;
+        if(typeof token!=='string'||!/^[-_a-zA-Z0-9]{16,128}$/.test(token))fail('请填写有效的 DuckDNS Token。');
+        return launch({action:'apply',domain,address,token});
+      }
+      if(!saved||!['check','disable'].includes(input?.action))fail('尚未配置 DuckDNS 或操作无效。');
+      return launch({action:input.action});
+    },
+    async idle(){await task;},
+    async close(){stopped=true;clearTimeout(timer);shutdown.abort();await task;}
+  };
+}
+
+// The maintenance process has its own TLS listener. Never pass settings or
+// key bytes to a management response. Re-read on a new DuckDNS handshake.
+export function maintenanceDomain(data){
+  let last;
+  return {
+    async sni(name,done){
+      if(!name.endsWith('.duckdns.org'))return done(null,null);
+      try{
+        const config=await readSaved(data);
+        if(config.domain!==name)return done(null,null);
+        last=identity(config);
+      }catch{last=null;}
+      done(null,last?.context||null);
+    },
+    accepts(socket){
+      return !!last&&socket.servername===last.domain&&socket.localAddress===last.address&&
+        last.expires>Date.now()&&socket.getCertificate()?.fingerprint256===last.fingerprint;
+    }
+  };
+}

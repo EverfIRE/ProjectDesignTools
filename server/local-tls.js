@@ -84,7 +84,7 @@ function alternativeNames(names) {
     isIP(name) ? der(0x87, ipBytes(name)) : der(0x82, Buffer.from(name, 'ascii')))));
 }
 
-async function replaceFile(file, content, mode) {
+export async function replaceFile(file, content, mode) {
   const pending = `${file}.${randomBytes(8).toString('hex')}.tmp`;
   try {
     await writeFile(pending, content, { flag: 'wx', mode });

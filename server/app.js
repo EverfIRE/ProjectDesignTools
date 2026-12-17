@@ -23,6 +23,8 @@ import { configuredWpsCardCallback, createWpsCardCallbacks, WPS_CARD_CALLBACK_PA
 import {normalizeWpsAccess,withWpsParticipantName,wpsRole,wpsOwner} from './wps-policy.js';
 import {createWpsProjectDirectory} from './wps-project-directory.js';
 import http from 'node:http';
+import {createDuckDns} from './duckdns.js';
+import {DomainError} from './duckdns-provider.js';
 import {listenOn,startLanAliases,startLanHttp,redirectToLan} from './lan-listeners.js';
 import https from 'node:https';
 import { loadServerTls, publicHttpsOrigin } from './local-tls.js';
@@ -302,11 +304,31 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     throw error;
   });
   const storage = await createStorage(dataDir,{publicDirectory,recycleNow});
-  let media, imports, server, serverTls, publicOrigin, pluginCatalog, browserSessions;
+  let media, imports, server, serverTls, publicOrigin, duck, duckPort, pluginCatalog, browserSessions;
   try {
     browserSessions = await createBrowserSessions(storage);
     if (tls) serverTls = await loadServerTls(storage.directory, host, tls);
     publicOrigin=publicHttpsOrigin(publicUrl,serverTls?.options.cert);
+    if(serverTls?.caPath&&typeof monitorKey==='string'&&/^[a-f0-9]{64}$/.test(monitorKey)){
+      duck=createDuckDns({data:storage.directory,host,
+        async ensurePort(address){
+          if(server.address().port===443||lanPorts?.https||duckPort?.listening)return;
+          const alias=https.createServer(serverTls.options);
+          attachEndpoint(alias);
+          await listenOn(alias,address,443);
+          if(closing){alias.close();throw Error();}
+          endpoints.push(alias);
+          duckPort=alias;
+        },
+        releasePort(){
+          if(!duckPort||closing)return;
+          duckPort.close();
+          endpoints.splice(endpoints.indexOf(duckPort),1);
+          duckPort=null;
+        }
+      });
+      serverTls.options.SNICallback=duck.sni;
+    }
     server = serverTls ? https.createServer(serverTls.options) : http.createServer();
     server.keepAliveTimeout = 15000;
     media = await createMediaStorage(storage.directory, storage.records, {isLegacyProject:storage.isLegacyProject,recycle:storage.recycle});
@@ -360,7 +382,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       p.members.some(m=>['manager','downloader'].includes(m.role))||p.groups?.some(g=>!['reader','editor'].includes(g.role))));
     return json(response,200,{...(needsPagePermissions&&{needsPagePermissions:true}),version:VERSION,pid:process.pid,startedAt,at:Date.now(),rss:process.memoryUsage.rss(),
       clients,maxClients,maxRoomClients,connections:connections.size,queued,uploads,projects,listed,inbound,outbound,publicUrl:publicOrigin||null,lanPorts,lanHttp,
-      ...(isLocalMonitorAuthorized(request)&&{activity:activity.snapshot(wps),wps:wpsSummary(wpsEnv,wps,wpsEnterpriseContacts&&wpsDepartmentDirectory)}),
+      ...(isLocalMonitorAuthorized(request)&&{duckdns:duck?.status(),activity:activity.snapshot(wps),wps:wpsSummary(wpsEnv,wps,wpsEnterpriseContacts&&wpsDepartmentDirectory)}),
       listenHost:server.address().address,listenPort:server.address().port,mcpCaFingerprint:serverTls?.caFingerprint});
   }
   const enterpriseContactCursors = createBoundedCache({ maxEntries: 512, maxWeight: 512 });
@@ -2903,6 +2925,17 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       if (url.searchParams.has('token')) throw new RequestError(400, 'URL_TOKEN_FORBIDDEN', '请在 Authorization 标头中传递会话令牌');
       const consent=/^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/assets\/mcp-login$/.exec(pathname);
       if(consent||pathname.startsWith('/api/mcp-login/'))return mcpLogin.route(request,response,url,consent?.[1]);
+      if(pathname==='/api/local-admin/duckdns'){
+        if(!duck||!isLocalMonitorAuthorized(request))throw new RequestError(404,'NOT_FOUND','找不到此接口');
+        if(request.method!=='POST'||url.search)throw new RequestError(400,'INVALID_INPUT','仅接受域名配置请求。');
+        rate('duckdns',10);
+        const input=await bodyJSON(request,4096);
+        try{return json(response,200,duck.submit(input));}
+        catch(error){
+          if(error instanceof DomainError)throw new RequestError(400,'INVALID_INPUT',error.message);
+          throw error;
+        }
+      }
       if(pathname==='/api/local-admin/wps/check-directory'){
         if(!isLocalMonitorAuthorized(request))throw new RequestError(404,'NOT_FOUND','找不到此接口');
         if(request.method!=='POST')throw new RequestError(405,'METHOD_NOT_ALLOWED','此请求方法不受支持');
@@ -3081,7 +3114,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         return json(response,200,{workspaceId:storage.workspaceId,projects,demoOnServer:true,
           ...(!identity&&restricted.length&&wps.available?{wpsSignIn:true}:{}),
           ...(wps.secureOrigin(request)&&{secureOrigin:wps.secureOrigin(request)}),
-          ...(publicOrigin&&(!serverTls||request.socket.encrypted)?{publicUrl:publicOrigin}:{})});
+          ...((duck?.origin()||publicOrigin)&&(!serverTls||request.socket.encrypted)?{publicUrl:duck?.origin()||publicOrigin}:{})});
       }
       if (pathname === '/api/workspace/demo' && request.method === 'POST') {
         rate(`auth:${ip}`,30);
@@ -3632,6 +3665,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   }
   if (notificationTimer) void tickSmartNotifications().catch(() => {});
 
+  if(monitorSecret)await duck?.start();
   await recycleAdmin.sweep();
   const recycleTimer=setInterval(()=>void recycleAdmin.sweep(),3600000);
   recycleTimer.unref();
@@ -3642,6 +3676,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     close() {
       if (closePromise) return closePromise;
       closing = true;
+      const duckStopped=duck?.close();
       clearInterval(recycleTimer);
       stopDepartmentReads.abort();
       stopWpsCloudFiles.abort();
@@ -3661,7 +3696,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         for(const endpoint of endpoints)endpoint.closeIdleConnections();
         for (const request of receivingLargeBodies) if (!request.complete) request.destroy();
         if (renderer) await renderer.close();
-        await Promise.allSettled([imports.close(), actionPreparation.close(), runningNotificationTick, pendingWpsDeliveryTick, pluginRuleTick,
+        await Promise.allSettled([duckStopped,imports.close(), actionPreparation.close(), runningNotificationTick, pendingWpsDeliveryTick, pluginRuleTick,
           ...runningWpsSourceReads.values(), ...requests, ...[...rooms.values()].map(room => room.queue)]);
         for (const socket of wss.clients) socket.terminate();
         await new Promise(resolve => wss.close(resolve));

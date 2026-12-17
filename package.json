@@ -1,6 +1,6 @@
 {
   "name": "linkweave",
-  "version": "1.26.10",
+  "version": "1.26.11",
   "private": true,
   "type": "module",
   "description": "络简 — 局域网项目工作空间与 Markdown 图形编辑器",
@@ -27,6 +27,7 @@
     "@univerjs/preset-sheets-table": "1.3.1",
     "@univerjs/presets": "1.3.1",
     "@zxing/library": "0.21.3",
+    "acme-client": "5.4.0",
     "echarts": "6.0.0",
     "esbuild": "0.25.12",
     "marked": "18.1.3",

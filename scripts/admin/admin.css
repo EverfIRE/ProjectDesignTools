@@ -160,3 +160,11 @@ fieldset.card{margin:0;min-inline-size:0}
   #maintenance .group,#administrators .group{padding:18px}
 }
 /* @include wps-picker.css */
+#duck-form details{margin-top:16px}
+#duck-form summary{cursor:pointer;font-weight:550}
+#duck-form .pair,#duck-form details>label{margin-top:14px}
+#duck-form .pair>*{min-width:0}
+#duck-form .buttons,#duck-entry{flex-wrap:wrap}
+#duck-url{color:var(--green);padding:0;border:0;overflow-wrap:anywhere}
+#duck-status{overflow-wrap:anywhere}
+#duck-error:empty{display:none}

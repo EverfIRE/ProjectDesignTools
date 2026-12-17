@@ -57,7 +57,7 @@ async function localService(settings,route,{diagnostic=false,body}={}) {
   else if(!monitoring)throw new WpsAdminError(noMonitor);
   if(body)headers['Content-Type']='application/json';
   return new Promise((resolve,reject)=>{
-    const method=!body?'GET':['/api/local-admin/server-projects/delete','/api/local-admin/recycle/restore','/api/local-admin/mcp-grants/revoke','/api/local-admin/wps/check-directory'].includes(route)?'POST':'PUT';
+    const method=!body?'GET':['/api/local-admin/duckdns','/api/local-admin/server-projects/delete','/api/local-admin/recycle/restore','/api/local-admin/mcp-grants/revoke','/api/local-admin/wps/check-directory'].includes(route)?'POST':'PUT';
     const req=https.request({hostname:'127.0.0.1',port:settings.Port,path:route,method,
       ca,agent:false,headers,signal:AbortSignal.timeout(monitoring?2400:25000)
     },res=>{
@@ -232,7 +232,7 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
       }
       const writeProject=scope&&!scope[1]&&req.url!=='/wps-projects';
       const upload=req.url==='/update',rollback=req.url==='/rollback';
-      if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!['/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
+      if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!['/duckdns','/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
       if(req.headers.origin!==origin||req.headers['content-type']!==(upload?'application/octet-stream':'application/json'))return json(res,403,{error:'请求来源不匹配。'});
       if(lock.busy)return json(res,409,{error:'已有服务操作正在进行。'});
       const mode=req.headers['x-luojian-update-mode'];
@@ -267,6 +267,10 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
           if(remote&&req.url==='/control'&&['Stop','Restart'].includes(action)&&
             (!current.runtime||current.runtime.clients||current.runtime.uploads||current.runtime.queued))
             return json(res,409,{error:'运行状态未确认或仍有在线用户及未完成操作。'});
+        }
+        if(req.url==='/duckdns'){
+          operation='更新 DuckDNS 域名';
+          return json(res,200,await projects('/duckdns',data));
         }
         if(req.url==='/wps/check-directory'){
           operation='检测 WPS 通讯录与用户组';
@@ -328,7 +332,7 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
         return json(res,200,await snapshot(extra,true));
       }finally{lock.busy=false;}
     } catch(error){
-      if(req.url.startsWith('/wps')||req.url.startsWith('/mcp-grants')){
+      if(req.url==='/duckdns'||req.url.startsWith('/wps')||req.url.startsWith('/mcp-grants')){
         const failure=error instanceof WpsAdminError;
         const statusCode=failure?error.status||400:503;
         if(operation)record(operation,statusCode,projectId,failure?error.code:undefined);

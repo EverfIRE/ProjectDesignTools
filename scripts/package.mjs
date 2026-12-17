@@ -8,6 +8,7 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyDwgVendor } from './vendor-dwg.mjs';
 import { mcpFiles, packagedMcp } from './install-mcp.mjs';
+import { bundleAcme } from './bundle-acme.mjs';
 import { bundledAdminAssets } from './admin-assets.mjs';
 import { APP_VERSION } from '../public/core/app-version.js';
 
@@ -100,7 +101,7 @@ async function validateGpuToolchains() {
 
 async function validateRelease() {
   const required = [
-    'server/browser-sessions.js','scripts/admin-assets.mjs',
+    'server/browser-sessions.js','scripts/admin-assets.mjs','server/duckdns.js','server/duckdns-provider.js','server/acme.cjs',
     'public/computer-name.js','server/local-profile.js','server/device-profile.js','public/core/board-automation.js',
     'public/core/markdown-transfer.js','public/core/external-markdown.js','docs/MARKDOWN.md',
     'examples/smart-tasks.wenshu-smart-table.json','examples/views-demo.wenshu-sheet.json','docs/V1.20_GUIDE.md','docs/WPS_DBSHEET_SNAPSHOT.md','docs/V1.19_GUIDE.md','docs/V1.18_GUIDE.md','docs/V1.17_GUIDE.md','docs/V1.16_GUIDE.md',
@@ -287,7 +288,7 @@ async function validateRelease() {
   for (const name of files) {
     if (name.startsWith('public/vendor/') && /\.map$/i.test(name)) throw new Error(`发行包不应包含 sourcemap：${name}`);
   }
-  const bundled = profile==='source' ? {} : await bundledAdminAssets();
+  const bundled = profile==='source' ? {} : {...await bundledAdminAssets(),'server/acme.cjs':await bundleAcme(root)};
   // Hash the exact bytes that go into the ZIP. Do not emit template entries
   // alongside generated files, even when the fallback ZIP writer is used.
   const releaseFiles = await Promise.all(files.map(async name => {
