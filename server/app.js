@@ -24,6 +24,7 @@ import {normalizeWpsAccess,withWpsParticipantName,wpsRole,wpsOwner} from './wps-
 import {createWpsProjectDirectory} from './wps-project-directory.js';
 import http from 'node:http';
 import {createDuckDns} from './duckdns.js';
+import {isolateDomain443} from './duckdns-https.js';
 import {DomainError} from './duckdns-provider.js';
 import {listenOn,startLanAliases,startLanHttp,redirectToLan} from './lan-listeners.js';
 import https from 'node:https';
@@ -314,7 +315,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         async ensurePort(address){
           if(server.address().port===443||lanPorts?.https||duckPort?.listening)return;
           const alias=https.createServer(serverTls.options);
-          attachEndpoint(alias);
+          attach443(alias);
           await listenOn(alias,address,443);
           if(closing){alias.close();throw Error();}
           endpoints.push(alias);
@@ -3481,6 +3482,10 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }).finally(() => { requests.delete(task); receivingLargeBodies.delete(request); });
     requests.add(task);
   }
+  function attach443(endpoint){
+    if(duck)isolateDomain443(endpoint,duck);
+    attachEndpoint(endpoint);
+  }
   function attachEndpoint(endpoint,allowed){
     endpoint.on(serverTls&&!allowed?'secureConnection':'connection',countConnection);
     const redirect=allowed&&lanPorts?.https?redirectToLan(publicOrigin):null;
@@ -3645,10 +3650,10 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   notificationTimer?.unref();
 
   try {
-    attachEndpoint(server);
+    if(Number(port)===443&&serverTls)attach443(server);else attachEndpoint(server);
     await listenOn(server,host,Number(port));
     if(standardPorts && publicOrigin && serverTls){
-      const aliases=await startLanAliases({server,host,origin:publicOrigin,tlsOptions:serverTls.options,attach:attachEndpoint,ipEntry:!!httpAddress});
+      const aliases=await startLanAliases({server,host,origin:publicOrigin,tlsOptions:serverTls.options,attach:attach443,ipEntry:!!httpAddress});
       endpoints.push(...aliases.servers);
       publicOrigin=aliases.publicUrl;lanPorts=aliases.report;
     }

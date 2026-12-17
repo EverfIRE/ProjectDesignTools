@@ -6,8 +6,12 @@ import {mkdtemp,rm,stat,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import https from 'node:https';
+import net from 'node:net';
+import {once} from 'node:events';
+import WebSocket,{WebSocketServer} from 'ws';
 import {loadServerTls} from '../server/local-tls.js';
 import {completeChain,validateChain,verifyListener} from '../server/duckdns-tls.js';
+import {isolateDomain443} from '../server/duckdns-https.js';
 import {createApp} from '../server/app.js';
 import {createDuckDns,maintenanceDomain} from '../server/duckdns.js';
 import {duckName,updateDuck,issuanceError} from '../server/duckdns-provider.js';
@@ -297,7 +301,7 @@ test('a failed renewal preflight preserves the previous verified identity and ne
   assert.deepEqual(writes,['ip','txt','clear','txt','clear']);
 });
 
-test('a real RSA chain needs its intermediate, rejects an unrelated issuer and works with the EC local default',async t=>{
+test('443 isolates the verified RSA chain from the local EC certificate covering the same name',async t=>{
   const {default:forge}=await import('node-forge');
   const {pki}=forge;
   let serial=0;
@@ -323,13 +327,70 @@ test('a real RSA chain needs its intermediate, rejects an unrelated issuer and w
   assert.equal(chain,(leaf.pem+intermediate.pem).replaceAll('\r',''));
   await assert.rejects(validateChain(entry(chain)));
   await validateChain(entry(chain),root.pem);
-  const {open,base}=await fixture(t);
+  const {open,other:local}=await fixture(t);
   let listener;
   const service=open({issue:async()=>({cert:chain,key}),validate:item=>validateChain(item,root.pem),
     verify:item=>verifyListener({...item,address:'127.0.0.1'},listener.address().port,root.pem)});
-  listener=https.createServer({...base.options,SNICallback:service.sni});
+  listener=https.createServer({...local.options,SNICallback:service.sni},(req,res)=>res.end(req.socket.remoteAddress));
+  isolateDomain443(listener,service);
   await new Promise(done=>listener.listen(0,'127.0.0.1',done));
   t.after(()=>listener.close());
   service.submit(apply);await service.idle();
   assert.equal(service.origin(),'https://'+domain,service.status().message);
+  const host='127.0.0.1',port=listener.address().port;
+  const localFp=new X509Certificate(local.options.cert).fingerprint256;
+  const request=(overrides={})=>new Promise((resolve,reject)=>{
+    const req=https.get({host,port,servername:domain,agent:false,ca:[root.pem,local.publicCertificate],
+      rejectUnauthorized:true,...overrides},res=>{
+      const fp=res.socket.getPeerX509Certificate().fingerprint256;
+      let body='';
+      res.on('data',chunk=>body+=chunk);
+      res.on('end',()=>resolve({fp,body}));
+    });
+    req.on('error',reject);
+  });
+  const rsa='rsa_pss_rsae_sha256:rsa_pkcs1_sha256',ec='ecdsa_secp256r1_sha256';
+  for(const maxVersion of ['TLSv1.2','TLSv1.3']){
+    for(const sigalgs of [undefined,ec+':'+rsa,rsa+':'+ec,rsa]){
+      assert.deepEqual(await request({maxVersion,sigalgs}),{fp:fingerprint,body:host});
+    }
+    // Even a client trusting both CAs must never receive the EC fallback.
+    await assert.rejects(request({maxVersion,sigalgs:ec}));
+  }
+  assert.equal((await request({servername:domain.toUpperCase()})).fp,fingerprint);
+  for(const servername of ['', 'localhost'])assert.equal((await request({servername})).fp,localFp);
+  const wss=new WebSocketServer({server:listener});
+  const ws=new WebSocket('wss://'+host+':'+port,{servername:domain,ca:root.pem});
+  await once(ws,'open');ws.close();await once(ws,'close');wss.close();
+
+  // Split one real ClientHello across two TLS records and multiple TCP writes.
+  const bridge=net.createServer(client=>{
+    const upstream=net.connect(port,host);
+    upstream.pipe(client);
+    client.on('error',()=>upstream.destroy());
+    upstream.on('error',()=>client.destroy());
+    let first=Buffer.alloc(0);
+    client.on('data',function split(data){
+      first=Buffer.concat([first,data]);
+      if(first.length<5||first.length<5+first.readUInt16BE(3))return;
+      client.off('data',split);
+      const header=Buffer.from(first.subarray(0,5));
+      const length=header.readUInt16BE(3);
+      header.writeUInt16BE(2,3);
+      upstream.write(header.subarray(0,3));
+      setImmediate(()=>{
+        upstream.write(header.subarray(3));
+        upstream.write(first.subarray(5,7));
+        first.writeUInt16BE(length-2,3);
+        upstream.write(first.subarray(0,5));
+        upstream.write(first.subarray(7));
+        client.pipe(upstream);
+      });
+    });
+  });
+  bridge.listen(0,host);await once(bridge,'listening');
+  t.after(()=>bridge.close());
+  assert.equal((await request({port:bridge.address().port})).fp,fingerprint);
+  service.submit({action:'disable'});await service.idle();
+  assert.equal((await request()).fp,localFp);
 });

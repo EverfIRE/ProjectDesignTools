@@ -168,6 +168,7 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
   }
   return {
     status,origin,
+    activeDomain:()=>current()?.domain,
     sni(name,callback){
       const entry=current();
       callback(null,entry?.domain===name.toLowerCase()?entry.context:null);
