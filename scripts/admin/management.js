@@ -1,5 +1,5 @@
 'use strict';
-// Loaded by the local controller only. Never put the WPS secret in browser
+// Shared by both controllers. Never put the WPS secret in browser
 // storage, a URL, a status object or an error message.
 function createManagement(){
   const form=byId('wps-config'),fields=form.elements,org=byId('wps-org'),origin=byId('wps-origin');
@@ -197,7 +197,7 @@ function createManagement(){
     byId('acl-configure').hidden=true;
     picker?.dispose();picker=null;selected=null;changed=false;permissions.hidden=true;pickerBox.replaceChildren();
   }
-  let wpsPicker;
+  /* @include wps-picker.js */
   function showProject(record){
     clearProject();
     selected=record;permissions.hidden=false;
@@ -226,7 +226,6 @@ function createManagement(){
         if(data.projects.some(item=>item.id===next))project.value=next;
         next=project.value;
       }
-      wpsPicker??=(await import('/wps-access-picker.js')).wpsPicker;
       const record=await call('/wps-projects/'+next);
       if(epoch===revision&&record.id===next)showProject(record);
     }catch(e){

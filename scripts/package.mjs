@@ -8,6 +8,7 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyDwgVendor } from './vendor-dwg.mjs';
 import { mcpFiles, packagedMcp } from './install-mcp.mjs';
+import { bundledAdminAssets } from './admin-assets.mjs';
 import { APP_VERSION } from '../public/core/app-version.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -24,7 +25,7 @@ const skippedDirectories = new Set(['.git', '.svn', '.hg', '.cache', '.venv', '.
 const rootFiles = new Set(['remote-admin.cmd', '.dockerignore', '.gitattributes', '.gitignore', 'AGENTS.md', 'compose.https.yaml', 'compose.yaml',
   'Dockerfile', 'LICENSE', 'package-lock.json', 'package.json', 'README.md', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd','start.bat', 'stop.bat', 'start-lan.bat', 'setup-lan-client.bat', 'start.sh', 'THIRD_PARTY_NOTICES.md']);
 const sourceDirectories = new Set(['docs', 'examples', 'public', 'scripts', 'server', 'tests', 'third-party']);
-const runtimeScripts = new Set(['scripts/remote-admin.mjs','scripts/app-update.mjs','scripts/remote-admin.ps1',
+const runtimeScripts = new Set(['scripts/admin-assets.mjs','scripts/remote-admin.mjs','scripts/app-update.mjs','scripts/remote-admin.ps1',
   'scripts/admin/maintenance.js','scripts/server-admin.mjs','scripts/wps-admin.mjs','scripts/wps-admin.ps1','scripts/admin/management.js',
   'scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
   'scripts/lan-access.mjs','scripts/repair-lan.mjs','scripts/LanCertificateProbe.cs','scripts/connect-browser.ps1','scripts/allow-lan.ps1',
@@ -99,7 +100,7 @@ async function validateGpuToolchains() {
 
 async function validateRelease() {
   const required = [
-    'server/browser-sessions.js',
+    'server/browser-sessions.js','scripts/admin-assets.mjs',
     'public/computer-name.js','server/local-profile.js','server/device-profile.js','public/core/board-automation.js',
     'public/core/markdown-transfer.js','public/core/external-markdown.js','docs/MARKDOWN.md',
     'examples/smart-tasks.wenshu-smart-table.json','examples/views-demo.wenshu-sheet.json','docs/V1.20_GUIDE.md','docs/WPS_DBSHEET_SNAPSHOT.md','docs/V1.19_GUIDE.md','docs/V1.18_GUIDE.md','docs/V1.17_GUIDE.md','docs/V1.16_GUIDE.md',
@@ -286,7 +287,14 @@ async function validateRelease() {
   for (const name of files) {
     if (name.startsWith('public/vendor/') && /\.map$/i.test(name)) throw new Error(`发行包不应包含 sourcemap：${name}`);
   }
-  const releaseFiles = await Promise.all(files.map(async name => ({ path: name, bytes: (await stat(join(root, name))).size, sha256: await hash(join(root, name)) })));
+  const bundled = profile==='source' ? {} : await bundledAdminAssets();
+  // Hash the exact bytes that go into the ZIP. Do not emit template entries
+  // alongside generated files, even when the fallback ZIP writer is used.
+  const releaseFiles = await Promise.all(files.map(async name => {
+    if (Object.hasOwn(bundled,name)) return {path:name,bytes:Buffer.byteLength(bundled[name]),
+      sha256:createHash('sha256').update(bundled[name]).digest('hex')};
+    return {path:name,bytes:(await stat(join(root,name))).size,sha256:await hash(join(root,name))};
+  }));
   const manifest = {
     name: prefix, profile, version: metadata.version, node: '>=22',
     three:vendor.three.version, maya:vendor.maya.version, mermaid: vendor.mermaid.version, ws: ws.version,
@@ -294,7 +302,7 @@ async function validateRelease() {
     note: 'Project data, local certificate stores, deployment certificate files and development scratch files are excluded. Hashes exclude this manifest and the optional generated data README.',
     files: releaseFiles,
   };
-  return { files, manifest };
+  return { files, manifest, bundled };
 }
 
 const pythonSource = String.raw`
@@ -371,7 +379,7 @@ async function main() {
     }
   }
   if (extname(output).toLowerCase() !== '.zip') throw new Error('输出文件必须以 .zip 结尾。');
-  const { files, manifest } = await validateRelease();
+  const { files, manifest, bundled } = await validateRelease();
   const bytes = manifest.files.reduce((sum, file) => sum + file.bytes, 0);
   console.log(`发行校验通过：${files.length} 个源文件/运行文件，${(bytes / 1024 / 1024).toFixed(2)} MiB。`);
   console.log(`Mermaid ${manifest.mermaid} / ws ${manifest.ws} / Node.js ${manifest.node}。发行包排除现有数据和部署证书。`);
@@ -379,14 +387,14 @@ async function main() {
   await mkdir(dirname(output), { recursive: true });
   const temporaryOutput = `${output}.tmp-${process.pid}.zip`;
   try {
-    const generated = { 'RELEASE_MANIFEST.json': JSON.stringify(manifest, null, 2) + '\n' };
+    const generated = { ...bundled, 'RELEASE_MANIFEST.json': JSON.stringify(manifest, null, 2) + '\n' };
     if (profile === 'runtime' && process.env.LUOJIAN_SIGNING_PUBLIC) {
       const publicKey = process.env.LUOJIAN_SIGNING_PUBLIC;
       if (!/^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$/.test(publicKey)) throw Error('发布公钥无效');
       generated['UPDATE_PUBLIC_KEY'] = publicKey + '\n';
     }
     if (profile !== 'source') generated['data/README.md'] = dataReadme;
-    await createArchive(files, generated, temporaryOutput);
+    await createArchive(files.filter(name=>!Object.hasOwn(bundled,name)), generated, temporaryOutput);
     await rename(temporaryOutput, output);
     console.log(`已生成：${output}`);
     console.log(`大小：${((await stat(output)).size / 1024 / 1024).toFixed(2)} MiB`);

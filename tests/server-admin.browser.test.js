@@ -112,6 +112,9 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   if(remote){
     await send('Security.enable');await send('Security.setIgnoreCertificateErrors',{ignore:true});
   }
+  // The still-running pre-upgrade controller has no working picker routes.
+  await send('Network.enable');
+  await send('Network.setBlockedURLs',{urls:['*/wps-access-picker.js','*/wps-access-picker.css']});
   await send('Page.navigate',{url:entry});
   await wait("document.querySelector('#clients')?.textContent==='38'&&location.hash===''");
   assert.equal(await evaluate("document.querySelector('#url').textContent"),'https://sdc.project.docment');
@@ -270,6 +273,8 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   directoryFailures.set('groups','用户组未授权');
   await tab('permissions');
   await wait('document.querySelector("[data-wps-configure]")');
+  assert.equal(await evaluate("getComputedStyle(byId('acl-picker').querySelector('.wps-picker')).containerType"),'inline-size');
+  assert.equal(await evaluate("performance.getEntriesByType('resource').some(item=>item.name.includes('wps-access-picker.'))"),false);
   assert.match(await evaluate('byId("acl-picker").innerText'),/部门读取失败 · 缺少部门权限[\s\S]*人员读取失败 · 企业 ID 不符/);
   await click('[data-wps-directory=groups]');
   await wait('byId("acl-picker").innerText.includes("用户组读取失败 · 用户组未授权")');

@@ -12,6 +12,7 @@ import {DEFAULT_LAN_DOMAIN,validateLanDomain,isLanIPv4} from '../server/lan-doma
 import {diagnoseLan,deploymentKit,serviceAdapters} from './lan-access.mjs';
 import {WpsAdminError,validateWpsSettings,validateDirectoryCheck,readWpsSettings,saveWpsSettings} from './wps-admin.mjs';
 
+import {readAdminAsset} from './admin-assets.mjs';
 import {createUpdater,maxUpload} from './app-update.mjs';
 
 const run=promisify(execFile);
@@ -166,7 +167,10 @@ export async function control(action,settings) {
 export async function serveConsoleAsset(req,res){
   if(req.method!=='GET'||!adminAssets.has(req.url))return false;
   const [file,mime]=adminAssets.get(req.url);
-  const bytes=await readFile(new URL((file.startsWith('wps-access-picker.')?'../public/permissions/':'./admin/')+file,import.meta.url));
+  // Keep legacy URLs available to tabs opened before the update.
+  const bytes=file.startsWith('wps-access-picker.')
+    ?await readFile(new URL('../public/permissions/'+file,import.meta.url))
+    :await readAdminAsset(file);
   res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'});
   res.end(bytes);
   return true;

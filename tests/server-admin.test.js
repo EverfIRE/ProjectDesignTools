@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {bundledAdminAssets} from '../scripts/admin-assets.mjs';
 import {createAdmin,validateSettings} from '../scripts/server-admin.mjs';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
@@ -17,7 +18,18 @@ test('management requires a local authenticated request, checks revisions and se
   const origin='http://127.0.0.1:'+server.address().port;
   const headers={Authorization:'Bearer '+key,Origin:origin,'Content-Type':'application/json'};
   const post=(body,extra={})=>fetch(origin+'/control',{method:'POST',headers:{...headers,...extra},body:JSON.stringify(body)});
-  assert.equal((await fetch(origin+'/')).status,200);
+  const index=await fetch(origin+'/');
+  assert.equal(index.status,200);
+  assert.doesNotMatch(await index.text(),/wps-access-picker\.(?:css|js)/);
+  const bundled=await bundledAdminAssets();
+  assert.match(bundled['scripts/admin/management.js'],/const wpsPicker=/);
+  assert.doesNotMatch(bundled['scripts/admin/management.js'],/import\s*\(|@include|export const wpsPicker/);
+  assert.match(bundled['scripts/admin/admin.css'],/\.wps-picker \{/);
+  for(const file of ['management.js','admin.css']){
+    const response=await fetch(origin+'/'+file);
+    assert.equal(response.status,200);
+    assert.equal(await response.text(),bundled['scripts/admin/'+file]);
+  }
   assert.equal((await fetch(origin+'/status')).status,401);
   assert.equal((await fetch(origin+'/status',{headers:{...headers,Origin:'https://example.org'}})).status,403);
   assert.equal((await fetch(origin+'/service.json',{headers})).status,404);
