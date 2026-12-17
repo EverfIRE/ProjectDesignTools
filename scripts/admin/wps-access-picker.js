@@ -7,7 +7,7 @@ function icon(id){
 }
 const identity = (type, companyId, id) => JSON.stringify([type, companyId, id]);
 const userGrant = ({ companyId, userId, role }) => ({ companyId, userId, role });
-const groupGrant = ({ companyId, groupId, role }) => ({ companyId, groupId, role });
+const groupGrant = ({ companyId, groupId, role, kind }) => ({ companyId, groupId, role, ...(kind ? {kind} : {}) });
 const kinds = { departments:'部门', users:'人员', groups:'用户组', groupUsers:'组内成员' };
 const limit = { user:200, group:50 };
 
@@ -27,14 +27,15 @@ function wpsAccessPickerFields(access) {
       <div class="wps-picker-location" hidden><button type="button" data-wps-access-back>${icon('chevron', 14)}返回</button><strong></strong></div>
       <div class="wps-picker-options" data-wps-directory-list aria-label="通讯录" role="group"></div>
     </div>
-    <div class="wps-picker-heading"><strong>个人与用户组权限</strong><span data-wps-access-count aria-live="polite"></span></div>
-    <div class="wps-picker-note" data-wps-group-note>个人权限覆盖所有用户组。选「可阅读」可限制组内编辑者，选「禁止访问」可阻止通过任何组加入。移除个人设置后，按所属用户组中的最高权限访问。</div>
+    <div class="wps-picker-heading"><strong>访问权限</strong><span data-wps-access-count aria-live="polite"></span></div>
+    <div class="wps-picker-note" data-wps-group-note>部门授权包含下级部门。个人设置优先，可单独禁止访问。未设置个人权限时，按所属部门和用户组的最高权限访问。</div>
     <div class="wps-picker-selected" data-wps-access-list role="group" aria-label="访问名单"></div>
     <div class="wps-picker-status" role="status" data-wps-access-status></div>
   </section>`;
 }
 
 function badge(person) {
+  if (person.type === 'department') return '<span class="wps-picker-avatar">' + icon('folder') + '</span>';
   if (person.type === 'group') return `<span class="wps-picker-avatar">${icon('users', 16)}</span>`;
   return `<span class="wps-picker-avatar" aria-hidden="true">${esc(Array.from(person.name || '人')[0])}</span>`;
 }
@@ -52,9 +53,10 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
   directory.set(ownerKey,owner);
   for (const person of access.wpsMembers || []) grants.set(userKey(person), { ...userGrant(person), type:'user' });
   for (const group of access.wpsGroups || []) {
-    const key = identity('group', group.companyId, group.groupId);
+    const type = group.kind || 'group';
+    const key = identity(type, group.companyId, group.groupId);
     directory.set(key, group);
-    grants.set(key, { ...groupGrant(group), type:'group' });
+    grants.set(key, { ...groupGrant(group), type });
   }
   find('[data-wps-owner]').textContent = '所有者 · ' + (owner.name || owner.userId);
 
@@ -64,10 +66,11 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
   const grantRows = () => Array.from(grants.values());
   function serialize() {
     const users = grantRows().filter(item => item.type === 'user').map(userGrant);
-    const groups = grantRows().filter(item => item.type === 'group').map(groupGrant);
+    const groups = grantRows().filter(item => item.type !== 'user').map(groupGrant);
+    const departments = groups.filter(group => group.kind === 'department').length;
     find('[name=wpsMembers]').value = JSON.stringify(users);
     find('[name=wpsGroups]').value = JSON.stringify(groups);
-    find('[data-wps-access-count]').textContent = `${users.length} 人 · ${groups.length} 个组`;
+    find('[data-wps-access-count]').textContent = users.length+' 人 · '+departments+' 个部门 · '+(groups.length-departments)+' 个用户组';
     const denied=users.filter(person=>person.role==='deny').length;
     if(denied)find('[data-wps-access-count]').textContent += ' · 已禁止 '+denied+' 人';
     selected.classList.toggle('wps-has-groups',groups.length>0);
@@ -110,6 +113,11 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
       const label = name || item.userId || item.groupId;
       const row = selected.children[index++];
       row.querySelector('.wps-picker-person').innerHTML = personLabel(item, key, repeated.has(name));
+      if(item.type==='department'){
+        const scope=document.createElement('small');
+        scope.textContent='部门 · 含下级部门';
+        row.querySelector('.wps-picker-label').append(scope);
+      }
       if(item.type==='user'){
         const note=document.createElement('small');
         note.className='wps-personal-priority';
@@ -118,18 +126,23 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
       }
       row.querySelector('select').setAttribute('aria-label', label + '的访问权限');
       const remove=row.querySelector('button');
-      remove.title=item.type==='user'?'移除个人设置，恢复按用户组授权':'移除用户组授权';
+      remove.title=item.type==='user'?'移除个人设置，恢复按部门和用户组授权':item.type==='department'?'移除部门授权':'移除用户组授权';
       remove.setAttribute('aria-label', label+' · '+remove.title);
     }
   }
   function option(item, index, repeatedNames) {
-    if (item.type === 'department') {
-      return `<button type="button" class="wps-picker-folder" data-wps-department="${index}">
-        ${icon('folder', 16)}<span title="${esc(item.name)}">${esc(item.name)}</span>${icon('chevron', 14)}
-      </button>`;
-    }
     const { name, key, type } = item;
     const added = grants.has(key), owner = key === ownerKey;
+    if (type === 'department') {
+      const label = added ? '已添加' : '添加部门';
+      return `<div class="wps-picker-row" data-wps-access-row="department">
+        <button type="button" class="wps-picker-folder" data-wps-department="${index}" aria-label="展开 ${esc(name)}">
+          ${icon('folder')}<span title="${esc(name)}">${esc(name)}</span>${icon('chevron')}
+        </button>
+        <button type="button" class="wps-picker-add" data-wps-add-department="${index}"
+          aria-label="${label} ${esc(name)}（含下级部门）" title="含下级部门"${added ? ' disabled' : ''}>${label}</button>
+      </div>`;
+    }
     const count = Number.isSafeInteger(item.memberCount) ? ` ${item.memberCount} 人` : '';
     const preview = type === 'group' && item.handle ? `<button type="button" data-wps-group-users="${index}" aria-label="查看${esc(name)}的成员${count}">成员${count}${icon('chevron', 13)}</button>` : '';
     const action = owner ? '所有者' : added ? '已添加' : '添加';
@@ -185,7 +198,7 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
         seen.add(key);
         const entry = { ...item, companyId, type, key };
         page.items.push(entry);
-        if (type !== 'department') directory.set(key, entry);
+        directory.set(key, entry);
       }
       page.next = data.nextCursor;
     } catch (error) {
@@ -228,16 +241,17 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
     if (remove) {
       const personal=grants.get(item.key)?.type==='user';
       grants.delete(item.key);
-      if(personal&&grantRows().some(grant=>grant.type==='group'))
-        status.textContent='保存后此人将按所属用户组的最高权限访问。如需阻止访问，请重新添加此人并选择「禁止访问」。';
+      if(personal&&grantRows().some(grant=>grant.type!=='user'))
+        status.textContent='保存后此人将按所属部门和用户组的最高权限访问。如需阻止访问，请重新添加此人并选择「禁止访问」。';
     }
     else {
       if (item.key === ownerKey || grants.has(item.key)) return;
-      if (grantRows().filter(entry => entry.type === item.type).length >= limit[item.type]) {
-        status.textContent = item.type === 'group' ? '最多可添加 50 个用户组。' : '最多可添加 200 位成员。';
+      const personal = item.type === 'user';
+      if (grantRows().filter(entry => (entry.type === 'user') === personal).length >= (personal ? limit.user : limit.group)) {
+        status.textContent = personal ? '最多可添加 200 位成员。' : '部门和用户组合计最多添加 50 个。';
         return;
       }
-      const id = item.type === 'group' ? { groupId:item.id } : { userId:item.id };
+      const id = personal ? { userId:item.id } : { groupId:item.id, ...(item.type==='department'?{kind:'department'}:{}) };
       grants.set(item.key, { type:item.type, companyId:item.companyId, ...id, role:'reader' });
     }
     serialize();
@@ -276,7 +290,7 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
       find('[data-wps-access-back]').focus({ preventScroll:true });
       return;
     }
-    const index = data.wpsRemoveUser ?? data.wpsRemoveGroup;
+    const index = data.wpsRemoveUser ?? data.wpsRemoveGroup ?? data.wpsRemoveDepartment;
     if (index !== undefined) {
       const key = Array.from(grants.keys())[index];
       edit({ key }, true);
@@ -285,13 +299,13 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
       (targets[Math.min(Number(index), targets.length - 1)] || search).focus({ preventScroll:true });
       return;
     }
-    const addedIndex = Number(data.wpsAddUser ?? data.wpsAddGroup);
+    const addedIndex = Number(data.wpsAddUser ?? data.wpsAddGroup ?? data.wpsAddDepartment);
     const item = rows[addedIndex];
     if (!item) return;
     edit(item, false);
     if (event.detail) return;
     const targets = Array.from(list.querySelectorAll('.wps-picker-add:not(:disabled)'));
-    const next = targets.find(target => Number(target.dataset.wpsAddUser ?? target.dataset.wpsAddGroup) > addedIndex);
+    const next = targets.find(target => Number(target.dataset.wpsAddUser ?? target.dataset.wpsAddGroup ?? target.dataset.wpsAddDepartment) > addedIndex);
     (next || search).focus({ preventScroll:true });
   }
   function change(event) {

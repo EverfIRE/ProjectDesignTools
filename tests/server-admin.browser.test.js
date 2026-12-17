@@ -42,7 +42,7 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
       if(body){
         permissions=body;
         policy={...policy,accessRevision:policy.accessRevision+1,access:{...policy.access,wpsMembers:body.wpsMembers,
-          wpsGroups:body.wpsGroups.map(g=>({...g,name:'策划团队'})),wpsMemberNames:[{companyId:'enterprise',userId:'first',name:'林晓'}]}};
+          wpsGroups:body.wpsGroups.map(g=>({...g,name:g.kind==='department'?'研发部':'策划团队'})),wpsMemberNames:[{companyId:'enterprise',userId:'first',name:'林晓'}]}};
       }
       return policy;
     }
@@ -282,11 +282,16 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await wait('document.querySelector("[data-wps-group-users]")&&!document.querySelector("[data-wps-configure]")');
   await click('[data-wps-directory=users]');
   await wait('document.querySelector("[data-wps-department]")');
+  await click('[data-wps-add-department]');
+  assert.equal(await evaluate("document.querySelector('[data-wps-add-department]').disabled"),true);
+  assert.equal(await evaluate("document.querySelector('[data-wps-access-list] select').value"),'reader');
+  assert.match(await evaluate('byId("acl-picker").innerText'),/部门 · 含下级部门/);
+  await screenshot('wps-department');
   await click('[data-wps-department]');
   await wait('document.querySelectorAll("[data-wps-add-user]").length===2');
   assert.match(await evaluate('byId("acl-picker").innerText'),/enterprise \/ first/);
   await click('[data-wps-add-user]');
-  await evaluate(`{const field=document.querySelector('[data-wps-access-role]');field.value='editor';field.dispatchEvent(new Event('change',{bubbles:true}));}`);
+  await evaluate(`{const field=document.querySelector('[data-wps-access-row=user] [data-wps-access-role]');field.value='editor';field.dispatchEvent(new Event('change',{bubbles:true}));}`);
   await click('[data-wps-directory=groups]');
   await wait('document.querySelector("[data-wps-group-users]")');
   await click('[data-wps-group-users]');
@@ -300,8 +305,9 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await click('#continue');
   await wait('byId("acl-status").textContent.includes("已保存权限")');
   assert.deepEqual(permissions,{expectedAccessRevision:4,wpsMembers:[{companyId:'enterprise',userId:'first',role:'editor'}],
-    wpsGroups:[{companyId:'enterprise',groupId:'team',role:'reader'}]});
-  assert.equal(await evaluate('document.querySelectorAll("[data-wps-access-list] select").length'),2);
+    wpsGroups:[{companyId:'enterprise',groupId:'rd',kind:'department',role:'reader'},
+      {companyId:'enterprise',groupId:'team',role:'reader'}]});
+  assert.equal(await evaluate('document.querySelectorAll("[data-wps-access-list] select").length'),3);
   await chooseTheme('dark');
   await screenshot('wps-access-dark');
   const selectGrant=(type,role)=>evaluate(`{
@@ -310,6 +316,8 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   }`);
   assert.match(await evaluate('byId("acl-picker").innerText'),/个人设置覆盖组权限/);
   assert.equal(await evaluate(`!!document.querySelector('[data-wps-access-row=group] option[value=deny]')`),false);
+  assert.equal(await evaluate("!!document.querySelector('[data-wps-access-row=department] option[value=deny]')"),false);
+  await selectGrant('department','editor');
   await selectGrant('group','editor');
   await selectGrant('user','deny');
   assert.match(await evaluate('byId("acl-picker").innerText'),/已禁止 1 人/);
@@ -318,10 +326,14 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await click('#continue');
   await wait('byId("acl-status").textContent.includes("已保存权限")');
   assert.deepEqual(permissions,{expectedAccessRevision:5,wpsMembers:[{companyId:'enterprise',userId:'first',role:'deny'}],
-    wpsGroups:[{companyId:'enterprise',groupId:'team',role:'editor'}]});
+    wpsGroups:[{companyId:'enterprise',groupId:'rd',kind:'department',role:'editor'},
+      {companyId:'enterprise',groupId:'team',role:'editor'}]});
+  await wait("document.querySelector('[data-wps-add-department]')?.disabled");
+  await click('[data-wps-remove-department]');
+  assert.equal(await evaluate("document.querySelector('[data-wps-add-department]').disabled"),false);
   assert.equal(await evaluate(`document.querySelector('[data-wps-access-row=user] select').value`),'deny');
   await click('[data-wps-remove-user]');
-  assert.match(await evaluate('byId("acl-picker").innerText'),/按所属用户组的最高权限访问/);
+  assert.match(await evaluate('byId("acl-picker").innerText'),/按所属部门和用户组的最高权限访问/);
   await click('#acl-refresh');
   await wait('byId("confirm").open');
   await click('#continue');

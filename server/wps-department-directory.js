@@ -275,9 +275,9 @@ function createDirectoryClient({ appId, appSecret, fetchImpl, timeoutMs, now = D
 
 // Resolve only explicit organisation grants. Never infer an enterprise root from
 // an empty list, a personal grant or an inaccessible department.
-async function readAuthorizedRoots(client, signal) {
-  const get = (path, body) => client.signedRequest(path, signal, { body, forbidden:accessForbidden });
-  const grants = directoryData(await get('/v7/contacts/permissions_scope?scopes=org'), 3);
+async function authorizedDepartmentIds(client, signal) {
+  const grants = directoryData(await client.signedRequest('/v7/contacts/permissions_scope?scopes=org', signal,
+    { forbidden:accessForbidden }), 3);
   const ids = new Set();
   let individual = false;
   for (const grant of grants.items) {
@@ -294,14 +294,31 @@ async function readAuthorizedRoots(client, signal) {
     ? 'WPS 仅返回个人授权，没有部门入口。请在通讯录数据权限中选择部门。'
     : 'WPS 未返回可用的授权部门。请核对数据权限，若已授权整个企业可改用企业根部门 ID。', true);
   if (ids.size > 300) throw unavailable();
+  return ids;
+}
+
+async function departmentBatch(client, batch, signal, { optional=false } = {}) {
+  const result = await client.signedRequest('/v7/depts/batch_read', signal,
+    { body:JSON.stringify({ dept_ids:batch }), optional, forbidden:optional ? undefined : accessForbidden });
+  // A hidden branch must not invalidate independently verified departments.
+  if (optional && result === null) return [];
+  const { items } = directoryData(result, batch.length);
+  const seen = new Set();
+  for (const item of items) {
+    if (!batch.includes(item?.id) || seen.has(item.id)) throw unavailable();
+    seen.add(item.id);
+  }
+  return items;
+}
+
+async function readAuthorizedRoots(client, signal) {
+  const ids = await authorizedDepartmentIds(client, signal);
   const roots = new Map(), ordered = [...ids].sort();
   for (let i = 0; i < ordered.length; i += 50) {
     const batch = ordered.slice(i, i + 50);
-    const result = await get('/v7/depts/batch_read', JSON.stringify({ dept_ids:batch }));
-    const { items } = directoryData(result, batch.length);
-    for (const item of items) {
+    for (const item of await departmentBatch(client, batch, signal)) {
       const { id, name } = parseDepartment(item);
-      if (!batch.includes(id) || roots.has(id) || !client.safeField(name)) throw unavailable();
+      if (!client.safeField(name)) throw unavailable();
       roots.set(id, { id, name:name.trim() });
     }
   }
@@ -564,6 +581,52 @@ export function createWpsDepartmentDirectory({
     }
   }
 
+  // Follow provider IDs, never names or abs_path. Accept a chain only after it
+  // reaches a current directory root, even if an older grant references it.
+  async function departmentMemberships({ identity, signal } = {}) {
+    if (!belongsToEnterprise(identity) || !pathId(identity.userId) || identity.userId === '0') throw accessForbidden();
+    return bounded(async requestSignal => {
+      const path = '/v7/users/' + encodeURIComponent(identity.userId) + '/depts';
+      const data = directoryData(await signedRequest(path, requestSignal, { forbidden:accessForbidden }), pageSize * maxPages);
+      if (data.next_page_token) throw unavailable();
+      if (!data.items.length) return new Set();
+      const roots = automatic ? await authorizedDepartmentIds(client, requestSignal) : new Set([rootDepartmentId]);
+      const parents = new Map(), pending = new Set();
+      function record(item) {
+        const { id, parent_id:parent } = item ?? {};
+        if (!pathId(id) || id === '0' || id === authorizedRoots || parents.has(id) ||
+            (item.company_id !== undefined && item.company_id !== companyId)) throw unavailable();
+        parents.set(id, parent);
+        pending.delete(id);
+        if (roots.has(id) || parent === '0' || parent === undefined) return;
+        if (!pathId(parent) || parent === authorizedRoots) throw unavailable();
+        if (!roots.has(parent) && !parents.has(parent)) pending.add(parent);
+      }
+      for (const item of data.items) record(item);
+      // Batch shared ancestors and bound work even on malformed or cyclic trees.
+      for (let count = 0; pending.size; count++) {
+        if (count >= 32) throw unavailable();
+        const batch = [...pending].slice(0, 50);
+        for (const id of batch) pending.delete(id);
+        for (const item of await departmentBatch(client, batch, requestSignal, { optional:true })) record(item);
+      }
+      const verified = new Set();
+      for (const item of data.items) {
+        const chain = new Set();
+        let id = item.id;
+        while (parents.has(id) && !roots.has(id)) {
+          if (chain.has(id)) throw unavailable();
+          chain.add(id);
+          id = parents.get(id);
+        }
+        if (!roots.has(id)) continue;
+        verified.add(id);
+        for (const ancestor of chain) verified.add(ancestor);
+      }
+      return verified;
+    }, timeoutMs, signal);
+  }
+
   // Raw WPS IDs are only for the owner's access editor and server-side membership checks.
   // The route binds each parent and cursor to the requesting project session.
   async function listAccessDirectory({ identity, kind, parentId, cursor, signal } = {}) {
@@ -712,5 +775,5 @@ export function createWpsDepartmentDirectory({
     }
   }
 
-  return Object.freeze({ listDepartments, listContacts, listAccessDirectory, listPartners, listPartnerDepartments, listPartnerContacts, readPersonInfo });
+  return Object.freeze({ listDepartments, listContacts, departmentMemberships, listAccessDirectory, listPartners, listPartnerDepartments, listPartnerContacts, readPersonInfo });
 }

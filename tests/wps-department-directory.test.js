@@ -669,3 +669,78 @@ test('authorized departments use bounded batches, opaque paging and reject arbit
   assert.equal(new Set([...first.items,...last.items].map(item=>item.id)).size, 51);
   await assert.rejects(get('fake'), {code:'WPS_DIRECTORY_CURSOR_INVALID'});
 });
+
+test('department membership follows current WPS parent IDs up to authorized roots, never names or invisible branches', async () => {
+  const calls=[];
+  const directory=provider(async (address,init)=>{
+    const {pathname}=new URL(address);
+    calls.push(pathname);
+    if(pathname==='/oauth2/token')return token();
+    if(pathname==='/v7/contacts/permissions_scope')return page([{scope:'org',permission_type:'visit',dept_ids:['A','B']}]);
+    if(pathname==='/v7/users/AU_actor/depts')return page([
+      {id:'child',parent_id:'middle'}, {id:'B',parent_id:'enterprise'},
+      {id:'other',parent_id:'outside',abs_path:'/A/middle',name:'child'},
+    ]);
+    if(pathname==='/v7/depts/batch_read'){
+      assert.deepEqual(JSON.parse(init.body).dept_ids.sort(),['middle','outside']);
+      return page([{id:'middle',parent_id:'A'}]);
+    }
+    throw Error('unexpected '+pathname);
+  },{rootDepartmentId:'@wps:org'});
+  assert.deepEqual(await directory.departmentMemberships({identity}),new Set(['A','B','middle','child']));
+  assert.equal(calls.length,4);
+  for(const extra of [{userId:'../other'},{companyId:'foreign'},{appId:'other'}]){
+    await assert.rejects(directory.departmentMemberships({identity:{...identity,...extra}}),{code:'WPS_DIRECTORY_FORBIDDEN'});
+  }
+  assert.equal(calls.length,4);
+});
+
+test('an invisible ancestor cannot grant a role or mask a separate verified department',async()=>{
+  const directory=provider(async address=>{
+    if(address.endsWith('/oauth2/token'))return token();
+    if(address.endsWith('/depts'))return page([{id:'direct',parent_id:rootDepartmentId},{id:'external',parent_id:'hidden'}]);
+    return Response.json({code:403000001},{status:403});
+  });
+  assert.deepEqual(await directory.departmentMemberships({identity}),new Set([rootDepartmentId,'direct']));
+});
+
+test('department verification rejects cycles, unsolicited ancestors and foreign membership',async()=>{
+  for(const item of [{id:'other',parent_id:rootDepartmentId},{id:'middle',parent_id:'child'},
+    {id:'middle',parent_id:rootDepartmentId,company_id:'other'}]){
+    const directory=provider(async address=>{
+      if(address.endsWith('/oauth2/token'))return token();
+      if(address.endsWith('/depts'))return page([{id:'child',parent_id:'middle'}]);
+      return page([item]);
+    });
+    await assert.rejects(directory.departmentMemberships({identity}),{code:'WPS_DIRECTORY_UNAVAILABLE'});
+  }
+});
+
+test('department checks renew independently from groups and revoke access on unverified membership', async () => {
+  let now=0, checks=0, member=true;
+  const provider={
+    listAccessDirectory:async()=>({items:[{id:'same',name:'同名用户组'}]}),
+    departmentMemberships:async()=>{
+      checks++;
+      if(!member)throw Error('private');
+      return new Set(['same']);
+    },
+  };
+  const access=createWpsProjectDirectory({provider,now:()=>now});
+  const group={companyId,groupId:'same',role:'reader'},dept={...group,kind:'department',role:'editor'};
+  const policy={appId,owner:contactIdentity,members:[],groups:[group,dept]};
+  await access.prepare({...policy,groups:[group]},identity);
+  assert.equal(access.role(policy,identity),'reader');
+  await Promise.all([access.prepare(policy,identity),access.prepare(policy,identity)]);
+  assert.equal(checks,1);
+  assert.equal(access.role(policy,identity),'editor');
+  member=false;
+  now+=30000;
+  await access.prepare(policy,identity,{renew:true});
+  assert.equal(access.role(policy,identity),'reader');
+  const departmentOnly={...policy,groups:[dept]};
+  assert.equal(access.role(departmentOnly,identity),null);
+  await assert.rejects(access.prepare(departmentOnly,identity),{code:'WPS_DIRECTORY_UNAVAILABLE'});
+  now+=61000;
+  assert.equal(access.role(policy,identity),null);
+});

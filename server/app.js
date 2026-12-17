@@ -460,7 +460,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const principal=wps.current(request);
       const owner={companyId:principal.identity.companyId,userId:principal.identity.userId};
       if([input.wpsMembers,input.wpsGroups].some(list=>list!==undefined&&(!Array.isArray(list)||list.length)))
-        throw new RequestError(403,'WPS_ADMIN_REQUIRED','WPS 人员和用户组权限只能在服务端管理页配置。');
+        throw new RequestError(403,'WPS_ADMIN_REQUIRED','WPS 人员、部门和用户组权限只能在服务端管理页配置。');
       // Only an in-process policy provider can provision a preexisting roster.
       // The deployed service always starts a new WPS project with its owner alone.
       const members=initialWpsMembers?.({...owner})??[];
@@ -535,7 +535,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     for (const key of Object.keys(input)) if (!['expectedRevision', 'accessMode', 'password', 'readerPassword','wpsMembers','wpsGroups','discoverable'].includes(key)) throw new RequestError(400, 'INVALID_INPUT', `不支持的参数：${key}`);
     rate(`access:${session.clientId}`, 20);
     const room = getRoom(session.projectId);
-    if(accessMode(room.record)==='wps')throw new RequestError(403,'WPS_ADMIN_REQUIRED','WPS 人员和用户组权限只能在服务端管理页配置。');
+    if(accessMode(room.record)==='wps')throw new RequestError(403,'WPS_ADMIN_REQUIRED','WPS 人员、部门和用户组权限只能在服务端管理页配置。');
     const authorize=()=>requirePolicyManager(sessionFor(session.token,session.projectId,session.clientId));
     return saveAccess(room,authorize,previous=>{
       if (previous.project.revision !== input.expectedRevision) {
@@ -3386,7 +3386,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     sessions.delete(session.token);
     const socket=room.clients.get(session.clientId);
     if(socket?.session===session){
-      errorMessage(socket,new RequestError(401,'AUTH_REQUIRED','WPS 用户组权限已改变或无法确认，请重新加入。'));
+      errorMessage(socket,new RequestError(401,'AUTH_REQUIRED','WPS 部门或用户组权限已改变或无法确认，请重新加入。'));
       socket.close(4001,'Group authorization changed');
     }
     for(const [ticket,entry] of exportTickets)if(entry.sessionToken===session.token){

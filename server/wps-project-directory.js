@@ -63,7 +63,8 @@ export function createWpsProjectDirectory({provider,signal,now=Date.now,RequestE
       const item={id,name,companyId,...(avatar?{avatarUrl:avatar}:{})};
       if(kind==='departments'||kind==='groups')item.handle=remember(session,{kind,id});
       if(kind==='groups'&&Number.isSafeInteger(memberCount)&&memberCount>=0)item.memberCount=memberCount;
-      if(kind!=='departments')labels.set(key(session,kind==='groups'?'group':'user',id),{name,expiresAt:now()+3600000});
+      const type=kind==='departments'?'department':kind==='groups'?'group':'user';
+      labels.set(key(session,type,id),{name,expiresAt:now()+3600000});
       return item;
     });
     const nextCursor=page.nextCursor&&remember(session,{kind:'cursor',source:kind,parent,cursor:page.nextCursor});
@@ -77,8 +78,8 @@ export function createWpsProjectDirectory({provider,signal,now=Date.now,RequestE
     };
     const prior=previous?.groups??[];
     const groups=requested===undefined?prior:normalizeWpsGroups(requested,owner).map(group=>{
-      const name=lookup('group',group.groupId)??prior.find(g=>g.groupId===group.groupId)?.name;
-      if(!name)throw Error('请在当前工程的 WPS 通讯录中重新选择用户组。');
+      const name=lookup(group.kind??'group',group.groupId)??prior.find(g=>g.kind===group.kind&&g.groupId===group.groupId)?.name;
+      if(!name)throw Error('请在当前工程的 WPS 通讯录中重新选择部门或用户组。');
       return {...group,name};
     });
     const memberNames=[];
@@ -94,37 +95,59 @@ export function createWpsProjectDirectory({provider,signal,now=Date.now,RequestE
 
   // Membership is scoped to the verified login object. No client-supplied
   // account, role, group list or saved snapshot is used as proof of access.
-  const memberships=new WeakMap();
+  const groups=new WeakMap(), departments=new WeakMap();
+  function verified(cache,identity){
+    const item=cache.get(identity);
+    return item?.expiresAt>now()?item.ids:undefined;
+  }
   function role(policy,identity){
-    const item=memberships.get(identity);
-    return wpsRole(policy,identity,item?.expiresAt>now()?item.ids:undefined);
+    return wpsRole(policy,identity,verified(groups,identity),verified(departments,identity));
+  }
+  async function readGroups(identity,requestSignal){
+    const ids=new Set(),seen=new Set();
+    let cursor;
+    do{
+      if(seen.has(cursor)||seen.size>=100)unavailable();
+      seen.add(cursor);
+      const page=await read(identity,'myGroups',undefined,cursor,requestSignal);
+      for(const item of page.items)ids.add(item.id);
+      cursor=page.nextCursor;
+    }while(cursor);
+    return ids;
+  }
+  async function readDepartments(identity,requestSignal){
+    if(!available||typeof provider.departmentMemberships!=='function')unavailable();
+    try{
+      const ids=await provider.departmentMemberships({identity,signal:requestSignal});
+      if(ids instanceof Set&&[...ids].every(id=>valid(id,128)))return ids;
+    }catch{}
+    unavailable();
+  }
+  async function refresh(cache,lookup,identity,renew){
+    let entry=cache.get(identity);
+    if(entry?.flight)return entry.flight;
+    if(entry?.expiresAt>now()&&(!renew||entry.checkedAt+20000>now()))return;
+    if(!entry){entry={};cache.set(identity,entry);}
+    const timeout=AbortSignal.timeout(15000);
+    const requestSignal=signal?AbortSignal.any([timeout,signal]):timeout;
+    entry.flight=lookup(identity,requestSignal).then(ids=>{
+      requestSignal.throwIfAborted();
+      entry.ids=ids;
+      entry.checkedAt=now();
+      entry.expiresAt=entry.checkedAt+60000;
+    }).catch(error=>{cache.delete(identity);throw error;}).finally(()=>{delete entry.flight;});
+    return entry.flight;
   }
   async function prepare(policy,identity,{renew=false}={}) {
     if(!identity||!policy.groups?.length||policy.appId!==identity.appId||
       identity.companyId!==policy.owner.companyId||wpsPersonalRole(policy,identity)!==undefined)return;
-    let entry=memberships.get(identity);
-    if(entry?.flight)return entry.flight;
-    if(entry?.expiresAt>now()&&(!renew||entry.checkedAt+20000>now()))return;
-    if(!entry){entry={};memberships.set(identity,entry);}
-    const readGroups=async()=>{
-      const ids=new Set(),seen=new Set();
-      let cursor;
-      const timeout=AbortSignal.timeout(15000);
-      const requestSignal=signal?AbortSignal.any([timeout,signal]):timeout;
-      do{
-        if(seen.has(cursor)||seen.size>=100)unavailable();
-        seen.add(cursor);
-        const page=await read(identity,'myGroups',undefined,cursor,requestSignal);
-        for(const item of page.items)ids.add(item.id);
-        cursor=page.nextCursor;
-      }while(cursor);
-      entry.ids=ids;
-      entry.checkedAt=now();
-      entry.expiresAt=entry.checkedAt+60000;
-    };
-    entry.flight=readGroups().catch(error=>{memberships.delete(identity);throw error;})
-      .finally(()=>{delete entry.flight;});
-    return entry.flight;
+    // Verify independently. A failed source cannot grant a role or invalidate a
+    // verified grant of the other type for this or another project.
+    const requests=[];
+    if(policy.groups.some(g=>g.kind!=='department'))requests.push(refresh(groups,readGroups,identity,renew));
+    if(policy.groups.some(g=>g.kind==='department'))requests.push(refresh(departments,readDepartments,identity,renew));
+    const failed=(await Promise.allSettled(requests)).find(item=>item.status==='rejected');
+    if(failed&&!role(policy,identity))throw failed.reason;
   }
   return {browse,selections,role,prepare};
 }

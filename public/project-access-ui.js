@@ -5,7 +5,7 @@ export function passwordRequired(access,role='editor'){
  return !(access?.mode==='wps'||access?.mode==='open'||access?.mode==='public-read'&&role==='reader');
 }
 export function accessSummary(access){
- if(access?.mode==='wps')return '登录 WPS 后按成员和用户组权限访问，权限由服务器管理员设置。';
+ if(access?.mode==='wps')return '登录 WPS 后按成员、部门和用户组权限访问，权限由服务器管理员设置。';
  if(access?.mode==='open')return '预览和编辑都无需密码。';
  if(access?.mode==='public-read')return '预览无需密码；编辑需要密码。';
  if(access?.mode==='protected')return '阅读和编辑均需密码。';

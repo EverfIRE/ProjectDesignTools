@@ -9,7 +9,7 @@ const element=(form,name)=>form?.elements?.namedItem?.(name)||form?.elements?.[n
 /** The same fields are used by creation, import, migration and existing settings. */
 export function projectAccessFields({accessMode,existingAccess=null,confirmPassword=false,allowLater=false}={}){
  const existing=existingAccess?normalizeProjectAccess(existingAccess):null;
- if(existing?.mode==='wps')return '<p class="hint-note" data-wps-managed>此工程已绑定 WPS。请联系服务器管理员，在服务端管理页面为成员和用户组设置访问权限。</p>';
+ if(existing?.mode==='wps')return '<p class="hint-note" data-wps-managed>此工程已绑定 WPS。请联系服务器管理员，在服务端管理页面为成员、部门和用户组设置访问权限。</p>';
  const mode=ACCESS_MODES.includes(accessMode)?accessMode:existing?.mode||'protected';
  const listed=!!existing&&existing.discoverable!==false;
  return `<label class="field" data-discovery><span>工程可见范围</span><select name="discoverable">
@@ -53,8 +53,8 @@ export function bindProjectAccessFields(form,{isServer=()=>true,existingAccess=n
   const description=form.querySelector?.('[data-access-description]');
   if(description)description.textContent=mode!=='wps'?accessSummary({mode}):later?.checked
     ?'先用编辑密码保护工程。创建后到「访问设置」绑定 WPS，成员权限由服务器管理员设置。'
-    :!existing?'创建后仅你可访问。成员和用户组权限由服务器管理员在服务端管理页面设置。'
-    :'绑定后，当前 WPS 账号成为所有者，原访问方式失效。成员和用户组权限由服务器管理员在服务端管理页面设置。';
+    :!existing?'创建后仅你可访问。成员、部门和用户组权限由服务器管理员在服务端管理页面设置。'
+    :'绑定后，当前 WPS 账号成为所有者，原访问方式失效。成员、部门和用户组权限由服务器管理员在服务端管理页面设置。';
   const save=existing&&form.querySelector?.('[type="submit"]');
   if(save)save.textContent=mode==='wps'&&existing.mode!=='wps'?'绑定 WPS':'保存访问设置';
   void identity.refresh();

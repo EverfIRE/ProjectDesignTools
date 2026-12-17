@@ -667,6 +667,53 @@ test('only local administration browses grants and directory handles are project
  assert.equal((await grant([grants[0],grants[0]])).status,400);
 });
 
+test('WPS department grants are dynamic, project-bound and overridden by individual rules',async t=>{
+ const {f,owner,options,calls,browse,join,grants,selectDirect,direct}=await accessDirectoryFixture(t);
+ const dept={companyId:'company',groupId:'dept',kind:'department',role:'editor'};
+ const employees=new Set(['direct','both','newHire']);
+ const checked=[];
+ options.wpsDepartmentDirectory.departmentMemberships=async({identity})=>{
+  checked.push(identity.userId);
+  return new Set(employees.has(identity.userId)?['dept']:[]);
+ };
+ const save=(members,groups)=>f.grants.update(f.app,owner.id,members,groups);
+ assert.equal((await save([],[dept])).status,400);
+ await browse('kind=departments');
+ await browse('kind=groups');
+ await selectDirect();
+ for(const invalid of [{kind:'group'},{groupId:'design'},{role:'deny'},{companyId:'foreign'},{name:'forged'}])
+  assert.equal((await save([],[{...dept,...invalid}])).status,400);
+ assert.equal((await save([],[dept,dept])).status,400);
+ assert.equal((await save([direct],[dept])).status,200);
+ await f.restart(options);
+ const saved=(await f.grants.request(f.app,'/'+owner.id)).data.access;
+ assert.deepEqual(saved.wpsGroups,[{...dept,name:'研发部'}]);
+ assert.deepEqual(saved.wpsMembers,[direct]);
+ assert.equal((await join('direct')).data.role,'reader');
+ assert.equal((await join('owner')).data.role,'editor');
+ assert.deepEqual(checked,[]);
+ assert.equal((await join('both')).data.role,'editor');
+ assert.equal((await join('outsider')).status,403);
+ assert.equal(calls.some(c=>c.kind==='myGroups'),false);
+ await browse('kind=groups');
+ assert.equal((await save([{...direct,role:'deny'}],[dept,grants[0]])).status,200);
+ assert.equal((await join('direct')).status,403);
+ assert.ok(!checked.includes('direct'));
+ assert.equal((await join('both')).data.role,'editor');
+ assert.equal((await join('designOnly')).data.role,'reader');
+ assert.equal((await save([],[dept])).status,200);
+ assert.equal((await join('direct')).data.role,'editor');
+ employees.delete('both');
+ assert.equal((await join('both')).status,403);
+ assert.equal((await join('newHire')).data.role,'editor');
+ options.wpsDepartmentDirectory.departmentMemberships=async()=>{throw Error('private provider detail');};
+ const failed=await join('newHire');
+ assert.equal(failed.status,503);
+ assert.doesNotMatch(JSON.stringify(failed.data),/private provider/);
+ assert.equal((await save([],[])).status,200);
+ assert.equal((await join('direct')).status,403);
+});
+
 test('WPS access grants survive restart, honor explicit roles and combine verified groups across pages',async t=>{
  const {f,owner,options,calls,browse,join,grant,grants}=await accessDirectoryFixture(t);
  const {base}=owner;

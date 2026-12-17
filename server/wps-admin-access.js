@@ -11,7 +11,9 @@ export function createWpsAdminAccess({rooms,getRoom,wps,accessDirectory,signal,R
   function summary({project,wpsAccess:policy}) {
     return {id:project.id,name:project.name,appId:policy.appId,companyId:policy.owner.companyId,
       memberCount:policy.members.filter(item=>item.role!=='deny').length,
-      deniedCount:policy.members.filter(item=>item.role==='deny').length,groupCount:policy.groups?.length??0};
+      deniedCount:policy.members.filter(item=>item.role==='deny').length,
+      groupCount:policy.groups?.filter(item=>item.kind!=='department').length??0,
+      departmentCount:policy.groups?.filter(item=>item.kind==='department').length??0};
   }
   function describe(record){
     const {wpsAccess:policy}=record;
@@ -60,7 +62,7 @@ export function createWpsAdminAccess({rooms,getRoom,wps,accessDirectory,signal,R
     const input=await bodyJSON(request,512*1024);
     if(!Number.isSafeInteger(input.expectedAccessRevision)||!Array.isArray(input.wpsMembers)||!Array.isArray(input.wpsGroups)||
        Object.keys(input).some(k=>!['expectedAccessRevision','wpsMembers','wpsGroups'].includes(k)))
-      fail(400,'INVALID_INPUT','请提交完整的人员、用户组和权限版本。');
+      fail(400,'INVALID_INPUT','请提交完整的人员、部门、用户组和权限版本。');
     if(input.expectedAccessRevision!==revision)fail(409,'ACCESS_CHANGED','项目权限已变化，请重新读取名单。');
     const result=await saveAccess(room,authorize,previous=>{
       try {

@@ -9,15 +9,18 @@ export function normalizeWpsMembers(value=[],owner){
  return value.map(member=>{object(member,['companyId','userId','role']);const clean={companyId:text(member.companyId),userId:text(member.userId),role:member.role};check(['reader','editor','deny'].includes(clean.role),'WPS 成员角色无效');const key=JSON.stringify([clean.companyId,clean.userId]);check(!seen.has(key),'WPS 成员账号不能重复');check(!sameWpsAccount(clean,owner),'WPS 所有者不需要添加为成员');seen.add(key);return clean;});
 }
 export function normalizeWpsGroups(value,owner,{stored=false}={}){
- check(Array.isArray(value)&&value.length<=50,'最多可授权 50 个 WPS 用户组');
+ check(Array.isArray(value)&&value.length<=50,'部门和用户组合计最多授权 50 个');
  const seen=new Set();
  return value.map(item=>{
-  object(item,stored?['companyId','groupId','name','role']:['companyId','groupId','role']);
+  object(item,stored?['companyId','groupId','kind','name','role']:['companyId','groupId','kind','role']);
+  // Legacy groups have no discriminator. Department IDs use a separate namespace.
+  check(item.kind===undefined||item.kind==='department','授权对象类型无效');
   const companyId=text(item.companyId),groupId=text(item.groupId),role=item.role;
-  check(companyId===owner.companyId&&!seen.has(groupId),'用户组必须来自所有者企业且不能重复');
-  check(['reader','editor'].includes(role),'用户组角色无效');
-  seen.add(groupId);
-  return {companyId,groupId,role,...(stored?{name:text(item.name,128)}:{})};
+  const key=JSON.stringify([item.kind,groupId]);
+  check(companyId===owner.companyId&&!seen.has(key),'部门和用户组必须来自所有者企业且不能重复');
+  check(['reader','editor'].includes(role),'部门或用户组角色无效');
+  seen.add(key);
+  return {companyId,groupId,role,...(item.kind?{kind:item.kind}:{}),...(stored?{name:text(item.name,128)}:{})};
  });
 }
 
@@ -46,13 +49,14 @@ export function wpsPersonalRole(policy,identity){
  const personal=policy.members.find(member=>sameWpsAccount(member,identity));
  if(personal)return personal.role==='deny'?null:personal.role;
 }
-export function wpsRole(policy,identity,verifiedGroups){
+export function wpsRole(policy,identity,verifiedGroups,verifiedDepartments){
  const personal=wpsPersonalRole(policy,identity);
  if(personal!==undefined)return personal;
- if(!verifiedGroups||policy.owner.companyId!==identity.companyId)return null;
+ if(policy.owner.companyId!==identity.companyId)return null;
  let role=null;
  for(const group of policy.groups??[]){
-  if(group.companyId!==identity.companyId||!verifiedGroups.has(group.groupId))continue;
+  const memberships=group.kind==='department'?verifiedDepartments:verifiedGroups;
+  if(group.companyId!==identity.companyId||!memberships?.has(group.groupId))continue;
   if(group.role==='editor')return 'editor';
   role='reader';
  }
