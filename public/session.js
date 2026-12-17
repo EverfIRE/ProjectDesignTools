@@ -344,7 +344,7 @@ export class ProjectSession {
   async createLocalProject(options) {
     const repository = this.requireLocalRepository();
     await this.prepareLocalSwitch();
-    const record = await (repository.createDirectory ?? repository.create)(options);
+    const record = await (options.browserOnly ? repository.create : repository.createDirectory ?? repository.create)(options);
     await this.openLocalProject(record.id, { resumeFolder: false });
     return record;
   }

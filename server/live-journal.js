@@ -170,7 +170,7 @@ export function createLiveJournal({directory,syncDirectory,recordLimit,validateR
     const latest=entries.at(-1);
     const record=parse(latest.bytes);
     const first=parse(entries[0].bytes);
-    const accessFields=['accessRevision','accessMode','discoverable','password','readerPassword','wpsAccess'];
+    const accessFields=['accessRevision','accessMode','creatorHash','discoverable','password','readerPassword','wpsAccess'];
     if(accessFields.some(key=>!isDeepStrictEqual(first[key],record[key])))throw changed();
     let revision=first.project.revision;
     for(let i=1;i<entries.length;i++){

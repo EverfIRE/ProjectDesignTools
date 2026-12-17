@@ -627379,6 +627379,9 @@
         "authenticated": {
           "type": "boolean"
         },
+        "secureLogin": {
+          "type": "boolean"
+        },
         "identity": {
           "$ref": "#/$defs/WpsIdentity"
         },
@@ -627514,6 +627517,10 @@
           "description": "允许管理项目成员权限"
         },
         "canDeleteProject": {
+          "type": "boolean",
+          "description": "普通服务器工程的创建者可删除，WPS 工程仅限服务器管理员"
+        },
+        "isOwner": {
           "type": "boolean"
         },
         "canDownload": {

@@ -57,7 +57,7 @@ async function localService(settings,route,{diagnostic=false,body}={}) {
   else if(!monitoring)throw new WpsAdminError(noMonitor);
   if(body)headers['Content-Type']='application/json';
   return new Promise((resolve,reject)=>{
-    const method=!body?'GET':['/api/local-admin/recycle/restore','/api/local-admin/mcp-grants/revoke','/api/local-admin/wps/check-directory'].includes(route)?'POST':'PUT';
+    const method=!body?'GET':['/api/local-admin/server-projects/delete','/api/local-admin/recycle/restore','/api/local-admin/mcp-grants/revoke','/api/local-admin/wps/check-directory'].includes(route)?'POST':'PUT';
     const req=https.request({hostname:'127.0.0.1',port:settings.Port,path:route,method,
       ca,agent:false,headers,signal:AbortSignal.timeout(monitoring?2400:25000)
     },res=>{
@@ -216,8 +216,8 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
     try{
       if(req.method==='GET'&&req.url==='/status')return json(res,200,await snapshot(extra));
       if(req.method==='GET'&&req.url==='/lan')return json(res,200,await diagnose(await status()));
-      if(req.method==='GET'&&/^\/recycle(?:\?offset=\d{1,9}&q=[a-zA-Z0-9%+*_.~-]{0,1300})?$/.test(req.url)){
-        operation='读取服务器回收站';
+      if(req.method==='GET'&&/^\/(?:server-projects|recycle)(?:\?offset=\d{1,9}&q=[a-zA-Z0-9%+*_.~-]{0,1300})?$/.test(req.url)){
+        operation=req.url.startsWith('/server-projects')?'读取服务器工程':'读取服务器回收站';
         return json(res,200,await projects(req.url));
       }
       if(req.method==='GET'&&req.url==='/mcp-grants'){
@@ -232,7 +232,7 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
       }
       const writeProject=scope&&!scope[1]&&req.url!=='/wps-projects';
       const upload=req.url==='/update',rollback=req.url==='/rollback';
-      if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!['/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
+      if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!['/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
       if(req.headers.origin!==origin||req.headers['content-type']!==(upload?'application/octet-stream':'application/json'))return json(res,403,{error:'请求来源不匹配。'});
       if(lock.busy)return json(res,409,{error:'已有服务操作正在进行。'});
       const mode=req.headers['x-luojian-update-mode'];
@@ -273,6 +273,17 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
           const result=await checkDirectory(validateDirectoryCheck(data));
           const failed=result.checks.filter(check=>!check.ok).length;
           record(failed?operation+' · '+failed+' 项未通过':operation,200,undefined,failed?'WPS_DIRECTORY_CHECK_FAILED':undefined);
+          return json(res,200,result);
+        }
+        if(req.url==='/server-projects/delete'){
+          operation='删除服务器工程';
+          const {projectId:id,confirmName,expectedRevision}=data;
+          if(Object.keys(data).length!==3||typeof id!=='string'||!/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(id)||
+            typeof confirmName!=='string'||!confirmName.trim()||confirmName.length>200||
+            !Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new WpsAdminError('请核对工程编号、名称和版本。');
+          projectId=id;
+          const result=await projects(req.url,{projectId,confirmName,expectedRevision});
+          record(operation,200,projectId);
           return json(res,200,result);
         }
         if(req.url==='/recycle/restore'){

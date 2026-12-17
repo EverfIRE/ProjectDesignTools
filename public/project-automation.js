@@ -76,7 +76,7 @@ export function withProjectAutomation(base,{session,manager,isBusy=()=>false,set
    }
    if(action==='ui.projects.join'){await session.join({...args});await manager.opened();return state();}
    if(action==='ui.projects.delete'){
-    if(source.room?.access?.mode==='wps'&&(source.room.access.canDeleteProject??source.room.access.canManageAccess)!==true)fail('READ_ONLY','只有 WPS 项目所有者可以永久删除工程');
+    if(source.room?.access?.mode==='wps'||source.room?.access?.canDeleteProject===false)fail('READ_ONLY','无权删除此服务器工程');
     const projectId=source.projectId;
     if(source.room){await deleteServerProject(source.room,source.project);session.leave();}
     else {

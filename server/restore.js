@@ -113,7 +113,7 @@ export async function validateBackupDirectory(directory, { signal } = {}) {
 }
 
 /** Publish a validated backup through the caller's existing storage and media owners. */
-export async function restoreValidatedBackup({ backup, storage, media, password, readerPassword = null, accessMode = 'protected',discoverable,wpsAccess,wpsParticipantNames, name = backup.project.name, projectExists = id => storage.records.has(id) }) {
+export async function restoreValidatedBackup({ backup, storage, media, password, readerPassword = null, accessMode = 'protected',discoverable,creatorHash,wpsAccess,wpsParticipantNames, name = backup.project.name, projectExists = id => storage.records.has(id) }) {
   let projectId; let published = false;
   try {
     for (let attempts = 0; attempts < 20; attempts++) {
@@ -136,7 +136,7 @@ export async function restoreValidatedBackup({ backup, storage, media, password,
       urls.set(ref.original, target); urls.set(ref.url, target);
     }
     const project = validateProject({ ...rewriteProjectMedia(backup.project, urls, ids), name, id: projectId, revision: 0, updatedAt: new Date().toISOString() },{compact:true});
-    const record = { version: 1, project, accessMode, ...(discoverable!==undefined?{discoverable}:{}), accessRevision: 0, password, readerPassword,...(accessMode==='wps'?{wpsAccess}:{}), appliedOperations: [], dedupeFloorRevision: 0 };
+    const record = { version: 1, project, accessMode, ...(creatorHash&&{creatorHash}), ...(discoverable!==undefined?{discoverable}:{}), accessRevision: 0, password, readerPassword,...(accessMode==='wps'?{wpsAccess}:{}), appliedOperations: [], dedupeFloorRevision: 0 };
     if (accessMode === 'wps' && wpsParticipantNames) record.wpsParticipantNames = wpsParticipantNames;
     try { await storage.save(record); published = true; }
     catch (error) {

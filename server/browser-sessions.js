@@ -30,9 +30,24 @@ export async function createBrowserSessions({directory,workspaceId}) {
       accessMode(record),record.password?.hash,record.readerPassword?.hash,token,clientId,payload,
     ])).digest();
   }
+  // Ordinary projects have no account identity. Bind creation to a signed,
+  // HttpOnly browser credential, never to a nickname or a shared password.
+  function creatorProof(request,response){
+    const secure=request.socket.encrypted||request.headers['x-forwarded-proto']==='https';
+    const name=secure?'__Host-lw_creator':'lw_creator';
+    const sign=nonce=>createHmac('sha256',key).update('creator:'+nonce).digest('base64url');
+    const value=(request.headers.cookie||'').split(';').map(item=>item.trim()).find(item=>item.startsWith(name+'='))?.slice(name.length+1);
+    const match=/^([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/.exec(value||'');
+    let nonce;
+    if(match&&timingSafeEqual(Buffer.from(match[2]),Buffer.from(sign(match[1]))))nonce=match[1];
+    else if(response)nonce=randomBytes(32).toString('base64url');
+    else return null;
+    if(response)response.appendHeader('Set-Cookie',name+'='+nonce+'.'+sign(nonce)+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=34560000'+(secure?'; Secure':''));
+    return createHmac('sha256',key).update('owner:'+nonce).digest('hex');
+  }
   function issue(record,session) {
     if (session.authProvider || accessMode(record)==='wps') return {};
-    const payload=Buffer.from(JSON.stringify([session.role,session.nickname,session.expiresAt])).toString('base64url');
+    const payload=Buffer.from(JSON.stringify([session.role,session.nickname,session.expiresAt,session.creator===true])).toString('base64url');
     return {resumeTicket:payload+'.'+mac(record,session.token,session.clientId,payload).toString('base64url')};
   }
   function verify(record,token,{clientId,resumeTicket}) {
@@ -40,15 +55,15 @@ export async function createBrowserSessions({directory,workspaceId}) {
         ||typeof resumeTicket!=='string') return null;
     const parts=/^([A-Za-z0-9_-]{1,1024})\.([A-Za-z0-9_-]{43})$/.exec(resumeTicket);
     if (!parts || !timingSafeEqual(Buffer.from(parts[2]),Buffer.from(mac(record,token,clientId,parts[1]).toString('base64url')))) return null;
-    const [role,nickname,expiresAt]=JSON.parse(Buffer.from(parts[1],'base64url'));
+    const [role,nickname,expiresAt,creator]=JSON.parse(Buffer.from(parts[1],'base64url'));
     if (expiresAt<=Date.now()) return null;
     // Returning the same token on retries avoids duplicate sessions if the
     // original response was lost. The old bearer stays invalid after restart.
     const next=createHmac('sha256',processKey).update(clientId).digest('base64url');
-    return {token:next,clientId,projectId:record.project.id,role,nickname,expiresAt,accessRevision:record.accessRevision??0};
+    return {token:next,clientId,projectId:record.project.id,role,nickname,expiresAt,...(creator&&{creator:true}),accessRevision:record.accessRevision??0};
   }
   // Separate the two protocols. A complete data-directory migration keeps
   // MCP approvals, while copying one project to another server does not.
   const mcpScope=createHmac('sha256',key).update('luojian:local-mcp:v1').digest('base64url');
-  return {issue,verify,mcpScope};
+  return {issue,verify,mcpScope,creatorProof};
 }

@@ -148,3 +148,23 @@ test('a failed page save returns linked media to the private bin and allows retr
   assert.equal((await h.restore(entry.trashId)).status,200);
   assert.deepEqual(await h.list(),[]);
 });
+
+test('a shared password or matching nickname cannot claim creation, but the creator can rejoin after restart',async t=>{
+  const h=await fixture(t);
+  const fields={name:'普通服务器工程',nickname:'同名用户',password,discoverable:true};
+  const response=await h.request('/api/projects',fields);
+  const creator=await response.json(),id=creator.project.id,base='/api/projects/'+id;
+  assert.equal(creator.access.canDeleteProject,true);
+  const cookie=response.headers.getSetCookie().find(item=>item.startsWith('lw_creator=')).split(';')[0];
+  assert.doesNotMatch(JSON.stringify(creator),/creatorHash|lw_creator/);
+  await h.restart();
+  const join={nickname:fields.nickname,password},body={requestId:'remove_project',confirmName:fields.name,expectedRevision:0};
+  for(const headers of [{},{cookie:cookie.slice(0,-2)+'!!'}]){
+    const joined=await h.ok(base+'/join',join,headers);
+    assert.equal(joined.access.canDeleteProject,false);
+    assert.equal((await h.request(base,body,{Authorization:'Bearer '+joined.token},'DELETE')).status,403);
+  }
+  const session=await h.ok(base+'/join',join,{cookie});
+  assert.equal(session.access.canDeleteProject,true);
+  assert.equal((await h.request(base,body,{Authorization:'Bearer '+session.token},'DELETE')).status,200);
+});

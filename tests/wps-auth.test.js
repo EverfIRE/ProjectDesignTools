@@ -275,3 +275,22 @@ test('deployed WPS login checks the actual callback path, protocol and public ho
   assert.doesNotMatch(JSON.stringify(value),/synthetic/);
  }
 });
+
+test('HTTP aliases hand WPS login to the configured HTTPS origin without forwarding supplied URLs or setting cookies',async()=>{
+ const env={WENSHU_WPS_APP_ID:'fixture',WENSHU_WPS_APP_SECRET:'synthetic',WENSHU_WPS_REDIRECT_URI:'https://host.example/api/auth/wps/callback'};
+ const h=harness({client:undefined,env}),alias={host:'host.example'};
+ const status=await h.request('/api/auth/wps/status','','GET',alias);
+ assert.equal(status.response.data.secureLogin,true);
+ for(const url of ['/api/auth/wps/workspace?next=https://other.example','/api/auth/wps/start?returnTo=https://other.example']){
+  const jump=await h.request(url,'','GET',{...alias,'sec-fetch-mode':'navigate'});
+  assert.equal(jump.headers.get('location'),'https://host.example/api/auth/wps/start?workspace=1');
+  assert.equal(jump.headers.get('set-cookie'),undefined);
+ }
+ await assert.rejects(h.request('/api/auth/wps/callback?code=wrong','','GET',alias),{code:'WPS_CONFIG_INVALID'});
+ const fixture=harness();
+ const start=await fixture.request('/api/auth/wps/start?workspace=1');
+ const binding=start.headers.get('set-cookie')[0].split(';')[0],state=new URL(start.headers.get('location')).searchParams.get('state');
+ const accepted=await fixture.request('/api/auth/wps/callback?state='+state+'&code=creator',binding);
+ assert.equal(accepted.headers.get('location'),'/?openWorkspace=1');
+ assert.ok(accepted.headers.get('set-cookie').some(c=>c.startsWith('lw_wps_identity=')));
+});

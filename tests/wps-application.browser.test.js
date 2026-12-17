@@ -1893,3 +1893,27 @@ for(const [level,options] of [['manager',['不可见','可阅读','可下载','�
   assert.deepEqual(await h.evaluate('[...document.querySelectorAll("[data-wps-access-role] option")].map(x=>x.textContent)'),options);
  });
 }
+
+test('workspace shows public WPS projects before login and browser-only creation survives reload without a folder picker',{skip:!executable,timeout:60000},async t=>{
+ const h=await setup(t),cookie=await h.host.nodeLogin();
+ const create=async(name,discoverable,accessMode)=>h.host.request('/api/projects',{cookie,body:{name,discoverable,accessMode}});
+ const shared=await create('公开资料',true,'wps');
+ const open=await create('免密资料',true,'open');
+ await create('隐藏资料',false,'open');
+ await h.send('Page.addScriptToEvaluateOnNewDocument',{source:"Object.defineProperty(window,'showDirectoryPicker',{value:undefined,configurable:true})"});
+ await h.navigate('/?openWorkspace=1');
+ await h.until("document.querySelector('[data-location=server]')");
+ await h.evaluate("document.querySelector('[data-location=server]').click()");
+ const visible=await h.evaluate("Array.from(document.querySelectorAll('[data-server-row]:not([hidden])'),row=>row.dataset.serverRow)");
+ assert.deepEqual(visible.sort(),[shared.data.project.id,open.data.project.id].sort());
+ assert.equal(await h.evaluate("!!document.querySelector('[data-server-delete]')"),false);
+ await h.evaluate("document.querySelector('[data-manager-create]').click()");
+ await h.until("document.querySelector('[data-browser-local]')");
+ await h.evaluate("(()=>{const f=document.querySelector('[data-project-form]');f.elements.name.value='浏览器工程';f.elements.nickname.value='本机';f.requestSubmit()})()");
+ await h.until("location.search.includes('local=')");
+ const local=await h.evaluate("WenShu.state().projectId");
+ await h.navigate('/?openWorkspace=1');
+ await h.until("document.querySelector('.workspace-projects')?.textContent.includes('浏览器工程')");
+ await h.evaluate("document.querySelector('[data-local-open]').click()");
+ await h.until("WenShu.state().projectId==="+JSON.stringify(local));
+});

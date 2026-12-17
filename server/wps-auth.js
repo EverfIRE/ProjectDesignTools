@@ -114,7 +114,7 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
   try { target=new URL(flow?configured[flow.method](state):configured.authorizationUrl(state)); }
   catch { fail(503,'WPS_CONFIG_INVALID','WPS 授权地址无效。'); }
   if(!['http:','https:'].includes(target.protocol)||target.username||target.password||target.hash)fail(503,'WPS_CONFIG_INVALID','WPS 授权地址无效。');
-  const pending={state,binding,returnTo,redirectUri,expiresAt:now()+STATE_TTL,...(principal?{wpsSessionId:principal.id}:{})};
+  const pending={state,binding,returnTo,redirectUri,workspace:!flow&&url.searchParams.get('workspace')==='1',expiresAt:now()+STATE_TTL,...(principal?{wpsSessionId:principal.id}:{})};
   if(principal){
    const previous=flow.attempts.get(principal.id);
    if(previous)flow.states.delete(previous.state);
@@ -156,6 +156,7 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
    const query=new URLSearchParams();
    if(flow)query.set('flow',flow.id);
    if(code)query.set('error',code);
+   if(!code&&stateVerified&&pending.workspace)return redirect(response,'/?openWorkspace=1');
    redirect(response,query.size?`${returnTo}?${query}`:returnTo);
   }
   function cloudPrincipal(){
@@ -227,7 +228,10 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
   }
  }
 
- return {available,configurationError:available?'':message,appId,get,current,prune,
+ function secureOrigin(request){
+  return available&&callbackOrigin.startsWith('https://')&&originError(request)?callbackOrigin:'';
+ }
+ return {available,secureOrigin,configurationError:available?'':message,appId,get,current,prune,
   forEachLogin(visit){for(const [id,entry] of identities)if(get(id))visit(id,entry.identity.name,entry.since);},
   cloudFilesAvailable:cloudFiles.available,cloudFileGrant:id=>cloudGrant(cloudFiles,id),clearCloudFileGrant:(id,grant)=>clearCloudGrant(cloudFiles,id,grant),
   cloudRelationsAvailable:cloudRelations.available,cloudRelationGrant:id=>cloudGrant(cloudRelations,id),clearCloudRelationGrant:(id,grant)=>clearCloudGrant(cloudRelations,id,grant),
@@ -240,10 +244,19 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
    const problem=available?originError(request):message;
    if(endpoint==='status'&&request.method==='GET'){
     const value=problem?null:current(request,false);
-    json(response,200,{available:!problem,authenticated:!!value,...(value?{identity:{...value.identity}}:{}),...(problem?{message:problem}:{})});
+    json(response,200,{available:!problem,authenticated:!!value,...(value?{identity:{...value.identity}}:{}),...(problem?{message:problem}:{}),...(secureOrigin(request)&&{secureLogin:true})});
     return true;
    }
+   // A secure session cookie must never be relayed back to an HTTP alias.
+   // Start at the registered origin so both state and identity bind there.
+   if(request.method==='GET'&&secureOrigin(request)&&(endpoint==='workspace'||
+      endpoint==='start'&&request.headers['sec-fetch-mode']==='navigate'&&!url.searchParams.has('workspace'))){
+    redirect(response,callbackOrigin+'/api/auth/wps/start?workspace=1');return true;
+   }
    if(available&&problem)fail(400,'WPS_CONFIG_INVALID',problem);
+   if(endpoint==='workspace'&&request.method==='GET'){
+    redirect(response,'/api/auth/wps/start?workspace=1');return true;
+   }
    const flow=cloudFlows.find(item=>endpoint===item.id+'/start');
    if((endpoint==='start'||flow)&&request.method==='GET'){begin(request,response,url,flow);return true;}
    if(endpoint==='callback'&&request.method==='GET'){await callback(request,response,url);return true;}

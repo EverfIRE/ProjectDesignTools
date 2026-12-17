@@ -35,7 +35,11 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   const directoryFailures=new Map(),diagnostics=[];
   let holdCheck,failCheck=false,partial=false;
   const restored=[],trashId='r_'+'a'.repeat(32);
+  const deleted=[];
   const projectRoute=async(route,body)=>{
+    if(route.startsWith('/server-projects?'))return deleted.length?{items:[],total:0}:{total:1,items:[{
+      name:'权限项目',id:'P_DEMO',revision:3,listed:false,mode:'wps',online:1,updatedAt:new Date().toISOString()}]};
+    if(route==='/server-projects/delete'){deleted.push(body);return {ok:true,projectId:body.projectId};}
     if(route.startsWith('/recycle?'))return restored.length?{items:[],total:0}:{total:1,items:[{
       name:'<图片>.png',type:'附件',kind:'asset',trashId,projectId:'P_DEMO',projectName:'策划资料',size:1234,
       deletedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+30*86400000).toISOString()}]};
@@ -124,7 +128,7 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await wait("document.querySelector('#clients')?.textContent==='38'&&location.hash===''");
   assert.equal(await evaluate("document.querySelector('#url').textContent"),'https://sdc.project.docment');
   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-tab]')].map(b=>b.dataset.tab)"),
-    ['overview','activity','settings','lan','wps','permissions','recycle','logs','maintenance','administrators']);
+    ['overview','activity','settings','lan','wps','permissions','server-projects','recycle','logs','maintenance','administrators']);
   await screenshot('admin');
   if(remote){
     await evaluate(`byId('add').elements.username.value='维护测试';byId('add').elements.password.value='temporary-demo-password';byId('add').requestSubmit()`);
@@ -158,6 +162,20 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   assert.deepEqual(await evaluate('wpsOrigins(snapshot)'),['https://192.168.10.14:3210','https://192.168.10.14','https://sdc.project.docment']);
   const tab=id=>evaluate(`document.querySelector('[data-tab=${id}]').click()`);
   const click=selector=>evaluate(`document.querySelector('${selector}').click()`);
+  await tab('server-projects');
+  await wait("byId('server-projects-list').textContent.includes('权限项目')");
+  await click('#server-projects-list button');
+  await wait("byId('project-delete').open");
+  await evaluate("byId('delete-name').value='错误';byId('delete-name').dispatchEvent(new Event('input'))");
+  assert.equal(await evaluate("byId('delete-submit').disabled"),true);
+  await click('#project-delete button[value=cancel]');
+  assert.deepEqual(deleted,[]);
+  await click('#server-projects-list button');
+  await wait("byId('project-delete').open");
+  await evaluate("byId('delete-name').value='权限项目';byId('delete-name').dispatchEvent(new Event('input'))");
+  await click('#delete-submit');
+  await wait("byId('server-projects-state').textContent.includes('移入回收站')");
+  assert.deepEqual(deleted,[{projectId:'P_DEMO',confirmName:'权限项目',expectedRevision:3}]);
   await tab('recycle');
   await wait("byId('recycle-list').textContent.includes('<图片>.png')");
   await click('#recycle-list button');
@@ -428,7 +446,7 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   assert.equal(await evaluate("document.querySelector('#lan-ip-url').href"),'http://192.168.10.14/');
   await screenshot('lan-ip');
   await viewport(390,850);
-  for(const id of ['settings','logs','recycle','permissions','wps','activity','lan','maintenance','administrators','overview']){
+  for(const id of ['settings','logs','server-projects','recycle','permissions','wps','activity','lan','maintenance','administrators','overview']){
     await evaluate(`document.querySelector('[data-tab=${id}]').click()`);
     if(id==='permissions')await screenshot('permissions-mobile');
     if(id==='maintenance')await screenshot('update-mobile');

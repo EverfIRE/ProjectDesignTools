@@ -157,6 +157,7 @@ function validateRecord(value, filename) {
     }
   }
   return {
+    ...(typeof value.creatorHash==='string'&&/^[a-f0-9]{64}$/.test(value.creatorHash)&&{creatorHash:value.creatorHash}),
     ...(Array.isArray(value.recycleIds)&&{recycleIds:value.recycleIds.filter(id=>typeof id==='string'&&recycleId.test(id))}),
     version: 1, project, accessMode, accessRevision,...(value.discoverable!==undefined?{discoverable:value.discoverable}:{}),...(wpsAccess?{wpsAccess}:{}),
     password: password === null ? null : { algorithm: 'scrypt', salt: password.salt, hash: password.hash },

@@ -37,7 +37,9 @@ export function buildOpenAPI(schema, version) {
   }
   const query = (name, schema, description, required = false) => ({ name, in: 'query', required, schema, ...(description ? { description } : {}) });
   add('/api/auth/wps/status','get','Read safe WPS availability and verified browser identity',{security:[{}, {wpsIdentitySession:[]}],responseSchema:ref('WpsAuthStatus')});
-  const login=add('/api/auth/wps/start','get','Begin WPS OAuth using browser-bound one-time state',{security:[],status:302,parameters:[query('returnTo',{const:'/wps-auth-complete.html'},'Controlled same-origin completion page')],headers:{Location:{schema:text}}});delete login.responses[302].content;
+  const secureLogin=add('/api/auth/wps/workspace','get','Start login on the configured HTTPS workspace without forwarding credentials',{security:[],status:303,headers:{Location:{schema:text}}});
+  delete secureLogin.responses[303].content;
+  const login=add('/api/auth/wps/start','get','Begin WPS OAuth using browser-bound one-time state',{security:[],status:302,parameters:[query('workspace',{const:'1'},'Open workspace after successful login'),query('returnTo',{const:'/wps-auth-complete.html'},'Controlled same-origin completion page')],headers:{Location:{schema:text}}});delete login.responses[302].content;
   const cloudStartOptions = {
     security: [{ wpsIdentitySession: [] }], status: 302,
     parameters: [query('returnTo', { const: '/wps-auth-complete.html' }, 'Controlled same-origin completion page')],
@@ -84,7 +86,7 @@ export function buildOpenAPI(schema, version) {
     security:[],responseType:'application/x-pem-file',responseSchema:text,headers:{'Cache-Control':{schema:{const:'no-store'}}}
   });
   add('/api/v1/workspace','get','List projects in this server data directory and its opaque storage scope',{security:[],responseSchema:object({
-    workspaceId:text,projects:{type:'array',items:object({id,name:text,updatedAt:{type:'string',format:'date-time'},access:ref('ProjectAccess')})},
+    workspaceId:text,demoOnServer:{type:'boolean'},wpsSignIn:{type:'boolean'},secureOrigin:{type:'string',format:'uri'},projects:{type:'array',items:object({id,name:text,updatedAt:{type:'string',format:'date-time'},access:ref('ProjectAccess')})},
     publicUrl:{type:'string',format:'uri',description:'Configured HTTPS origin for shared invitations.'},
   },['workspaceId','projects'])});
   const base = '/api/v1/projects/{projectId}';
@@ -334,7 +336,7 @@ export function buildOpenAPI(schema, version) {
     responseSchema: ref('WpsRelationSourceResponse'),
   });
   wikiSelect.description = cloudContext + ' Requires both the Wiki and multidimensional-table grants. Resolves the original file and checks its permissions before reading the table.';
-  add(base,'delete','Delete an editor-owned project after revision and name confirmation',{
+  add(base,'delete','Delete a non-WPS project as its verified creator after revision and name confirmation',{
     requestContent:{'application/json':{schema:object({expectedRevision:integer,confirmName:{...text,minLength:1,maxLength:120},requestId:{...text,minLength:1,maxLength:128},expectedAssetIds:{type:'array',items:{...text,pattern:'^a_[a-f0-9]{32}$'},maxItems:60000}},['expectedRevision','confirmName','requestId'])}},
     responseSchema:object({ok:{const:true},deleted:{const:true},projectId:id,revision:integer,trashId:text})
   });

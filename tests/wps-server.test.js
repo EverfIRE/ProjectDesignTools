@@ -990,3 +990,32 @@ test('page-only group members see just the shared page, and page managers do not
  assert.equal(result.status,200,JSON.stringify(result.data).slice(0,200));
  assert.deepEqual(result.data.project.pages.map(p=>p.title),['shared']);
 });
+
+test('explicit public discovery includes WPS names only, while WPS project deletion requires the server administrator',async t=>{
+ const monitorKey='e'.repeat(64),f=await fixture(t,{monitorKey}),owner=await f.login('owner');
+ const make=(name,discoverable)=>f.request('/api/projects',{cookie:owner.cookie,body:{name,discoverable,accessMode:'wps'}});
+ const {data:created}=await make('公开的 WPS 工程',true),id=created.project.id;
+ await make('保密的 WPS 工程',false);await make('旧版未声明可见范围');
+ const visible=await f.request('/api/v1/workspace');
+ assert.deepEqual(visible.data.projects.map(p=>p.id),[id]);
+ assert.doesNotMatch(JSON.stringify(visible.data),/creatorHash|wpsAccess|members|已验证owner/);
+ assert.equal((await f.request('/api/projects/'+id+'/join',{body:{}})).status,401);
+ assert.equal(created.access.canDeleteProject,false);
+ assert.equal(created.access.canManageAccess,true);
+ const confirmName=created.project.name,expectedRevision=0;
+ assert.equal((await f.request('/api/projects/'+id,{token:created.token,method:'DELETE',body:{confirmName,expectedRevision,requestId:'owner_delete'}})).status,403);
+ const admin='/api/local-admin/server-projects',headers={'X-Luojian-Monitor-Key':monitorKey,'X-Luojian-Local-Monitor':'1'};
+ assert.equal((await f.request(admin,{token:created.token})).status,404);
+ const body={projectId:id,confirmName,expectedRevision};
+ assert.equal((await f.request(admin+'/delete',{token:created.token,body})).status,404);
+ const list=await f.request(admin,{headers});
+ assert.equal(list.data.total,3);
+ assert.doesNotMatch(JSON.stringify(list.data),/password|creatorHash|owner|wpsAccess/);
+ for(const change of [{confirmName:'不匹配'},{expectedRevision:2}])
+  assert.equal((await f.request(admin+'/delete',{headers,body:{...body,...change}})).status,409);
+ const deleted=await f.request(admin+'/delete',{headers,body});
+ assert.equal(deleted.status,200,JSON.stringify(deleted.data));
+ assert.equal((await f.request('/api/projects/'+id,{token:created.token})).status,401);
+ assert.equal((await f.request('/api/local-admin/recycle/restore',{headers,body:{trashId:deleted.data.trashId}})).status,200);
+ assert.equal((await f.request('/api/projects/'+id+'/join',{cookie:owner.cookie,body:{}})).status,200);
+});

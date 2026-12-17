@@ -63,7 +63,7 @@ export async function logoutWps(identity, { fetchImpl } = {}) {
 export async function readWpsStatus({ fetchImpl, signal } = {}) {
   const body = await authRequest('status', { fetchImpl, signal });
   if (typeof body?.available !== 'boolean' || typeof body?.authenticated !== 'boolean' || body.authenticated && !body.available) throw failure('WPS_INVALID_RESPONSE', '服务返回了无效的 WPS 登录响应。');
-  return { available: body.available, authenticated: body.authenticated, ...(body.authenticated ? { identity: normalizeWpsIdentity(body.identity) } : {}), ...(typeof body.message === 'string' ? { message: body.message.slice(0, 1000) } : {}) };
+  return { available: body.available, authenticated: body.authenticated, ...(body.secureLogin===true&&{secureLogin:true}), ...(body.authenticated ? { identity: normalizeWpsIdentity(body.identity) } : {}), ...(typeof body.message === 'string' ? { message: body.message.slice(0, 1000) } : {}) };
 }
 
 /** Popup messages only prompt the original window to recheck its server-owned status. */
@@ -103,6 +103,7 @@ function openWpsPopup({ windowImpl = globalThis.window, fetchImpl, isCurrent = (
         const status = await readStatus({ fetchImpl, signal:checks.signal });
         if (!valid()) return abort();
         if (accepted(status)) return finish(null, status);
+        if(recover&&status?.available===false&&status.message)return finish(failure('WPS_UNAVAILABLE',status.message));
         if (explicit) return finish(failure('WPS_LOGIN_UNCONFIRMED', status?.message || label + '尚未得到服务器确认，请重试。'));
         if (closedAt && Date.now() - closedAt >= 1800 && !notified) cancelled();
       } catch (error) {
@@ -211,6 +212,7 @@ export function bindWpsIdentity(form, { container = form.querySelector?.('[data-
       const details = verified && !compact ? `\n企业 ID：${status.identity.companyId}\n用户 ID：${status.identity.userId}` : '';
       if (message) statusNode.textContent = message;
       else if (verified) statusNode.textContent = `已登录 WPS（${status.identity.name||'WPS 账号'}）${details}`;
+      else if (status?.secureLogin) statusNode.textContent='请在新打开的 HTTPS 工作空间继续登录和操作。当前表单会保留。';
       else if (status?.available) statusNode.textContent = compact ? '尚未登录 WPS。' : '尚未登录 WPS。登录后由服务器按项目成员名单决定权限。';
       else {
         const later = compact && form.elements?.wpsLater ? ' 可勾选“创建后再登录 WPS”，先用编辑密码创建工程。' : '';
@@ -219,7 +221,7 @@ export function bindWpsIdentity(form, { container = form.querySelector?.('[data-
       if (!message && status?.authenticated && statusNode.ownerDocument) showProfileAvatar(statusNode, status.identity);
     }
     if (recheck) recheck.disabled = !!flight;
-    if (button) { button.disabled = !!flight || status?.available === false; button.textContent = status?.authenticated ? '重新登录 WPS' : '登录 WPS'; }
+    if (button) { button.disabled = !!flight || status?.available === false&&!status.secureLogin; button.textContent = status?.secureLogin?'在 HTTPS 工作空间登录 WPS':status?.authenticated ? '重新登录 WPS' : '登录 WPS'; }
   }
   async function refresh() {
     if (container) container.hidden = !enabled();
@@ -241,6 +243,10 @@ export function bindWpsIdentity(form, { container = form.querySelector?.('[data-
   async function login() {
     if (flight) return flight;
     if (!valid()) throw failure('WPS_LOGIN_STALE', '登录表单已关闭或访问方式已改变。');
+    if(status?.secureLogin){
+      windowImpl.open('/api/auth/wps/workspace','_blank','noopener,noreferrer');
+      throw failure('WPS_SECURE_WORKSPACE','请在 HTTPS 工作空间完成登录后继续操作。若未打开，请允许浏览器打开新标签页。');
+    }
     if (status?.available === false) throw failure('WPS_UNAVAILABLE', status.message || '服务器尚未配置 WPS 登录。');
     const request = ++serial, scope = sessionScope(session), target = getScope();
     const original = () => valid() && request === serial && scope === sessionScope(session) && target === getScope();

@@ -274,7 +274,7 @@ async function validateRelease() {
     }
     // Check the filtered runtime, not just the source checkout.
     const consolePage=await readFile(join(root,'scripts/admin/index.html'),'utf8');
-    for(const tab of ['overview','activity','settings','lan','wps','permissions','recycle','logs','maintenance','administrators']){
+    for(const tab of ['overview','activity','settings','lan','wps','permissions','server-projects','recycle','logs','maintenance','administrators']){
       if(!consolePage.includes('data-tab="'+tab+'"')||!consolePage.includes('<section id="'+tab+'"'))
         throw Error('服务管理页面缺少栏目 '+tab);
     }

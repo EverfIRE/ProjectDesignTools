@@ -2849,6 +2849,10 @@ else if(params.get('project')&&(!restored||session.room?.projectId!==params.get(
 
 let storedImport;try{storedImport=JSON.parse(sessionStorage.getItem(importTicketKey()));}catch{}
 if(storedImport)projectImporter.resume(storedImport);
+else if(params.get('openWorkspace')==='1'&&!params.has('project')&&!params.has('local')){
+ const url=new URL(location.href);url.searchParams.delete('openWorkspace');history.replaceState(history.state,'',url);
+ await workspaceModal();
+}
 if(params.get('import')==='zip'){const url=new URL(location.href);url.searchParams.delete('import');history.replaceState(null,'',url);projectManager.import();}
 
 }catch(error){$('#main-content').innerHTML=`<div class="search-wrap"><h1>无法读取当前工作空间</h1><p>${esc(error.message)}</p><button class="button primary" data-action="retry-workspace">重新连接</button></div>`;toast(error.message,'error');}

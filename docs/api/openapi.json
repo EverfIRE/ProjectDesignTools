@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "络简 API",
-    "version": "1.26.9",
+    "version": "1.26.10",
     "description": "HTTP mutations require exact expectedRevision and a requestId scoped to the authenticated project session. Successful retries return the current snapshot and the original action result. Dry runs do not save or reserve IDs. The browser interface and legacy WebSocket protocol remain available."
   },
   "servers": [
@@ -167,12 +167,171 @@
         }
       }
     },
+    "/api/auth/wps/workspace": {
+      "get": {
+        "summary": "Start login on the configured HTTPS workspace without forwarding credentials",
+        "operationId": "get__api_auth_wps_workspace",
+        "security": [],
+        "parameters": [],
+        "responses": {
+          "303": {
+            "description": "Success",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Read-only or foreign project session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Entity or route not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision, content, or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Expired ZIP import ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request or project too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported media or request content type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate or queue limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Browser or reader resource failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage, service, or browser unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Render timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/wps/start": {
       "get": {
         "summary": "Begin WPS OAuth using browser-bound one-time state",
         "operationId": "get__api_auth_wps_start",
         "security": [],
         "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "const": "1"
+            },
+            "description": "Open workspace after successful login"
+          },
           {
             "name": "returnTo",
             "in": "query",
@@ -2665,6 +2824,16 @@
                   "properties": {
                     "workspaceId": {
                       "type": "string"
+                    },
+                    "demoOnServer": {
+                      "type": "boolean"
+                    },
+                    "wpsSignIn": {
+                      "type": "boolean"
+                    },
+                    "secureOrigin": {
+                      "type": "string",
+                      "format": "uri"
                     },
                     "projects": {
                       "type": "array",
@@ -9511,7 +9680,7 @@
     },
     "/api/v1/projects/{projectId}": {
       "delete": {
-        "summary": "Delete an editor-owned project after revision and name confirmation",
+        "summary": "Delete a non-WPS project as its verified creator after revision and name confirmation",
         "operationId": "delete__api_v1_projects_projectId_",
         "security": [
           {
@@ -648341,6 +648510,9 @@
           "authenticated": {
             "type": "boolean"
           },
+          "secureLogin": {
+            "type": "boolean"
+          },
           "identity": {
             "$ref": "#/components/schemas/WpsIdentity"
           },
@@ -648476,6 +648648,10 @@
             "description": "允许管理项目成员权限"
           },
           "canDeleteProject": {
+            "type": "boolean",
+            "description": "普通服务器工程的创建者可删除，WPS 工程仅限服务器管理员"
+          },
+          "isOwner": {
             "type": "boolean"
           },
           "canDownload": {

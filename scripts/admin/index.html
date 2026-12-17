@@ -21,6 +21,7 @@
 <button data-tab="lan"><span data-icon="network"></span>局域网接入</button>
 <button data-tab="wps"><span data-icon="key"></span>WPS 配置</button>
 <button data-tab="permissions"><span data-icon="shield"></span>项目权限</button>
+<button data-tab="server-projects"><span data-icon="folder"></span>工程管理</button>
 <button data-tab="recycle"><span data-icon="trash"></span>回收站</button>
 <button data-tab="logs"><span data-icon="file"></span>运行日志</button>
 <button data-tab="maintenance"><span data-icon="up"></span>版本更新</button>
@@ -176,6 +177,19 @@
     <div class="buttons"><small>权限变更后，已连接的成员需要重新加入。</small><button type="submit" class="primary" id="acl-save">保存权限</button></div>
   </form>
 </section>
+<section id="server-projects" class="view" hidden>
+  <form class="filters" id="server-projects-find">
+    <input type="search" id="server-projects-query" maxlength="100" autocomplete="off" aria-label="搜索服务器工程" placeholder="搜索工程名称或编号">
+    <button type="submit">搜索</button>
+    <button type="button" id="server-projects-refresh"><span data-icon="refresh"></span>刷新</button>
+  </form>
+  <section class="card monitor">
+    <div class="line between"><h2>服务器工程</h2><small>包含非公开工程 · 删除后在回收站保留 30 天</small></div>
+    <p role="status" id="server-projects-state"></p>
+    <div id="server-projects-list"></div>
+    <div class="buttons" id="server-projects-pager" hidden><button id="server-projects-prev">上一页</button><button id="server-projects-next">下一页</button></div>
+  </section>
+</section>
 <section id="recycle" class="view" hidden>
   <form class="filters" id="recycle-find">
     <input type="search" id="recycle-query" maxlength="100" autocomplete="off" aria-label="搜索回收站" placeholder="搜索文件名、项目名称或编号">
@@ -233,4 +247,9 @@
 </main></div>
 <dialog id="confirm"><form method="dialog"><h2 id="confirm-title"></h2><p id="impact"></p>
 <div class="buttons"><button value="cancel" autofocus>取消</button><button value="ok" class="primary" id="continue">确认</button></div></form></dialog>
+<dialog id="project-delete"><form method="dialog">
+  <h2>删除服务器工程</h2><p id="delete-impact"></p>
+  <label>输入完整工程名称确认删除<input id="delete-name" autocomplete="off" required></label>
+  <div class="buttons"><button value="cancel" formnovalidate>取消</button><button class="danger" id="delete-submit" disabled value="ok">移入回收站</button></div>
+</form></dialog>
 </body></html>

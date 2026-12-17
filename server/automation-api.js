@@ -116,7 +116,7 @@ export function getAutomationSchema() {
   entities.WpsIdentity=object({appId:{...str(128),minLength:1},...entities.WpsAccount.properties,name:str(256),
     avatarUrl:{...str(2048),format:'uri',description:'Optional verified HTTPS WPS profile image. Available only in this authenticated session.'}},
     ['appId','companyId','userId','name']);
-  entities.WpsAuthStatus=object({available:bool,authenticated:bool,identity:ref('WpsIdentity'),message:str(1024)},['available','authenticated']);
+  entities.WpsAuthStatus=object({available:bool,authenticated:bool,secureLogin:bool,identity:ref('WpsIdentity'),message:str(1024)},['available','authenticated']);
   const personId = { ...str(68), pattern: '^wps:[a-f0-9]{64}$' };
   const personParts = Object.keys(SMART_PERSON_INFO_PARTS);
   const personQuery = object({ contactId: personId, parts: { ...array({ enum: personParts }, personParts.length), minItems: 1, uniqueItems: true } });
@@ -126,7 +126,7 @@ export function getAutomationSchema() {
   entities.WpsPersonInfoResponse = object({ people: { ...array(object({ id: personId, values: personValues }), WPS_PERSON_INFO_BATCH_LIMIT),
     description: 'Out-of-scope or unavailable people and values may be omitted. Returned strings are transient directory projections.' } });
   const credentials = { discoverable:bool, name: { ...str(120), minLength: 1 }, accessMode, password, readerPassword: { anyOf: [password, { type: 'null' }, { const: '' }], writeOnly: true, description: 'Optional separate reader password only in protected mode. WPS rejects password fields.' }, nickname: { ...str(48), minLength: 1, default: '访客' } };
-  entities.ProjectAccess = object({ discoverable:bool, mode: { enum: accessMode.enum }, hasEditorPassword: bool, hasReaderPassword: bool,canManageAccess:{...bool,description:'允许管理项目成员权限'},canDeleteProject:bool,canDownload:{...bool,description:'可下载整个项目'},permission:{enum:['deny','reader','downloader','editor','manager']},pagePermissions:{type:'object',additionalProperties:{enum:['deny','reader','downloader','editor','manager']}} },['mode','hasEditorPassword','hasReaderPassword']);
+  entities.ProjectAccess = object({ discoverable:bool, mode: { enum: accessMode.enum }, hasEditorPassword: bool, hasReaderPassword: bool,canManageAccess:{...bool,description:'允许管理项目成员权限'},canDeleteProject:{...bool,description:'普通服务器工程的创建者可删除，WPS 工程仅限服务器管理员'},isOwner:bool,canDownload:{...bool,description:'可下载整个项目'},permission:{enum:['deny','reader','downloader','editor','manager']},pagePermissions:{type:'object',additionalProperties:{enum:['deny','reader','downloader','editor','manager']}} },['mode','hasEditorPassword','hasReaderPassword']);
   entities.Project = { ...object({ id: ID, name: str(120), revision, createdAt: timestamp, updatedAt: timestamp, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: array(ref('Document'), LIMITS.documents), resources: array(ref('Resource'), LIMITS.resources) }, ['id','name','revision','createdAt','updatedAt','home','pages','documents']), additionalProperties: true };
   entities.MutationResponse.properties.project = ref('Project');
   entities.CreateProjectRequest = { ...object({ ...credentials, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: { ...array(ref('Document'), LIMITS.documents), minItems: 1 }, resources: array(ref('Resource'), LIMITS.resources) }, ['name']), allOf: passwordUnlessOpen };
