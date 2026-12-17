@@ -191,7 +191,16 @@ const projectManager=createProjectManager({session,onExportMarkdown:()=>exportMa
 });
 const project=()=>session.project;
 const currentPage=()=>hasProjectSnapshot(session)?project()?.pages?.find(p=>p.id===state.pageId&&!p.archived):undefined;
-const editable=()=>session.writable;
+const wpsLevel=id=>{
+ const access=session.room?.access;
+ return access?.mode==='wps'?(Object.hasOwn(access.pagePermissions??{},id)?access.pagePermissions[id]:access.permission):null;
+};
+const manages=id=>!wpsLevel(id)||wpsLevel(id)==='manager';
+const canEditPage=id=>!wpsLevel(id)||['editor','manager'].includes(wpsLevel(id));
+const managesPages=()=>session.writable&&(manages()||Object.values(session.room?.access?.pagePermissions??{}).includes('manager'));
+const editable=()=>session.writable&&(state.route==='page'?canEditPage(state.pageId):state.route==='resource'?canEditPage():state.route==='trash'?managesPages():manages());
+const canExport=id=>id&&wpsLevel(id)?['downloader','editor','manager'].includes(wpsLevel(id)):session.room?.access?.canDownload!==false;
+const downloadNotice=()=>toast('下载或导出需要相应页面的可下载权限。','error');
 function assetSessionReader(){
  const origin=captureResourceSession(session);
  const assertCurrent=()=>{if(!matchesResourceSession(session,origin))throw Error('工程会话已改变，请重新打开渲染资料。');};
@@ -628,6 +637,7 @@ function onSessionStatus(){
 }
 function editCurrentPage(){
  if(!currentPage())return;
+ if(!canEditPage(state.pageId))return toast('当前页面仅可阅读。','error');
  const action=pageEditAction(session);
  if(action==='authenticate'){joinProjectModal(session.room?.projectId||project().id,'editor',{editAfterJoin:true});return;}
  if(action==='wait'){toast('正在恢复项目连接，连接后即可继续编辑。');return;}
@@ -761,7 +771,7 @@ function renderEmptyWorkspace(){
 function renderSidebar(){
  const p=project();if(!p)return;
  if(!hasProjectSnapshot(session)){$('#sidebar').innerHTML=`<a class="brand" href="#/home"><span class="brand-title">络简</span></a><div class="project-storage"><div><strong>服务器项目</strong><p>${esc(session.room.projectId)}</p></div></div><button class="button outline" data-action="workspace">连接项目</button>`;return;}
- $('#sidebar').innerHTML=renderWikiSidebar(p,{route:state.route,pageId:state.pageId,collapsed:state.collapsed,editable:editable(),shared:session.isShared,bookmarkCount:bookmarks().length});
+ $('#sidebar').innerHTML=renderWikiSidebar(p,{route:state.route,pageId:state.pageId,collapsed:state.collapsed,editable:session.writable&&manages(),canMove:id=>session.writable&&manages(id),canManagePages:managesPages(),pageMenu:session.writable||!!wpsLevel(),shared:session.isShared,bookmarkCount:bookmarks().length});
  renderSidebarFooter();
 }
 function renderSidebarFooter(){
@@ -778,6 +788,11 @@ function renderTopbar(){
  else if(nameEditor?.closest('#topbar')){showActivity();return;}
  if(typedPageController?.kind==='board'&&(page||resource))document.title=`${page?.title||resource.record.title} · ${project().name} · 络简`;
  $('#topbar').innerHTML=renderWikiTopbar(project(),{route:state.route,pageId:page?.id||'',mode:state.mode,access:pageEditAction(session),shared:session.isShared,role:session.role,title:resource?.record.title||''});
+ if(wpsLevel(page?.id)){
+  for(const button of document.querySelectorAll('#topbar [data-action="edit-page"],#topbar [data-action="edit-home"]')){
+   if(page?!canEditPage(page.id):!manages())button.remove();
+  }
+ }
  if(resource?.record.kind==='smartTable'&&resource.source.resource){
   const button=document.createElement('button');
   button.className='button outline';button.textContent='Markdown';button.dataset.resourceMarkdown='';
@@ -852,6 +867,7 @@ function mountHomePlacement(){
  paletteCleanup=mountComponentPalette({root:$('#home-root'),getPage:currentPlacementPage,getProject:project,getContext:placementContext,isEditable:()=>state.route==='home'&&state.homeEditing&&editable()&&!state.homeDraft?.pending&&!state.homeDraft?.conflict&&!state.placementPending,onInsert:insertPaletteComponent,onInsertResource:insertPaletteComponent,onMove:movePaletteBlock,onDragStateChange:placementDragChanged,onError:error=>toast(error.message,'error'),layout:{grid:'.home-module-grid',items:':scope > [data-home-module]',item:'[data-home-module]',id:'homeModule',span:'homeSpan',grip:'[data-home-drag]',gripId:'homeDrag',tools:'.home-module-tools'}});
 }
 function editHome(){
+ if(!manages())return toast('修改项目首页需要管理权限。','error');
  const action=pageEditAction(session);
  if(action==='authenticate'){joinProjectModal(session.room?.projectId||project().id,'editor',{editHomeAfterJoin:true});return;}
  if(action==='wait'){toast('正在恢复项目连接。');return;}
@@ -910,7 +926,7 @@ function searchModal(){
 function renderSavedList(){const isSaved=state.route==='bookmarks',ids=isSaved?bookmarks():readStore(recentKey(),[]),pages=ids.map(id=>project().pages.find(p=>p.id===id&&!p.archived)).filter(Boolean);$('#main-content').innerHTML=`<div class="search-wrap"><h1>${isSaved?'我的收藏':'最近阅读'}</h1><p class="subtitle">记录保存在当前浏览器。</p><div class="recent-list">${pages.map(recentRow).join('')||`<div class="search-empty">${icon(isSaved?'star':'clock',28)}<h2>${isSaved?'还没有收藏':'还没有阅读记录'}</h2><p>${isSaved?'打开页面，点击标题旁的星标即可收藏。':'从首页选择一份资料开始阅读。'}</p><button class="button outline" data-action="home">浏览项目资料</button></div>`}</div></div>`;}
 function renderTrash(){
  const all=project().pages,pages=all.filter(p=>p.archived&&!all.find(parent=>parent.id===p.parentId)?.archived),canEdit=editable();
- $('#main-content').innerHTML=`<div class="search-wrap"><h1>回收站</h1><p class="subtitle">恢复页面会保留原有层级。永久删除后无法恢复。</p>${pages.length&&canEdit?'<div class="modal-actions"><button class="button danger small" data-empty-trash>清空回收站</button></div>':''}${pages.map(p=>`<div class="trash-row"><span>${renderPageIcon(p.icon)}</span><span>${esc(p.title)}<br><small>包含已归档的子页面与内容块</small></span>${canEdit?`<button class="button outline small" data-restore-page="${esc(p.id)}">恢复页面</button><button class="button danger small" data-purge-page="${esc(p.id)}">永久删除</button>`:''}</div>`).join('')||'<div class="search-empty">回收站是空的。归档的页面会出现在这里。</div>'}</div>`;
+ $('#main-content').innerHTML=`<div class="search-wrap"><h1>回收站</h1><p class="subtitle">恢复页面会保留原有层级。永久删除后无法恢复。</p>${pages.length&&canEdit&&manages()?'<div class="modal-actions"><button class="button danger small" data-empty-trash>清空回收站</button></div>':''}${pages.map(p=>`<div class="trash-row"><span>${renderPageIcon(p.icon)}</span><span>${esc(p.title)}<br><small>包含已归档的子页面与内容块</small></span>${canEdit&&manages(p.id)?`<button class="button outline small" data-restore-page="${esc(p.id)}">恢复页面</button><button class="button danger small" data-purge-page="${esc(p.id)}">永久删除</button>`:''}</div>`).join('')||'<div class="search-empty">回收站是空的。归档的页面会出现在这里。</div>'}</div>`;
 }
 function openTrashDeletion(pageId){
  let intent;try{intent=prepareTrashDeletion(session,{pageId,empty:!pageId});}catch(error){toast(error.message,'error');return;}
@@ -946,7 +962,7 @@ function openUnusedMediaPrompt(origin,candidates){
   }catch(error){if(isCurrent()){const message=form.querySelector('.form-error');message.hidden=false;message.textContent=error.message;button.disabled=false;}}
  };
 }
-function commit(ops,context=null){try{if(!editable())throw new Error(session.role==='reader'?'当前是只读访问，无法编辑资料。':'请等待项目连接恢复后继续编辑。');session.commit(ops,context&&{...context,draftWriter});return true;}catch(error){toast(error.message,'error');return false;}}
+function commit(ops,context=null){try{if(!editable()&&!(session.writable&&ops.every(op=>op.kind==='page:move'&&manages(op.pageId))))throw new Error(session.role==='reader'?'当前是只读访问，无法编辑资料。':'请等待项目连接恢复后继续编辑。');session.commit(ops,context&&{...context,draftWriter});return true;}catch(error){toast(error.message,'error');return false;}}
 function scheduleDraft(key){
  if(session.isShared){
   if(timers.has(key))return;
@@ -1937,10 +1953,18 @@ function pageMenu(id=state.pageId){const page=project().pages.find(p=>p.id===id&
  const exportDetail=boardOrigin?'可从资料库导入为独立白板':'包含文字、图表和媒体引用';
  const prototypeExport=canExportRenderPage(page)?`<button class="choice-card" data-page-command="export-prototype">${icon('download',20)}<span><strong>导出页面和渲染资料</strong><small>包含引用的材质、原包及预览附件</small></span></button>`:'';
  const importChoice=canImportIntoPage(page)?`<button class="choice-card" data-page-command="import">${icon('upload',20)}<span><strong>导入文件</strong><small>${page.kind==='smartTable'?'从文件填充当前智能表格':page.kind==='spreadsheet'?'从文件填充当前电子表格':boardOrigin?'追加 Markdown 或 TXT 到白板':'追加文件内容到当前页面'}</small></span></button>`:'';
- modal(page.title,'',`<div class="modal-menu">${editChoice}${editable()?`<button class="choice-card" data-page-command="settings">${icon('settings',20)}<span><strong>页面设置</strong><small>修改层级、摘要和标签</small></span></button><button class="choice-card" data-page-command="child">${icon('plus',20)}<span><strong>新建子页面</strong><small>在此页面下创建</small></span></button><button class="choice-card" data-page-command="duplicate">${icon('copy',20)}<span><strong>复制这份页面</strong><small>${boardOrigin?'创建独立白板副本':'复制布局与内容'}</small></span></button>`:''}${importChoice}${boardOrigin?`<button class="choice-card" data-page-command="export-markdown">${icon('download',20)}<span><strong>导出 Markdown</strong><small>包含白板元素、连线、布局和媒体引用</small></span></button>`:''}<button class="choice-card" data-page-command="export">${icon('download',20)}<span><strong>${exportLabel}</strong><small>${exportDetail}</small></span></button>${prototypeExport}<button class="choice-card" data-page-command="link">${icon('link',20)}<span><strong>复制阅读链接</strong><small>让伙伴直接打开这一页</small></span></button>${editable()?`<button class="choice-card" data-page-command="archive">${icon('trash',20)}<span><strong>移入回收站</strong><small>连同子页面保留，可随时恢复</small></span></button>`:''}</div>`);
+ modal(page.title,'',`<div class="modal-menu">${editChoice}${session.writable&&manages(id)?`<button class="choice-card" data-page-command="settings">${icon('settings',20)}<span><strong>页面设置</strong><small>修改层级、摘要和标签</small></span></button><button class="choice-card" data-page-command="child">${icon('plus',20)}<span><strong>新建子页面</strong><small>在此页面下创建</small></span></button><button class="choice-card" data-page-command="duplicate">${icon('copy',20)}<span><strong>复制这份页面</strong><small>${boardOrigin?'创建独立白板副本':'复制布局与内容'}</small></span></button>`:''}${importChoice}${boardOrigin?`<button class="choice-card" data-page-command="export-markdown">${icon('download',20)}<span><strong>导出 Markdown</strong><small>包含白板元素、连线、布局和媒体引用</small></span></button>`:''}<button class="choice-card" data-page-command="export">${icon('download',20)}<span><strong>${exportLabel}</strong><small>${exportDetail}</small></span></button>${prototypeExport}<button class="choice-card" data-page-command="link">${icon('link',20)}<span><strong>复制阅读链接</strong><small>让伙伴直接打开这一页</small></span></button>${session.writable&&manages(id)?`<button class="choice-card" data-page-command="archive">${icon('trash',20)}<span><strong>移入回收站</strong><small>连同子页面保留，可随时恢复</small></span></button>`:''}</div>`);
+ if(wpsLevel(id)){
+  const menu=$('#wiki-modal .modal-menu');
+  if(!manages(id))for(const action of ['settings','child','duplicate','archive'])menu.querySelector('[data-page-command="'+action+'"]')?.remove();
+  if(!canEditPage(id))for(const action of ['edit','import'])menu.querySelector('[data-page-command="'+action+'"]')?.remove();
+  if(!canExport(id))menu.querySelectorAll('[data-page-command^="export"]').forEach(item=>item.remove());
+  menu.insertAdjacentHTML('beforeend','<button class="choice-card" data-page-command="permissions">'+icon('users',20)+'<strong>分享页面</strong></button>'+(manages(id)?'<button class="choice-card" data-page-command="versions">'+icon('clock',20)+'<strong>页面版本与回退</strong></button>':''));
+ }
  for(const btn of document.querySelectorAll('[data-page-command]'))btn.onclick=()=>{
   const action=btn.dataset.pageCommand;closeModal();
   if(!matchesResourceSession(session,menuOrigin))return toast('工程已切换，请重新打开页面选项。','error');
+  if(action==='permissions'||action==='versions')return projectManager.permissions(id,action==='versions');
   if(boardOrigin&&action==='duplicate')return duplicateBoardPage(page);
   if(boardOrigin&&action==='archive'&&typedPageController?.resourceId===page.resourceId&&(typedPageController.isDirty()||typedPageController.isBusy()))return toast('请先完成白板保存再移入回收站。','error');
   if(action==='edit')openPageForEditing(id);
@@ -1974,6 +1998,8 @@ function duplicateBoardPage(page){
  }catch(error){toast(error.message,'error');}
 }
 function exportPage(page=currentPage()){
+ if(!canExport(page?.id))return downloadNotice();
+
  if(!page)return;
  if(page.kind==='board'){
   try{
@@ -1991,6 +2017,8 @@ function chooseMarkdown(){
  closeModal();input.click();
 }
 function exportMarkdown({page,resource=false}={}){
+ if(!canExport(page?.id))return downloadNotice();
+
  try{
   flushDrafts();
   const snapshot=project();
@@ -2011,6 +2039,8 @@ function exportMarkdown({page,resource=false}={}){
  }catch(error){toast(error.message,'error');}
 }
 async function exportPrototypePage(pageId){
+ if(!canExport(pageId))return downloadNotice();
+
  const readSession=assetSessionReader(),validate=()=>{if(!readSession())throw Error('工程会话已改变，请重新选择导出的页面。');};
  validate();flushDrafts();
  if(Object.values(state.drafts).some(draft=>draft.pageId===pageId&&draft.conflict))throw Error('请先处理页面中的冲突草稿。');
@@ -2036,6 +2066,8 @@ async function exportPrototypePage(pageId){
  validate();downloadMaterialFile(zip,fileName(page.title)+'.luojian-page.zip');
 }
 async function exportCurrentResource(){
+ if(!canExport())return downloadNotice();
+
  const current=currentResource();
  if(!current?.block)return;
  if(current.block.type==='webgl'&&(current.block.language==='material'||isArchivedRendering(current.block.language))){
@@ -2089,12 +2121,26 @@ function shareModal(){
  if(!session.isShared)return createProjectModal();const id=project().id,url=readingLink();
  const hint=session.workspace?.publicUrl?'阅读链接使用管理员配置的 HTTPS 地址。':'使用内置 HTTPS 时，接收方需要信任本服务的证书；分享给其他设备时请从局域网地址打开。';
  modal('分享项目','',`<label class="field"><span>项目编号</span><div class="project-code">${esc(id)}</div></label><label class="field"><span>阅读链接</span><input readonly value="${esc(url)}" aria-label="项目阅读链接"></label><p class="hint-note" id="share-access-info">正在读取工程访问设置…</p><p class="hint-note">${hint}</p><div class="modal-actions">${session.writable&&(session.room?.access?.mode!=='wps'||session.room.access.canManageAccess===true)?'<button class="button outline" id="share-access-settings">访问设置</button>':''}<button class="button quiet" id="copy-project-id">复制项目编号</button><button class="button primary" id="copy-reading-link">复制阅读链接</button></div>`);
+ if(state.route==='page'&&wpsLevel(state.pageId)){
+  const button=document.createElement('button');
+  button.className='button outline';button.textContent='设置页面权限';button.dataset.pageShare='';
+  button.onclick=()=>projectManager.permissions(state.pageId);
+  $('#copy-project-id').before(button);
+ }
  $('#copy-project-id').onclick=()=>copyText(id);$('#copy-reading-link').onclick=()=>copyText(url);
  $('#share-access-settings')?.addEventListener('click',()=>{if(session.project?.id===id)projectManager.access();});
  const info=$('#share-access-info'),current=()=>info.isConnected&&$('#wiki-modal').open&&session.isShared&&project()?.id===id;
  readProjectAccess(id).then(access=>{if(current())info.textContent=accessSummary(access);}).catch(()=>{if(current())info.textContent='暂时无法读取访问设置，可稍后重新打开分享窗口。';});
 }
-function projectBackup(){flushDrafts();downloadFile(`${fileName(project().name)}_v${APP_VERSION}.json`,JSON.stringify({format:'linkweave-project',version:2,exportedAt:new Date().toISOString(),project:project(),note:'本 JSON 只包含数据和媒体引用。包含媒体本体的完整备份请使用“下载项目”。'},null,2),'application/json');}
+function projectBackup(){
+ if(!canExport())return downloadNotice();
+flushDrafts();downloadFile(`${fileName(project().name)}_v${APP_VERSION}.json`,JSON.stringify({format:'linkweave-project',version:2,exportedAt:new Date().toISOString(),project:project(),note:'本 JSON 只包含数据和媒体引用。包含媒体本体的完整备份请使用“下载项目”。'},null,2),'application/json');}
+document.addEventListener('click',event=>{
+ if(!session.room?.access||session.room.access.mode!=='wps'||canExport(state.route==='page'?state.pageId:null))return;
+ const target=event.target.closest?.('a[download],a[href*="download=1"],[data-attachment-download-wps],[data-attachment-authorize-download-wps],[data-print-export-word],[data-print-export-excel],[data-ws-export],[data-reader-export],[data-export-resource],[data-webgl-export],[data-extension-export],[data-signature-download]');
+ if(!target)return;
+ event.preventDefault();event.stopImmediatePropagation();downloadNotice();
+},true);
 function mediaModal(pageId,blockId){
  const page=project().pages.find(p=>p.id===pageId),block=page?.blocks.find(b=>b.id===blockId);if(!block||!editable())return;
  const isModel=block.type==='model';
@@ -2399,7 +2445,9 @@ function resolveWikiContextMenu(target){
  }
  if(tree&&page){
   entry('open-page','打开页面',()=>navigatePage(page.id));
-  if(editable()){entry('page-settings','页面设置…',()=>pageSettings(page.id),{enabled:mutable});entry('child-page','新建子页面…',()=>newPageModal(page.id),{enabled:mutable});}
+  if(session.writable&&manages(page.id)){entry('page-settings','页面设置…',()=>pageSettings(page.id),{enabled:mutable});entry('child-page','新建子页面…',()=>newPageModal(page.id),{enabled:mutable});}
+  if(wpsLevel(page.id))entry('page-share','分享页面…',()=>projectManager.permissions(page.id));
+  if(wpsLevel(page.id)==='manager')entry('page-versions','页面版本…',()=>projectManager.permissions(page.id,true));
   entry('page-link','复制页面链接',()=>copyText(readingLink(page.id),'页面链接已复制'));
   entry('export-page',page.kind==='board'?'导出白板 JSON':'导出 Markdown',()=>exportPage(project().pages.find(p=>p.id===page.id)));
   if(page.kind==='board')entry('export-markdown','导出 Markdown',()=>exportMarkdown({page}));
@@ -2436,7 +2484,9 @@ function resolveWikiContextMenu(target){
   }else if(page){
    if(page.kind==='spreadsheet'&&editable())entry('save-sheet','保存表格',()=>typedPageController?.save(),{enabled:()=>mutable()&&!typedPageController?.isBusy()});
    else if((!page.kind||page.kind==='document')&&state.mode==='edit'&&editable())entry('components','显示所有组件',clearBlockSelection,{enabled:mutable});
-   entry('page-link','复制页面链接',()=>copyText(readingLink(page.id),'页面链接已复制'));entry('export-page',page.kind==='board'?'导出白板 JSON':'导出 Markdown',()=>exportPage(page));
+   if(wpsLevel(page.id))entry('page-share','分享页面…',()=>projectManager.permissions(page.id));
+  if(wpsLevel(page.id)==='manager')entry('page-versions','页面版本…',()=>projectManager.permissions(page.id,true));
+  entry('page-link','复制页面链接',()=>copyText(readingLink(page.id),'页面链接已复制'));entry('export-page',page.kind==='board'?'导出白板 JSON':'导出 Markdown',()=>exportPage(page));
    if(page.kind==='board')entry('export-markdown','导出 Markdown',()=>exportMarkdown({page}));
   }
   if(editable()){
@@ -2729,7 +2779,7 @@ document.addEventListener('keydown',event=>{
  if(event.key==='Escape'){document.body.classList.remove('sidebar-open');if(state.route==='page'&&state.mode==='edit'&&!$('#wiki-modal').open){flushDrafts();state.selectedBlockId='';event.target.blur?.();render({force:true});}}
 });
 mountPageTreeDrag({
- sidebar:$('#sidebar'),getProject:project,canEdit:editable,onDrag:id=>{state.dragPage=id;},
+ sidebar:$('#sidebar'),getProject:project,canEdit:managesPages,onDrag:id=>{state.dragPage=id;},
  onMove:op=>{
   if(!commit([op]))return;
   if(op.parentId&&state.collapsed.delete(op.parentId))writeStore(session.storageKey('linkweave:wiki-collapsed'),[...state.collapsed]);

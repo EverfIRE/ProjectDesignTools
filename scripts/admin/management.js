@@ -197,6 +197,7 @@ function createManagement(){
     byId('acl-configure').hidden=true;
     picker?.dispose();picker=null;selected=null;changed=false;permissions.hidden=true;pickerBox.replaceChildren();
   }
+  let wpsPicker;
   function showProject(record){
     clearProject();
     selected=record;permissions.hidden=false;
@@ -225,6 +226,7 @@ function createManagement(){
         if(data.projects.some(item=>item.id===next))project.value=next;
         next=project.value;
       }
+      wpsPicker??=(await import('/wps-access-picker.js')).wpsPicker;
       const record=await call('/wps-projects/'+next);
       if(epoch===revision&&record.id===next)showProject(record);
     }catch(e){

@@ -416,7 +416,7 @@ config.onsubmit=e=>{
   if(JSON.stringify(base)===JSON.stringify(values)){populate(base);notice('配置没有变化。');return;}
   operate('configure',values);
 };
-const management=typeof createManagement==='function'&&typeof wpsPicker!=='undefined'?createManagement():null;
+const management=typeof createManagement==='function'?createManagement():null;
 const maintenance=typeof createMaintenance==='function'?createMaintenance(buttons):null;
 if(!management||!maintenance){
   byId('login').hidden=false;

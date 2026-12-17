@@ -661,7 +661,7 @@ test('only local administration browses grants and directory handles are project
  assert.equal((await browse('kind=groupUsers&parentId='+group)).data.items[0].id,'both');
  assert.equal(calls.at(-1).parentId,'design');
  assert.equal((await grant(grants,other)).status,400);
- for(const bad of [{groupId:'unknown'},{companyId:'other'},{name:'虚构组名'},{role:'admin'},{role:'deny'}]){
+ for(const bad of [{groupId:'unknown'},{companyId:'other'},{name:'虚构组名'},{role:'admin'},{role:'owner'}]){
   assert.equal((await grant([{...grants[0],...bad}])).status,400);
  }
  assert.equal((await grant([grants[0],grants[0]])).status,400);
@@ -681,7 +681,7 @@ test('WPS department grants are dynamic, project-bound and overridden by individ
  await browse('kind=departments');
  await browse('kind=groups');
  await selectDirect();
- for(const invalid of [{kind:'group'},{groupId:'design'},{role:'deny'},{companyId:'foreign'},{name:'forged'}])
+ for(const invalid of [{kind:'group'},{groupId:'design'},{role:'owner'},{companyId:'foreign'},{name:'forged'}])
   assert.equal((await save([],[{...dept,...invalid}])).status,400);
  assert.equal((await save([],[dept,dept])).status,400);
  assert.equal((await save([direct],[dept])).status,200);
@@ -907,4 +907,86 @@ test('individual WPS rules restrict cached group editors, survive restart and re
  assert.equal((await setPersonal(null)).status,200);
  assert.equal((await join('direct')).data.role,'editor');
  assert.equal(lookups(),2);
+});
+
+test('five WPS levels gate project exports, page grants, structural edits and version restore across restart',async t=>{
+ const {f,owner,options,browse,join,grant,grants,selectDirect,direct}=await accessDirectoryFixture(t);
+ const endpoint=owner.base+'/wps-permissions',pagePath=endpoint+'/pages/first';
+ const ops='/api/v1/projects/'+owner.id+'/operations';
+ const send=async(session,opsList)=>f.request(ops,{token:session.token,body:{requestId:crypto.randomUUID(),expectedRevision:session.project.revision,ops:opsList}});
+ const page=(id,title)=>({id,title,blocks:[],createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});
+ const init=await send((await join('owner')).data,[{kind:'page:add',page:page('first','原文')},{kind:'page:add',page:page('second','保密页')}]);
+ assert.equal(init.status,200,JSON.stringify(init.data).slice(0,200));
+ await selectDirect();await browse('kind=groups');
+ assert.equal((await grant([{...grants[0],role:'downloader'},grants[1]])).status,200);
+ const reader=(await join('direct')).data,editor=(await join('both')).data,downloader=(await join('designOnly')).data;
+ assert.equal(reader.access.permission,'reader');
+ assert.equal(editor.access.permission,'editor');
+ assert.equal(downloader.access.permission,'downloader');
+ const exportUrl='/api/v1/projects/'+owner.id+'/export.json';
+ assert.equal((await f.request(exportUrl,reader)).status,403);
+ assert.equal((await f.request(exportUrl,downloader)).status,200);
+ assert.equal((await f.request(endpoint,editor)).status,403);
+ assert.equal((await send(editor,[{kind:'page:archive',pageId:'first',archived:true}])).status,403);
+ assert.equal((await send(editor,[{kind:'page:move',pageId:'first',parentId:'second'}])).status,403);
+ const change=(pageId,title)=>({kind:'page:update',pageId,patch:{title}});
+ assert.equal((await send(editor,[change('first','编辑内容')])).status,200);
+ assert.equal((await f.request(pagePath+'/versions',editor)).status,403);
+ const pick=async(session,base=pagePath)=>f.request(base+'/directory?kind=groups',session);
+ const save=async(session,path,wpsGroups,wpsMembers=[])=>{
+   const {data}=await f.request(path,session);
+   return f.request(path,{token:session.token,method:'PUT',body:{expectedAccessRevision:data.accessRevision,wpsGroups,wpsMembers}});
+ };
+ assert.equal((await pick(editor)).status,200);
+ assert.equal((await save(editor,pagePath,[grants[1]])).status,403);
+ assert.equal((await save(editor,pagePath,[{...grants[0],role:'downloader'}])).status,200);
+ assert.equal((await f.request(exportUrl,downloader)).status,401);
+ const root=(await join('owner')).data;
+ const first=await f.request(pagePath+'/directory?kind=users',root);
+ await f.request(pagePath+'/directory?kind=users&cursor='+first.data.nextCursor,root);
+ assert.equal((await save(root,pagePath,[],[{...direct,role:'deny'}])).status,200);
+ const restricted=(await join('direct')).data;
+ assert.deepEqual(restricted.project.pages.map(p=>p.id),['second']);
+ assert.equal((await f.request(pagePath,restricted)).status,404);
+ const ws=new WebSocket('ws://127.0.0.1:'+f.app.port+'/ws');
+ t.after(()=>ws.terminate());
+ await once(ws,'open');
+ ws.send(JSON.stringify({type:'hello',projectId:owner.id,token:restricted.token,clientId:restricted.clientId,projectEncoding:'compact',liveBatch:true,liveDelta:true}));
+ const [snapshot]=await once(ws,'message');
+ assert.deepEqual(JSON.parse(snapshot).project.pages.map(item=>item.id),['second']);
+ const update=new Promise(resolve=>ws.on('message',raw=>{if(JSON.parse(raw).type==='update')resolve(String(raw));}));
+ assert.equal((await send((await join('owner')).data,[change('first','隐藏的更新')])).status,200);
+ assert.doesNotMatch(await update,/隐藏的更新|编辑内容/);
+ ws.terminate();
+ assert.doesNotMatch(JSON.stringify((await f.request(ops.replace('/operations',''),restricted)).data),/编辑内容/);
+ await f.restart(options);
+ const manager=(await join('owner')).data;
+ const versions=await f.request(pagePath+'/versions',manager);
+ const version=versions.data.versions.find(v=>v.title==='原文');assert.ok(version);
+ const restore=await f.request(pagePath+'/versions',{token:manager.token,body:{version:version.revision,expectedRevision:versions.data.revision}});
+ assert.equal(restore.status,200,JSON.stringify(restore.data));
+ assert.equal((await join('owner')).data.project.pages[0].title,'原文');
+ assert.equal((await join('direct')).data.project.pages.length,1);
+});
+
+test('page-only group members see just the shared page, and page managers do not own the project',async t=>{
+ const {f,owner,join,grants}=await accessDirectoryFixture(t);
+ const path=owner.base+'/wps-permissions/pages/shared';
+ const base='/api/v1/projects/'+owner.id;
+ const ops=['shared','private'].map(id=>({kind:'page:add',page:{id,title:id,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),blocks:[]}}));
+ assert.equal((await f.request(base+'/operations',{token:owner.token,body:{requestId:'seed',expectedRevision:0,ops}})).status,200);
+ await f.request(path+'/directory?kind=groups',owner);
+ assert.equal((await f.request(path,{method:'PUT',token:owner.token,body:{expectedAccessRevision:0,wpsMembers:[],wpsGroups:[{...grants[0],role:'manager'}]}})).status,200);
+ const member=(await join('designOnly')).data;
+ assert.equal(member.access.canDeleteProject,false);
+ assert.equal(member.access.pagePermissions.shared,'manager');
+ assert.deepEqual(member.project.pages.map(p=>p.title),['shared']);
+ assert.equal((await f.request(owner.base+'/wps-permissions',member)).status,403);
+ assert.equal((await f.request(base+'/export.json',member)).status,403);
+ assert.equal((await f.request(base+'/pages/shared/markdown',member)).status,200);
+ const edit=async pageId=>f.request(base+'/operations',{token:member.token,body:{requestId:crypto.randomUUID(),expectedRevision:member.project.revision,ops:[{kind:'page:archive',pageId,archived:true}]}});
+ assert.equal((await edit('private')).status,403);
+ const result=await edit('shared');
+ assert.equal(result.status,200,JSON.stringify(result.data).slice(0,200));
+ assert.deepEqual(result.data.project.pages.map(p=>p.title),['shared']);
 });

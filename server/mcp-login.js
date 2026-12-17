@@ -1,6 +1,6 @@
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {accessMode} from './project-access.js';
-import {wpsPersonalRole} from './wps-policy.js';
+import {wpsPersonalRole,contentRole} from './wps-policy.js';
 import {smartAutomationContactId} from '../public/core/smart-document-contact-actor.js';
 
 const secret=()=>randomBytes(32).toString('base64url');
@@ -48,7 +48,7 @@ export function retainMcpGrants(previous,next){
   if(!previous.wpsAccess||!next.wpsAccess)return;
   const before=previous.wpsAccess,after=next.wpsAccess;
   const retainedGroups=(before.groups??[]).every(group=>after.groups?.some(nextGroup=>
-    nextGroup.groupId===group.groupId&&nextGroup.companyId===group.companyId&&fits(nextGroup.role,group.role)));
+    nextGroup.groupId===group.groupId&&nextGroup.companyId===group.companyId&&nextGroup.kind===group.kind&&fits(contentRole(nextGroup.role),contentRole(group.role))));
   const grants=previous.mcpGrants.filter(({role,identity})=>{
     const personal=wpsPersonalRole(after,identity);
     if(personal!==undefined)return fits(personal,role);

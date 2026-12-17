@@ -94,3 +94,39 @@ test('invalid signatures, checksums, protected destinations and active clients f
   assert.deepEqual(calls,[]);
   assert.equal(await read('data/sentinel'),'user content');
 });
+
+test('only explicit forced installation may disconnect clients, never bypass transfer, write or rollback guards',async t=>{
+  const {make,bundle,runtime,calls,read}=await fixture(t);
+  const updater=make(), bytes=await bundle();
+  runtime.clients=4;
+  await assert.rejects(updater.install(bytes,{force:'true'}),/在线/);
+  for(const key of ['queued','uploads']){
+    runtime[key]=1;
+    await assert.rejects(updater.install(bytes,{force:true}),/上传或写入/);
+    runtime[key]=0;
+  }
+  runtime.clients=null;
+  await assert.rejects(updater.install(bytes,{force:true}),/无法确认/);
+  runtime.clients=4;
+  const broken=Buffer.from(bytes);broken[20]^=1;
+  await assert.rejects(updater.install(broken,{force:true}),/签名/);
+  assert.deepEqual(calls,[]);
+  assert.equal(await updater.install(bytes,{force:true}),'1.26.0');
+  assert.deepEqual(calls,['Stop','Start']);
+  assert.equal(await read('data/sentinel'),'user content');
+  await assert.rejects(updater.rollback(),/在线/);
+  runtime.clients=0;
+  assert.equal(await updater.rollback(),'1.25.0');
+  runtime.clients=1;
+  await assert.rejects(updater.install(bytes),/在线/);
+});
+
+test('manual rollback refuses incompatible WPS grants before stopping the current service',async t=>{
+  const {make,bundle,runtime,calls}=await fixture(t);
+  const installed=make();
+  await installed.install(await bundle('1.26.6'));
+  runtime.needsPagePermissions=true;
+  await assert.rejects(installed.rollback(),/旧版不支持当前页面权限/);
+  assert.deepEqual(calls,['Stop','Start']);
+  assert.equal((await installed.info()).previous,'1.25.0');
+});

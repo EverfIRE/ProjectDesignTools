@@ -17,7 +17,7 @@ function validateWorkspace(value) {
     ids.add(project.id);
     return { id: project.id, name: project.name, updatedAt: project.updatedAt, access:normalizeProjectAccess(project.access) };
   });
-  return {workspaceId:value.workspaceId,projects,...(value.demoOnServer===true&&{demoOnServer:true}),...(typeof value.publicUrl==='string'&&value.publicUrl?{publicUrl:value.publicUrl}:{})};
+  return {workspaceId:value.workspaceId,projects,...(value.wpsSignIn===true&&{wpsSignIn:true}),...(value.demoOnServer===true&&{demoOnServer:true}),...(typeof value.publicUrl==='string'&&value.publicUrl?{publicUrl:value.publicUrl}:{})};
 }
 
 /** Never falls back to origin-global caches when the server cannot be reached. */

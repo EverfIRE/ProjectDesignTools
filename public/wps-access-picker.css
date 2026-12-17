@@ -134,3 +134,15 @@
 .wps-picker-selected:not(.wps-has-groups) .wps-personal-priority { display: none; }
 .wps-picker-label .wps-personal-priority { color: var(--picker-action); }
 .wps-picker [data-role=deny] select { color: var(--danger); border-color: var(--danger); }
+.wps-picker svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+[data-grant-form] .wps-picker {
+  --mute: var(--muted, #64736d);
+  --text: var(--ink, inherit);
+  --green: var(--accent, #28654d);
+  --selected: var(--accent-soft, #e7f2ec);
+  --hover: var(--soft, #eff4f2);
+  --paper: var(--surface, #fff);
+  --focus: var(--green);
+}
+.wps-version { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0; border-bottom:1px solid var(--line); }
+.wps-version small { display:block; color:var(--muted); }

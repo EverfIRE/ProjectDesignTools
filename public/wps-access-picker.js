@@ -1,13 +1,14 @@
 'use strict';
-const wpsPicker=(()=>{
+export const wpsPicker=(()=>{
 const esc = value => String(value??'').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 function icon(id){
-  const extra={search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',chevron:'M9 5l7 7-7 7',close:'M6 6l12 12M6 18L18 6'};
-  return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+(icons[id]||extra[id])+'"/></svg>';
+  const extra={folder:'M3 6h7l2 2h9v12H3z',users:'M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 4a4 4 0 0 1 0 7M22 20v-2a4 4 0 0 0-4-4',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',chevron:'M9 5l7 7-7 7',close:'M6 6l12 12M6 18L18 6'};
+  return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+extra[id]+'"/></svg>';
 }
 const identity = (type, companyId, id) => JSON.stringify([type, companyId, id]);
 const userGrant = ({ companyId, userId, role }) => ({ companyId, userId, role });
 const groupGrant = ({ companyId, groupId, role, kind }) => ({ companyId, groupId, role, ...(kind ? {kind} : {}) });
+const roles={deny:'不可见',reader:'可阅读',downloader:'可下载',editor:'可编辑',manager:'可管理'};
 const kinds = { departments:'部门', users:'人员', groups:'用户组', groupUsers:'组内成员' };
 const limit = { user:200, group:50 };
 
@@ -28,7 +29,7 @@ function wpsAccessPickerFields(access) {
       <div class="wps-picker-options" data-wps-directory-list aria-label="通讯录" role="group"></div>
     </div>
     <div class="wps-picker-heading"><strong>访问权限</strong><span data-wps-access-count aria-live="polite"></span></div>
-    <div class="wps-picker-note" data-wps-group-note>部门授权包含下级部门。个人设置优先，可单独禁止访问。未设置个人权限时，按所属部门和用户组的最高权限访问。</div>
+    <div class="wps-picker-note" data-wps-group-note>部门包含下级部门。个人设置优先，否则按所属部门和用户组的最高权限访问。可下载含阅读，可编辑含下载，可管理含编辑和成员授权。</div>
     <div class="wps-picker-selected" data-wps-access-list role="group" aria-label="访问名单"></div>
     <div class="wps-picker-status" role="status" data-wps-access-status></div>
   </section>`;
@@ -41,6 +42,7 @@ function badge(person) {
 }
 
 function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
+  const choices=Object.entries(roles).filter(([id])=>!access.grantLevels||access.grantLevels.includes(id));
   const root = form.querySelector('[data-wps-access-picker]');
   const find = selector => root.querySelector(selector);
   const search = find('[data-wps-access-search]'), list = find('[data-wps-directory-list]');
@@ -98,12 +100,10 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
       selected.innerHTML = grantRows().map(({ type, role }, index) => `<div class="wps-picker-row" data-wps-access-row="${type}" data-role="${esc(role)}">
         <span class="wps-picker-person"></span>
         <select data-wps-access-role="${index}">
-          <option value="reader"${role === 'reader' ? ' selected' : ''}>可阅读</option>
-          <option value="editor"${role === 'editor' ? ' selected' : ''}>可编辑</option>
-          ${type==='user'?`<option value="deny"${role==='deny'?' selected':''}>禁止访问</option>`:''}
+          ${choices.map(([id,label])=>`<option value="${id}"${role===id?' selected':''}>${label}</option>`).join('')}
         </select>
         <button type="button" class="wps-picker-remove" data-wps-remove-${type}="${index}" title="移除">${icon('close', 15)}</button>
-      </div>`).join('') || '<div class="wps-picker-note">名单为空时，仅项目所有者可以访问。</div>';
+      </div>`).join('') || '<div class="wps-picker-note">'+(access.addOnly?'只能新增低于自己权限的授权。':access.pageId?'此页沿用项目权限。':'名单为空时，仅项目所有者可以访问。')+'</div>';
     }
     // Directory responses can arrive while a role select is open. Keep the control intact.
     const repeated = duplicates(Array.from(grants.keys(), key => directory.get(key) || {}));
@@ -169,7 +169,7 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
     if (!content && !feedback.size) feedback.add(query ? '当前列表中没有匹配项。' : '当前范围内暂无可选项。');
     const message = feedback.size ? `<div class="wps-picker-note" role="status">${Array.from(feedback, esc).join('<br>')}</div>` : '';
     const hasErrors = pages.some(page => page.error);
-    const notice = hasErrors ? message + '<button type="button" data-wps-configure>前往 WPS 配置</button>' : '';
+    const notice = hasErrors ? message + (access.grantLevels?'':'<button type="button" data-wps-configure>前往 WPS 配置</button>') : '';
     list.innerHTML = notice + content + (hasErrors ? '' : message) + buttons.join('');
   }
   async function load(page, signal) {
@@ -242,7 +242,7 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
       const personal=grants.get(item.key)?.type==='user';
       grants.delete(item.key);
       if(personal&&grantRows().some(grant=>grant.type!=='user'))
-        status.textContent='保存后此人将按所属部门和用户组的最高权限访问。如需阻止访问，请重新添加此人并选择「禁止访问」。';
+        status.textContent='保存后此人将按所属部门和用户组的最高权限访问。如需阻止访问，请重新添加此人并选择「不可见」。';
     }
     else {
       if (item.key === ownerKey || grants.has(item.key)) return;
@@ -252,7 +252,7 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
         return;
       }
       const id = personal ? { userId:item.id } : { groupId:item.id, ...(item.type==='department'?{kind:'department'}:{}) };
-      grants.set(item.key, { type:item.type, companyId:item.companyId, ...id, role:'reader' });
+      grants.set(item.key, { type:item.type, companyId:item.companyId, ...id, role:choices.find(([id])=>id==='reader')?.[0]??choices[0][0] });
     }
     serialize();
     showSelected();
@@ -310,7 +310,7 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
   }
   function change(event) {
     const grant = grantRows()[event.target.dataset.wpsAccessRole];
-    if (grant && current() && (['reader','editor'].includes(event.target.value)||grant.type==='user'&&event.target.value==='deny')) {
+    if (grant && current() && choices.some(([id])=>id===event.target.value)) {
       status.textContent='';
       grant.role = event.target.value;
       event.target.closest('[data-wps-access-row]').dataset.role=grant.role;

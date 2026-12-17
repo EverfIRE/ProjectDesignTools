@@ -248,7 +248,13 @@ export function createAiOauth({ clients, origin, getRoom, saveState, verifyConse
     };
     assert();
     const session = { projectId, clientId:grant.id, role:grant.scope.includes(AI_EDIT) ? 'editor' : 'reader', nickname:grant.actor,...(grant.subjectId&&{subjectId:grant.subjectId}) };
-    return { grant, assert, session };
+    function assertDownload(){
+      const record=assert();
+      if(record.wpsAccess&&!verifyWpsGrant(record,'downloader',wpsBindings.get(grant.id)?.id))
+        throw new RequestError(403,'DOWNLOAD_FORBIDDEN','此账号没有项目附件下载权限。');
+      return record;
+    }
+    return { grant, assert, assertDownload, session };
   }
   function list(record) {
     return (record.aiDelegations ?? []).filter(grant => isActive(record, grant)).map(grant => ({ id:grant.id,

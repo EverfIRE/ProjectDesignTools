@@ -38,7 +38,7 @@ function hasDue(project) {
 export function smartNotificationRecipients(record, { editorsOnly = false } = {}) {
   const policy = record.wpsAccess;
   if (record.accessMode !== 'wps' || !policy) return [];
-  const members = policy.members.filter(account => account.role === 'editor' || (!editorsOnly && account.role === 'reader'));
+  const members = policy.members.filter(account => ['editor','manager'].includes(account.role) || (!editorsOnly && ['reader','downloader'].includes(account.role)));
   return [policy.owner, ...members].map(account => {
     const identity = { appId:policy.appId, companyId:account.companyId, userId:account.userId };
     return { id:smartAutomationContactId(identity), identity };

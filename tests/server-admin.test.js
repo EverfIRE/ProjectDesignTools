@@ -81,12 +81,12 @@ test('Windows storage migration copies projects and CA to an isolated directory 
 test('local console supports signed upload and rollback under the same authenticated operation lock',async t=>{
   const calls=[];
   const server=await createAdmin({port:0,key,status:async()=>({state:'running',settings}),
-    updater:{info:async()=>({previous:'1.26.0'}),install:async bytes=>{calls.push(bytes.toString());return '1.26.1';},
+    updater:{info:async()=>({previous:'1.26.0'}),install:async (bytes,{force})=>{calls.push((force?'force:':'')+bytes.toString());return '1.26.1';},
       rollback:async()=>{calls.push('rollback');return '1.26.0';}}});
   t.after(()=>server.close());
   const origin='http://127.0.0.1:'+server.address().port;
-  const post=(route,auth='Bearer '+key,source=origin)=>fetch(origin+'/'+route,{method:'POST',
-    headers:{Authorization:auth,Origin:source,'Content-Type':route==='update'?'application/octet-stream':'application/json'},
+  const post=(route,auth='Bearer '+key,source=origin,mode)=>fetch(origin+'/'+route,{method:'POST',
+    headers:{Authorization:auth,Origin:source,...(mode&&{'X-Luojian-Update-Mode':mode}),'Content-Type':route==='update'?'application/octet-stream':'application/json'},
     body:route==='update'?Buffer.from('test-upload'):'{}'});
   for(const name of ['update','rollback']){
     assert.equal((await post(name,'')).status,401);
@@ -95,5 +95,9 @@ test('local console supports signed upload and rollback under the same authentic
   assert.deepEqual(calls,[]);
   assert.equal((await (await post('update')).json()).result,'1.26.1');
   assert.equal((await (await post('rollback')).json()).result,'1.26.0');
-  assert.deepEqual(calls,['test-upload','rollback']);
+  assert.equal((await post('update','',origin,'force')).status,401);
+  assert.equal((await post('update',undefined,origin,'other')).status,400);
+  assert.equal((await post('rollback',undefined,origin,'force')).status,400);
+  assert.equal((await post('update',undefined,origin,'force')).status,200);
+  assert.deepEqual(calls,['test-upload','rollback','force:test-upload']);
 });

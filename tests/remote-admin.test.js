@@ -14,7 +14,7 @@ async function fixture(t){
   let at=Date.now();
   const service={state:'running'},actions=[],runtime={clients:0,queued:0,uploads:0};
   const {server,bootstrap}=await openRemoteAdmin({tls:options,store,host:'127.0.0.1',port:0,now:()=>at,
-    updater:{info:async()=>({previous:null}), install:async bytes=>{actions.push(bytes.length);return '1.26.1';}},
+    updater:{info:async()=>({previous:null}), install:async (bytes,{force})=>{actions.push(force?'force:'+bytes.length:bytes.length);return '1.26.1';}},
     status:async()=>({state:service.state,runtime:service.state==='stopped'?null:{version:'1.26.0',startedAt:at-10000,at,...runtime,activity:{users:[],writes:[],recent:[],events:[],userCount:0,writeCount:0}},logs:['Started','secret=should-never-leak']}),
     control:async action=>{actions.push(action);if(action==='Start')service.state='running';}});
   t.after(async()=>{server.closeAllConnections();server.close();await rm(store,{recursive:true,force:true});});
@@ -70,7 +70,7 @@ test('HTTPS administrator provisioning, authorization, audit, expiry, throttling
 
 const executable=process.env.WENSHU_TEST_BROWSER_PATH;
 test('remote console signs in without persisting the token and waits for idle before uploading once',{skip:!executable,timeout:30000},async t=>{
-  const {url,bootstrap,actions,runtime,service,advance}=await fixture(t);
+  const {url,bootstrap,actions,runtime,service,advance,store}=await fixture(t);
   const browser=await launchChromium({executable}),cdp=await connectCDP(browser.webSocketUrl);
   t.after(async()=>{cdp.close();await browser.dispose();});
   const {targetId}=await cdp.send('Target.createTarget',{url:'about:blank'});
@@ -126,6 +126,30 @@ test('remote console signs in without persisting the token and waits for idle be
   await wait("byId('update').elements.file.files.length===0 && !busy");
   assert.deepEqual(actions,[4]);
   assert.equal(await read(submitUpdate+'.disabled'),true);
+  runtime.clients=3;
+  await read('refresh()');
+  await choose('online.lju');
+  const force="byId('update').elements.force";
+  assert.equal(await read(force+'.checked'),false);
+  await read(force+".click();window.confirm=message=>{window.promptText=message;return false}");
+  assert.equal(await read(submitUpdate+'.textContent'),'校验并强制更新');
+  await read(submitUpdate+'.click()');
+  assert.match(await read('window.promptText'),/在线连接 3.*尚未同步/);
+  assert.deepEqual(actions,[4]);
+  runtime.uploads=1;
+  await read('window.confirm=()=>true;'+submitUpdate+'.click()');
+  await wait("!loading&&maintenance.pending?.force&&byId('update-state').textContent.includes('上传 1')");
+  assert.equal(await read(force+'.disabled'),true);
+  assert.deepEqual(actions,[4]);
+  await read("byId('cancel-update').click()");
+  assert.equal(await read(force+'.checked'),false);
+  runtime.uploads=0;
+  await read(force+'.click();'+submitUpdate+'.click()');
+  await wait("!busy&&byId('update').elements.file.files.length===0");
+  assert.deepEqual(actions,[4,'force:4']);
+  assert.equal(await read(force+'.checked'),false);
+  assert.match(await readFile(join(store,'maintenance.log'),'utf8'),/"action":"force-update","result":"ok"/);
+  runtime.clients=0;
   service.state='stopped';
   await read('refresh()');
   assert.equal(await read(submitUpdate+'.textContent'),'启动服务');
@@ -133,19 +157,19 @@ test('remote console signs in without persisting the token and waits for idle be
   await wait("byId('confirm').open");
   await read("byId('continue').click()");
   await wait("!busy && snapshot.state==='running'");
-  assert.deepEqual(actions,[4,'Start']);
+  assert.deepEqual(actions,[4,'force:4','Start']);
   runtime.uploads=null;
   await read('refresh()');
   await choose('test.lju');
   await read(submitUpdate+'.click()');
   await wait("!loading && !byId('cancel-update').hidden && byId('update-state').textContent.includes('未取得完整')");
-  assert.deepEqual(actions,[4,'Start']);
+  assert.deepEqual(actions,[4,'force:4','Start']);
   if(process.env.LUOJIAN_ADMIN_SCREENSHOTS)await writeFile(join(process.env.LUOJIAN_ADMIN_SCREENSHOTS,'remote.png'),Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
   runtime.uploads=0;
   advance(901000);
   await read('refresh(false,true)');
   await wait("!byId('login').hidden && !maintenance.pending");
-  assert.deepEqual(actions,[4,'Start']);
+  assert.deepEqual(actions,[4,'force:4','Start']);
 });
 
 test('maintenance locks before buffering, rechecks login on completion and releases on expiry',async t=>{

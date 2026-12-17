@@ -1,11 +1,11 @@
 import {randomBytes} from 'node:crypto';
 import {smartAutomationContactId} from '../public/core/smart-document-contact-actor.js';
-import {currentWpsParticipantNames,normalizeWpsAccess,normalizeWpsMembers} from './wps-policy.js';
+import {levels,currentWpsParticipantNames,normalizeWpsAccess,normalizeWpsMembers,sameWpsAccount} from './wps-policy.js';
 
 // Local service management never issues a project session, impersonates a
 // logged-in user, or returns project contents. Scope directory handles to the
 // project and its *access* revision so normal edits do not interrupt browsing.
-export function createWpsAdminAccess({rooms,getRoom,wps,accessDirectory,signal,RequestError,bodyJSON,json,rate,saveAccess}) {
+export function createWpsAdminAccess({rooms,getRoom,wps,accessDirectory,signal,RequestError,bodyJSON,json,rate,saveAccess,requireMemberManager}) {
   const contexts=new WeakMap();
   const fail=(status,code,message)=>{throw new RequestError(status,code,message);};
   function summary({project,wpsAccess:policy}) {
@@ -26,7 +26,7 @@ export function createWpsAdminAccess({rooms,getRoom,wps,accessDirectory,signal,R
       wpsOwner:{...policy.owner,name:named(policy.owner)},wpsMembers:policy.members,
       wpsGroups:policy.groups??[],wpsMemberNames:names}};
   }
-  return async function route(request,response,projectId,directory,query){
+  return async function route(request,response,projectId,directory,query,session,pageId){
     const read=request.method==='GET';
     if(!read&&(!projectId||directory||request.method!=='PUT'))fail(405,'METHOD_NOT_ALLOWED','此请求方法不受支持。');
     if(!projectId){
@@ -36,18 +36,35 @@ export function createWpsAdminAccess({rooms,getRoom,wps,accessDirectory,signal,R
     }
     const room=getRoom(projectId);
     const revision=room.record.accessRevision??0;
+    let level;
     const authorize=()=>{
+      if(session)level=requireMemberManager(session,pageId);
       if(getRoom(projectId)!==room||room.record.accessMode!=='wps'||(room.record.accessRevision??0)!==revision)
         fail(409,'ACCESS_CHANGED','项目权限已变化，请重新读取名单。');
       wps.assertPolicy(room.record.wpsAccess);
     };
     authorize();
-    if(read&&!directory)return json(response,200,describe(room.record));
+    const limited=pageId&&level!=='manager';
+    const prior=policy=>policy.pages?.find(item=>item.pageId===pageId)??{members:[]};
+    const describeAccess=record=>{
+      if(!pageId)return describe(record);
+      const {appId,owner}=record.wpsAccess;
+      const policy={appId,owner,...(limited?{members:[]}:prior(record.wpsAccess))};
+      const result=describe({...record,wpsAccess:policy});
+      result.access.pageId=pageId;
+      result.access.grantLevels=limited?levels.slice(0,levels.indexOf(level)):levels;
+      result.access.addOnly=!!limited;
+      return result;
+    };
+    if(read&&!directory)return json(response,200,describeAccess(room.record));
     const {appId,owner}=room.record.wpsAccess;
-    let context=contexts.get(room);
+    // An ordinary project manager must never inherit the owner's directory
+    // credentials or another manager's selection handles.
+    const contextKey=session??room;
+    let context=contexts.get(contextKey);
     if(context?.revision!==revision){
-      context={revision,clientId:randomBytes(16).toString('hex'),wpsIdentity:{appId,...owner}};
-      contexts.set(room,context);
+      context={revision,clientId:randomBytes(16).toString('hex'),wpsIdentity:session?.wpsIdentity??{appId,...owner}};
+      contexts.set(contextKey,context);
     }
     if(directory){
       rate('admin-directory:'+projectId,120);
@@ -66,8 +83,20 @@ export function createWpsAdminAccess({rooms,getRoom,wps,accessDirectory,signal,R
     if(input.expectedAccessRevision!==revision)fail(409,'ACCESS_CHANGED','项目权限已变化，请重新读取名单。');
     const result=await saveAccess(room,authorize,previous=>{
       try {
-        const members=normalizeWpsMembers(input.wpsMembers,owner);
-        const selections=accessDirectory.selections(context,previous.wpsAccess,members,owner,input.wpsGroups);
+        const policy=pageId?prior(previous.wpsAccess):previous.wpsAccess;
+        let members=normalizeWpsMembers(input.wpsMembers,owner);
+        const selections=accessDirectory.selections(context,limited?null:policy,members,owner,input.wpsGroups);
+        if(limited){
+          const ceiling=levels.indexOf(level);
+          if([...members,...selections.groups].some(item=>levels.indexOf(item.role)>=ceiling))
+            fail(403,'SHARE_LIMIT','只能分享低于自己当前页面权限的级别。');
+          if(members.some(m=>sameWpsAccount(m,session.wpsIdentity)||policy.members.some(p=>sameWpsAccount(m,p)))||
+             selections.groups.some(g=>policy.groups?.some(p=>p.kind===g.kind&&p.groupId===g.groupId)))
+            fail(403,'SHARE_LIMIT','不能修改自己或已有的页面授权，请联系页面管理者。');
+          members=[...policy.members,...members];
+          selections.groups=[...(policy.groups??[]),...selections.groups];
+          selections.memberNames=[...(policy.memberNames??[]),...selections.memberNames];
+        }
         // Preserve verified labels on older records when removing denied
         // users from non-administrative contact lists.
         for(const {companyId,userId,role} of members){
@@ -75,11 +104,14 @@ export function createWpsAdminAccess({rooms,getRoom,wps,accessDirectory,signal,R
           const name=previous.wpsParticipantNames?.[smartAutomationContactId({appId,companyId,userId})];
           if(name)selections.memberNames.push({companyId,userId,name});
         }
-        const wpsAccess=normalizeWpsAccess({version:1,appId,owner,members,...selections});
+        const rules=previous.wpsAccess.pages?.filter(item=>item.pageId!==pageId)??[];
+        if(pageId&&(members.length||selections.groups.length))rules.push({pageId,members,...selections});
+        const wpsAccess=normalizeWpsAccess(pageId?{...previous.wpsAccess,pages:rules}:
+          {version:1,appId,owner,members,...selections,pages:rules});
         if(JSON.stringify(wpsAccess)===JSON.stringify(previous.wpsAccess))return null;
         return {wpsAccess,wpsParticipantNames:currentWpsParticipantNames(previous.wpsParticipantNames??{},wpsAccess)};
-      } catch(error){fail(400,'INVALID_WPS_MEMBERS',error.message);}
-    },describe);
+      } catch(error){if(error.status)throw error;fail(400,'INVALID_WPS_MEMBERS',error.message);}
+    },describeAccess,request,session);
     return json(response,200,result);
   };
 }

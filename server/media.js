@@ -3,7 +3,7 @@ import { mkdir, lstat, realpath, open, readdir, rename, rm } from 'node:fs/promi
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
-import { PROJECT_ASSET_MAX_FILE_BYTES, PROJECT_MEDIA_BYTES, PROJECT_MEDIA_LIMIT_LABEL, isProjectAssetMime, isProjectAssetSize, isInlineProjectAsset, projectAssetDownloadName,
+import { PROJECT_ASSET_MAX_FILE_BYTES, PROJECT_MEDIA_BYTES, PROJECT_MEDIA_LIMIT_LABEL, isProjectAssetMime, isProjectAssetSize, isInlineProjectAsset, isModelMime, projectAssetDownloadName,
   projectAssetFileLimit, projectAssetMime } from '../public/core/project-asset-types.js';
 import { INVOICE_XML_MAX_BYTES } from '../public/core/smart-document-invoice-xml.js';
 import { smartAttachmentUploadLimit } from '../public/core/smart-document-attachment.js';
@@ -654,12 +654,15 @@ export async function createMediaStorage(dataDir, records, {isLegacyProject = ()
     await syncDirectory(root);
   }
 
-  async function serve(projectId, assetId, request, response, authorize = () => {}, { download = false, preview = false } = {}) {
+  async function serve(projectId, assetId, request, response, authorize = () => {}, { download = false, preview = false, allowDownload = true } = {}) {
     if (privateAssets.has(assetKey(projectId, assetId))) throw notFound();
     let directory;
     try { directory = await projectDirectory(projectId); }
     catch (error) { if (error.code === 'ENOENT') throw notFound(); throw error; }
     const asset = currentAsset(projectId, assetId) ?? await metadata(directory, assetId);
+    const inline = isInlineProjectAsset(asset.mime) || preview && (asset.mime === 'application/pdf' || isModelMime(asset.mime));
+    if (!allowDownload && (download || !inline))
+      throw new MediaError(403,'DOWNLOAD_FORBIDDEN','当前页面仅可阅读，不能下载附件。');
     const key = assetKey(projectId,asset.file ?? asset.id);
     readers.set(key,(readers.get(key) ?? 0)+1);
     let handle;
@@ -680,7 +683,6 @@ export async function createMediaStorage(dataDir, records, {isLegacyProject = ()
         throw new MediaError(416, 'INVALID_RANGE', '媒体字节范围无效；每次请求仅支持一个范围');
       }
       const start = range?.start ?? 0; const end = range?.end ?? asset.size - 1;
-      const inline = isInlineProjectAsset(asset.mime) || preview && asset.mime === 'application/pdf';
       const attachment = download || !inline;
       const name = attachment ? projectAssetDownloadName(asset.name, asset.mime) : asset.name;
       const asciiName = attachment ? asset.id + name.slice(name.lastIndexOf('.')).toLowerCase() : asset.id;

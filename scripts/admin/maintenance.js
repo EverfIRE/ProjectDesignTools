@@ -2,6 +2,8 @@
 function createMaintenance(windowButtons){
   const login=byId('login-form'),update=byId('update'),add=byId('add'),rollback=byId('rollback');
   const updateButton=update.querySelector('[type=submit]'),picker=update.elements.file,cancel=byId('cancel-update');
+  const forceOption=byId('force-option'),forceBox=update.elements.force;
+  const forceWarning='更新会断开在线连接，尚未同步的修改可能丢失。';
   const waitLimit=5*60*1000;
   const timedOut='等待已超时，请重新确认更新。';
   let pending=null,uploading=false;
@@ -11,7 +13,10 @@ function createMaintenance(windowButtons){
     if(!file.size||file.size>256*1024*1024)return '更新包不能为空或超过 256 MiB。';
     return '';
   }
-  function readiness(s){
+  function counts(r){
+    return '在线连接 '+r.clients+'，上传 '+r.uploads+'，排队写入 '+r.queued+'。';
+  }
+  function readiness(s,force=false){
     if(!s)return '正在读取服务状态。';
     const {state,runtime:r,maintenance:m}=s;
     if(s.busy)return '服务器正在执行管理操作，请稍后重试。';
@@ -21,13 +26,17 @@ function createMaintenance(windowButtons){
     if(state!=='running'||!r)return '未取得运行状态，请刷新状态并检查服务日志。';
     if(![r.clients,r.uploads,r.queued].every(n=>Number.isSafeInteger(n)&&n>=0))
       return '未取得完整的连接、上传和写入数量，请刷新状态并检查服务日志。';
-    if(r.clients||r.uploads||r.queued)
-      return '在线连接 '+r.clients+'，上传 '+r.uploads+'，排队写入 '+r.queued+'。请保存并关闭所有工作空间，保留管理页。';
+    if(force){
+      if(!m?.forceUpdate)return '请重新打开新版管理工具。';
+      if(r.uploads||r.queued)return counts(r)+'强制更新仍需等待上传和写入结束。';
+    }else if(r.clients||r.uploads||r.queued)
+      return counts(r)+'请保存并关闭所有工作空间，保留管理页。';
     return '';
   }
   function cancelWaiting(message){
     if(!pending)return;
     clearTimeout(pending.timer);
+    forceBox.checked=false;
     pending=null;
     if(message)notice(message,true);
   }
@@ -38,15 +47,18 @@ function createMaintenance(windowButtons){
     if(Date.now()>=ticket.until)return cancelWaiting(timedOut);
     if(ticket.file!==picker.files[0]||ticket.version&&s.runtime?.version!==ticket.version)
       return cancelWaiting('更新包或运行版本已变化，请重新确认更新。');
-    if(!readiness(s)){
+    if(ticket.force && !s.maintenance?.forceUpdate)
+      return cancelWaiting('管理工具已变化，请重新确认更新。');
+    if(!readiness(s,ticket.force)){
       cancelWaiting();
-      void change('update',ticket.file);
+      void change('update',ticket.file,ticket.force);
     }
   }
   let lastRows='',authenticating=false;
-  async function post(path,data,token=key){
+  async function post(path,data,token=key,force=false){
     const binary=data instanceof File;
     const headers={'Content-Type':binary?'application/octet-stream':'application/json'};
+    if(binary&&path==='update'&&force)headers['X-Luojian-Update-Mode']='force';
     if(token)headers.Authorization='Bearer '+token;
     const response=await fetch('/'+path,{method:'POST',headers,body:binary?data:JSON.stringify(data),
       cache:'no-store',credentials:'omit',redirect:'error'});
@@ -83,22 +95,31 @@ function createMaintenance(windowButtons){
   function buttons(){
     const s=snapshot,m=s?.maintenance;
     const locked=busy||!!s?.busy||!s;
-    const reason=readiness(s),error=fileError(picker.files[0]);
+    const error=fileError(picker.files[0]);
     const unavailable=!!m?.unavailable||!!m?.interrupted;
     if(pending&&(locked||unavailable||s.state!=='running')){
       cancelWaiting('服务状态已变化，已取消等待。请重新确认更新。');
     }
     const stopped=s?.state==='stopped';
+    forceOption.hidden=!m?.forceUpdate;
+    forceBox.disabled=locked||unavailable||!!pending||forceOption.hidden||s?.state!=='running';
+    if(stopped||forceOption.hidden)forceBox.checked=false;
+    const force=pending?.force??forceBox.checked;
+    const reason=readiness(s,force);
     picker.required=!stopped;
     updateButton.disabled=locked||unavailable||!!pending||(!stopped&&!!error);
-    updateButton.textContent=uploading?'正在更新…':pending?'等待空闲…':stopped?'启动服务':'校验并更新';
+    updateButton.textContent=uploading?'正在更新…':pending?(force?'等待上传和写入结束…':'等待空闲…'):
+      stopped?'启动服务':force?'校验并强制更新':'校验并更新';
+    updateButton.classList.toggle('danger',force);
+    updateButton.classList.toggle('primary',!force);
     picker.disabled=locked||unavailable||!!pending;
     cancel.hidden=!pending;
     set('update-state',uploading?'正在上传、校验并安装更新包，请勿关闭管理工具。':
       busy?'正在执行管理操作。':locked||unavailable||stopped?reason:
-      pending?'将在空闲后自动上传。'+(reason||'正在确认服务状态。'):
+      pending?(force?'无需退出，条件满足后自动上传。':'将在空闲后自动上传。')+(reason||'正在确认服务状态。'):
+      force?(error||reason||counts(s.runtime)+forceWarning):
       picker.files.length&&error?error:reason||error||'已选择更新包。确认后将校验签名和文件，短暂停服并自动重启。');
-    rollback.disabled=locked||!!pending||!m?.previous||(!m.interrupted&&!!reason);
+    rollback.disabled=locked||!!pending||!m?.previous||(!m.interrupted&&!!readiness(s));
     for(const button of byId('local').querySelectorAll('button'))button.disabled=locked;
   }
   function render(s){
@@ -129,13 +150,13 @@ function createMaintenance(windowButtons){
       button.hidden=elevated&&!s.owner;
     }
   }
-  async function change(action,data){
+  async function change(action,data,force=false){
     if(!key||busy||snapshot?.busy)return;
     const current=key,upgrading=action==='update'||action==='rollback';
     uploading=action==='update';busy=true;windowButtons();
     notice(upgrading?'正在校验和处理程序文件，请勿关闭管理工具。':'正在保存账号…');
     try{
-      const result=await post(action,data);
+      const result=await post(action,data,current,force);
       if(key!==current)return;
       if(upgrading)update.reset();else add.reset();
       notice(upgrading?'服务运行检查通过，当前版本 '+result.result+'。请重新打开管理工具以加载对应版本。':'维护账号已更新。');
@@ -150,7 +171,8 @@ function createMaintenance(windowButtons){
     if(snapshot.owner)data.manageAccounts=add.elements.manageAccounts.checked;
     if(!snapshot.accounts.includes(data.name)||confirm('按当前勾选的权限重置该账号并结束已有会话？'))void change('account',data);
   };
-  picker.onchange=picker.oninput=()=>{cancelWaiting();buttons();};
+  forceBox.onchange=buttons;
+  picker.onchange=picker.oninput=()=>{cancelWaiting();forceBox.checked=false;buttons();};
   cancel.onclick=()=>{cancelWaiting();buttons();notice('已取消等待，尚未上传更新包。');};
   update.onsubmit=event=>{
     event.preventDefault();
@@ -158,8 +180,13 @@ function createMaintenance(windowButtons){
     if(snapshot.state==='stopped')return void operate('Start');
     const file=picker.files[0];
     if(fileError(file))return buttons();
-    if(!confirm('确认已备份数据，校验并安装 '+file.name+'？服务空闲后将自动上传并短暂停服，最多等待 5 分钟。'))return;
-    pending={file,version:snapshot.runtime?.version,until:Date.now()+waitLimit,
+    const force=forceBox.checked&&!forceBox.disabled;
+    const prompt=force
+      ? '确认已备份数据并强制安装 '+file.name+'？\n'+(snapshot.runtime?counts(snapshot.runtime):'')+forceWarning+
+        '\n不等待用户退出。若有上传或写入，最多等待 5 分钟，结束后自动更新并重启服务。'
+      : '确认已备份数据，校验并安装 '+file.name+'？服务空闲后将自动上传并短暂停服，最多等待 5 分钟。';
+    if(!confirm(prompt))return;
+    pending={file,force,version:snapshot.runtime?.version,until:Date.now()+waitLimit,
       timer:setTimeout(()=>{cancelWaiting(timedOut);buttons();},waitLimit)};
     notice('');buttons();void refresh();
   };

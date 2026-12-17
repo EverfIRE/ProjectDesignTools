@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "络简 API",
-    "version": "1.26.5",
+    "version": "1.26.6",
     "description": "HTTP mutations require exact expectedRevision and a requestId scoped to the authenticated project session. Successful retries return the current snapshot and the original action result. Dry runs do not save or reserve IDs. The browser interface and legacy WebSocket protocol remain available."
   },
   "servers": [
@@ -648473,7 +648473,35 @@
           },
           "canManageAccess": {
             "type": "boolean",
-            "description": "WPS owner capability for operations such as project deletion and AI access. WPS membership is managed on the server."
+            "description": "允许管理项目成员权限"
+          },
+          "canDeleteProject": {
+            "type": "boolean"
+          },
+          "canDownload": {
+            "type": "boolean",
+            "description": "可下载整个项目"
+          },
+          "permission": {
+            "enum": [
+              "deny",
+              "reader",
+              "downloader",
+              "editor",
+              "manager"
+            ]
+          },
+          "pagePermissions": {
+            "type": "object",
+            "additionalProperties": {
+              "enum": [
+                "deny",
+                "reader",
+                "downloader",
+                "editor",
+                "manager"
+              ]
+            }
           }
         },
         "required": [

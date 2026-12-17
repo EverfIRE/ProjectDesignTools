@@ -143,7 +143,7 @@ async function bundleContent(bundle){
 
 export async function migrateServerToLocal({session,name,folderHandle,onProgress=()=>{},fetchImpl=fetch}){
  if(!session.isShared||!session.writable)bad('迁移服务器工程需要编辑权限');if(session.pending.length)bad('请等待修改保存完成');
- if(session.room?.access?.mode==='wps'&&session.room.access.canManageAccess!==true)bad('迁移会删除服务器源工程，只有 WPS 项目所有者可以执行');
+ if(session.room?.access?.mode==='wps'&&(session.room.access.canDeleteProject??session.room.access.canManageAccess)!==true)bad('迁移会删除服务器源工程，只有 WPS 项目所有者可以执行');
  const repo=session.localRepository;
  if(repo.createDirectory&&!folderHandle)bad('请选择可写的本地文件夹后再迁移');
  const room={...session.room},blob=await fetchServerBackup(room,{fetchImpl,onProgress}),bundle=await readProjectBackup(blob,{onProgress});

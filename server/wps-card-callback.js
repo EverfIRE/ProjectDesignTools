@@ -98,7 +98,7 @@ function editor(record, identity) {
 
 function editorContact(record, id) {
   const { appId, owner, members } = record.wpsAccess;
-  return [owner, ...members.filter(member => member.role === 'editor')].some(member =>
+  return [owner, ...members.filter(member => ['editor','manager'].includes(member.role))].some(member =>
     smartAutomationContactId({ appId, companyId:member.companyId, userId:member.userId }) === id);
 }
 

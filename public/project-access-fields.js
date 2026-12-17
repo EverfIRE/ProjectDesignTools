@@ -53,8 +53,8 @@ export function bindProjectAccessFields(form,{isServer=()=>true,existingAccess=n
   const description=form.querySelector?.('[data-access-description]');
   if(description)description.textContent=mode!=='wps'?accessSummary({mode}):later?.checked
     ?'先用编辑密码保护工程。创建后到「访问设置」绑定 WPS，成员权限由服务器管理员设置。'
-    :!existing?'创建后仅你可访问。成员、部门和用户组权限由服务器管理员在服务端管理页面设置。'
-    :'绑定后，当前 WPS 账号成为所有者，原访问方式失效。成员、部门和用户组权限由服务器管理员在服务端管理页面设置。';
+    :!existing?'创建后仅你可访问。可在访问设置或服务端管理页面分配个人和组权限。'
+    :'绑定后，当前 WPS 账号成为所有者，原访问方式失效。可在访问设置或服务端管理页面分配个人和组权限。';
   const save=existing&&form.querySelector?.('[type="submit"]');
   if(save)save.textContent=mode==='wps'&&existing.mode!=='wps'?'绑定 WPS':'保存访问设置';
   void identity.refresh();

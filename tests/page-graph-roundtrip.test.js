@@ -30,7 +30,7 @@ function fixture({home=true,dirty=true,shared=false}={}){
  const storage=memory(),main={scrollTop:317,scrollLeft:4},sidebar={scrollTop:52},result={persistedDrafts:0,persistedHome:0,flushes:0};
  const history={state:{existing:true},replaceState(next,_title,url){this.state=next;if(url)location.href=String(url);}};
  const scope={...api,state,session,location,history,sessionStorage:storage,URL,URLSearchParams,Date,setTimeout,clearTimeout,structuredClone,Promise,
-  project:()=>model,editable:()=>session.writable,canvasEditing:()=>state.route==='home'?state.homeEditing:state.mode==='edit',hasProjectSnapshot:()=>true,currentPage:()=>model.pages.find(page=>page.id===state.pageId),
+  project:()=>model,manages:()=>true,editable:()=>session.writable,canvasEditing:()=>state.route==='home'?state.homeEditing:state.mode==='edit',hasProjectSnapshot:()=>true,currentPage:()=>model.pages.find(page=>page.id===state.pageId),
   projectURL,resourceURL,resolveResource,captureResourceSession,matchesResourceSession,projectSwitchBlocker,findStagedHomeDocument,
   projectManager:{busy:false},richEditorOpen:false,activeSmartHost:null,homeUploads:null,pendingPageUploads:0,typedPageController:null,
   editorInteraction:3,composingFields:new Map(),graphOpening:null,graphLeaving:null,activePageContextId:'',

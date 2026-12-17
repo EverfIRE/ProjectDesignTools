@@ -627511,7 +627511,35 @@
         },
         "canManageAccess": {
           "type": "boolean",
-          "description": "WPS owner capability for operations such as project deletion and AI access. WPS membership is managed on the server."
+          "description": "允许管理项目成员权限"
+        },
+        "canDeleteProject": {
+          "type": "boolean"
+        },
+        "canDownload": {
+          "type": "boolean",
+          "description": "可下载整个项目"
+        },
+        "permission": {
+          "enum": [
+            "deny",
+            "reader",
+            "downloader",
+            "editor",
+            "manager"
+          ]
+        },
+        "pagePermissions": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "deny",
+              "reader",
+              "downloader",
+              "editor",
+              "manager"
+            ]
+          }
         }
       },
       "required": [

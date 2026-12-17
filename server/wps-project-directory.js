@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createBoundedCache } from '../public/core/bounded-cache.js';
 import { normalizeWpsAvatarUrl } from '../public/core/wps-identity.js';
-import { normalizeWpsGroups, sameWpsAccount, wpsPersonalRole, wpsRole } from './wps-policy.js';
+import { normalizeWpsGroups, sameWpsAccount, wpsPersonalRole, wpsPermission, contentRole, personalPermission, levels, wpsOwner } from './wps-policy.js';
 import { directoryAdminMessage } from './wps-department-directory.js';
 
 const valid = (s,n=256) => typeof s==='string' && !!s && s.length<=n && s===s.trim() && !/[\u0000-\u001f\u007f-\u009f]/u.test(s);
@@ -100,8 +100,35 @@ export function createWpsProjectDirectory({provider,signal,now=Date.now,RequestE
     const item=cache.get(identity);
     return item?.expiresAt>now()?item.ids:undefined;
   }
-  function role(policy,identity){
-    return wpsRole(policy,identity,verified(groups,identity),verified(departments,identity));
+  function role(policy,identity){return contentRole(permission(policy,identity));}
+  function permission(policy,identity){
+    return wpsPermission(policy,identity,verified(groups,identity),verified(departments,identity));
+  }
+  function scope(policy,identity){
+    const base=permission(policy,identity);
+    const pages=Object.create(null);
+    let highest=base;
+    if(!policy.pages?.length||wpsOwner(policy,identity)||!identity||policy.appId!==identity.appId)
+      return {base,pages,role:contentRole(base)};
+    const personal=personalPermission(policy,identity);
+    if(personal===null)return {base,pages,role:null};
+    const teams=verified(groups,identity),depts=verified(departments,identity);
+    for(const rule of policy.pages){
+      const pagePolicy={...rule,appId:policy.appId,owner:policy.owner};
+      let level=personalPermission(pagePolicy,identity);
+      if(level===undefined){
+        level=base;
+        if(personal===undefined&&rule.groups?.length){
+          const matches=rule.groups.filter(g=>(g.kind==='department'?depts:teams)?.has(g.groupId));
+          if(matches.length)level=wpsPermission(pagePolicy,identity,teams,depts);
+          // Expired membership must never remove a page restriction.
+          if(rule.groups.some(g=>!(g.kind==='department'?depts:teams)))level=null;
+        }
+      }
+      if(level!==base)pages[rule.pageId]=level||'deny';
+      if(levels.indexOf(level)>levels.indexOf(highest))highest=level;
+    }
+    return {base,pages,role:contentRole(highest)};
   }
   async function readGroups(identity,requestSignal){
     const ids=new Set(),seen=new Set();
@@ -139,15 +166,16 @@ export function createWpsProjectDirectory({provider,signal,now=Date.now,RequestE
     return entry.flight;
   }
   async function prepare(policy,identity,{renew=false}={}) {
-    if(!identity||!policy.groups?.length||policy.appId!==identity.appId||
+    const grants=[...(policy.groups??[]),...(policy.pages??[]).flatMap(p=>p.groups??[])];
+    if(!identity||!grants.length||policy.appId!==identity.appId||
       identity.companyId!==policy.owner.companyId||wpsPersonalRole(policy,identity)!==undefined)return;
     // Verify independently. A failed source cannot grant a role or invalidate a
     // verified grant of the other type for this or another project.
     const requests=[];
-    if(policy.groups.some(g=>g.kind!=='department'))requests.push(refresh(groups,readGroups,identity,renew));
-    if(policy.groups.some(g=>g.kind==='department'))requests.push(refresh(departments,readDepartments,identity,renew));
+    if(grants.some(g=>g.kind!=='department'))requests.push(refresh(groups,readGroups,identity,renew));
+    if(grants.some(g=>g.kind==='department'))requests.push(refresh(departments,readDepartments,identity,renew));
     const failed=(await Promise.allSettled(requests)).find(item=>item.status==='rejected');
-    if(failed&&!role(policy,identity))throw failed.reason;
+    if(failed&&!scope(policy,identity).role)throw failed.reason;
   }
-  return {browse,selections,role,prepare};
+  return {browse,selections,role,permission,prepare,scope};
 }

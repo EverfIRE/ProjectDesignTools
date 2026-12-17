@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>络简 · 服务管理</title><link rel="stylesheet" href="/admin.css"><link rel="stylesheet" href="/wps-access-picker.css"><script defer src="/wps-access-picker.js"></script><script defer src="/management.js"></script><script defer src="/maintenance.js"></script><script defer src="/admin.js"></script></head>
+<title>络简 · 服务管理</title><link rel="stylesheet" href="/admin.css"><link rel="stylesheet" href="/wps-access-picker.css"><script defer src="/management.js"></script><script defer src="/maintenance.js"></script><script defer src="/admin.js"></script></head>
 <body>
 <main id="login" hidden><form id="login-form">
   <div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>络简</div>
@@ -188,6 +188,7 @@
     <div class="line between"><h2>工作空间服务</h2><strong class="badge" id="version"></strong></div>
     <p id="update-state" role="status"></p>
     <form id="update"><label>签名更新包<input type="file" name="file" accept=".lju" required></label>
+      <label class="check" id="force-option" hidden><input type="checkbox" name="force" autocomplete="off" aria-describedby="update-state">强制更新，不等在线用户退出</label>
       <div class="buttons"><small>仅支持新版 .lju 文件，最大 256 MiB。</small><button type="submit" class="primary" disabled>校验并更新</button>
         <button type="button" id="cancel-update" hidden>取消等待</button></div>
     </form>

@@ -83,7 +83,7 @@ test('cloud selection needs a matching browser grant and writable WPS project se
   assert.equal((await pending).status, 401);
 });
 
-test('WPS readers can download only a saved, still-authorized attachment using their own cloud grant', async t => {
+test('WPS downloaders can download only a saved, still-authorized attachment using their own cloud grant', async t => {
   const url = 'https://365.kdocs.cn/l/savedCloudFile';
   const wpsSource = { driveId: 'drive_1', fileId: 'file_1' };
   const body = { url, wpsSource }, resultUrl = 'https://storage.wps.cn/object?mock_signature=private';
@@ -113,7 +113,7 @@ test('WPS readers can download only a saved, still-authorized attachment using t
   ]);
   const created = await h.request('/api/projects', { cookie: ownerCookie, body: { name: '附件原件下载', accessMode: 'wps',
     resources: [{ type: 'smartTable', id: 'resource_1', name: '云附件表', smartTable: initial }],
-    wpsMembers: [{ companyId: 'company', userId: 'reader', role: 'reader' }] } });
+    wpsMembers: [{ companyId: 'company', userId: 'reader', role: 'downloader' }] } });
   assert.equal(created.status, 201, JSON.stringify(created.data));
   const { project, token } = created.data;
   const base = `/api/projects/${project.id}/wps-cloud-files`;

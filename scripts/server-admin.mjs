@@ -166,7 +166,7 @@ export async function control(action,settings) {
 export async function serveConsoleAsset(req,res){
   if(req.method!=='GET'||!adminAssets.has(req.url))return false;
   const [file,mime]=adminAssets.get(req.url);
-  const bytes=await readFile(new URL('./admin/'+file,import.meta.url));
+  const bytes=await readFile(new URL((file.startsWith('wps-access-picker.')?'../public/':'./admin/')+file,import.meta.url));
   res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'});
   res.end(bytes);
   return true;
@@ -184,7 +184,7 @@ export function installedUpdates(status,serviceControl){
       if(!current.settings||!await readOptional(path.join(root,'UPDATE_PUBLIC_KEY')))return {unavailable:'请先安装带更新公钥的完整运行包。'};
       return createUpdater({root,dataDir:current.settings.dataDir,status,control:serviceControl}).info();
     },
-    async install(bytes){return (await updater()).install(bytes);},
+    async install(bytes,options){return (await updater()).install(bytes,options);},
     async rollback(){return (await updater()).rollback();},
   };
 }
@@ -204,7 +204,8 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
   async function snapshot(extra,completed=false){
     const current=await status();
     const maintenance=await updater.info(current).catch(()=>({unavailable:'无法读取更新记录，请检查服务器安装目录与权限。'}));
-    return {...current,logs:current.logs?.map(redactLog),adminEvents,busy:completed?false:lock.busy,maintenance,...extra?.(current,maintenance)};
+    return {...current,logs:current.logs?.map(redactLog),adminEvents,busy:completed?false:lock.busy,
+      maintenance:{...maintenance,forceUpdate:true},...extra?.(current,maintenance)};
   }
   return async function handle(req,res,{origin,port,extra,valid=()=>true,audit=async()=>{},remote=false}){
     let operation,projectId;
@@ -226,6 +227,9 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
       if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!['/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
       if(req.headers.origin!==origin||req.headers['content-type']!==(upload?'application/octet-stream':'application/json'))return json(res,403,{error:'请求来源不匹配。'});
       if(lock.busy)return json(res,409,{error:'已有服务操作正在进行。'});
+      const mode=req.headers['x-luojian-update-mode'];
+      if(mode!==undefined&&(!upload||mode!=='force'))return json(res,400,{error:'不支持此更新模式。'});
+      const force=upload&&mode==='force';
       const limit=upload?maxUpload:writeProject?512*1024:['/wps','/wps/check-directory'].includes(req.url)?32768:4096;
       const length=Number(req.headers['content-length']);
       if(length>limit||upload&&(!Number.isSafeInteger(length)||length<=0))return json(res,413,{error:'请求大小无效。'});
@@ -241,12 +245,12 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
         if(!data||typeof data!=='object'||Array.isArray(data))return json(res,400,{error:'请求参数格式错误。'});
         const {action,settings,address,url,fingerprint}=data;
         if(req.url==='/control'&&!['Start','Stop','Restart','configure'].includes(action))return json(res,400,{error:'未知操作。'});
-        const label=req.url==='/control'?action:event;
+        const label=force?'force-update':req.url==='/control'?action:event;
         await audit(label,'begin');
         if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
         res.once('finish',()=>{audit(label,res.statusCode<400?'ok':'failed').catch(()=>{});});
         if(upload||rollback){
-          const result=upload?await updater.install(data):await updater.rollback();
+          const result=upload?await updater.install(data,{force}):await updater.rollback();
           return json(res,200,{result});
         }
         const current=['/control','/wps','/lan-kit'].includes(req.url)?await status():null;

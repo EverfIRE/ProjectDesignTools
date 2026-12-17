@@ -126,7 +126,7 @@ export function getAutomationSchema() {
   entities.WpsPersonInfoResponse = object({ people: { ...array(object({ id: personId, values: personValues }), WPS_PERSON_INFO_BATCH_LIMIT),
     description: 'Out-of-scope or unavailable people and values may be omitted. Returned strings are transient directory projections.' } });
   const credentials = { discoverable:bool, name: { ...str(120), minLength: 1 }, accessMode, password, readerPassword: { anyOf: [password, { type: 'null' }, { const: '' }], writeOnly: true, description: 'Optional separate reader password only in protected mode. WPS rejects password fields.' }, nickname: { ...str(48), minLength: 1, default: '访客' } };
-  entities.ProjectAccess = object({ discoverable:bool, mode: { enum: accessMode.enum }, hasEditorPassword: bool, hasReaderPassword: bool,canManageAccess:{...bool,description:'WPS owner capability for operations such as project deletion and AI access. WPS membership is managed on the server.'} },['mode','hasEditorPassword','hasReaderPassword']);
+  entities.ProjectAccess = object({ discoverable:bool, mode: { enum: accessMode.enum }, hasEditorPassword: bool, hasReaderPassword: bool,canManageAccess:{...bool,description:'允许管理项目成员权限'},canDeleteProject:bool,canDownload:{...bool,description:'可下载整个项目'},permission:{enum:['deny','reader','downloader','editor','manager']},pagePermissions:{type:'object',additionalProperties:{enum:['deny','reader','downloader','editor','manager']}} },['mode','hasEditorPassword','hasReaderPassword']);
   entities.Project = { ...object({ id: ID, name: str(120), revision, createdAt: timestamp, updatedAt: timestamp, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: array(ref('Document'), LIMITS.documents), resources: array(ref('Resource'), LIMITS.resources) }, ['id','name','revision','createdAt','updatedAt','home','pages','documents']), additionalProperties: true };
   entities.MutationResponse.properties.project = ref('Project');
   entities.CreateProjectRequest = { ...object({ ...credentials, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: { ...array(ref('Document'), LIMITS.documents), minItems: 1 }, resources: array(ref('Resource'), LIMITS.resources) }, ['name']), allOf: passwordUnlessOpen };
@@ -160,7 +160,7 @@ function plain(response, value, contentType = 'text/plain; charset=utf-8', extra
 }
 
 /** Returns true for a handled route; false delegates compatibility aliases to app.js. */
-export function createAutomationAPI({ getRoom, bearerSession, bodyJSON, json, mutate, RequestError, version, getRenderer, legacyProject }) {
+export function createAutomationAPI({ getRoom, bearerSession, requireDownload, scopedProject, bodyJSON, json, mutate, RequestError, version, getRenderer, legacyProject }) {
   const fail = (status, code, message) => { throw new RequestError(status, code, message); };
   const method = (request, expected) => { if (request.method !== expected) fail(405, 'METHOD_NOT_ALLOWED', `请使用 ${expected} 请求`); };
   const found = (items, id, label) => items?.find(item => item.id === id) ?? fail(404, 'RESOURCE_NOT_FOUND', `找不到${label}`);
@@ -191,7 +191,8 @@ export function createAutomationAPI({ getRoom, bearerSession, bodyJSON, json, mu
     const [, projectId, suffix] = match;
     if (/^\/(?:join|nickname|access|assets|export-ticket|export)(?:\/|$)/.test(suffix)) return false;
     const session = bearerSession(request, projectId), room = getRoom(projectId);
-    const project = room.record.project;
+    if (suffix==='/spreadsheets/export'||suffix==='/export.json'||suffix.endsWith('/markdown')||suffix.includes('/screenshot')) requireDownload(session,/^\/pages\/([^/]+)\/markdown$/.exec(suffix)?.[1]);
+    const project = scopedProject(session,room.record.project);
     const compact = request.headers['x-wenshu-project-encoding'] === 'compact';
     const projected = () => compact ? project : legacyProject(project);
     const projectScope = ({pages = [],home, ...fields}) => {

@@ -22,7 +22,7 @@ import { isDemoProject, projectContainer, projectDirectory, projectRecordPath } 
 const ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 const OP_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export const DEDUPE_LIMIT = 2048;
-const RECORD_BYTES = LIMITS.projectBytes + 4 * 1024 * 1024 + WPS_CARD_RECEIPT_BYTES + SMART_FORM_STATE_BYTES + AI_STATE_BYTES + 512 * 1024;
+const RECORD_BYTES = LIMITS.projectBytes + 12 * 1024 * 1024 + WPS_CARD_RECEIPT_BYTES + SMART_FORM_STATE_BYTES + AI_STATE_BYTES + 512 * 1024;
 
 function fileFingerprint(info) {
   return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
@@ -162,6 +162,7 @@ function validateRecord(value, filename) {
     appliedOperations: appliedOperations.map(({clientId,opId,revision,actor}) => ({clientId,opId,revision,
       ...(actor && {actor:{kind:actor.kind,clientId:actor.clientId,name:actor.name,...(actor.kind==='mcp'&&{at:actor.at}),...(actor.subjectId && {subjectId:actor.subjectId})}})})),
     dedupeFloorRevision,
+    ...(wpsAccess&&Array.isArray(value.wpsPageHistory)?{wpsPageHistory:value.wpsPageHistory.slice(0,100)}:{}),
     ...(smartNotifications ? { smartNotifications } : {}),
     ...(wpsCardReceipts ? { wpsCardReceipts } : {}),
     ...(wpsMessageRuns?.length ? { wpsMessageRuns } : {}),

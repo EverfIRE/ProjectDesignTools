@@ -29,7 +29,7 @@ function navigationFixture(allow=false){
  const scope={location,clearVideoProgress(){result.cleared=true;},captureResourceSession,matchesResourceSession,session:{project:model},project:()=>model,currentPage:()=>model.pages.find(page=>page.id===scope.state.pageId),
   state:{route:'page',pageId:'sheet_page',resourceId:'',mode:'edit',selectedBlockId:'',drafts:{}},
   typedPageController:controller,activeSmartHost:null,acceptedHash:hash,graphAttempt:'',pendingPageEditId:'',editorInteraction:0,rendering:false,
-  pageEditAction:()=> 'edit',editable:()=>true,flushDrafts(){},sendPresence(){},closeDiagramPreview(){},
+  wpsLevel:()=>null,canEditPage:()=>true,pageEditAction:()=> 'edit',editable:()=>true,flushDrafts(){},sendPresence(){},closeDiagramPreview(){},
   renderSidebar(){},renderTopbar(){},renderStatus(){},restorePageContext:()=>false,resourceAccess:null,contextMenus:null,parseWikiTarget,
   readStore:()=>[],writeStore(){},recentKey:()=> 'recent',history:{replaceState(_state,_title,value){location.hash=value;}},
   draftWriter:'draft_test',rememberEditorDraftWriter(){},

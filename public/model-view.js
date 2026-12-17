@@ -12,7 +12,7 @@ async function readModel(url, getSession, signal) {
     blob = asset?.blob;
     mime = asset?.mime || blob?.type;
   } else if (access.sessionToken) {
-    const response = await fetch('/api/projects/'+encodeURIComponent(access.projectId)+'/assets/'+id, {
+    const response = await fetch('/api/projects/'+encodeURIComponent(access.projectId)+'/assets/'+id+'?preview=1', {
       headers: {Authorization:'Bearer '+access.sessionToken}, redirect:'error', signal
     });
     if (!response.ok) throw Error('模型读取失败（'+response.status+'）');

@@ -105,7 +105,7 @@ test('changing an open project to protected requires a new password and a stale 
 
 test('a WPS editor who is not the owner cannot open access settings or permanent deletion',async t=>{
  const {manager,session,ui,messages}=fixture(t,{mode:'wps'});session.room.access.canManageAccess=false;
- await manager.access();assert.equal(ui.form,null);assert.match(messages.at(-1)[0],/所有者/);
+ await manager.access();assert.equal(ui.form,null);assert.match(messages.at(-1)[0],/可管理/);
  manager.remove('server',{id:session.project.id,name:session.project.name});assert.equal(ui.form,null);assert.match(messages.at(-1)[0],/所有者/);
 });
 

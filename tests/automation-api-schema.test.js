@@ -38,7 +38,7 @@ test('OpenAPI publishes executable creation, join and import request/response co
 test('access contracts describe explicit open creation, safe policy discovery and revision-guarded updates', () => {
   const spec = getOpenAPI(), p = spec.paths, d = spec.components.schemas;
   assert.deepEqual(d.ProjectAccess.properties.mode.enum, ['protected', 'public-read', 'open','wps']);
-  assert.deepEqual(Object.keys(d.ProjectAccess.properties), ['discoverable', 'mode', 'hasEditorPassword', 'hasReaderPassword','canManageAccess']);
+  assert.deepEqual(Object.keys(d.ProjectAccess.properties), ['discoverable', 'mode', 'hasEditorPassword', 'hasReaderPassword','canManageAccess','canDeleteProject','canDownload','permission','pagePermissions']);
   for(const request of [d.CreateProjectRequest,d.UpdateProjectAccessRequest]){
     assert.equal(request.properties.wpsMembers,undefined);
     assert.equal(request.properties.wpsGroups,undefined);

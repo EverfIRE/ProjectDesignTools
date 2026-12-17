@@ -1,3 +1,4 @@
+import {checkPageChanges,savePageVersions} from './page-permissions.js';
 import {applyLiveEdit,LIMITS} from '../public/core/operations.js';
 import {rebaseShared,captureBoardEdit} from '../public/collaboration.js';
 import {liveChanges} from './collaboration-updates.js';
@@ -133,6 +134,7 @@ export function createLiveEdits({activity,authenticate,commits,RequestError,hist
         }
         const op=transform(base,record.project,edit,positions);
         const project=applyLiveEdit(record.project,op,nickname,stamp,positions);
+        checkPageChanges(socket.session.wpsScope,record.project,project,RequestError);
         // Stage revisions/effects privately. Neither a reader nor another
         // writer may observe this group before the durable commit succeeds.
         const staged=commits.prepare({record,automationSince:room.automationSince},project,{now,effectTime,clientId,requestId:opId,grouped:true});
@@ -140,6 +142,7 @@ export function createLiveEdits({activity,authenticate,commits,RequestError,hist
           const id=op.upsert[0].id;
           if(!positions.has(id))positions.set(id,positions.size);
         }else if(op.kind==='resource:board-edit')indexes.delete(op.resourceId);
+        if(record.wpsAccess)savePageVersions(record,staged,nickname);
         record=staged;
         // A second eraser may see the same stroke during this batch. Its
         // undo history must not claim a deletion performed by another user.

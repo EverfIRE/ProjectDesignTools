@@ -299,7 +299,7 @@ export function showWpsAccount(session, show, projectManager, rejoin) {
   const identity = room.wpsIdentity;
   show('当前 WPS 账号', '', `<div class="project-storage"><div>
     <strong>${escapeHtml(identity.name || room.nickname || 'WPS 账号')}</strong>
-    <p>${room.role === 'reader' ? '阅读者' : '编辑者'} · ${escapeHtml(session.project?.name)}</p>
+    <p>${({deny:'仅限已分享页面',reader:'可阅读',downloader:'可下载',editor:'可编辑',manager:'可管理'})[room.access?.permission]||(room.role === 'reader' ? '阅读者' : '编辑者')} · ${escapeHtml(session.project?.name)}</p>
     <p>企业 ID：${escapeHtml(identity.companyId)}<br>用户 ID：${escapeHtml(identity.userId)}<br>应用 ID：${escapeHtml(identity.appId)}</p>
     </div></div><p class="hint-note">退出后，此浏览器中使用该账号的络简项目都需要重新登录。请先保存其他标签页的修改。</p>
     <p role="alert" class="form-error" data-wps-logout-error></p>

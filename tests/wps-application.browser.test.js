@@ -85,14 +85,14 @@ test('standalone WPS callback verifies the current session, offers retry and ope
  assert.doesNotMatch(await h.evaluate(result),/原窗口|已登录 WPS/);
 });
 
-test('actual create dialog starts owner-only and directs WPS grants to server management',{skip:!executable,timeout:90000},async t=>{
+test('actual create dialog starts owner-only and managers can open the shared directory picker',{skip:!executable,timeout:90000},async t=>{
  const directoryReads=[];
  const h=await setup(t,{
   wpsEnterpriseContacts:true,
   wpsDepartmentDirectory:{
    async listAccessDirectory({kind}){
     directoryReads.push(kind);
-    return {items:[]};
+    return {items:kind==='groups'?[{id:'test',name:'设计组'}]:[]};
    },
   },
  });
@@ -125,12 +125,21 @@ test('actual create dialog starts owner-only and directs WPS grants to server ma
  await h.evaluate(`WenShu.call('ui.dialog.open',{name:'share'})`);
  await h.evaluate('document.querySelector("#share-access-settings").click()');
  const form='document.querySelector("dialog[open] [data-project-form]")';
- await h.until(`${form}?.querySelector('[data-wps-managed]')?.textContent.includes("服务端管理")`);
+ await h.until(`${form}?.querySelector('[data-wps-managed] [data-members]')`);
  assert.equal(await h.evaluate(`!!${form}.querySelector('[name=accessMode],[name=discoverable],[name=wpsMembers],[name=wpsGroups],[data-wps-access-picker],[type=submit]')`),false);
  assert.equal(await h.evaluate('!!document.querySelector("dialog[open] [data-project-ai-access]")'),true);
  await h.shot('wps-owner-access-settings');
  assert.deepEqual(directoryReads,[]);
  assert.equal((await readRecord()).project.revision,record.project.revision);
+ await h.evaluate('document.querySelector("[data-members]").click()');
+ await h.until('document.querySelector("[data-grant-form] [data-wps-directory=groups]")');
+ await h.evaluate('document.querySelector("[data-grant-form] [data-wps-directory=groups]").click()');
+ await h.until('document.querySelector("[data-grant-form] [data-wps-add-group]")');
+ await h.evaluate('document.querySelector("[data-wps-add-group]").click()');
+ assert.deepEqual(await h.evaluate('[...document.querySelectorAll("[data-wps-access-role] option")].map(x=>x.textContent)'),['不可见','可阅读','可下载','可编辑','可管理']);
+ await h.evaluate('(()=>{window.confirm=()=>true;document.querySelector("[data-grant-form]").requestSubmit()})()');
+ await h.until('!document.querySelector("dialog[open] [data-grant-form]")');
+ assert.equal((await readRecord()).wpsAccess.groups[0].groupId,'test');
 });
 
 test('deferred WPS sign-in protects the new project with a password, then binds its owner and opens access settings in place',{skip:!executable,timeout:90000},async t=>{
@@ -174,7 +183,7 @@ test('deferred WPS sign-in protects the new project with a password, then binds 
  await h.signIn();
  await h.until(`${form}.querySelector('[data-wps-status]').textContent.includes("WPS测试owner")`);
  await h.evaluate(`${form}.requestSubmit()`);
- await h.until(`${form}?.querySelector('[data-wps-managed]')?.textContent.includes("服务端管理")`);
+ await h.until(`${form}?.querySelector('[data-wps-managed] [data-members]')`);
  assert.equal(await h.evaluate('WenShu.state().projectId'),id);
  assert.equal(await h.evaluate(`!!${form}.elements.accessMode`),false);
  assert.equal(await h.evaluate(`${form}.querySelectorAll('[data-wps-access-role]').length`),0);
@@ -648,7 +657,7 @@ test('WPS readers load authorized relation sources in saved home and article tab
  assert.equal(JSON.stringify(saved.data).includes(label),false);
 });
 
-test('the WPS cloud attachment popup searches and browses favorites, then saves a reference readers can download', {skip:!executable,timeout:90000}, async t=>{
+test('the WPS cloud attachment popup searches and browses favorites, then saves a reference downloaders can download', {skip:!executable,timeout:90000}, async t=>{
  const calls=[];
  const source={driveId:'library_a',fileId:'file_a'};
  const reference={name:'测试云文档.pdf',url:'https://365.kdocs.cn/l/syntheticSourceDoc',wpsSource:source};
@@ -689,7 +698,7 @@ test('the WPS cloud attachment popup searches and browses favorites, then saves 
  }]};
  const article=createPage('嵌入云附件',{id:'cloud_attachment_article',blocks:[createBlock('smartTable',{id:'cloud_attachment_block',resourceId})]});
  const created=await h.host.request('/api/projects',{cookie,body:{name:'云文件工程',accessMode:'wps',
-  wpsMembers:[{companyId:'company',userId:'reader',role:'reader'}],
+  wpsMembers:[{companyId:'company',userId:'reader',role:'downloader'}],
   pages:[createPage('云文件',{id:pageId,kind:'smartTable',resourceId}),article],
   resources:[{id:resourceId,type:'smartTable',name:'云文件',smartTable}],
  }});
@@ -1856,3 +1865,31 @@ test('WPS account logout ends the local project session and requires a new login
  await h.until('document.querySelector("[data-wps-status]")?.textContent.includes("尚未登录")');
  assert.doesNotMatch(await h.evaluate('document.body.textContent'),/V118_PRIVATE_RECORD/);
 });
+
+for(const [level,options] of [['manager',['不可见','可阅读','可下载','可编辑','可管理']],['editor',['不可见','可阅读','可下载']],['downloader',['不可见','可阅读']],['reader',['不可见']]]){
+ test('page sharing offers only permitted levels to a WPS '+level,{skip:!executable,timeout:60000},async t=>{
+  const h=await setup(t,{wpsEnterpriseContacts:true,wpsDepartmentDirectory:{
+   async listAccessDirectory({kind}){return {items:kind==='groups'?[{id:'design',name:'设计组'}]:[]};},
+  }});
+  const cookie=await h.host.nodeLogin('owner');
+  const created=await h.host.request('/api/projects',{cookie,body:{name:'页面授权',accessMode:'wps',
+    wpsMembers:[{companyId:'company',userId:'editor',role:level}],pages:[createPage('验证分享',{id:'shared'})]}});
+  const id=created.data.project.id;
+  h.host.setActor('editor');
+  await h.navigate('/?project='+id+'#/page/shared');
+  await h.until('document.querySelector("[name=projectId]")');await h.signIn();
+  await h.evaluate('document.querySelector("[name=projectId]")?.form.requestSubmit()');
+  await h.until('WenShu.state().status==="synced"&&!document.querySelector("dialog[open]")');
+  assert.equal(await h.evaluate('!!document.querySelector("#sidebar [data-tree-page=shared][draggable=true]")'),level==='manager');
+  await h.evaluate('document.querySelector("#sidebar [data-page-menu=shared]").click()');
+  assert.equal(await h.evaluate('!!document.querySelector("[data-page-command=archive]")'),level==='manager');
+  assert.equal(await h.evaluate('!!document.querySelector("[data-page-command=versions]")'),level==='manager');
+  assert.equal(await h.evaluate('!!document.querySelector("[data-page-command=export]")'),level!=='reader');
+  await h.evaluate('document.querySelector("[data-page-command=permissions]").click()');
+  await h.until('document.querySelector("[data-grant-form] [data-wps-directory=groups]")');
+  await h.evaluate('document.querySelector("[data-wps-directory=groups]").click()');
+  await h.until('document.querySelector("[data-grant-form] [data-wps-add-group]")');
+  await h.evaluate('document.querySelector("[data-wps-add-group]").click()');
+  assert.deepEqual(await h.evaluate('[...document.querySelectorAll("[data-wps-access-role] option")].map(x=>x.textContent)'),options);
+ });
+}

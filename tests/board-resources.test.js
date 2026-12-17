@@ -89,7 +89,7 @@ const pageActions = wiki.slice(wiki.indexOf('function boardPageSource('), wiki.i
 function menu(project, controller) {
   const result = {errors: [], downloads: []};
   const scope = {
-    project: () => project, typedPageController: controller, editable: () => true,
+    project: () => project, typedPageController: controller, canExport: () => true, editable: () => true,
     listChildren, createTypedPageOperations, exportStandaloneResource, fileName: name => name,
     toast: message => result.errors.push(message), downloadFile: (name, body) => result.downloads.push({name, body}),
     commit: ops => { result.ops = ops; return true; }, navigatePage: id => { result.target = id; },

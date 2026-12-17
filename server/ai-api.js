@@ -102,7 +102,8 @@ export function createAiAPI({ activity, clients, origin, nativeTls, trustedProxy
       fail(403, 'AI_PROJECT_FORBIDDEN', '此授权仅可访问当前项目的附件');
     }
     if (request.method === 'GET' || request.method === 'HEAD') {
-      await serveAsset(projectId, assetId, request, response, auth.assert);
+      auth.assertDownload();
+      await serveAsset(projectId, assetId, request, response, auth.assertDownload);
     } else if (request.method === 'PUT') {
       if (!auth.grant.scope.includes(AI_EDIT)) fail(403, 'AI_SCOPE_REQUIRED', '替换附件需要项目内容编辑授权');
       const {id,actor:nickname,clientId,subjectId} = auth.grant;

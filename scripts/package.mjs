@@ -26,7 +26,7 @@ const rootFiles = new Set(['remote-admin.cmd', '.dockerignore', '.gitattributes'
 const sourceDirectories = new Set(['docs', 'examples', 'public', 'scripts', 'server', 'tests', 'third-party']);
 const runtimeScripts = new Set(['scripts/remote-admin.mjs','scripts/app-update.mjs','scripts/remote-admin.ps1',
   'scripts/admin/maintenance.js','scripts/server-admin.mjs','scripts/wps-admin.mjs','scripts/wps-admin.ps1','scripts/admin/management.js',
-  'scripts/admin/wps-access-picker.js','scripts/admin/wps-access-picker.css','scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
+  'scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
   'scripts/lan-access.mjs','scripts/repair-lan.mjs','scripts/LanCertificateProbe.cs','scripts/connect-browser.ps1','scripts/allow-lan.ps1',
   'scripts/lan-ip.mjs','scripts/diagnose-lan.ps1','scripts/lan-target.ps1',
   'scripts/admin/index.html','scripts/admin/admin.css','scripts/admin/admin.js','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','scripts/restore-backup.mjs', 'scripts/wps-dbsheet-snapshot.mjs','scripts/wps-preflight.mjs',
@@ -104,7 +104,7 @@ async function validateRelease() {
     'public/core/markdown-transfer.js','public/core/external-markdown.js','docs/MARKDOWN.md',
     'examples/smart-tasks.wenshu-smart-table.json','examples/views-demo.wenshu-sheet.json','docs/V1.20_GUIDE.md','docs/WPS_DBSHEET_SNAPSHOT.md','docs/V1.19_GUIDE.md','docs/V1.18_GUIDE.md','docs/V1.17_GUIDE.md','docs/V1.16_GUIDE.md',
     'public/wps-login.js','public/wps-login.css','public/wps-auth-complete.html','public/wps-auth-complete.js',
-    'scripts/admin/wps-access-picker.js','scripts/admin/wps-access-picker.css','scripts/admin/management.js','scripts/wps-admin.ps1','scripts/wps-admin.mjs','server/runtime-activity.js','server/wps-admin-access.js','server/wps-project-directory.js',
+    'public/wps-access-picker.js','public/wps-access-picker.css','scripts/admin/management.js','scripts/wps-admin.ps1','scripts/wps-admin.mjs','server/runtime-activity.js','server/wps-admin-access.js','server/wps-project-directory.js',
     'server/wps-auth.js','server/wps-policy.js','server/wps-oauth-client.js','server/wps-department-directory.js','server/wps-cloud-files.js','server/wps-cloud-dbsheet.js',
     'server/wps-collaboration-messages.js','server/smart-button-messages.js','server/smart-button-airscripts.js','server/smart-button-delays.js','docs/WPS_LOGIN.md',
     'public/core/wps-dbsheet-import.js','public/core/wps-dbsheet-fields.js','public/core/wps-dbsheet-views.js','public/core/wps-dbsheet-relations.js','public/core/wps-dbsheet-auto-number.js','scripts/wps-dbsheet-snapshot.mjs','scripts/wps-preflight.mjs',
@@ -273,7 +273,7 @@ async function validateRelease() {
         throw Error('服务管理页面缺少栏目 '+tab);
     }
     for(const [,asset] of consolePage.matchAll(/(?:src|href)="\/([a-z0-9.-]+\.(?:js|css))"/g)){
-      if(!files.includes('scripts/admin/'+asset))throw Error('运行包缺少服务管理资源 '+asset);
+      if(!files.includes((asset.startsWith('wps-access-picker.')?'public/':'scripts/admin/')+asset))throw Error('运行包缺少服务管理资源 '+asset);
     }
   }
   if (profile !== 'source') files.push(...await collect(join(root, 'node_modules/ws'), 'node_modules/ws'));

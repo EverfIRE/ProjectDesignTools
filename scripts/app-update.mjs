@@ -110,13 +110,19 @@ export function createUpdater({root, dataDir, control, status, healthy = tag=>wa
     }
     if(create)await mkdir(base,{recursive:true,mode:0o700});
   }
-  async function checkIdle() {
+  async function checkIdle(force = false,rollbackTarget) {
     const current = await status();
     if (current.state !== 'running' || !current.runtime) throw Error('请先启动服务并确认运行状态');
+    if(rollbackTarget&&current.runtime.needsPagePermissions&&version(rollbackTarget)<version('1.26.6'))
+      throw Error('旧版不支持当前页面权限或新增角色。请先备份并在新版移除不兼容的权限，再回退。');
     const {clients,queued,uploads}=current.runtime;
     if (![clients,queued,uploads].every(n=>Number.isSafeInteger(n)&&n>=0))
       throw Error('无法确认在线连接、上传与写入数量，请检查服务运行状态');
-    if (clients || queued || uploads)
+    // Forced installs may disconnect editors, never interrupt an active
+    // transfer or a queued commit. Manual rollback always requires idle.
+    if (force === true && (queued || uploads))
+      throw Error('仍有上传或写入正在进行，未停止服务。请在上传和写入结束后重新确认更新。');
+    if ((clients && force !== true) || queued || uploads)
       throw Error('仍有用户在线或写入正在进行，请通知用户关闭工作空间后重试');
     if (resolve(current.settings.dataDir) !== resolve(dataDir)) throw Error('数据目录发生变化，请重新打开管理工具');
     return current.runtime.version;
@@ -136,7 +142,7 @@ export function createUpdater({root, dataDir, control, status, healthy = tag=>wa
   }
   async function restore(dir,manual) {
     const plan = await parse(journal(dir));
-    if (manual && (await checkIdle()) !== plan.to) throw Error('当前版本已发生变化');
+    if (manual && (await checkIdle(false,plan.from)) !== plan.to) throw Error('当前版本已发生变化');
     const backup = join(dir,'backup');
     for (const {name,old,next} of plan.changes) {
       const installed = await checkedFile(root,name,dataDir);
@@ -168,7 +174,7 @@ export function createUpdater({root, dataDir, control, status, healthy = tag=>wa
     const file = journal(interrupted ? pending : previous);
     return { interrupted, previous:await optional(file) ? (await parse(file)).from : null };
   }
-  async function install(bytes) {
+  async function install(bytes, {force=false}={}) {
     await ensureBase();
     if (await optional(pending)) throw Error('上次更新未完成，请先回退');
     const publicKey = (await readFile(join(root,'UPDATE_PUBLIC_KEY'),'utf8')).trim();
@@ -197,7 +203,7 @@ export function createUpdater({root, dataDir, control, status, healthy = tag=>wa
         if (sha(await readFile(dest)) !== old) throw Error('回退副本校验失败');
       }
       await writeFile(journal(plan),JSON.stringify({from:before.tag,to:after.tag,changes}),{flag:'wx'});
-      if ((await checkIdle()) !== before.tag) throw Error('服务版本与安装文件不一致');
+      if ((await checkIdle(force)) !== before.tag) throw Error('服务版本与安装文件不一致');
       await rename(plan,pending);
       try {
         await control('Stop');

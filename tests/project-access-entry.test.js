@@ -13,7 +13,7 @@ function fixture(kind){
  const idSelector=kind==='wiki'?'#copy-project-id':'#copy-id',linkSelector=kind==='wiki'?'#copy-reading-link':'#copy-invite';buttons[idSelector]={};buttons[linkSelector]={};
  const session={isShared:true,project:{id:'PORIGINAL',name:'测试工程'}},copied=[],rendered=[];
  const location={origin:'http://192.168.1.10:3210'},shareURL=(session,options)=>projectShareURL(session,options,location.origin);
- const ctx={session,project:()=>session.project,location,projectShareURL:shareURL,readingLink:()=>shareURL(session,{pageId:'one'}).href,createProjectModal(){throw new Error('unexpected create');},esc:String,icon:()=>'',modal:(...args)=>rendered.push(args),openModal:(...args)=>rendered.push(args),copyText:text=>copied.push(text),readProjectAccess:()=>lookup,accessSummary,$:selector=>selector==='#share-access-info'?info:selector==='#wiki-modal'||selector==='#modal'?dialog:buttons[selector]};
+ const ctx={session,state:{route:"home"},project:()=>session.project,location,projectShareURL:shareURL,readingLink:()=>shareURL(session,{pageId:'one'}).href,createProjectModal(){throw new Error('unexpected create');},esc:String,icon:()=>'',modal:(...args)=>rendered.push(args),openModal:(...args)=>rendered.push(args),copyText:text=>copied.push(text),readProjectAccess:()=>lookup,accessSummary,$:selector=>selector==='#share-access-info'?info:selector==='#wiki-modal'||selector==='#modal'?dialog:buttons[selector]};
  vm.runInNewContext(extractShare(kind)+'\nthis.openShare=shareModal;',ctx);ctx.openShare();
  return {ctx,session,dialog,info,buttons,idSelector,linkSelector,copied,rendered,resolve,reject};
 }
