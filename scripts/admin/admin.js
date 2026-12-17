@@ -2,6 +2,7 @@
 const byId=id=>document.getElementById(id);
 const set=(id,value)=>{byId(id).textContent=value??'—';};
 const icons={
+  trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
   shield:'M12 2l9 4v6q-1 7-9 10-8-3-9-10V6zM8 12l3 3 5-6',
   key:'M14 13a6 6 0 1 0-3-3l-9 9v3h4l2-2v-2h2zM17 7h.1',
   network:'M9 2h6v6H9zM12 8v4M5 16v-4h14v4M2 16h6v6H2zM16 16h6v6h-6z',

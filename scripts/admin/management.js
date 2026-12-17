@@ -13,6 +13,8 @@ function createManagement(){
   let saved=null,editing=false,picker=null,selected=null,changed=false,revision=0,reading=false,session=0;
   const grantsList=byId('grants-list'),grantsRead=byId('grants-read');
   let readingGrants=false;
+  const bin=byId('recycle-list'),query=byId('recycle-query');
+  let loadingBin=false,offset=0,total=0;
   function report(id,message,error=false){
     set(id,message);byId(id).classList.toggle('failure',error);
   }
@@ -37,6 +39,10 @@ function createManagement(){
   }
   function statusButtons(){
     const locked=busy||snapshot?.busy;
+    for(const button of byId('recycle').querySelectorAll('button'))button.disabled=!!locked||loadingBin||button.dataset.unavailable==='true';
+    byId('recycle-prev').disabled=locked||loadingBin||!offset;
+    byId('recycle-next').disabled=locked||loadingBin||offset+100>=total;
+    query.disabled=loadingBin;
     grantsRead.disabled=locked||readingGrants||snapshot?.state!=='running';
     for(const button of grantsList.querySelectorAll('button'))button.disabled=grantsRead.disabled;
     const wpsLocked=locked||!!checking||snapshot?.maintenance?.interrupted===true;
@@ -365,7 +371,60 @@ function createManagement(){
       rows('admin-list',snapshot?.adminEvents??[],'本次管理程序启动后暂无配置或授权操作。');
     }
   }
+  function recycleRow(item){
+    const row=document.createElement('div'),button=document.createElement('button');
+    row.className='grant-row';
+    const column=(value,note)=>{
+      const cell=document.createElement('span'),small=document.createElement('small');
+      cell.textContent=value;small.textContent=note;cell.append(small);row.append(cell);
+    };
+    const stamp=value=>new Date(value).toLocaleString('zh-CN',{hour12:false});
+    column(item.name,item.type+(item.size?' · '+Math.ceil(item.size/1024).toLocaleString()+' KB':''));
+    column(item.projectName,item.projectId);
+    column('到期 '+stamp(item.expiresAt),'删除 '+stamp(item.deletedAt));
+    button.textContent=item.unavailable?'请先恢复项目':'恢复';
+    button.dataset.unavailable=String(!!item.unavailable);
+    button.onclick=async()=>{
+      const epoch=session;
+      const impact=item.kind==='project'?'恢复原项目、媒体和访问权限，原登录会话不会恢复。':
+        item.kind==='asset'?'恢复到原项目的附件库。已删除的引用不会自动重建。':
+        '恢复同批删除的内容和关联附件。已归档页面仍在项目回收站，恢复页面权限时成员需要重新加入。';
+      if(!await confirmAction('恢复「'+item.name+'」',item.projectName+'（'+item.projectId+'）'+impact,'确认恢复')||epoch!==session)return;
+      await loadBin(offset,item);
+    };
+    row.append(button);return row;
+  }
+  async function loadBin(start=0,item){
+    if(loadingBin)return;
+    const epoch=session;
+    loadingBin=true;statusButtons();
+    report('recycle-state',item?'正在恢复…':'正在读取…');
+    let message='';
+    try{
+      if(item){
+        await call('/recycle/restore',{trashId:item.trashId});
+        message='已恢复「'+item.name+'」。';
+      }
+      const page=index=>call('/recycle?'+new URLSearchParams({offset:index,q:query.value.trim()}));
+      let data=await page(start);
+      if(!data.items.length&&start) data=await page(start=0);
+      offset=start;total=data.total;
+      bin.replaceChildren(...data.items.map(recycleRow));
+      byId('recycle-pager').hidden=total<=100;
+      report('recycle-state',message+(total?'共 '+total+' 条'+(total>100?' · 第 '+(start/100+1)+' 页':''):query.value.trim()?'没有匹配的记录。':'暂无可恢复的内容。'));
+    }catch(error){
+      if(session===epoch){
+        bin.replaceChildren();byId('recycle-pager').hidden=true;
+        report('recycle-state',message+error.message,true);
+      }
+    }finally{if(epoch===session){loadingBin=false;statusButtons();}}
+  }
+  byId('recycle-find').onsubmit=event=>{event.preventDefault();void loadBin();};
+  byId('recycle-refresh').onclick=()=>loadBin();
+  byId('recycle-prev').onclick=()=>loadBin(offset-100);
+  byId('recycle-next').onclick=()=>loadBin(offset+100);
   function reset(){
+    loadingBin=false;offset=total=0;query.value='';bin.replaceChildren();set('recycle-state','');byId('recycle-pager').hidden=true;
     if(byId('confirm').open)byId('confirm').close('cancel');
     set('impact','');
     byId('log-search').value='';byId('activity-find').value='';
@@ -376,6 +435,7 @@ function createManagement(){
   }
   return {buttons:statusButtons,render,reset,show(id){
     render();
+    if(id==='recycle')void loadBin();
     if(id==='permissions'&&!selected)void loadProjects(true);
   }};
 }

@@ -179,7 +179,7 @@ async function validateRelease() {
     'docs/MATERIALS.md','server/rendering-plugins.js','public/core/render-archive.js',
     'public/material-workspace.js','public/material-editor.js','public/material-editor.css','public/material-preview.js','public/material-compiler.js','public/material-parameter-worker.js','public/material-preview-scene.js','public/material-assets.js','public/material-view.js','public/rendering-editor.js','public/core/material-resource.js','public/core/material-graph.js',
     'public/local-projects.js','public/local-media.js','public/project-manager.js','public/project-manager.css','public/project-transfer.js','public/project-navigation.js','public/project-automation.js',
-    'public/core/portable-archive.js','public/core/media-markdown.js','server/project-lifecycle.js','server/rich-content-api.js',
+    'public/core/portable-archive.js','public/core/media-markdown.js','server/project-lifecycle.js','server/recycle.js','server/recycle-admin.js','server/rich-content-api.js',
     'public/core/spreadsheet.js','public/core/spreadsheet-formula.js','public/core/spreadsheet-edit.js','public/core/spreadsheet-archive.js','public/core/rich-operations.js',
     'public/spreadsheet-view.js','public/spreadsheet-editor.js','public/spreadsheet-io.js','public/spreadsheet-worker.js','public/spreadsheet.css',
     'public/smart-document-print-excel.js','public/smart-document-print-word.js',
@@ -274,7 +274,7 @@ async function validateRelease() {
     }
     // Check the filtered runtime, not just the source checkout.
     const consolePage=await readFile(join(root,'scripts/admin/index.html'),'utf8');
-    for(const tab of ['overview','activity','settings','lan','wps','permissions','logs','maintenance','administrators']){
+    for(const tab of ['overview','activity','settings','lan','wps','permissions','recycle','logs','maintenance','administrators']){
       if(!consolePage.includes('data-tab="'+tab+'"')||!consolePage.includes('<section id="'+tab+'"'))
         throw Error('服务管理页面缺少栏目 '+tab);
     }

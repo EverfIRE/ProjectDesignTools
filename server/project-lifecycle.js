@@ -1,6 +1,8 @@
 import * as filesystem from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
+import {expired,conflict} from './recycle.js';
 import { randomBytes } from 'node:crypto';
 import { projectRecordPath, projectMediaPath } from './project-paths.js';
 
@@ -10,9 +12,10 @@ const TRASH_ID = /^d_[a-f0-9]{32}$/;
 function lifecycleError(code, message) { return Object.assign(new Error(message), { code }); }
 
 /** Recoverable, bounded moves inside the locked data directory. No caller supplies a path. */
-export async function createProjectLifecycle(directory, { io = filesystem } = {}) {
+export async function createProjectLifecycle(directory, { io = filesystem, now = Date.now, disposal } = {}) {
   const root = path.join(directory, 'trash');
   const deletedIds = new Set();
+  const entries = new Map();
 
   async function info(filename) {
     try { return await io.lstat(filename); }
@@ -53,6 +56,12 @@ export async function createProjectLifecycle(directory, { io = filesystem } = {}
     const archived = path.join(archive, 'project.json');
     const activeMedia = projectMediaPath(directory,manifest.projectId,legacy);
     const archivedMedia = path.join(archive, 'assets');
+    if(!legacy){
+      await safeDirectory(path.dirname(path.dirname(active)));
+      await safeDirectory(path.dirname(active),true);
+    }
+    const prepared = path.join(archive,'.restore.tmp');
+    if (manifest.restoring && await regularFile(prepared)) await io.rename(prepared,archived);
     const archivedInfo = await regularFile(archived);
     const activeInfo = await regularFile(active);
     if (archivedInfo && activeInfo) throw lifecycleError('TRASH_RECOVERY_CONFLICT', '恢复中断的删除时发现同编号项目，请检查回收目录');
@@ -82,6 +91,8 @@ export async function createProjectLifecycle(directory, { io = filesystem } = {}
       !TRASH_ID.test(manifest.trashId) || typeof manifest.name !== 'string' || manifest.name.length > 200 ||
       !Number.isSafeInteger(manifest.revision) || manifest.revision < 0 || typeof manifest.hadAssets !== 'boolean' ||
       typeof manifest.deletedAt !== 'string' || !Number.isFinite(Date.parse(manifest.deletedAt)) ||
+      (manifest.retainedFrom!==undefined&&(!Number.isFinite(Date.parse(manifest.retainedFrom))||
+        typeof manifest.retainedFrom!=='string')) ||
       ![undefined,'directory'].includes(manifest.layout)) {
       throw lifecycleError('TRASH_RECOVERY_FAILED', '项目回收记录无效，原始数据已保留');
     }
@@ -94,12 +105,12 @@ export async function createProjectLifecycle(directory, { io = filesystem } = {}
         throw lifecycleError('INVALID_PROJECT_PATH', '项目回收目录包含无效路径');
       }
       const archive = path.join(root, entry.name);
-      const entries = await io.readdir(archive);
-      if (entries.some(name => !['project.json', 'assets', 'tombstone.json', '.tombstone.tmp'].includes(name))) {
+      const names = await io.readdir(archive);
+      if (names.some(name => !['project.json', 'assets', 'tombstone.json', '.tombstone.tmp', '.restore.tmp'].includes(name))) {
         throw lifecycleError('TRASH_RECOVERY_FAILED', '项目回收目录包含未知文件，已停止自动恢复');
       }
       // A crash before publication of the prepared journal moved no active data.
-      if (!entries.includes('tombstone.json') && entries.every(name => name === '.tombstone.tmp')) {
+      if (!names.includes('tombstone.json') && names.every(name => name === '.tombstone.tmp')) {
         await io.rm(archive, { recursive: true }); await sync(root); continue;
       }
       const manifest = await readJournal(archive, entry.name);
@@ -110,6 +121,14 @@ export async function createProjectLifecycle(directory, { io = filesystem } = {}
           throw lifecycleError('TRASH_RECOVERY_CONFLICT', '已删除项目的回收数据与活动目录冲突，请检查后重启');
         }
         if (manifest.hadAssets && !(await safeDirectory(path.join(archive, 'assets')))) throw lifecycleError('TRASH_RECOVERY_FAILED', '项目回收媒体缺失');
+        // Older releases stored deleted projects indefinitely. Start their
+        // first retention period at upgrade rather than erasing them on boot.
+        if (!manifest.retainedFrom) {
+          manifest.retainedFrom = new Date(now()).toISOString();
+          await io.rm(path.join(archive,'.tombstone.tmp'),{force:true});
+          await journal(archive,manifest);
+        }
+        entries.set(manifest.trashId,manifest);
         deletedIds.add(entry.name);
       }
     }
@@ -129,8 +148,9 @@ export async function createProjectLifecycle(directory, { io = filesystem } = {}
     await safeDirectory(root, true);
     const archive = path.join(root, project.id);
     await io.mkdir(archive, { mode: 0o700 }); // Exclusive: never overwrite an earlier archive.
+    const deletedAt = new Date(now()).toISOString();
     const manifest = { version: 1, state: 'prepared', projectId: project.id, trashId: `d_${randomBytes(16).toString('hex')}`,
-      name: project.name, revision: project.revision, deletedAt: new Date().toISOString(), hadAssets,
+      name: project.name, revision: project.revision, deletedAt, retainedFrom:deletedAt, hadAssets,
       ...(!legacy && {layout:'directory'}) };
     let prepared = false;
     try {
@@ -141,6 +161,7 @@ export async function createProjectLifecycle(directory, { io = filesystem } = {}
       await sync(activeDirectory); await sync(archive);
       await journal(archive, { ...manifest, state: 'deleted' });
       await sync(root);
+      entries.set(manifest.trashId,{...manifest,state:'deleted'});
       deletedIds.add(project.id);
       return { projectId: project.id, revision: project.revision, trashId: manifest.trashId };
     } catch (error) {
@@ -159,5 +180,46 @@ export async function createProjectLifecycle(directory, { io = filesystem } = {}
       throw error;
     }
   }
-  return { deletedIds, trash };
+  async function verify(entry) {
+    const {projectId:id,trashId} = entry;
+    const archive = path.join(root,id);
+    if (entries.get(trashId)!==entry || !await safeDirectory(archive) ||
+        !isDeepStrictEqual(await readJournal(archive,id),entry)) throw conflict('回收记录已改变，请刷新。');
+    const names = await io.readdir(archive);
+    if (names.some(name=>!['project.json','assets','tombstone.json','.tombstone.tmp','.restore.tmp'].includes(name)) ||
+        !await regularFile(path.join(archive,'project.json')) ||
+        await safeDirectory(path.join(archive,'assets')) !== entry.hadAssets) throw conflict('项目归档文件已改变。');
+    return archive;
+  }
+  async function restore(entry,prepare) {
+    const archive=await verify(entry), id=entry.projectId;
+    if(expired(entry,now()))throw conflict('项目已过期。');
+    for(const legacy of [false,true]){
+      const file=projectRecordPath(directory,id,legacy);
+      if(!legacy){
+        await safeDirectory(path.dirname(path.dirname(file)));
+        await safeDirectory(path.dirname(file),entry.layout==='directory');
+      }
+      if(await info(file)||await info(projectMediaPath(directory,id,legacy)))throw conflict('项目或媒体目录已存在，无法覆盖。');
+    }
+    if(entry.layout!=='directory')await safeDirectory(path.dirname(projectMediaPath(directory,id,true)),true);
+    const data=await prepare(path.join(archive,'project.json'));
+    const temp=path.join(archive,'.restore.tmp');
+    await io.rm(temp,{force:true});
+    await io.writeFile(temp,data,{mode:0o600,flag:'wx',flush:true});
+    await io.rm(path.join(archive,'.tombstone.tmp'),{force:true});
+    const restoring={...entry,state:'prepared',restoring:true};
+    await journal(archive,restoring);
+    await restorePrepared(archive,restoring);
+    entries.delete(entry.trashId);
+    deletedIds.delete(id);
+  }
+  async function sweep(){
+    for(const [key,entry] of entries)if(expired(entry,now())){
+      const archive=await verify(entry);
+      await disposal.retire(archive,key);
+      entries.delete(key);
+    }
+  }
+  return { deletedIds, trash, entries, restore, sweep };
 }

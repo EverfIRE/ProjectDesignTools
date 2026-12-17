@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
-import { mkdir, lstat, realpath, open, readdir, rename, rm } from 'node:fs/promises';
+import {conflict} from './recycle.js';
+import { link, copyFile, mkdir, lstat, realpath, open, readdir, rename, rm } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
@@ -119,7 +120,7 @@ async function writeManifest(target, value) {
 }
 
 /** Media bytes and small sidecar manifests are separate from project JSON and WS state. */
-export async function createMediaStorage(dataDir, records, {isLegacyProject = () => true} = {}) {
+export async function createMediaStorage(dataDir, records, {isLegacyProject = () => true, recycle} = {}) {
   const dataRoot = await realpath(path.resolve(dataDir));
   const root = path.join(dataRoot, 'assets');
   const mediaPath = id => projectMediaPath(dataRoot,id,isLegacyProject(id));
@@ -594,6 +595,81 @@ export async function createMediaStorage(dataDir, records, {isLegacyProject = ()
       [...readers.keys()].some(key=>key.startsWith(`${projectId}/`));
   }
 
+  // Publish bytes first, then atomically transfer the manifest. Before the
+  // rename the original is authoritative. Afterwards any orphan bytes can
+  // safely be removed by startup cleanup. Never overwrite an existing file.
+  async function moveAsset(source,target,id){
+    const from=path.join(source,id+'.bin'),to=path.join(target,id+'.bin');
+    const manifest=path.join(target,id+'.json');
+    if(await lstat(manifest).catch(e=>{if(e.code!=='ENOENT')throw e;}))throw conflict('目标附件已存在，无法覆盖。');
+    try{
+      try{await link(from,to);}
+      catch(error){
+        if(!['EXDEV','EPERM','ENOTSUP','ENOSYS','EMLINK'].includes(error.code))throw error;
+        await copyFile(from,to,constants.COPYFILE_EXCL);
+        const file=await open(to,'r+');
+        try{await file.sync();}finally{await file.close();}
+      }
+    }catch(error){
+      if(error.code==='EEXIST')throw conflict('目标文件已存在，无法覆盖。');
+      throw error;
+    }
+    try{
+      await syncDirectory(target);
+      await rename(path.join(source,id+'.json'),manifest);
+    }catch(error){await rm(to,{force:true});throw error;}
+    try{
+      await syncDirectory(target);await syncDirectory(source);
+      await rm(from,{force:true});
+    }catch{console.warn('附件已转移，待重启后清理残留文件。');}
+  }
+
+  function restoreAssets(projectId,entries,save){
+    return serialized(projectId,async()=>{
+      const target=await projectDirectory(projectId,true);
+      const used=(await list(projectId)).reduce((n,item)=>n+item.size,0);
+      let total=used;
+      const moves=[];
+      const names=new Set(await readdir(target));
+      for(const entry of entries){
+        if(names.has(entry.assetId+'.json')||names.has(entry.assetId+'.bin'))throw conflict('目标附件已存在，无法覆盖。');
+        if(entry.kind!=='asset'||entry.projectId!==projectId||currentAsset(projectId,entry.assetId))throw conflict('附件与目标项目不匹配。');
+        const source=await recycle.check(entry);
+        const asset=await metadata(source,entry.assetId);
+        if(asset.file||asset.size!==entry.size||asset.name!==entry.name)throw conflict('归档附件信息已改变。');
+        const file=await assetFile(source,asset);
+        try{
+          if(!await verifyProjectAssetFile(file.handle,asset.size,asset.mime))throw conflict('归档附件格式校验失败。');
+        }finally{await file.handle.close();}
+        total+=asset.size;
+        if(total>PROJECT_MEDIA_BYTES)throw quotaError();
+        moves.push({source,entry});
+      }
+      const moved=[];
+      for(const {entry} of moves)privateAssets.add(assetKey(projectId,entry.assetId));
+      try{
+        for(const move of moves){
+          await moveAsset(move.source,target,move.entry.assetId);
+          moved.push(move);
+        }
+        await save?.();
+      }catch(error){
+        // When the save outcome is uncertain a restart must reconcile the
+        // project. Keep the bytes available for a possibly committed page.
+        if(error.code!=='STORAGE_OUTCOME_UNKNOWN'){
+          for(const {source,entry} of moved.reverse())await moveAsset(target,source,entry.assetId);
+        }
+        throw error;
+      }finally{
+        for(const {entry} of moves)privateAssets.delete(assetKey(projectId,entry.assetId));
+      }
+      for(const {entry} of moves){
+        recycle.entries.delete(entry.trashId);
+        await recycle.discard(entry.trashId).catch(()=>{});
+      }
+    });
+  }
+
   function removeUnreferenced(projectId, ids, getReferences) {
     return serialized(projectId, async ()=>{
       const references=getReferences(),removed=[],kept=[];
@@ -605,11 +681,14 @@ export async function createMediaStorage(dataDir, records, {isLegacyProject = ()
         let asset;
         try{asset=await metadata(directory,id);}catch(error){if(error.status===404)continue;throw error;}
         if(!isVisualAssetMime(asset.mime)){kept.push(id);continue;}
-        const manifest=path.join(directory,`${id}.json`),staging=path.join(directory,`.manifest-${id.slice(2)}.tmp`);
-        await rename(manifest,staging);
-        try{await rm(path.join(directory,`${id}.bin`),{force:true});}
-        catch(error){await rename(staging,manifest);throw error;}
-        await rm(staging,{force:true});await syncDirectory(directory);
+        if(asset.file||!recycle)throw storageError();
+        const file=await assetFile(directory,asset);
+        await file.handle.close();
+        const staged=await recycle.stage(readRecord(projectId).project,{kind:'asset',assetId:id,name:asset.name,size:asset.size});
+        try{
+          await moveAsset(directory,staged.dir,id);
+        }catch(error){await staged.abort().catch(()=>{});throw error;}
+        staged.publish();
         removed.push(id);
       }
       return {removed,kept};
@@ -704,5 +783,5 @@ export async function createMediaStorage(dataDir, records, {isLegacyProject = ()
   }
 
   return { list, upload, serve, snapshot, openAsset, importFile, reserveProject, discardReservedProject, formUploadFiles, commitFormUploads,
-    removeUnreferenced, stageReplacement, projectMediaInUse, publicAsset, useCurrentRecord:callback => { readRecord = callback; } };
+    restoreAssets, removeUnreferenced, stageReplacement, projectMediaInUse, publicAsset, useCurrentRecord:callback => { readRecord = callback; } };
 }

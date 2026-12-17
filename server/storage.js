@@ -11,6 +11,7 @@ import { validateProject, LIMITS } from '../public/core/operations.js';
 import { compactProject } from '../public/core/resources.js';
 import { normalizeMediaState } from './media.js';
 import { normalizePluginRuleState } from './plugin-rules.js';
+import {createDisposal,createRecycleStore,recycleId,conflict} from './recycle.js';
 import { createProjectLifecycle } from './project-lifecycle.js';
 import { normalizeSmartNotifications } from './smart-notifications.js';
 import { normalizeWpsCardReceipts, WPS_CARD_RECEIPT_BYTES } from './wps-card-callback.js';
@@ -156,6 +157,7 @@ function validateRecord(value, filename) {
     }
   }
   return {
+    ...(Array.isArray(value.recycleIds)&&{recycleIds:value.recycleIds.filter(id=>typeof id==='string'&&recycleId.test(id))}),
     version: 1, project, accessMode, accessRevision,...(value.discoverable!==undefined?{discoverable:value.discoverable}:{}),...(wpsAccess?{wpsAccess}:{}),
     password: password === null ? null : { algorithm: 'scrypt', salt: password.salt, hash: password.hash },
     readerPassword: readerPassword === null ? null : { algorithm: 'scrypt', salt: readerPassword.salt, hash: readerPassword.hash },
@@ -176,7 +178,7 @@ function validateRecord(value, filename) {
 }
 
 /** Owns one process lock and writes complete project records using fsync + atomic rename. */
-export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = {}) {
+export async function createStorage(dataDir, { lifecycleIO, publicDirectory, recycleNow=Date.now } = {}) {
   const requestedDirectory = path.resolve(dataDir);
   await mkdir(requestedDirectory, { recursive: true, mode: 0o700 });
   const directory = await realpath(requestedDirectory);
@@ -196,7 +198,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
   const pendingCreations = new Set();
   const deletingIds = new Set();
   const activeWrites = new Map();
-  let lifecycle;
+  let lifecycle,recycle,disposal;
   const isLegacyProject = id => legacyProjects.has(id);
   const recordPath = id => projectRecordPath(directory,id,isLegacyProject(id));
   async function verifyDirectory(filename) {
@@ -211,7 +213,8 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
   try {
     await safeDirectory(path.join(directory,'projects'));
     await safeDirectory(path.join(directory,'examples'));
-    lifecycle = await createProjectLifecycle(directory, { io: lifecycleIO });
+    disposal=await createDisposal(directory);
+    lifecycle = await createProjectLifecycle(directory, { io: lifecycleIO, now:recycleNow, disposal });
     // A legacy record in the root may have lost its directory entry on a
     // crash. Discover its sidecar even if the matching JSON is absent.
     for(const name of await readdir(directory)){
@@ -249,10 +252,11 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
         durableFingerprints.set(id,summaries.get(id).fingerprint);
       }
     }
+    recycle=await createRecycleStore(directory,{records,deletedIds:lifecycle.deletedIds,now:recycleNow,sync:syncDirectory,limit:RECORD_BYTES,disposal});
   } catch (error) { await releaseLock(); throw error; }
 
-  async function readRecord(id, pathInfo, legacy = isLegacyProject(id)) {
-    const filename = projectRecordPath(directory,id,legacy);
+  async function readRecord(id, pathInfo, legacy = isLegacyProject(id), archive) {
+    const filename = archive ?? projectRecordPath(directory,id,legacy);
     if (!legacy && await realpath(path.dirname(filename)) !== path.dirname(filename))
       throw new Error('工程目录已改变或被替换为链接');
     // Reject links before opening; O_NOFOLLOW also closes the replacement race on
@@ -271,7 +275,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
       // A concurrent rename or in-place write will be retried on the next refresh.
       if (fileFingerprint(await handle.stat({ bigint: true })) !== fingerprint) throw new Error('项目文件在读取期间发生变化');
       const { name: projectName, updatedAt } = parsed.project;
-      summaries.set(id, { fingerprint, discoverable:parsed.discoverable, summary: { id, name: projectName, updatedAt } });
+      if(!archive)summaries.set(id, { fingerprint, discoverable:parsed.discoverable, summary: { id, name: projectName, updatedAt } });
       return parsed;
     } finally { await handle.close(); }
   }
@@ -465,6 +469,39 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory } = 
       return result;
     } finally { deletingIds.delete(id); }
   }
-  return { directory, workspaceId, records, recordPath, isLegacyProject, listProjects, readForOpen, save, trashProject,
+  async function restoreProject(entry){
+    const id=entry.projectId;
+    if(records.has(id)||deletingIds.has(id)||activeWrites.has(id))throw conflict('项目已存在或正在写入。');
+    deletingIds.add(id);
+    try{
+      await lifecycle.restore(entry,async archive=>{
+        const record=await readRecord(id,undefined,false,archive);
+        if(record.project.revision!==entry.revision||record.project.name!==entry.name)throw conflict('归档项目与回收记录不一致。');
+        // Keep the policy but never revive previously issued credentials.
+        record.project.revision++;
+        record.accessRevision++;
+        delete record.mcpGrants;
+        delete record.aiDelegations;
+        delete record.aiReceipts;
+        const clean=validateRecord(record,id+'.json');
+        const bytes=JSON.stringify({...clean,version:2,project:compactProject(clean.project)})+'\n';
+        if(Buffer.byteLength(bytes)>RECORD_BYTES)throw conflict('项目记录超出容量限制。');
+        return bytes;
+      });
+      if(entry.layout!=='directory')legacyProjects.add(id);
+      const record=await readRecord(id);
+      records.set(id,record);
+      durableFingerprints.set(id,summaries.get(id).fingerprint);
+      return record;
+    }finally{deletingIds.delete(id);}
+  }
+
+  async function sweepRecycle(){
+    try{await lifecycle.sweep();await recycle.sweep();}
+    finally{await disposal.retry();}
+  }
+
+  return { recycle, projectTrash:lifecycle.entries, restoreProject, sweepRecycle,
+    directory, workspaceId, records, recordPath, isLegacyProject, listProjects, readForOpen, save, trashProject,
     isDeleted:id=>lifecycle.deletedIds.has(id),async close(){try{await journal.close();}finally{await releaseLock();}} };
 }

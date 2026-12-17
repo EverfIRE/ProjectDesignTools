@@ -38,6 +38,7 @@ import { compactProject, hydrateResourceBlocks } from '../public/core/resources.
 import { createStorage, DEDUPE_LIMIT } from './storage.js';
 import {readExampleProject} from './example-project.js';
 import { createSmartFormRoutes, removeMissingSmartFormTargets } from './smart-form-routes.js';
+import {createRecycleAdmin} from './recycle-admin.js';
 import { enqueue } from './queue.js';
 import { createMediaStorage, MEDIA_LIMITS, MEDIA_RECEIPT_WINDOW } from './media.js';
 import { configuredPluginConnections, configureRule, stageRuleEvents, stageRuleTimers, ruleForJob, setRuleJob } from './plugin-rules.js';
@@ -260,7 +261,7 @@ function configuredWpsCloudDbsheet(env = process.env) {
 
 /** Start the real LAN application. Tokens remain in memory; all acknowledged edits are on disk. */
 export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '127.0.0.1', publicDir = fileURLToPath(new URL('../public/', import.meta.url)),
-  renderer: suppliedRenderer, renderOptions = {}, tls, publicUrl, standardPorts=false, httpAddress, httpPort, wpsOAuthClient, desktopNickname, monitorKey, initialWpsMembers,
+  renderer: suppliedRenderer, renderOptions = {}, tls, publicUrl, standardPorts=false, httpAddress, httpPort, wpsOAuthClient, desktopNickname, monitorKey, initialWpsMembers, recycleNow=Date.now,
   wpsEnv = process.env, wpsDepartmentDirectory = configuredWpsDepartmentDirectory(wpsEnv), wpsDirectoryCheck = checkWpsDirectory,
   wpsEnterpriseContacts = wpsEnv.WENSHU_WPS_ENTERPRISE_CONTACTS === '1',
   wpsPartnerContacts = wpsEnv.WENSHU_WPS_PARTNER_CONTACTS === '1',
@@ -300,7 +301,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     if(error.code==='ENOENT')return publicRoot;
     throw error;
   });
-  const storage = await createStorage(dataDir,{publicDirectory});
+  const storage = await createStorage(dataDir,{publicDirectory,recycleNow});
   let media, imports, server, serverTls, publicOrigin, pluginCatalog, browserSessions;
   try {
     browserSessions = await createBrowserSessions(storage);
@@ -308,7 +309,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     publicOrigin=publicHttpsOrigin(publicUrl,serverTls?.options.cert);
     server = serverTls ? https.createServer(serverTls.options) : http.createServer();
     server.keepAliveTimeout = 15000;
-    media = await createMediaStorage(storage.directory, storage.records, {isLegacyProject:storage.isLegacyProject});
+    media = await createMediaStorage(storage.directory, storage.records, {isLegacyProject:storage.isLegacyProject,recycle:storage.recycle});
     pluginCatalog = await createPluginCatalog(storage.directory, pluginCatalogOptions);
     imports = await createProjectImports({ dataDir: storage.directory });
   }
@@ -320,6 +321,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   let demoTemplate;
   const commits = createProjectCommitter({storage,RequestError,historyLimit:DEDUPE_LIMIT,
     checkTargets:removeMissingSmartFormTargets,stageEffects:attachCommittedNotifications});
+  const recycleAdmin=createRecycleAdmin({storage,rooms,media,commits,now:recycleNow,publishCommitted,revokeProjectAccess});
   media.useCurrentRecord(id => rooms.get(id)?.record);
   const sessions = new Map();
   const connections = new Set();
@@ -1394,8 +1396,14 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         }
         if (staged) { next.smartNotifications = staged.state; contactReminder = staged.ack; }
       }
+      const staged=await storage.recycle.prepare(previous,next);
       const saving=commits.save(room,previous,next,{pauseOnFailure:true,
-        beforeCommit:() => { authenticate(); beforeCommit?.(); assertExtensionAvailability(); }});
+        beforeCommit:() => { authenticate(); beforeCommit?.(); assertExtensionAvailability(); }}).then(()=>{
+        staged?.publish();
+      },async error=>{
+        if(staged&&error.code!=='STORAGE_OUTCOME_UNKNOWN')await staged.abort().catch(()=>{});
+        throw error;
+      });
       activity?.track(saving,'修改项目',next.project,request,session,
         socket?'web':delegated?(delegated.grant.resource.endsWith('/mcp')?'mcp':'ai'):undefined,next.project.revision);
       await saving;
@@ -2897,6 +2905,17 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           return json(response,200,await wpsDirectoryCheck({appId,appSecret,companyId,rootDepartmentId,signal}));
         }finally{response.off('close',cancel);}
       }
+      if(pathname==='/api/local-admin/recycle'||pathname==='/api/local-admin/recycle/restore'){
+        if(!isLocalMonitorAuthorized(request))throw new RequestError(404,'NOT_FOUND','找不到此接口');
+        if(request.method==='GET'&&pathname.endsWith('/recycle'))return json(response,200,recycleAdmin.list(url.searchParams));
+        if(request.method==='POST'&&pathname.endsWith('/restore')){
+          const input=await bodyJSON(request,1024);
+          if(typeof input?.trashId!=='string'||!/^([dr])_[a-f0-9]{32}$/.test(input.trashId)||Object.keys(input).length!==1)
+            throw new RequestError(400,'INVALID_INPUT','回收记录编号无效。');
+          return json(response,200,await recycleAdmin.restore(input.trashId));
+        }
+        throw new RequestError(405,'METHOD_NOT_ALLOWED','此请求方法不受支持');
+      }
       if(pathname==='/api/local-admin/mcp-grants'||pathname==='/api/local-admin/mcp-grants/revoke'){
         if(!isLocalMonitorAuthorized(request))throw new RequestError(404,'NOT_FOUND','找不到此接口');
         if(request.method==='GET'&&pathname.endsWith('/mcp-grants'))return json(response,200,mcpLogin.list());
@@ -3564,6 +3583,9 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   }
   if (notificationTimer) void tickSmartNotifications().catch(() => {});
 
+  await recycleAdmin.sweep();
+  const recycleTimer=setInterval(()=>void recycleAdmin.sweep(),3600000);
+  recycleTimer.unref();
   return {
     server, port: server.address().port, protocol, lanPorts,lanHttp, dataDir:storage.directory, caPath: serverTls?.caPath, caFingerprint:serverTls?.caFingerprint,
     tlsCertificate:serverTls?.options.cert,tlsPin:serverTls?.pin,publicUrl:publicOrigin,tickSmartNotifications,tickPluginRules,
@@ -3571,6 +3593,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     close() {
       if (closePromise) return closePromise;
       closing = true;
+      clearInterval(recycleTimer);
       stopDepartmentReads.abort();
       stopWpsCloudFiles.abort();
       stopWpsMessages.abort();
@@ -3600,6 +3623,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         deletionReceipts.clear();
         await Promise.allSettled([...exportTickets.values()].map(value => value.backup.cleanup()));
         exportTickets.clear();
+        await recycleAdmin.drain();
         await storage.close();
       })();
       return closePromise;
