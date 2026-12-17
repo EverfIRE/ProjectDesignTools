@@ -38,17 +38,73 @@ function releaseModel(model) {
   for (const resource of resources) resource.dispose();
 }
 
+// OBJ/FBX loaders use Phong or Lambert. Share one converted material per
+// source, including embedded texture references, and leave Maya PBR intact.
+function prepareMeshes(T, model) {
+  const converted = new Map();
+  function surface(source) {
+    if (converted.has(source)) return converted.get(source);
+    source.side = T.DoubleSide;
+    if (source.isMeshStandardMaterial) return source;
+    const material = new T.MeshStandardMaterial({roughness:.62, metalness:0});
+    for (const key of ['name','side','map','alphaMap','transparent','opacity','alphaTest','depthWrite',
+      'vertexColors','flatShading','normalMap','normalMapType','bumpMap','bumpScale','emissiveMap',
+      'emissiveIntensity','aoMap','aoMapIntensity','lightMap','lightMapIntensity','displacementMap',
+      'displacementScale','displacementBias','wireframe','visible']) {
+      if (source[key] !== undefined) material[key] = source[key];
+    }
+    for (const key of ['color','emissive','normalScale']) if (source[key]) material[key].copy(source[key]);
+    if (!material.map && !material.vertexColors && material.color.getHex() === 0xffffff)
+      material.color.setHex(0xc4c8ce);
+    converted.set(source,material);
+    source.dispose();
+    return material;
+  }
+  model.traverse(child => {
+    if (child.isLight) child.visible = false;
+    if (!child.isMesh) return;
+    if (!child.geometry.attributes.normal) child.geometry.computeVertexNormals();
+    child.material = Array.isArray(child.material) ? child.material.map(surface) : surface(child.material);
+  });
+}
+
+function studioLight(T,renderer,scene,camera) {
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = .9;
+  const key = new T.DirectionalLight(0xfff4e6, 2.35);
+  const rim = new T.DirectionalLight(0xd9eaff, 1.3);
+  key.position.set(-3,6,3);
+  rim.position.set(3,1,-5);
+  scene.add(camera, key, rim, new T.HemisphereLight(0xe4efff,0xbdb5af,.48));
+  const fill = new T.DirectionalLight(0xf4f8ff,.65);
+  fill.position.set(-3,1,4);
+  camera.add(fill,fill.target);
+  if (!renderer.extensions.has('EXT_color_buffer_float')) return;
+  const generator = new T.PMREMGenerator(renderer);
+  const room = new T.RoomEnvironment();
+  try {
+    const environment = generator.fromScene(room,.04,.1,100,{size:128});
+    scene.environment = environment.texture;
+    scene.environmentIntensity = .32;
+    return environment;
+  } finally {
+    room.dispose();
+    generator.dispose();
+  }
+}
+
 async function show(view, getSession, signal, resolveContext) {
   const stage = view.querySelector('.model-stage');
   const status = stage.querySelector('[role=status]');
   const reset = view.querySelector('[data-model-reset]');
-  let model, renderer, controls, resize, frame, review;
+  let model, renderer, environment, controls, resize, frame, review;
   const urls = new Set();
   function dispose() {
     review?.dispose();review=null;
     cancelAnimationFrame(frame);
     resize?.disconnect();
     controls?.dispose();
+    environment?.dispose(); environment = null;
     releaseModel(model);
     renderer?.domElement.remove();
     renderer?.dispose();
@@ -98,10 +154,7 @@ async function show(view, getSession, signal, resolveContext) {
         model = mime === 'model/obj' ? new T.OBJLoader(manager).parse(new TextDecoder().decode(bytes)) : new T.FBXLoader(manager).parse(bytes,'');
       } catch { throw Error('无法解析模型。请检查 OBJ 或 FBX 7.x 文件。'); }
     }
-    model.traverse(child => {
-      if (child.isLight) child.visible = false;
-      if (child.isMesh) for (const material of [child.material].flat()) material.side = T.DoubleSide;
-    });
+    prepareMeshes(T,model);
     const blockId=view.closest('[data-block]')?.dataset.block;
     const context=blockId&&resolveContext?.(blockId);
     const settingsKey=context?.session?.storageKey?.('linkweave:model-space:v1:'+context.session.project?.id+':'+view.dataset.modelUrl);
@@ -111,13 +164,12 @@ async function show(view, getSession, signal, resolveContext) {
     const radius=1;
     const scene = new T.Scene();
     const camera = new T.PerspectiveCamera(38,1,radius/1000,radius*200);
-    const key = new T.DirectionalLight(0xfff7ed,2);
-    key.position.set(3,4,5);
-    scene.add(space.root,key,new T.HemisphereLight(0xe0efff,0xc1cbd8,1.9));
+    scene.add(space.root);
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl2',{alpha:true,antialias:true});
     if (!gl) throw Error('三维预览需要 WebGL 2，请启用浏览器硬件加速。');
     renderer = new T.WebGLRenderer({canvas,context:gl,alpha:true,antialias:true});
+    environment = studioLight(T,renderer,scene,camera);
     canvas.tabIndex = 0;
     canvas.title = '拖动旋转 · 滚轮缩放 · 右键平移';
     canvas.setAttribute('aria-label',canvas.title);

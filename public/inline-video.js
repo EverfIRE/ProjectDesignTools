@@ -34,9 +34,9 @@ export function mountInlineVideos(root, resolveContext) {
     const progress = playbackProgress(session ?? {},scope,{id,url});
     const play = host.querySelector('[data-play-platform]');
     if (source?.provider && play) {
-      if (progress.prior) {
+      if (progress.prior?.time>0) {
         const seconds = Math.floor(progress.prior.time);
-        play.textContent='继续播放 · '+(progress.prior.estimated?'约 ':'')+
+        play.textContent='继续播放 · '+
           Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
       }
       play.addEventListener('click',()=>{
@@ -52,7 +52,6 @@ export function mountInlineVideos(root, resolveContext) {
       },{signal});
       if (video.error) error();
       mountDirectPlayer(video,{...source,src:video.getAttribute('src'),title:video.getAttribute('aria-label')},progress,signal);
-      window.addEventListener('pagehide',progress.save,{signal});
     }
   }
   return () => controller.abort();

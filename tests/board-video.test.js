@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseBoardVideo,videoSeconds,VIDEO_PLAYER_ORIGINS} from '../public/core/board-video.js';
-import {embeddedURL,mountDirectPlayer,mountPlatformPlayer,playbackProgress} from '../public/board/board-video-player.js';
+import {clearVideoProgress,embeddedURL,mountDirectPlayer,mountPlatformPlayer,playbackProgress} from '../public/board/board-video-player.js';
 
 const origin='https://work.example.test:3210';
 test('video timestamps are parsed without forwarding arbitrary embed params or confusing a zero position with a poster',()=>{
@@ -32,11 +32,10 @@ test('video timestamps are parsed without forwarding arbitrary embed params or c
 });
 
 test('resume state is private to this browser, person, workspace, project, board, video and URL',()=>{
-  const values=new Map(), storage={getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};
   const session={workspace:{workspaceId:'scope'},nickname:'用户甲',isShared:true,project:{id:'PROJECT'}};
   const item={id:'item1',url:'https://cdn.example.test/movie.mp4?secret=abcdef'};
-  const player=(s=session,r='r1',i=item)=>playbackProgress(s,r,i,storage);
-  const first=player();first.update(65.75);first.save();
+  const player=(s=session,r='r1',i=item)=>playbackProgress(s,r,i);
+  const first=player();first.update(65.75);
   assert.equal(player().prior.time,65.75);
   assert.equal(player({...session,nickname:'用户乙'}).prior,undefined);
   assert.equal(player({...session,workspace:{workspaceId:'other'}}).prior,undefined);
@@ -44,13 +43,16 @@ test('resume state is private to this browser, person, workspace, project, board
   assert.equal(player(session,'r2').prior,undefined);
   assert.equal(player(session,'r1',{...item,id:'item2'}).prior,undefined);
   assert.equal(player(session,'r1',{...item,url:'https://other.test/movie.mp4'}).prior,undefined);
-  assert.doesNotMatch(JSON.stringify([...values]),/用户甲|secret|abcdef|movie\.mp4/);
   const wps=userId=>player({...session,room:{authProvider:'wps',projectId:'PROJECT',
     wpsIdentity:{appId:'app',companyId:'co',userId,name:'同名'}}});
-  const person=wps('a');person.update(4);person.save();
+  const person=wps('a');person.update(4);
   assert.equal(wps('a').prior.time,4);
   assert.equal(wps('b').prior,undefined);
-  const end=player();end.update(0);end.save();
+  assert.equal(player().prior,undefined);
+  first.update(15); // late teardown from the previous player
+  assert.equal(wps('a').prior.time,4);
+  clearVideoProgress();
+  assert.equal(wps('a').prior,undefined);
   assert.equal(player().prior,undefined);
 });
 
@@ -87,14 +89,17 @@ test('only the approved player frame can record playback events and a paused pre
   vimeo.send({event:'ready'});vimeo.send({event:'timeupdate',data:{seconds:4.7}});vimeo.send({event:'ended'});
   assert.deepEqual(vimeo.positions,[4.7,0]);vimeo.stop();
   const bili=player('https://www.bilibili.com/video/BV1xx411c7mD/?t=4');
-  bili.send({type:'timeupdate',data:{currentTime:21.7}});bili.stop();
-  assert.deepEqual(bili.positions,[21.7]);
+  bili.send({type:'timeupdate',data:{currentTime:21.7}});bili.send({type:'seeked',data:{currentTime:120.75}});
+  bili.send({type:'pause',currentTime:5.5});bili.stop();
+  assert.deepEqual(bili.positions,[21.7,120.75,5.5]);
+  const silent=player('https://www.bilibili.com/video/BV1xx411c7mD/');
+  silent.stop();
+  assert.deepEqual(silent.positions,[]);
 });
 
-test('closing an idle player does not erase another tab’s progress for the same video',()=>{
-  const values=new Map(),storage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)};
+test('closing an idle player keeps the current video, including immediate seeks, until another video starts',()=>{
   const item={id:'movie',url:'https://media.example.test/clip.mp4'};
-  const progress=()=>playbackProgress({},'page/p',item,storage);
+  const progress=()=>playbackProgress({},'page/p',item);
   function mount(){
     const controller=new AbortController();
     const video=Object.assign(new EventTarget(),{readyState:4,paused:true,currentTime:0,duration:60,
@@ -115,4 +120,12 @@ test('closing an idle player does not erase another tab’s progress for the sam
   next.video.dispatchEvent(new Event('seeked'));
   next.stop();
   assert.equal(progress().prior.time,34);
+  const jump=mount();
+  jump.video.seeking=true;
+  jump.video.currentTime=8.125;
+  jump.video.dispatchEvent(new Event('seeking'));
+  jump.stop();
+  assert.equal(progress().prior.time,8.125);
+  playbackProgress({},'page/p',{...item,id:'other'}).activate();
+  assert.equal(progress().prior,undefined);
 });

@@ -1495,7 +1495,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     if (!Array.isArray(selection) || selection.length > 100 || selection.some(id => typeof id !== 'string' || !ID.test(id))) throw new RequestError(400, 'INVALID_PRESENCE', '协作选择不合法');
     const {clientId,nickname,role,color}=socket.peer;
     const extra=livePresence(message,room.record.project,page,role);
-    socket.peer = { clientId,nickname,role,color,docId,pageId,blockId,...extra,cursor:cursor?{x:cursor.x,y:cursor.y}:null,
+    socket.peer = { ...(session.wpsIdentity?.avatarUrl ? {avatarUrl:session.wpsIdentity.avatarUrl} : {}), clientId,nickname,role,color,docId,pageId,blockId,...extra,cursor:cursor?{x:cursor.x,y:cursor.y}:null,
       selection:extra.surface?selectionFor(room.record.project,doc,{...extra,pageId},selection):[...new Set(selection)] };
     publishPeers(room,session.clientId);
   }
@@ -3333,7 +3333,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           socket.session = session;
           const occupied=new Set([...room.clients.values()].map(client=>client.peer.color));
           if(occupied.has(session.color))session.color=PEER_COLORS.find(c=>!occupied.has(c))||session.color;
-          socket.peer = { clientId: session.clientId, nickname: session.nickname, role: session.role, color: session.color, docId: room.record.project.documents[0].id, pageId: null, blockId: null, cursor: null, selection: [] };
+          socket.peer = { ...(session.wpsIdentity?.avatarUrl ? {avatarUrl:session.wpsIdentity.avatarUrl} : {}), clientId: session.clientId, nickname: session.nickname, role: session.role, color: session.color, docId: room.record.project.documents[0].id, pageId: null, blockId: null, cursor: null, selection: [] };
           socket.activity=activity?.visit(session,null,'web');
           activity?.log('连接项目','web',session);
           room.clients.set(session.clientId, socket);

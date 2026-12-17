@@ -1,6 +1,6 @@
 import {parseBoardVideo} from '../core/board-video.js';
 import {createVideoPreviews} from './board-video-preview.js';
-import {mountDirectPlayer,mountPlatformPlayer,playbackProgress} from './board-video-player.js';
+import {clearVideoProgress,mountDirectPlayer,mountPlatformPlayer,playbackProgress} from './board-video-player.js';
 import {icon} from '../icons.js';
 import {toast} from '../wiki-ui.js';
 import {readBoardBlob} from './board-media.js';
@@ -76,9 +76,9 @@ export function createBoardViewer({session, sameSession, stage, mark, resourceId
     if (progress.prior?.time>0) {
       const reset=document.createElement('button');
       reset.type='button';reset.className='board-play-reset';
-      reset.textContent=progress.prior.estimated?'约 '+Math.floor(progress.prior.time)+' 秒 · 重播':'重播';
-      reset.title=(progress.prior.estimated?'续播位置为估计值。':'')+(source.start?'从链接指定的时间重播':'从头播放');
-      reset.onclick=()=>{stop();progress.update(0);progress.save();showLink(item);};
+      reset.textContent='重播';
+      reset.title=(source.start?'从链接指定的时间重播':'从头播放');
+      reset.onclick=()=>{stop();clearVideoProgress();showLink(item);};
       wrapper.append(reset);
     }
     stage.append(wrapper); mark();
@@ -95,6 +95,7 @@ export function createBoardViewer({session, sameSession, stage, mark, resourceId
     active = {item, request, node, inline};
     if (video) {
       node.playsInline = node.controls = true;
+      node.addEventListener('play',clearVideoProgress,{signal:request.signal});
       node.muted = inline; node.autoplay = true;
       node.setAttribute('aria-label', item.name);
     } else node.alt = item.name;

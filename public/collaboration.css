@@ -28,3 +28,5 @@ dialog:has(>.peer-layer){isolation:isolate}
 .detail-members{display:block;max-width:100%;color:var(--accent,#24765b);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .detail-update:not(:empty){display:flex;flex-wrap:wrap;gap:4px 10px;color:var(--w-warning,#984913);align-items:center}
 .detail-update .text-link{font:inherit;text-decoration:underline;white-space:nowrap;cursor:pointer}
+.peer-roster strong:has(img){display:flex;gap:6px;align-items:center}
+.peer-roster strong:has(img)::before{display:none}

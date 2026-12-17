@@ -1,3 +1,4 @@
+import {pens} from './pen-tools.js';
 import {convertAxes,IDENTITY_AXES} from './model-space.js';
 
 // A decal projected from the author's camera. The fixed depth image selects
@@ -51,13 +52,20 @@ export function paintStroke(ctx,stroke,color='#fff'){
     return;
   }
   ctx.lineWidth=stroke.width*h;
-  ctx.lineCap=ctx.lineJoin='round';
+  ctx.save();
+  ctx.globalAlpha*=pens[stroke.pen]?.opacity ?? 1;
+  ctx.lineJoin='round';
+  ctx.lineCap=stroke.pen==='highlighter'?'square':'round';
   ctx.beginPath();
-  ctx.arc(x*w,y*h,ctx.lineWidth/2,0,Math.PI*2);
-  ctx.fill();
-  ctx.beginPath();ctx.moveTo(x*w,y*h);
-  for(const [u,v] of stroke.points)ctx.lineTo(u*w,v*h);
-  ctx.stroke();
+  if(stroke.points.length===1){
+    ctx.arc(x*w,y*h,ctx.lineWidth/2,0,Math.PI*2);
+    ctx.fill();
+  }else{
+    ctx.moveTo(x*w,y*h);
+    for(const [u,v] of stroke.points)ctx.lineTo(u*w,v*h);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 export function modelProjection({T,scene,renderer,camera,radius,center,controls,draw,space,stage}){

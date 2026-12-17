@@ -1,3 +1,4 @@
+import {pens,penOptions} from './pen-tools.js';
 import {feedbackControls,feedbackEditor,showFeedback} from './model-feedback.js';
 import {makeId} from './core/graph.js';
 import {NOTE_LIMITS} from './core/model-notes.js';
@@ -35,6 +36,7 @@ const html=`
     <button type="button" class="button quiet small" data-review-mode="brush">笔刷</button>
     <button type="button" class="button quiet small" data-review-mode="box">框选</button>
     <button type="button" class="button quiet small" data-review-mode="bubble">气泡</button>
+    <select aria-label="笔型" data-review-pen>${penOptions}</select>
     <label>笔刷大小 <input type="range" min="4" max="80" step="2" value="24" aria-label="笔刷大小"></label>
     <button type="button" class="button quiet small" data-review-undo aria-keyshortcuts="Control+Z Meta+Z" title="撤回一笔 (Ctrl+Z / ⌘Z)">撤回一笔</button>
     <button type="button" class="button quiet small" data-review-visible aria-keyshortcuts="H" title="显示或隐藏标记 (H)">隐藏标记</button>
@@ -74,6 +76,9 @@ function reviewPanel(env,read,hash,onClose){
   const viewport=find('.review-viewport'),form=find('form'),entry=find('textarea');
   const undo=find('[data-review-undo]'),start=find('[data-review-new]'),submit=find('[type=submit]');
   const slider=find('[type=range]'),tools=[...dialog.querySelectorAll('[data-review-mode]')];
+  const penType=find('[data-review-pen]');
+  penType.value='marker';
+  penType.onchange=()=>{slider.value=pens[penType.value].size;};
   const list=find('.review-list'),heading=find('.review-heading strong');
   const visible=find('[data-review-visible]');
   const info=(text='',error=false)=>{
@@ -134,7 +139,7 @@ function reviewPanel(env,read,hash,onClose){
       tool.hidden=current!=='orbit'&&(!writable||!!draft?.edit);
       tool.setAttribute('aria-pressed',String(current===mode));
     }
-    slider.parentElement.hidden=mode!=='brush';
+    penType.hidden=slider.parentElement.hidden=mode!=='brush';
     heading.textContent='待处理 '+notes.filter(n=>!n.done).length+' / 共 '+notes.length+' 条';
     stopFeedback?.();stopFeedback=null;
     list.replaceChildren();
@@ -276,7 +281,7 @@ function reviewPanel(env,read,hash,onClose){
     if(!draft.strokes.length)draft.camera=projection.capture();
     markVisibility(true);ruler.lock(true);
     pointer=e.pointerId;canvas.setPointerCapture(pointer);
-    stroke={tool:mode,width:compact(Math.max(.001,Math.min(.5,Number(slider.value)/clip.height))),points:[position(e)]};
+    stroke={tool:mode,...(mode==='brush' && {pen:penType.value}),width:compact(Math.max(.001,Math.min(.5,Number(slider.value)/clip.height))),points:[position(e)]};
     sample(e);
   },{...options,capture:true});
   canvas.addEventListener('pointermove',e=>{

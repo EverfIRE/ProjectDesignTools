@@ -1,10 +1,11 @@
+import {pens} from '../pen-tools.js';
 import {parseBoardVideo} from '../core/board-video.js';
 import {boardFonts,fontPadding,fontLineHeight,textValue} from './board-text.js';
 import {portPoint,PORTS} from '../edge-geometry.js';
 import {arrowPolygons, boundsOf, boardNode, pinAt, canConnect, connectionGeometry, connectionHandles, labelBox, strokeWidthAt} from './board-geometry.js';
 
 export const NOTE_COLORS = ['#fff0a8', '#ffd5c0', '#ffd4e3', '#e4d9ff', '#cde9ff', '#c8f1db'];
-export const INKS = ['#253c39', '#1c866d', '#3375d0', '#8956be', '#db4964', '#e97a2e'];
+export const INKS = ['#253c39', '#1c866d', '#3375d0', '#8956be', '#db4964', '#e97a2e', '#ffdf18'];
 export const FONT = boardFonts.sans;
 
 const ink = '#273932';
@@ -156,6 +157,25 @@ function drawFrame(ctx, frame, palette) {
 function drawStroke(ctx, stroke, color = stroke.color, extra = 0) {
   const points = stroke.points;
   ctx.strokeStyle = ctx.fillStyle = color;
+  if (stroke.pen==='highlighter' || stroke.pen==='marker') {
+    // Composite the whole path once so samples do not leave dark seams.
+    ctx.save();
+    ctx.globalAlpha *= pens[stroke.pen].opacity;
+    ctx.lineWidth = stroke.width + extra;
+    ctx.lineCap = stroke.pen==='highlighter' ? 'square' : 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (points.length===1) {
+      ctx.arc(points[0][0],points[0][1],ctx.lineWidth/2,0,2*Math.PI);
+      ctx.fill();
+    } else {
+      ctx.moveTo(points[0][0],points[0][1]);
+      for (const [x,y] of points) ctx.lineTo(x,y);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
   if (points.length === 1) {
     ctx.beginPath(); ctx.arc(...points[0].slice(0, 2), (stroke.width + extra) / 2, 0, 2 * Math.PI); ctx.fill();
     return;
@@ -234,7 +254,7 @@ export function drawBoard(ctx, elements, zoom, {
   for (const item of elements) if (item.kind === 'videoLink') drawVideoLink(ctx,item,zoom,palette,paintVideo?.(item));
   for (const item of elements) if (item.kind === 'note') drawNote(ctx, item, zoom, palette);
   for (const item of elements) if (item.kind === 'stroke') {
-    if (needsOutline(palette,item.color)) drawStroke(ctx,item,palette.text,2/zoom);
+    if (item.pen!=='highlighter' && needsOutline(palette,item.color)) drawStroke(ctx,item,palette.text,2/zoom);
     drawStroke(ctx,item);
   }
   if (looseEnd) {

@@ -105,3 +105,28 @@ test('logout binds to the exact verified account and reports cookie replacement'
  };
  await assert.rejects(logoutWps(identity,{fetchImpl}),{code:'WPS_ACCOUNT_CHANGED'});
 });
+
+test('first login completes from server status on focus or after popup closes without a message',async()=>{
+ for (const closed of [false,true]) {
+  const windowImpl=windowFixture();
+  let checks=0;
+  const pending=openWpsLogin({windowImpl,recoverLogin:true,timeoutMs:3000,fetchImpl:async()=>{
+   checks++;
+   return response({available:true,authenticated:!closed||checks>1,identity});
+  }});
+  windowImpl.popup.closed=closed;
+  windowImpl.handlers.get('focus')();
+  assert.deepEqual((await pending).identity,identity);
+  assert.equal(windowImpl.handlers.size,0);
+  assert.equal(windowImpl.popup.closed,true);
+ }
+});
+test('re-login does not accept an existing cookie on focus',async()=>{
+ const windowImpl=windowFixture();
+ let checks=0;
+ const pending=openWpsLogin({windowImpl,fetchImpl:async()=>{checks++;return response({available:true,authenticated:true,identity});}});
+ windowImpl.handlers.get('focus')?.();
+ windowImpl.popup.closed=true;
+ await assert.rejects(pending,{code:'WPS_LOGIN_CANCELLED'});
+ assert.equal(checks,0);
+});

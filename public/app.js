@@ -1,3 +1,4 @@
+import {mountMemberAvatars} from './member-avatars.js';
 import { showWpsAccount } from './wps-login.js';
 import {mermaidTask} from './mermaid-theme.js';
 import {rebaseShared} from './collaboration.js';
@@ -168,10 +169,11 @@ function renderPeers(peers=[],change){
   badge.textContent=naming.map(p=>p.nickname).join('、')+' 正在编辑标题';
  }
  if(change?.stableMembers)return;
- const members=JSON.stringify(peers.map(p=>[p.clientId,p.nickname,p.color,p.role]));
+ const members=JSON.stringify(peers.map(p=>[p.clientId,p.nickname,p.color,p.role,p.avatarUrl]));
  if(members===lastMembers)return;
  lastMembers=members;
  $('#avatars').innerHTML=session.isShared?peers.slice(0,4).map(p=>`<span class="avatar" title="${esc(p.nickname)}${p.clientId===self?'（你）':''}" style="background:${/^#[a-f\d]{3,8}$/i.test(p.color)?p.color:'#6a9474'}">${esc((p.nickname||'?').slice(0,1))}</span>`).join(''):'';
+ mountMemberAvatars($('#avatars'),peers,session.room);
  renderNavigationFooter();
 }
 function renderProject(project,meta={}){
@@ -273,6 +275,7 @@ function renderNavigationFooter(){
  const target=$('#sidebar-bottom');if(!target)return;
  const peers=session.peers||[],dots=peers.slice(0,4).map(p=>`<span class="member-dot" title="${esc(p.nickname)}" style="background:${/^#[a-f\d]{3,8}$/i.test(p.color)?p.color:'#6a9474'}">${esc((p.nickname||'?').slice(0,1))}</span>`).join('');
  target.innerHTML=`<div class="workspace-members">${session.isShared?`<div class="small-members">${dots}</div><span>${peers.length} 人在线</span><button class="text-link" data-action="share">分享项目</button>`:`<button class="button outline" data-action="create-project">${icon('plus',14)} 创建项目</button><button class="text-link" data-action="join-project">加入项目</button>`}</div><button class="button quiet small project-import-entry" data-action="import-project">${icon('upload',15)} 导入项目 ZIP</button><div class="sidebar-foot"><a href="/api-docs.html" target="_blank" rel="noopener">API 接口</a><button data-action="help">${icon('help',13)} 使用指南</button><button data-action="profile" title="${session.room?.authProvider==='wps'?'当前 WPS 账号':'修改昵称'}">${icon('users',13)} ${esc(session.nickname||'本机用户')}</button></div>`;
+ mountMemberAvatars(target,peers,session.room);
  const recoveries=document.createElement('button');recoveries.id='source-draft-recoveries';
  recoveries.className='button quiet small project-import-entry';recoveries.textContent='查看源码草稿';
  recoveries.hidden=!sourceDrafts.hasOther(currentProjectId,draftWriter);recoveries.onclick=sourceDraftRecovery;

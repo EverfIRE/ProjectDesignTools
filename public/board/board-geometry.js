@@ -3,7 +3,7 @@ import {edgeGeometry, routeGeometry, routeHandles, pointBounds, nearestPort, por
 
 // All geometry uses board coordinates. Hit tolerances are measured in screen pixels.
 export function strokeWidthAt(stroke, index) {
-  if (!index) return stroke.width;
+  if (!index || stroke.pen==='marker' || stroke.pen==='highlighter') return stroke.width;
   const pressure = stroke.points[index][2] ?? stroke.points[index - 1][2] ?? 0.5;
   return Math.max(0.5, Math.min(stroke.width * 2, stroke.width * (0.4 + pressure * 1.2)));
 }
@@ -16,12 +16,13 @@ export function boxOf(element) {
   }
   const {points} = element;
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-  // Each point belongs to up to two round-capped segments.
+  // A diagonal square cap can extend beyond the radius on either axis.
+  const cap = element.pen==='highlighter' ? Math.SQRT2 : 1;
   let previous = points.length === 1 ? element.width : 0;
   for (let i = 0; i < points.length; i++) {
     const [x, y] = points[i];
     const after = i + 1 < points.length ? strokeWidthAt(element, i + 1) : 0;
-    const radius = Math.max(previous, after) / 2;
+    const radius = Math.max(previous, after) * cap / 2;
     previous = after;
     left = Math.min(left, x - radius); top = Math.min(top, y - radius);
     right = Math.max(right, x + radius); bottom = Math.max(bottom, y + radius);

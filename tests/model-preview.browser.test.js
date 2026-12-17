@@ -232,6 +232,10 @@ test('surface review uses real depth, brush and box, shares feedback and persist
   await a.shot('measure');
   await a.click('[data-review-measure]');
   await a.click('[data-review-mode=brush]');
+  for(const [pen,width] of [['highlighter',42],['pencil',6],['marker',24]]){
+    await a.set('[data-review-pen]',pen);
+    assert.equal(await a.read("document.querySelector('.review-tools [type=range]').valueAsNumber"),width);
+  }
   await a.drag(-a.clip.width/2+25,0,-a.clip.width/2+35,0);
   assert.match(await a.read("document.querySelector('.review-message').textContent"),/未选中模型表面/);
   await a.drag(-50,0,50,0);
@@ -270,6 +274,7 @@ test('surface review uses real depth, brush and box, shares feedback and persist
   const notes=(await request('')).project.pages[0].blocks[0].modelNotes;
   assert.equal(notes.length,2);
   const brush=notes.find(n=>n.text==='边缘倒角再大一点');
+  assert.equal(brush.strokes[0].pen,'marker');
   assert.deepEqual(brush.strokes.map(s=>s.tool),['brush','box']);
   const selected="document.querySelector('.review-list .is-current').dataset.noteId";
   await a.key('ArrowRight');
@@ -466,4 +471,40 @@ test('task flow opens the original model for bubble feedback and keeps the linke
   await wait("!!document.querySelector('[data-from=a][data-to=b]')");
   await click('[data-task=a] [data-flow-components]');
   await wait("document.querySelector('.sd-flow-preview [data-model-pending]')?.textContent.includes('1 条')");
+});
+
+test('review lighting separates the faces of an untextured OBJ without WebGL errors',{skip:!executable,timeout:45000},async t=>{
+  const {open,base,token,project}=await fixture(t,()=>computerName('chen','陈明'));
+  const endpoint=base+'/api/v1/projects/'+project.id;
+  const upload=async(path,body,mime)=>{
+    const response=await fetch(endpoint+path,{method:'POST',body,headers:{Authorization:'Bearer '+token,'Content-Type':mime}});
+    const result=await response.json();
+    assert.ok(response.ok,JSON.stringify(result));
+    return result;
+  };
+  const cube=['v -1 -1 1','v 1 -1 1','v 1 1 1','v -1 1 1','v -1 -1 -1','v 1 -1 -1','v 1 1 -1','v -1 1 -1',
+    's off','f 1 2 3 4','f 2 6 7 3','f 3 7 8 4','f 5 1 4 8','f 8 7 6 5','f 1 5 6 2',''].join('\n');
+  const {asset}=await upload('/assets?name=cube.obj',cube,'model/obj');
+  await upload('/actions',JSON.stringify({requestId:'cube_review',expectedRevision:0,action:'page.create',
+    args:{title:'光照',id:'lighting',blocks:[{type:'model',id:'cube',assetId:asset.id,url:asset.url,alt:'方块.obj'}]}}),'application/json');
+  const {wait,read,send}=await open('/?project='+project.id+'#/page/lighting');
+  await send('Emulation.setDeviceMetricsOverride',{width:1210,height:820,deviceScaleFactor:1,mobile:false});
+  await wait('!!document.querySelector("[data-model-review]:not(:disabled)")');
+  await read('document.querySelector("[data-model-review]").click()');
+  await wait('!!document.querySelector(".model-review[open] canvas")');
+  await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+  const clip=await read("document.querySelector('.model-review canvas').getBoundingClientRect().toJSON()");
+  assert.equal(await read("document.querySelector('.model-review canvas').getContext('webgl2').getError()"),0);
+  const {data}=await send('Page.captureScreenshot',{clip:{x:clip.x,y:clip.y,width:clip.width,height:clip.height,scale:1}});
+  if(process.env.MODEL_ANNOTATION_SHOT_DIR)await writeFile(path.join(process.env.MODEL_ANNOTATION_SHOT_DIR,'cube.png'),Buffer.from(data,'base64'));
+  const shades=await read(`(async()=>{
+    const img=new Image();img.src='data:image/png;base64,${data}';await img.decode();
+    const c=document.createElement('canvas');c.width=img.width;c.height=img.height;
+    const ctx=c.getContext('2d');ctx.drawImage(img,0,0);
+    const pixels=ctx.getImageData(0,0,c.width,c.height).data;
+    const bins=new Uint32Array(256);
+    for(let i=0;i<pixels.length;i+=4) bins[pixels[i+1]]++;
+    return Array.from(bins.keys()).filter(i=>i>40&&i<244&&bins[i]>1800);
+  })()`);
+  assert.ok(shades.at(-1)-shades[0]>10,'visible faces need distinct brightness: '+shades);
 });

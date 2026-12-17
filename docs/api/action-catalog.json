@@ -1,6 +1,6 @@
 {
   "apiVersion": "v1",
-  "version": "1.26.4",
+  "version": "1.26.5",
   "actions": [
     {
       "name": "project.rename",
@@ -374,6 +374,13 @@
                         },
                         "kind": {
                           "const": "stroke"
+                        },
+                        "pen": {
+                          "enum": [
+                            "pencil",
+                            "marker",
+                            "highlighter"
+                          ]
                         },
                         "points": {
                           "type": "array",
@@ -42765,6 +42772,13 @@
                             },
                             "kind": {
                               "const": "stroke"
+                            },
+                            "pen": {
+                              "enum": [
+                                "pencil",
+                                "marker",
+                                "highlighter"
+                              ]
                             },
                             "points": {
                               "type": "array",
@@ -126890,6 +126904,13 @@
                                   "maximum": 1
                                 }
                               }
+                            },
+                            "pen": {
+                              "enum": [
+                                "pencil",
+                                "marker",
+                                "highlighter"
+                              ]
                             }
                           },
                           "required": [
@@ -127354,6 +127375,13 @@
                             },
                             "kind": {
                               "const": "stroke"
+                            },
+                            "pen": {
+                              "enum": [
+                                "pencil",
+                                "marker",
+                                "highlighter"
+                              ]
                             },
                             "points": {
                               "type": "array",
@@ -127891,6 +127919,20 @@
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 63
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "pen": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "pencil",
+                                "marker",
+                                "highlighter"
+                              ]
                             },
                             {
                               "type": "null"
@@ -258061,6 +258103,13 @@
                                           "maximum": 1
                                         }
                                       }
+                                    },
+                                    "pen": {
+                                      "enum": [
+                                        "pencil",
+                                        "marker",
+                                        "highlighter"
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -300193,6 +300242,13 @@
                                 "maximum": 1
                               }
                             }
+                          },
+                          "pen": {
+                            "enum": [
+                              "pencil",
+                              "marker",
+                              "highlighter"
+                            ]
                           }
                         },
                         "required": [
@@ -368239,6 +368295,13 @@
                                   "maximum": 1
                                 }
                               }
+                            },
+                            "pen": {
+                              "enum": [
+                                "pencil",
+                                "marker",
+                                "highlighter"
+                              ]
                             }
                           },
                           "required": [
@@ -368875,6 +368938,13 @@
                     },
                     "kind": {
                       "const": "stroke"
+                    },
+                    "pen": {
+                      "enum": [
+                        "pencil",
+                        "marker",
+                        "highlighter"
+                      ]
                     },
                     "points": {
                       "type": "array",

@@ -488,11 +488,12 @@ test('the verified WPS account and scoped contact directories show avatars witho
  h.host.setActor('owner');
  await h.navigate(`/?project=${id}#/page/${pageId}`);
  await h.until('document.querySelector("[name=password]")?.disabled===true');
+ // Simulate a dropped completion message. The verified session should still join once.
+ await h.evaluate("window.addEventListener('message',e=>{if(e.data?.type==='wenshu-wps-auth-complete')e.stopImmediatePropagation()},true)");
  await h.signIn();
- await h.until('document.querySelector("[data-wps-profile-avatar] img")?.naturalWidth === 1');
- assert.equal(await h.evaluate('document.querySelector("[data-wps-profile-avatar] img").referrerPolicy'),'no-referrer');
- await h.evaluate('document.querySelector("[name=projectId]").form.requestSubmit()');
  await h.until('WenShu.state().status==="synced" && document.querySelector("[data-record-row=profile_row]")');
+ await h.until('document.querySelector("[data-action=profile] img")?.naturalWidth === 1 && document.querySelector(".member-dot img")?.naturalWidth === 1');
+ assert.equal(await h.evaluate('document.querySelector("[data-action=profile] img").referrerPolicy'),'no-referrer');
  await h.evaluate('document.querySelector("[data-record-row=profile_row] [data-contact-open]").click()');
  const readerId=smartAutomationContactId({appId:'browser_fixture_app',companyId:'company',userId:'reader'});
  const neverJoinedId=smartAutomationContactId({appId:'browser_fixture_app',companyId:'company',userId:'never_joined'});

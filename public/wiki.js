@@ -1,3 +1,5 @@
+import {clearVideoProgress} from './board/board-video-player.js';
+import {mountMemberAvatars} from './member-avatars.js';
 import { showWpsAccount, confirmedWpsIdentity } from './wps-login.js';
 import { requireNickname, editNickname } from './profile.js';
 import { APP_VERSION } from './core/app-version.js';
@@ -547,6 +549,7 @@ function syncArticle(page,prior){
  if(resize||structure)resizeTextareas();
 }
 function onProject(p,meta={},prior){
+ if(!p||currentProjectId!==p.id)clearVideoProgress();
  // A board-only update cannot change navigation, article fields or the
  // breadcrumb. Leave open menus and the rest of the workspace intact.
  if(meta.boardOnly&&typedPageController?.kind==='board'&&typedPageController.sameSession()&&
@@ -640,7 +643,7 @@ function routeFromHash(){
  if(location.hash!==acceptedHash&&typedPageController&&!typedPageController.canLeave()){pendingPageEditId='';history.replaceState(null,'',acceptedHash);return;}
  if(location.hash!==acceptedHash&&activeSmartHost&&!activeSmartHost.canLeave()){pendingPageEditId='';history.replaceState(null,'',acceptedHash);return;}
  if(location.hash!==acceptedHash&&activeSmartHost){activeSmartHost.destroy();activeSmartHost=null;richEditorOpen=false;}
- if(location.hash!==acceptedHash){typedPageController?.destroy();typedPageController=null;}
+ if(location.hash!==acceptedHash){typedPageController?.destroy();typedPageController=null;clearVideoProgress();}
  acceptedHash=location.hash||'#/home';
  editorInteraction++;
  closeDiagramPreview();
@@ -766,6 +769,7 @@ function renderSidebarFooter(){
  const peers=session.peers;
  const dots=session.isShared?peers.slice(0,4).map(p=>`<span class="member-dot" title="${esc(p.nickname)} · ${p.role==='reader'?'阅读者':'编辑者'}" style="background:${/^#[a-f\d]{6}$/i.test(p.color)?p.color:'#9db28d'}">${esc(p.nickname?.slice(0,1)||'人')}</span>`).join(''):'';
  target.innerHTML=`<div class="workspace-members">${session.isShared?`<div class="small-members">${dots}</div><span>${peers.length} 人在线</span><button class="text-link" data-action="share">分享项目</button>`:`<button class="button outline" data-action="create-project">${icon('plus',14)} 创建项目</button><button class="text-link" data-action="join-project">加入项目</button>`}</div><button class="button quiet small project-import-entry" data-action="import-project">${icon('upload',15)} ${esc(importActionLabel(projectImporter.snapshot()))}</button><div class="sidebar-foot"><a href="/api-docs.html" target="_blank" rel="noopener">API 接口</a><button data-action="help">${icon('help',13)} 使用指南</button><button data-action="profile" title="${session.room?.authProvider==='wps'?'当前 WPS 账号':'修改昵称'}">${icon('users',13)} ${esc(session.nickname)}</button></div>`;
+ mountMemberAvatars(target,peers,session.room);
 }
 function renderTopbar(){
  const page=currentPage(),resource=currentResource();

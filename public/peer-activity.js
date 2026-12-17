@@ -1,3 +1,4 @@
+import {mountAvatar} from './member-avatars.js';
 import {cellAddress} from './core/spreadsheet-address.js';
 import {peerSource,watchResourcePresence} from './resource-presence.js';
 
@@ -44,7 +45,7 @@ export function activityRoster(session,here){
     }
     const current=[],others=[];
     for(const person of people)(here(person)?current:others).push(person);
-    const rows=[...current,...others].map(p=>[p.nickname,color(p),peerAction(p),subject(session.project,p),p.role==='reader']);
+    const rows=[...current,...others].map(p=>[p.nickname,color(p),peerAction(p),subject(session.project,p),p.role==='reader',p.avatarUrl]);
     const key=JSON.stringify([current.length,rows]);
     if(!panel){
       panel=document.createElement('section');panel.popover='auto';panel.className='peer-roster';
@@ -66,7 +67,7 @@ export function activityRoster(session,here){
     button.textContent=current.length?current[0].nickname+' · '+rows[0][2]+(current.length>1?' +'+(current.length-1):''):`${people.length} 位协作者`;
     button.title=rows.map(([name,,action,where])=>[name,action,where].filter(Boolean).join(' ')).join('\n');
     panel.replaceChildren();
-    for(const [index,[name,shade,action,where,reader]] of rows.entries()){
+    for(const [index,[name,shade,action,where,reader,avatarUrl]] of rows.entries()){
       if(!index||index===current.length){
         const heading=document.createElement('h3');
         heading.textContent=index<current.length?'当前内容':'项目其他位置';panel.append(heading);
@@ -74,6 +75,7 @@ export function activityRoster(session,here){
       const row=document.createElement('div'),who=document.createElement('strong'),activity=document.createElement('span');
       row.style.setProperty('--peer',shade);who.textContent=name+(reader?'（只读）':'');
       activity.textContent=[action,where].filter(Boolean).join(' · ');
+      mountAvatar(who,avatarUrl,'20px');
       row.append(who,activity);panel.append(row);
     }
   };

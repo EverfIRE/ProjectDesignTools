@@ -26,7 +26,7 @@ function navigationFixture(allow=false){
  const location={get hash(){return hash;},set hash(value){hash=value.startsWith('#')?value:'#'+value;}};
  const controller={pageId:'sheet_page',sameSession:()=>true,isDirty:()=>true,isBusy:()=>false,
   canLeave:()=>{result.confirmations++;return allow;},destroy:()=>{result.disposals++;},refresh:()=>{result.refreshes++;}};
- const scope={location,captureResourceSession,matchesResourceSession,session:{project:model},project:()=>model,currentPage:()=>model.pages.find(page=>page.id===scope.state.pageId),
+ const scope={location,clearVideoProgress(){result.cleared=true;},captureResourceSession,matchesResourceSession,session:{project:model},project:()=>model,currentPage:()=>model.pages.find(page=>page.id===scope.state.pageId),
   state:{route:'page',pageId:'sheet_page',resourceId:'',mode:'edit',selectedBlockId:'',drafts:{}},
   typedPageController:controller,activeSmartHost:null,acceptedHash:hash,graphAttempt:'',pendingPageEditId:'',editorInteraction:0,rendering:false,
   pageEditAction:()=> 'edit',editable:()=>true,flushDrafts(){},sendPresence(){},closeDiagramPreview(){},
@@ -43,6 +43,7 @@ function navigationFixture(allow=false){
 test('editing another page from its More menu cannot bypass a rejected typed-sheet leave decision',()=>{
  const h=navigationFixture(false);h.clickEdit();h.scope.api.routeFromHash();
  assert.equal(h.result.confirmations,1,'the sheet leave guard must run before its controller can be discarded');
+ assert.ok(!h.result.cleared);
  assert.equal(h.result.disposals,0);assert.equal(h.scope.typedPageController,h.controller);
  assert.equal(h.scope.state.pageId,'sheet_page');assert.equal(h.location.hash,'#/page/sheet_page');
 });
@@ -52,6 +53,7 @@ test('More-menu editing waits for accepted route navigation before changing the 
  assert.equal(h.scope.state.pageId,'sheet_page','the menu must not inject a later page into the current sheet render');
  assert.equal(h.result.disposals,0);
  h.scope.api.routeFromHash();
+ assert.equal(h.result.cleared,true);
  assert.equal(h.result.confirmations,1);assert.equal(h.result.disposals,1);assert.equal(h.scope.state.pageId,'plain_page');assert.equal(h.scope.state.mode,'edit');
 });
 

@@ -1,3 +1,4 @@
+import {mountAvatar} from './member-avatars.js';
 const completionType = 'wenshu-wps-auth-complete';
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -66,7 +67,7 @@ export async function readWpsStatus({ fetchImpl, signal } = {}) {
 }
 
 /** Popup messages only prompt the original window to recheck its server-owned status. */
-function openWpsPopup({ windowImpl = globalThis.window, fetchImpl, isCurrent = () => true, signal, timeoutMs = 180000 },
+function openWpsPopup({ windowImpl = globalThis.window, fetchImpl, isCurrent = () => true, signal, timeoutMs = 180000, recoverLogin = false },
   { start, type, label, button, readStatus, accepted }) {
   if (!windowImpl?.open || signal?.aborted || !isCurrent()) return Promise.reject(failure('WPS_LOGIN_STALE', '登录表单已关闭或当前工程已改变。'));
   const origin = windowImpl.location.origin;
@@ -74,24 +75,70 @@ function openWpsPopup({ windowImpl = globalThis.window, fetchImpl, isCurrent = (
   const popup = windowImpl.open(start, name, 'popup=yes,width=540,height=720,resizable=yes,scrollbars=yes');
   if (!popup) return Promise.reject(failure('WPS_POPUP_BLOCKED', `浏览器阻止了弹窗，请允许弹窗后点击“${button}”重试。`));
   return new Promise((resolve, reject) => {
-    let settled = false, verifying = false;
-    const cleanup = () => { clearInterval(interval); clearTimeout(timeout); windowImpl.removeEventListener('message', message); signal?.removeEventListener('abort', abort); try { popup.close(); } catch {} };
-    const finish = (error, status) => { if (settled) return; settled = true; cleanup(); error ? reject(error) : resolve(status); };
+    let settled = false, verifying = false, notified = false, nextCheck = 0, closedAt;
+    const recover = recoverLogin && type === completionType;
+    const checks = new AbortController();
+    function finish(error, status) {
+      if (settled) return;
+      settled = true;
+      clearInterval(interval); clearTimeout(timeout); checks.abort();
+      windowImpl.removeEventListener('message', message);
+      windowImpl.removeEventListener('focus', focus);
+      windowImpl.document?.removeEventListener('visibilitychange', focus);
+      signal?.removeEventListener('abort', abort);
+      try { popup.close(); } catch {}
+      error ? reject(error) : resolve(status);
+    }
     const valid = () => !signal?.aborted && isCurrent();
     const abort = () => finish(failure('WPS_LOGIN_STALE', '登录表单已关闭或当前工程已改变。'));
-    const message = async event => {
-      if (event.origin !== origin || event.source !== popup || event.data?.type !== type || typeof event.data.ok !== 'boolean' || settled || verifying) return;
-      if (!valid()) { abort(); return; }
-      if (!event.data.ok) { finish(failure('WPS_LOGIN_FAILED', wpsFailureMessage(event.data.error, label))); return; }
+    const cancelled = () => finish(failure('WPS_LOGIN_CANCELLED', label + '窗口已关闭，服务器尚未确认授权，表单内容已保留。'));
+    // The callback may set the session cookie even if the browser severs window.opener.
+    // Never let a previous account satisfy an account switch or a cloud permission request.
+    async function verify() {
+      if (settled || verifying) return;
+      if (!valid()) return abort();
       verifying = true;
+      const explicit = notified;
       try {
-        const status = await readStatus({ fetchImpl, signal });
-        if (!valid()) throw failure('WPS_LOGIN_STALE', '登录表单已关闭或当前工程已改变。');
-        if (!accepted(status)) throw failure('WPS_LOGIN_UNCONFIRMED', status?.message || `${label}尚未得到服务器确认，请重试。`);
-        finish(null, status);
-      } catch (error) { finish(error); }
-    };
-    const interval = setInterval(() => { if (!valid()) abort(); else if (popup.closed && !verifying) finish(failure('WPS_LOGIN_CANCELLED', `${label}窗口已关闭或无法通信。请完成授权后返回此处重新检查，表单内容已保留。`)); }, 250);
+        const status = await readStatus({ fetchImpl, signal:checks.signal });
+        if (!valid()) return abort();
+        if (accepted(status)) return finish(null, status);
+        if (explicit) return finish(failure('WPS_LOGIN_UNCONFIRMED', status?.message || label + '尚未得到服务器确认，请重试。'));
+        if (closedAt && Date.now() - closedAt >= 1800 && !notified) cancelled();
+      } catch (error) {
+        if (explicit || (closedAt && Date.now() - closedAt >= 1800 && !notified)) finish(error);
+      } finally {
+        verifying = false;
+        if (!explicit && notified && !settled) void verify();
+      }
+    }
+    function message(event) {
+      if (event.origin !== origin || event.source !== popup || event.data?.type !== type || typeof event.data.ok !== 'boolean' || settled || notified) return;
+      if (!valid()) return abort();
+      if (!event.data.ok) return finish(failure('WPS_LOGIN_FAILED', wpsFailureMessage(event.data.error, label)));
+      notified = true;
+      void verify();
+    }
+    function focus() {
+      if (!windowImpl.document?.hidden) void verify();
+    }
+    const interval = setInterval(() => {
+      if (!valid()) return abort();
+      if (!recover) {
+        if (popup.closed && !verifying) cancelled();
+        return;
+      }
+      const now = Date.now();
+      if (popup.closed && !closedAt) { closedAt = now; nextCheck = 0; }
+      if (now >= nextCheck) {
+        nextCheck = now + (closedAt ? 500 : 1500);
+        void verify();
+      }
+    }, 250);
+    if (recover) {
+      windowImpl.addEventListener('focus', focus);
+      windowImpl.document?.addEventListener('visibilitychange', focus);
+    }
     const timeout = setTimeout(() => finish(failure('WPS_LOGIN_TIMEOUT', `${label}等待超时，表单内容已保留，请重试。`)), timeoutMs);
     windowImpl.addEventListener('message', message); signal?.addEventListener('abort', abort, { once: true });
   });
@@ -198,7 +245,7 @@ export function bindWpsIdentity(form, { container = form.querySelector?.('[data-
     const request = ++serial, scope = sessionScope(session), target = getScope();
     const original = () => valid() && request === serial && scope === sessionScope(session) && target === getScope();
     checking = null;
-    flight = openWpsLogin({ windowImpl, fetchImpl, signal: controller.signal, isCurrent: original }); display('正在等待 WPS 登录，当前表单内容已保留…');
+    flight = openWpsLogin({ windowImpl, fetchImpl, recoverLogin:status?.authenticated === false, signal: controller.signal, isCurrent: original }); display('正在等待 WPS 登录，当前表单内容已保留…');
     try { const value = await flight; if (!original()) throw failure('WPS_LOGIN_STALE', '当前工程或表单已改变，请重新操作。'); status = value; return value; }
     finally { flight = null; if (original()) display(); else if (valid()) void refresh(); }
   }
@@ -258,6 +305,8 @@ export function showWpsAccount(session, show, projectManager, rejoin) {
     <p role="alert" class="form-error" data-wps-logout-error></p>
     <div class="modal-actions"><button type="button" class="button outline" data-wps-logout>退出 WPS 登录</button>
     <button type="button" class="button outline" id="profile-rejoin">查看账号与重新加入</button></div>`);
+  const accountName = document.querySelector('[data-wps-logout]')?.closest('dialog')?.querySelector('.project-storage strong');
+  mountAvatar(accountName, identity.avatarUrl, '32px');
   const logout = document.querySelector('[data-wps-logout]');
   const error = document.querySelector('[data-wps-logout-error]');
   const join = document.querySelector('#profile-rejoin');

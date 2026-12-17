@@ -7,7 +7,7 @@ const validTime = n => Number.isFinite(n) && n >= 0 && n <= 604800;
 
 // Progress is a private, local viewing preference. In particular, URLs may
 // contain signed query strings and must not be copied into storage keys.
-export function playbackProgress(session, resourceId, item, storage) {
+function assetProgress(session, resourceId, item) {
   const user = smartProjectActorContact(session)?.id || session.nickname || session.room?.nickname || 'local';
   const scope = [session.workspace?.workspaceId,session.isShared?'server':'local',
     session.activeLocalProjectId || session.project?.id,resourceId,user];
@@ -15,28 +15,58 @@ export function playbackProgress(session, resourceId, item, storage) {
   const id = digest([item.id,item.url]);
   const read = () => {
     try {
-      const records=JSON.parse((storage || localStorage).getItem(key));
+      const records=JSON.parse(localStorage.getItem(key));
       if (Array.isArray(records)) return records.filter(r=>r&&typeof r.id==='string'&&validTime(r.time));
     } catch { /* Local storage may be disabled. Playback is still allowed. */ }
     return [];
   };
   const prior = read().find(row=>row.id===id);
-  let dirty=false, time=prior?.time, estimated=prior?.estimated, written=0;
+  let dirty=false, time=prior?.time, written=0;
   function save() {
     if (!dirty) return;
     try {
       const records = read().filter(row=>row.id!==id);
-      if (time>0) records.unshift({id,time,estimated});
-      (storage || localStorage).setItem(key,JSON.stringify(records.slice(0,128)));
+      if (time>0) records.unshift({id,time});
+      localStorage.setItem(key,JSON.stringify(records.slice(0,128)));
       dirty=false; written=performance.now();
     } catch { /* No project write is necessary or allowed. */ }
   }
-  function update(seconds,approximate=false) {
-    if (!validTime(seconds) || time===seconds&&estimated===approximate) return;
-    time=seconds;estimated=approximate;dirty=true;
+  function update(seconds) {
+    if (!validTime(seconds) || time===seconds) return;
+    time=seconds;dirty=true;
     if (!written || performance.now()-written>4000) save();
   }
-  return {prior,update,save};
+  return {prior,update,save,activate:clearVideoProgress,reset(){update(0);save();}};
+}
+
+// One active external video per page. A late pause/teardown from an older player
+// must never replace the position of the video the user just selected.
+let current;
+export function clearVideoProgress() {
+  current = undefined;
+}
+globalThis.window?.addEventListener?.('pagehide', clearVideoProgress);
+
+export function playbackProgress(session, resourceId, item) {
+  if (item.url.startsWith('/api/projects/')) return assetProgress(session,resourceId,item);
+  const user = smartProjectActorContact(session)?.id || session.nickname || session.room?.nickname || 'local';
+  const id = digest([session.workspace?.workspaceId,session.isShared?'server':'local',
+    session.activeLocalProjectId || session.project?.id,resourceId,user,item.id,item.url]);
+  let owner;
+  function activate() {
+    if (current === owner && owner) return;
+    owner = current = {id, time:current?.id===id ? current.time : undefined};
+  }
+  function update(seconds) {
+    if (!validTime(seconds)) return;
+    if (!owner) activate();
+    if (current === owner) owner.time = seconds;
+  }
+  return {
+    activate, update,
+    get prior() { return current?.id===id && validTime(current.time) ? {time:current.time} : undefined; },
+    reset() { if (current === owner) clearVideoProgress(); },
+  };
 }
 
 export function embeddedURL(source, {preview=false, seconds=source.start, origin=location.origin}={}) {
@@ -73,7 +103,8 @@ export function mountPlatformPlayer(node,source,{preview=false,progress,signal,o
   node.setAttribute('sandbox','allow-scripts allow-same-origin allow-presentation');
   const send=message=>node.contentWindow?.postMessage(provider==='youtube'?JSON.stringify(message):message,origin);
   const yt=(func,...args)=>send({event:'command',func,args});
-  let connected=false, timer, began, ended=false;
+  let connected=false, timer, ended=false, hasTime=false;
+  progress?.activate?.();
   function ready() {
     if (connected) return;
     connected=true;
@@ -81,8 +112,9 @@ export function mountPlatformPlayer(node,source,{preview=false,progress,signal,o
     if (provider==='youtube') {
       yt('addEventListener','onStateChange');
       if (preview && timed) {yt('mute');yt('seekTo',seconds,true);yt('pauseVideo');}
+      else if (progress?.prior && seconds%1) yt('seekTo',seconds,true);
     } else if (provider==='vimeo') {
-      if (progress) for(const value of ['timeupdate','ended','pause','seeked']) send({method:'addEventListener',value});
+      if (progress) for(const value of ['timeupdate','ended','pause','seeking','seeked','play']) send({method:'addEventListener',value});
       if (preview && timed) {send({method:'setCurrentTime',value:seconds});send({method:'pause'});}
     }
   }
@@ -101,23 +133,37 @@ export function mountPlatformPlayer(node,source,{preview=false,progress,signal,o
       if (state==='onError') onError?.();
       if (state==='onStateChange') {
         ended=data.info===0;
+        if (data.info===1) progress?.activate?.();
         if (preview && data.info===1) yt('pauseVideo');
       }
-      if (state==='infoDelivery') time=data.info?.currentTime;
+      if (state==='infoDelivery') {
+        time=data.info?.currentTime;
+        if (data.info?.playerState===1) ended=false;
+      }
     } else if (provider==='vimeo') {
       if (state==='ready'||data.method==='ping') ready();
       if (state==='error') onError?.();
       if (state==='ended') ended=true;
-      if (state==='timeupdate'||state==='seeked') {time=data.data?.seconds;ended=false;}
+      if (['timeupdate','seeked','pause','seeking','play'].includes(state)) {
+        time=data.data?.seconds;
+        if (state!=='pause') ended=false;
+        if (state==='play') progress?.activate?.();
+      }
     } else if (provider==='bilibili') {
       if(state==='ended') ended=true;
-      if(state==='timeupdate'||state==='currentTime') {
-        time=data.currentTime??data.data?.currentTime??data.data;
-        if (validTime(time)) {began=undefined;ended=false;}
+      if(['timeupdate','currentTime','seeking','seeked','pause','play'].includes(state)) {
+        time=data.currentTime??data.data?.currentTime??data.detail?.currentTime??data.data;
+        if (state==='play') progress?.activate?.();
+        if (state!=='pause' && validTime(time)) ended=false;
       }
     }
-    if (ended) progress?.update(0);
-    else if (validTime(time) && time>0) progress?.update(time);
+    if (ended) {
+      progress?.update(0);
+      progress?.reset?.();
+    } else if (validTime(time) && (time>0 || hasTime || state==='seeked')) {
+      hasTime=true;
+      progress?.update(time);
+    }
   }
   window.addEventListener('message',receive,{signal});
   node.addEventListener('load',()=>{
@@ -129,19 +175,8 @@ export function mountPlatformPlayer(node,source,{preview=false,progress,signal,o
       listen();
       if (!connected) timer=setInterval(()=>{if (++attempts>=12) clearInterval(timer);listen();},250);
     } else if (provider==='vimeo') send({method:'ping'});
-    else if (provider==='bilibili' && progress) began=performance.now();
   },{signal});
-  function flush() {
-    // Bilibili's external player supports t=, but does not guarantee
-    // position events. Label this fallback as approximate in the player.
-    if (began!==undefined && !ended) {
-      const elapsed=(performance.now()-began)/1000;
-      if (elapsed>=1) progress.update((seconds??0)+elapsed,true);
-    }
-    progress?.save();
-  }
-  if (progress) window.addEventListener('pagehide',flush,{signal});
-  signal.addEventListener('abort',()=>{clearInterval(timer);flush();},{once:true});
+  signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
   node.src=embeddedURL(source,{preview,seconds});
 }
 
@@ -153,21 +188,44 @@ export function mountDirectPlayer(node,source,progress,signal) {
     if (seconds>0 && seconds<node.duration) node.currentTime=seconds;
   }
   node.addEventListener('loadedmetadata',resume,{signal});
-  // An idle copy in another tab must not overwrite newer playback on teardown.
-  let played = !node.paused;
-  node.addEventListener('play',()=>{played=true;},{signal});
-  function remember() {
-    if (node.ended) progress.update(0);
-    else if (played && node.readyState>=2 && !node.seeking) progress.update(node.currentTime);
+  let played = !node.paused, frameTime, frameRequest;
+  // mediaTime is the timestamp of the decoded frame presented by the browser.
+  // While dragging, the native seek target takes precedence over an older frame.
+  function presented(_, frame) {
+    if (signal.aborted) return;
+    if (!node.seeking && validTime(frame.mediaTime)) frameTime=frame.mediaTime;
+    frameRequest=node.requestVideoFrameCallback(presented);
   }
-  node.addEventListener('seeked',()=>{
-    if (!played && Math.abs(node.currentTime-(seconds??0))>.05) played=true;
+  if (node.requestVideoFrameCallback && !progress.save) {
+    frameRequest=node.requestVideoFrameCallback(presented);
+    signal.addEventListener('abort',()=>node.cancelVideoFrameCallback?.(frameRequest),{once:true});
+  }
+  function activate() { played=true; progress.activate(); }
+  function remember() {
+    if (!played) return;
+    if (node.ended) {progress.reset();played=false;}
+    else if (node.readyState>=1) {
+      const time=node.currentTime;
+      progress.update(!node.seeking && Math.abs(frameTime-time)<.05 ? frameTime : time);
+    }
+  }
+  function seek() {
+    frameTime=undefined;
+    if (!played && Math.abs(node.currentTime-(seconds??0))>.001) activate();
     remember();
-  },{signal});
-  node.addEventListener('timeupdate',remember,{signal});
-  node.addEventListener('pause',()=>{remember();progress.save();},{signal});
-  node.addEventListener('ended',()=>{progress.update(0);progress.save();},{signal});
-  signal.addEventListener('abort',()=>{remember();progress.save();},{once:true});
+  }
+  node.addEventListener('play',activate,{signal});
+  node.addEventListener('seeking',seek,{signal});
+  node.addEventListener('seeked',seek,{signal});
+  for (const event of ['timeupdate','ended']) node.addEventListener(event,remember,{signal});
+  const flush=()=>{
+    if (!played && node.seeking && Math.abs(node.currentTime-(seconds??0))>.001) activate();
+    remember();
+    progress.save?.();
+  };
+  node.addEventListener('pause',flush,{signal});
+  signal.addEventListener('abort',flush,{once:true});
+  if (progress.save) window.addEventListener('pagehide',flush,{signal});
   if (node.getAttribute('src')!==source.src) node.src=source.src;
   else if (node.readyState>=1) resume();
 }

@@ -1,3 +1,4 @@
+import {PEN_TYPES} from './pen-types.js';
 import {parseBoardVideo} from './board-video.js';
 import {safeUrl} from './wiki-url.js';
 
@@ -10,6 +11,7 @@ const vector = (n,min,max)=>({type:'array',minItems:n,maxItems:n,items:number(mi
 const object = properties=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
 const stroke = object({tool:{enum:['brush','box','bubble']},width:number(.001,.5),
   points:{type:'array',minItems:1,maxItems:NOTE_LIMITS.points,items:vector(2,0,1)}});
+stroke.properties.pen={enum:PEN_TYPES};
 const text={type:'string',minLength:1,maxLength:NOTE_LIMITS.text};
 const camera=object({eye:vector(3,-10000,10000),target:vector(3,-10000,10000),aspect:number(.001,1000)});
 // Cameras created before source-axis adaptation use the identity basis.
@@ -93,7 +95,8 @@ function mark(raw){
     const points=line.points.map(p=>coords(p,2,0,1));
     if(line.tool==='bubble')requireValue(points.length===1,'气泡需要一个锚点。');
     if(line.tool==='box')requireValue(points.length===2&&points[0][0]!==points[1][0]&&points[0][1]!==points[1][1],'请拖动框选出需要修改的区域。');
-    return {tool:line.tool,width:line.width,points};
+    if (line.pen !== undefined) requireValue(line.tool==='brush' && PEN_TYPES.includes(line.pen),'笔型无效。');
+    return {tool:line.tool,width:line.width,points,...(line.pen && {pen:line.pen})};
   });
   const files=raw.attachments===undefined?[]:normalizeNoteAttachments(raw.attachments);
   return {id:raw.id,text:message(raw.text),hash:raw.hash,camera,strokes,...(files.length&&{attachments:files})};

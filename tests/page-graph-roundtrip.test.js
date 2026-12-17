@@ -1,3 +1,4 @@
+import {clearVideoProgress} from '../public/board/board-video-player.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -102,7 +103,7 @@ function restorationFixture({home=false,dirty=true}={}){
  api.writePageEditContext(h.storage,h.session,context);
  Object.assign(h.scope,{pendingPageContextId:context.id,activePageContextId:'',pageRestoreView:null,pageRouteReady:false,pageHideStored:{drafts:true,home:true},currentProjectId:'',pendingPageEditId:'',acceptedHash:h.location.hash,graphAttempt:'',
   beginHomeDraft,createDefaultHome,reconcileHomeDraft,reconcileDrafts,
-  scheduleInitialAction(){},closeDiagramPreview(){},clearHomeUploads(){},textFocus:()=>false,
+  clearVideoProgress,scheduleInitialAction(){},closeDiagramPreview(){},clearHomeUploads(){},textFocus:()=>false,
   resourceAccess:null,contextMenus:null,renderSidebar(){},renderStatus(){},renderTopbar(){},sendPresence(){},parseWikiTarget,
   recentKey:()=> 'recent',readStore:()=>[],writeStore:()=>true,
   fieldDrafts:{read:()=>({value:structuredClone(draftStore.drafts)})},

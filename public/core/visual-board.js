@@ -1,3 +1,4 @@
+import {PEN_TYPES} from './pen-types.js';
 import {parseBoardVideo, VIDEO_URL_LIMIT} from './board-video.js';
 import {EDGE_BEND_LIMIT, EDGE_WAYPOINT_LIMIT, EDGE_LINE_TYPES, GRAPH_FONTS, normalizeEdgeBend,
   normalizeEdgeWaypoints, normalizeCurveControls} from './graph-appearance.js';
@@ -10,7 +11,7 @@ import {EDGE_BEND_LIMIT, EDGE_WAYPOINT_LIMIT, EDGE_LINE_TYPES, GRAPH_FONTS, norm
  * - 便签、无底文字、分组标题和连线说明共用可选的文字外观字段。
  * - videoLink：{id,kind:'videoLink',x,y,w,h,url,parentId?}
  * - media：{id,kind:'media',x,y,w,h,assetId,mime,name,previewId?,previewIndex?,parentId?}
- * - stroke：{id,kind:'stroke',points:[[x,y,pressure],…],color,width,parentId?}
+ * - stroke：{id,kind:'stroke',points:[[x,y,pressure],…],color,width,pen?,parentId?}
  * - edge：{id,kind:'edge',from:elementId,to:elementId,label?,style?,direction?,stroke?,sourcePort?,targetPort?,lineType?,bend?,waypoints?,curveControls?}
  * 公共字段：元素均有 id/kind；坐标为有限数字；parentId 若存在必须指向存在的 frame 且无环；
  * x/y 为绝对坐标，v1 不做父子坐标联动。元素 ID 沿用 graph.js 的 makeId 约定（^[A-Za-z_][A-Za-z0-9_-]{0,63}$）。
@@ -141,6 +142,10 @@ function element(value, index) {
         return [coordinate(point[0], '横坐标', `${pointPath}[0]`), coordinate(point[1], '纵坐标', `${pointPath}[1]`),
           ...(point.length === 3 ? [coordinate(point[2], '压感', `${pointPath}[2]`)] : [])];
       }), color: value.color, width: value.width};
+    if (value.pen !== undefined) {
+      if (!PEN_TYPES.includes(value.pen)) fail('不支持的笔型', `${path}.pen`);
+      clean.pen = value.pen;
+    }
     if (Object.hasOwn(value, 'parentId')) clean.parentId = identifier(value.parentId, `${path}.parentId`);
     return clean;
   }
@@ -290,7 +295,7 @@ export const VISUAL_BOARD_SCHEMA = {type: 'object', additionalProperties: false,
         mime: {type: 'string', enum: VISUAL_BOARD_MEDIA_MIMES}, name: {type: 'string', minLength: 1, maxLength: 255, pattern: '\\S'},
         previewId: assetId, previewIndex: {type: 'integer', minimum: 0, maximum: 63}}},
     {type: 'object', additionalProperties: false, required: ['id', 'kind', 'points', 'color', 'width'],
-      properties: {id: elementId, kind: {const: 'stroke'}, points: {type: 'array', minItems: 1, maxItems: 2048,
+      properties: {id: elementId, kind: {const: 'stroke'}, pen:{enum:PEN_TYPES}, points: {type: 'array', minItems: 1, maxItems: 2048,
         items: {type: 'array', minItems: 2, maxItems: 3, items: {type: 'number', minimum: -100000, maximum: 100000}}},
         color: {type: 'string', pattern: COLOR.source}, width: {type: 'number', exclusiveMinimum: 0, maximum: 100}, parentId: elementId}},
     {type: 'object', additionalProperties: false, required: ['id', 'kind', 'from', 'to'],

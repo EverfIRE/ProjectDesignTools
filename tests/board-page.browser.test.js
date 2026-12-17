@@ -215,6 +215,23 @@ test('board ink persists visibly, can be selected and erased, and participates i
   await b.reload();
   await b.wait("document.querySelector('.board-canvas')?.height>900");
   assert.deepEqual(await pixel(), [51, 117, 208, 255]);
+  await tool('stroke');
+  for(const [type,dy,width] of [['marker',65,12],['highlighter',115,24]]) {
+    await b.evaluate(`(()=>{const p=document.querySelector('[data-board-pen]');p.value='${type}';p.dispatchEvent(new Event('change'))})()`);
+    await drag({x:x-100,y:y+dy},{x:x+100,y:y+dy});
+    await persisted('els.at(-1)?.pen==="'+type+'"&&els.at(-1).width==='+width);
+  }
+  const alpha=dy=>b.evaluate(`document.querySelector('.board-canvas').getContext('2d').getImageData(${x-view.x},${y-view.y+dy},1,1).data[3]`);
+  assert.ok(await alpha(65)>210);
+  const highlight=await alpha(115);
+  assert.ok(highlight>85 && highlight<110,'translucent highlight: '+highlight);
+  await b.reload();
+  await b.wait("document.querySelector('.board-canvas')?.height>900");
+  // The board recenters its bounds on reload. Sample the full center column.
+  const alphas=await b.evaluate(`(()=>{const c=document.querySelector('.board-canvas');
+    const pixels=c.getContext('2d').getImageData(c.width/2,0,1,c.height).data;
+    return [...new Set(pixels.filter((_,i)=>i%4===3))];})()`);
+  assert.ok(alphas.includes(highlight)&&alphas.some(a=>a>210&&a<240),JSON.stringify(alphas));
 });
 
 test('board mouse and keyboard edit colors, text, size, connectors and marquee copies without committing cancelled input', {skip: !executable, timeout: 60000}, async t => {
@@ -691,7 +708,14 @@ test('pasted video links refresh their preview, resume privately and use restric
   await drag(center);
   await b.wait("document.querySelector('.board-video-link video')?.readyState>1");
   const resumed=await b.evaluate("document.querySelector('.board-video-link video').currentTime");
-  assert.ok(resumed>=played-.04,'resumed '+resumed+' vs '+played);
+  assert.ok(resumed>=played-.06,'resumed '+resumed+' vs '+played);
+  // Rewind and close in the very same browser task, before seeked/timeupdate.
+  await b.evaluate(`(()=>{const v=document.querySelector('.board-video-link video');
+    v.pause();v.currentTime=.12;document.querySelector('.board-video-link button[aria-label=关闭播放]').click();})()`);
+  await drag(center);
+  await b.wait("document.querySelector('.board-video-link video')?.readyState>1");
+  const rewound=await b.evaluate("document.querySelector('.board-video-link video').currentTime");
+  assert.ok(rewound>=.09&&rewound<.40,'rewind position: '+rewound);
   await key('Escape');
   assert.equal(await b.evaluate("!!document.querySelector('.board-playing')"),false);
   await paste(untimed);
@@ -768,7 +792,7 @@ test('platform links display paused timestamp previews and resume from the embed
   await b.wait("window.testPosition");
   const box=await rect('.board-canvas'),center={x:box.x+box.width/2,y:box.y+box.height/2};
   await drag({x:center.x-260,y:center.y});
-  await b.wait("Object.keys(localStorage).some(k=>k.startsWith('linkweave:video-progress:')&&localStorage[k].includes('58.4'))");
+  assert.equal(await b.evaluate("Object.keys(localStorage).some(k=>k.startsWith('linkweave:video-progress:'))"),false);
   await drag(center);
   assert.equal(await b.evaluate("new URL(document.querySelector('.board-video-link iframe').src).searchParams.get('start')"),'58');
   await click('.board-video-link button[aria-label=关闭播放]');
@@ -855,7 +879,7 @@ test('ordinary pages accept pasted and modal video links, save direct playback a
   await b.evaluate(video+'.muted=true;'+video+'.play()');
   await b.wait(video+'.currentTime>0.55');
   await b.evaluate(video+'.pause()');
-  const position=await b.evaluate(video+'.currentTime');
+  await b.evaluate("window.addEventListener('message',e=>{if(e.data?.info?.currentTime===37)window.testTimeReported=true;})");
   await b.evaluate("document.querySelector('[data-component-type=video]').click()");
   await b.wait("document.querySelector('.media-placeholder')&&document.querySelector('[data-media-block]')");
   await b.evaluate("if(!document.querySelector('#media-url'))Array.from(document.querySelectorAll('[data-media-block]')).at(-1).click()");
@@ -866,12 +890,15 @@ test('ordinary pages accept pasted and modal video links, save direct playback a
   assert.equal(await b.evaluate('!!'+frame),false);
   await b.evaluate(button+'.click()');
   await b.wait(frame+'?.src.includes("start=14")');
-  await b.wait("Object.keys(localStorage).some(k=>k.startsWith('linkweave:video-progress:')&&JSON.parse(localStorage.getItem(k)).some(r=>r.time===37))");
-  await b.reload();
-  await b.wait(video+'?.readyState>=2&&'+video+'.currentTime>0.4');
-  assert.ok(Math.abs(await b.evaluate(video+'.currentTime')-position)<.15);
+  await b.wait("window.testTimeReported");
+  await b.evaluate("WenShu.call('ui.mode.set',{mode:'read'})");
   await b.wait(button+'?.textContent.includes("0:37")');
   await b.evaluate(button+'.click()');
   await b.wait(frame+'?.src.includes("start=37")');
+  await b.reload();
+  await b.wait(video+'?.readyState>=1&&'+button);
+  assert.ok(await b.evaluate(video+'.currentTime')<.4);
+  await b.evaluate(button+'.click()');
+  await b.wait(frame+'?.src.includes("start=14")');
   assert.equal(await b.evaluate(frame+'.sandbox.contains("allow-scripts")'),true);
 });

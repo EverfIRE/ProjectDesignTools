@@ -1,3 +1,4 @@
+import {penOptions} from '../pen-tools.js';
 import {icon} from '../icons.js';
 import {INKS, NOTE_COLORS} from './board-render.js';
 import {boardTextControls} from './board-text.js';
@@ -122,8 +123,8 @@ export function boardControls() {
     ${button('play', '播放', 'play')}
     ${button('stop', '停止播放', 'stop')}
     <div class="board-palette board-note-colors">${swatches(NOTE_COLORS, '便签颜色', ['浅黄','杏橙','浅粉','淡紫','天蓝','薄荷绿'])}</div>
-    <div class="board-palette board-ink-colors">${swatches(INKS, '画笔颜色', ['墨黑','深绿','蓝色','紫色','红色','橙色'])}</div>
-    <div class="board-widths">${divider}${[2, 4, 8].map(w => `<button type="button" data-board="width" data-width="${w}" title="${w} px" aria-label="笔宽 ${w} 像素"><i style="width:${w + 1}px;height:${w + 1}px"></i></button>`).join('')}</div>
+    <div class="board-palette board-ink-colors">${swatches(INKS, '画笔颜色', ['墨黑','深绿','蓝色','紫色','红色','橙色','亮黄'])}</div>
+    <div class="board-widths"><select aria-label="笔型" data-board-pen>${penOptions}</select>${divider}${[2, 4, 8].map(w => `<button type="button" data-board="width" data-width="${w}" title="${w} px" aria-label="笔宽 ${w} 像素"><i style="width:${w + 1}px;height:${w + 1}px"></i></button>`).join('')}</div>
     <div class="board-selection-actions">${divider}${button('duplicate', '复制所选', 'copy', 'Ctrl D')}${button('delete', '删除所选元素', 'trash', 'Delete')}</div>
   </div>
   <div class="board-hint" role="status" hidden></div>`;

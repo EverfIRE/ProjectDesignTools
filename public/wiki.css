@@ -247,3 +247,4 @@
 .model-review .review-attachments{display:grid;gap:8px;margin-top:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
 .model-review .review-attachments :is(img,video){display:block;width:100%;max-height:240px;object-fit:contain;border-radius:6px}
 .model-review .review-attachments [data-play-platform]{margin-block:10px}
+.model-review .review-tools [data-review-pen]{height:28px;width:auto;padding:0 5px;background:var(--paper);color:inherit;border:1px solid var(--line);border-radius:5px;font-size:13px}

@@ -1,3 +1,4 @@
+import {pens} from '../pen-tools.js';
 import {parseBoardVideo} from '../core/board-video.js';
 import {VISUAL_BOARD_LIMITS as LIMITS} from '../core/visual-board.js';
 import {makeId} from '../core/graph.js';
@@ -67,7 +68,7 @@ export function mountBoardPage(container, {
   const initial = live();
   let board = structuredClone(initial.resource.board), selected = new Set();
   let disposed = false, writable = !!session.writable, editing = null, drag = null, hover = '', space = false;
-  let tool = 'select', source = '', sourcePort = 'auto', pointer = null, ink = INKS[0], penWidth = 4, paper;
+  let tool = 'select', source = '', sourcePort = 'auto', pointer = null, ink = INKS[0], penWidth = 4, penType = 'pencil', paper;
   let palette = boardPalette(document.documentElement);
   let grid = true, popup = '', raf = 0, starter = true, saveError = false;
   let importing = null, exporting = false, refreshDue = false;
@@ -198,6 +199,19 @@ export function mountBoardPage(container, {
   function remove() {
     if (selected.size) change(removeElements(board.elements, selected), new Set());
   }
+  const penSelect = get('[data-board-pen]');
+  penSelect.onchange = () => {
+    if (!access() || drag || !pens[penSelect.value]) return;
+    if (tool==='stroke' && ink===INKS[0] && penSelect.value==='highlighter') ink=INKS.at(-1);
+    else if (penType==='highlighter' && ink===INKS.at(-1)) ink=INKS[0];
+    penType = penSelect.value;
+    penWidth = pens[penType].widths[1];
+    if (tool === 'select' && selected.size) {
+      change(board.elements.map(el => selected.has(el.id) && el.kind === 'stroke'
+        ? {...el, pen:penType, width:penWidth} : el));
+    }
+    mark();
+  };
   function styleElements(key, value) {
     const targets = tool === 'select' ? board.elements.filter(el => selected.has(el.id)) : [];
     const kind = targets[0]?.kind || tool;
@@ -382,7 +396,14 @@ export function mountBoardPage(container, {
         : el.dataset.color === (note ? paper || palette.note : ink);
       el.setAttribute('aria-pressed', active);
     }
+    const currentPen = selection && stroke ? items[0]?.pen || 'pencil' : penType;
+    penSelect.value = selection && stroke && items.some(item => (item.pen || 'pencil') !== currentPen) ? '' : currentPen;
+    let widthIndex = 0;
     for (const el of context.querySelectorAll('[data-width]')) {
+      const w = pens[currentPen].widths[widthIndex++];
+      el.dataset.width = w;
+      el.title = w+' px';
+      el.setAttribute('aria-label','笔宽 '+w+' 像素');
       el.setAttribute('aria-pressed', selection ? items.every(item => item.width === +el.dataset.width) : penWidth === +el.dataset.width);
     }
     const cw = context.offsetWidth, ch = context.offsetHeight;
@@ -596,7 +617,7 @@ export function mountBoardPage(container, {
         pointer = start; hover = target.id;
       } else source = '';
     } else if (tool === 'stroke') {
-      const stroke = {id: newId(), kind: 'stroke', points: [[coord(start.x), coord(start.y), e.pressure || .5]], color: ink, width: penWidth};
+      const stroke = {id: newId(), kind: 'stroke', points: [[coord(start.x), coord(start.y), e.pressure || .5]], color: ink, pen:penType, width: penWidth};
       drag = {...gesture, mode: 'stroke', stroke, preview: [...board.elements, stroke]};
     } else if (tool === 'eraser') {
       drag = {...gesture, mode: 'eraser', erased:new Set(), preview: board.elements};
