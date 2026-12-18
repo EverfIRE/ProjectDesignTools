@@ -1,4 +1,5 @@
 import { normalizeProjectAccess } from './project-access.js';
+import { workspaceHttpsOrigin, wpsOriginMismatch } from './core/workspace-origin.js';
 
 /** The server is the authority for the active data directory and its projects. */
 let currentWorkspace = null;
@@ -17,11 +18,14 @@ function validateWorkspace(value) {
     ids.add(project.id);
     return { id: project.id, name: project.name, updatedAt: project.updatedAt, access:normalizeProjectAccess(project.access) };
   });
-  let secureOrigin;
-  if(typeof value.secureOrigin==='string'){
-    try{const url=new URL(value.secureOrigin);if(url.protocol==='https:'&&url.origin===value.secureOrigin)secureOrigin=url.origin;}catch{}
-  }
-  return {workspaceId:value.workspaceId,projects,...(secureOrigin&&{secureOrigin}),...(value.wpsSignIn===true&&{wpsSignIn:true}),...(value.demoOnServer===true&&{demoOnServer:true}),...(typeof value.publicUrl==='string'&&value.publicUrl?{publicUrl:value.publicUrl}:{})};
+  const secureOrigin = workspaceHttpsOrigin(value.secureOrigin);
+  const publicUrl = workspaceHttpsOrigin(value.publicUrl);
+  const wpsSignInError = typeof value.wpsSignInError === 'string' && value.wpsSignInError.trim()
+    ? value.wpsSignInError.slice(0, 1000)
+    : value.wpsSignIn && value.secureOrigin && !secureOrigin ? wpsOriginMismatch : '';
+  return {workspaceId:value.workspaceId, projects, ...(secureOrigin && {secureOrigin}), ...(publicUrl && {publicUrl}),
+    ...(wpsSignInError ? {wpsSignInError} : value.wpsSignIn === true && {wpsSignIn:true}),
+    ...(value.demoOnServer === true && {demoOnServer:true})};
 }
 
 /** Never falls back to origin-global caches when the server cannot be reached. */

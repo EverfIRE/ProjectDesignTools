@@ -4,7 +4,7 @@ import { smartTableTarget } from '../public/core/smart-table-automation.js';
 export const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 export const objectSchema = (properties, required = []) => ({ type:'object', properties, required, additionalProperties:false });
 export const contentTypes = ['markdown','heading','callout','divider','code'];
-const referenceTypes = ['extension','spreadsheet','smartTable','plot','webgl','diagram','pageLink','image','video','model'];
+const referenceTypes = ['extension','spreadsheet','smartTable','plot','webgl','diagram','pageLink','image','video','pdf','model'];
 const blockLayout = ['id','type','span','height'];
 const contentKeys = [...blockLayout,'content','tone','language','level'];
 const fieldTypes = ['text','longText','number','currency','percent','progress','rating','date','time','checkbox','select','multiSelect','url','email','formula'];
@@ -142,13 +142,13 @@ function checkBlock(project, change, current, home = false) {
     check(change, [...layout,'content','tone','language','level']);
     return;
   }
-  if (type === 'image' || type === 'video' || type === 'model') {
+  if (type === 'image' || type === 'video' || type === 'pdf' || type === 'model') {
     check(change,[...layout,'url','assetId','alt','caption']);
     if (current && change.assetId === undefined && change.url === undefined) return;
     const assetId = change.assetId ?? current?.assetId;
     if (typeof assetId !== 'string' || !/^a_[a-f0-9]{32}$/.test(assetId) ||
         (change.url ?? current?.url) !== `/api/projects/${project.id}/assets/${assetId}`) {
-      fail(400,'AI_INVALID_INPUT','图片、视频与模型使用当前项目的附件 ID 和下载地址');
+      fail(400,'AI_INVALID_INPUT','图片、视频、PDF 与模型使用当前项目的附件 ID 和下载地址');
     }
     return;
   }

@@ -1,4 +1,5 @@
 import {mountAvatar} from './member-avatars.js';
+import {isWorkspaceDomain, workspaceHttpsOrigin, wpsOriginMismatch} from './core/workspace-origin.js';
 const completionType = 'wenshu-wps-auth-complete';
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -40,7 +41,7 @@ async function authRequest(action, { fetchImpl = globalThis.fetch?.bind(globalTh
   if (signal?.aborted) cancel();
   const timer = setTimeout(cancel, 15000);
   try {
-    const response = await fetchImpl('/api/auth/wps/' + action, { method: identity ? 'POST' : 'GET', headers, credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+    const response = await fetchImpl('/api/auth/wps/' + action, { method: identity ? 'POST' : 'GET', headers, credentials: 'same-origin', redirect:'error', cache: 'no-store', signal: controller.signal });
     if (response.status === 409) throw failure('WPS_ACCOUNT_CHANGED', '当前登录的 WPS 账号已改变，请核对后重试。');
     const body = await response.json();
     if (!response.ok) throw failure(body?.code || 'WPS_STATUS_FAILED', typeof body?.message === 'string' ? body.message : '无法确认 WPS 登录状态。');
@@ -60,9 +61,14 @@ export async function logoutWps(identity, { fetchImpl } = {}) {
   if (body?.ok !== true) throw failure('WPS_LOGOUT_FAILED', '服务器未确认退出，请重新检查登录状态。');
 }
 
-export async function readWpsStatus({ fetchImpl, signal } = {}) {
+export async function readWpsStatus({ fetchImpl, signal, origin = globalThis.location?.origin, secureOrigin } = {}) {
   const body = await authRequest('status', { fetchImpl, signal });
   if (typeof body?.available !== 'boolean' || typeof body?.authenticated !== 'boolean' || body.authenticated && !body.available) throw failure('WPS_INVALID_RESPONSE', '服务返回了无效的 WPS 登录响应。');
+  // Older services only advertised the login destination on the workspace.
+  if (body.secureLogin === true && origin && isWorkspaceDomain(new URL(origin))
+    && !workspaceHttpsOrigin(body.secureOrigin ?? secureOrigin, origin)) {
+    return { available:false, authenticated:false, message:wpsOriginMismatch };
+  }
   return { available: body.available, authenticated: body.authenticated, ...(body.secureLogin===true&&{secureLogin:true}), ...(body.authenticated ? { identity: normalizeWpsIdentity(body.identity) } : {}), ...(typeof body.message === 'string' ? { message: body.message.slice(0, 1000) } : {}) };
 }
 
@@ -231,7 +237,7 @@ export function bindWpsIdentity(form, { container = form.querySelector?.('[data-
     const original = () => valid() && request === serial && scope === sessionScope(session) && target === getScope();
     display('正在检查 WPS 登录状态…');
     try {
-      checking = readWpsStatus({ fetchImpl, signal: controller.signal });
+      checking = readWpsStatus({ fetchImpl, signal: controller.signal, origin:windowImpl?.location?.origin, secureOrigin:session?.workspace?.secureOrigin });
       const value = await checking;
       if (!original()) return null;
       status = value; display(); return value;

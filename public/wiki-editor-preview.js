@@ -45,6 +45,8 @@ function replaceBody(body,html,{keepDiagram=false}={}){
   for(const name of ['alt','aria-label','data-lightbox']){if(fresh.hasAttribute(name))old.setAttribute(name,fresh.getAttribute(name));else old.removeAttribute(name);}
   fresh.replaceWith(old);
  }
+ const pdf=body.querySelector('[data-pdf-url]'),freshPdf=next.content.querySelector('[data-pdf-url]');
+ if(pdf&&freshPdf&&pdf.dataset.pdfUrl===freshPdf.dataset.pdfUrl)freshPdf.replaceWith(pdf);
  const model=body.querySelector('[data-model-url]'),freshModel=next.content.querySelector('[data-model-url]');
  if(model&&freshModel&&model.dataset.modelUrl===freshModel.dataset.modelUrl)freshModel.replaceWith(model);
  if(keepDiagram){
@@ -65,7 +67,7 @@ export function refreshArticlePreview(root,page,project,drafts,target,section,or
   if(!section)section=[...root.querySelectorAll('.wiki-block')].find(item=>item.dataset.block===target.blockId);
   const body=section?.querySelector(':scope > .block-content');
   if(!block||!body||body.querySelector('textarea.wiki-inline-caption, .model-review[open]'))return null;
-  replaceBody(body,renderBlock(block,project,{prefix:page.id,editCaption:!!section.closest('.article-layout.editing'),editable:['markdown','callout','diagram','model'].includes(block.type)}).html,{keepDiagram:block.type==='diagram'&&!['content','docId'].includes(target.field)});
+  replaceBody(body,renderBlock(block,project,{prefix:page.id,editCaption:!!section.closest('.article-layout.editing'),editable:['markdown','callout','diagram','pdf','model'].includes(block.type)}).html,{keepDiagram:block.type==='diagram'&&!['content','docId'].includes(target.field)});
   return body;
  }
  const header=root.querySelector('.article-header');if(!header)return null;

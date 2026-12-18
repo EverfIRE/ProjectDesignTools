@@ -13,21 +13,25 @@ export function listenOn(server,host,port){
 
 // Only redirect safe requests for the configured name. Never use a request
 // header as the destination, or serve workspace content on cleartext HTTP.
-export function redirectToLan(origin) {
-  const host=new URL(origin).hostname;
+export function redirectToLan(origin,verifiedOrigin,unknownHostStatus=400,isReserved) {
+  const host=origin&&new URL(origin).hostname;
   return (req,res)=>{
     const name=req.headers.host?.toLowerCase();
-    const valid=(name===host||name===host+':80')&&['GET','HEAD'].includes(req.method)&&
+    const domain=verifiedOrigin?.();
+    const matches=hostname=>hostname&&(name===hostname||name===hostname+':80');
+    // DuckDNS may reserve or release an existing LAN alias without a restart.
+    const target=domain&&matches(new URL(domain).hostname)?domain:matches(host)&&!isReserved?.(host)?origin:null;
+    const valid=target&&['GET','HEAD'].includes(req.method)&&
       /^\/(?![\\/])/.test(req.url)&&!/[\\\x00-\x20\x7f-\xff]/.test(req.url);
     const headers={'Cache-Control':'no-store',Connection:'close','Content-Length':0};
-    if(valid)headers.Location=origin+req.url;
-    res.writeHead(valid?307:400,headers);res.end();
+    if(valid)headers.Location=target+req.url;
+    res.writeHead(valid?307:target?400:unknownHostStatus,headers);res.end();
   };
 }
 
 // The original listener keeps the configured service port. Additional sockets
 // share one app, one TLS identity, one room registry and one storage lock.
-export async function startLanAliases({server,host,origin,tlsOptions,attach,bind=listenOn,ipEntry=false}){
+export async function startLanAliases({server,host,origin,tlsOptions,attach,bind=listenOn,ipEntry=false,verifiedOrigin,isReserved}){
   const port=server.address().port;
   const servers=[],report={https:port===443,redirect:false};
   if(!report.https){
@@ -38,7 +42,7 @@ export async function startLanAliases({server,host,origin,tlsOptions,attach,bind
   }
   const publicUrl=report.https?'https://'+new URL(origin).hostname:origin;
   if(report.https&&port!==80&&!ipEntry){
-    const redirect=http.createServer({headersTimeout:8000,requestTimeout:10000},redirectToLan(publicUrl));
+    const redirect=http.createServer({headersTimeout:8000,requestTimeout:10000},redirectToLan(publicUrl,verifiedOrigin,400,isReserved));
     try{await bind(redirect,host,80);servers.push(redirect);report.redirect=true;}
     catch(error){report.redirectError=error.code||'LISTEN_FAILED';}
   }

@@ -15,6 +15,7 @@ const controllers = new WeakMap();
 const PAGE_SIZE = 40;
 const paths = {
   cube:'<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>',
+ pdf:'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h5"/>',
  image: '<rect x="2" y="3" width="20" height="18" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m3 18 5-4 4 3 5-6 5 6"/>',
   video: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 8 6 4-6 4z"/>',
   smartTable: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
@@ -89,6 +90,7 @@ function previewHTML(resource) {
   if (['spreadsheet','smartTable'].includes(resource.kind)) return `<span class="resource-library__sheet"><span class="resource-library__sheet-name">${esc(preview.sheetName)}</span><span class="resource-library__sheet-grid"><span class="resource-library__cell resource-library__cell--head"></span>${(preview.columns || []).map(column => `<span class="resource-library__cell resource-library__cell--head">${esc(column)}</span>`).join('')}${(preview.rows || []).map((row, index) => `<span class="resource-library__cell resource-library__cell--head">${(preview.rowStart || 1) + index}</span>${row.map(cell => `<span class="resource-library__cell">${esc(cell)}</span>`).join('')}`).join('')}</span></span>`;
   if (resource.kind === 'image') return `<img class="resource-library__media" src="${esc(renderedMediaURL(preview.url))}" alt="" loading="lazy">`;
   if (resource.kind === 'model') return `<span class="resource-library__media-symbol">${icon('cube',37)}</span>`;
+  if (resource.kind === 'pdf') return '<span class="resource-library__media-symbol">'+icon('pdf',37)+'</span>';
   if (resource.kind === 'video') return `<span class="resource-library__media-symbol">${icon('video',37)}</span>`;
   if (resource.kind === 'graph') return graphPreview(preview);
   if (resource.kind === 'plot') return `<span class="resource-library__formulas"><span class="resource-library__dimension">${esc(preview.mode || '2D')}</span>${(preview.expressions || []).map(expression => `<span class="resource-library__formula"><i style="background:${/^#[a-f\d]{6}$/i.test(expression.color) ? expression.color : '#648357'}"></i><code>${esc(expression.formula)}</code></span>`).join('') || '<span>尚未填写表达式</span>'}</span>`;

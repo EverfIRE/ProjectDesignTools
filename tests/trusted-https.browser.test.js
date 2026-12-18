@@ -127,6 +127,33 @@ test('Chrome validates certificate authority and hostname while loading a truste
       assert.match(result.value.workspace,/^ws_[0-9a-f]+$/);
       assert.equal(result.value.synced,true);
       assert.equal(result.value.invite,`https://${testHost}/?project=P_TEST&view=read#/page/intro`);
+      // Simulate an old service that advertises a LAN IP even on a trusted
+      // domain. Exercise the actual login controls without contacting WPS.
+      const legacy=await send('Runtime.evaluate',{
+        expression:`(async()=>{
+          const {bindWpsIdentity,wpsIdentityFields}=await import('/wps-login.js');
+          const {projectShareOrigin}=await import('/project-navigation.js');
+          const ip='https://192.168.3.20:3210';
+          const form=document.createElement('form');
+          form.innerHTML=wpsIdentityFields();
+          document.body.append(form);
+          const workspace={publicUrl:ip,secureOrigin:ip};
+          const binding=bindWpsIdentity(form,{session:{workspace},fetchImpl:async()=>
+            Response.json({available:false,authenticated:false,secureLogin:true})});
+          try{
+            await binding.refresh();
+            const button=form.querySelector('[data-wps-login]');
+            button.click();
+            return {disabled:button.disabled,note:form.querySelector('[data-wps-status]').textContent,
+              share:projectShareOrigin({isShared:true,workspace}),origin:location.origin};
+          }finally{binding.dispose();form.remove();}
+        })()`,awaitPromise:true,returnByValue:true,
+      });
+      assert.equal(legacy.exceptionDetails,undefined,legacy.exceptionDetails?.exception?.description);
+      assert.equal(legacy.result.value.disabled,true);
+      assert.match(legacy.result.value.note,/回调.*域名/);
+      assert.equal(legacy.result.value.origin,origin);
+      assert.equal(legacy.result.value.share,origin);
       for(const host of ['127.0.0.1','localhost']){
         const localOrigin=`https://${host}:${service.port}`;
         const [localNavigation,localResponse]=await Promise.all([navigate(localOrigin),receiveDocument(localOrigin)]);

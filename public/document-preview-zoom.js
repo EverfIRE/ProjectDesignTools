@@ -1,3 +1,35 @@
+export function previewDisplayTools(attribute, resetTitle, { fullscreen = true, extra = '', fitToggle = false } = {}) {
+  return `<div class="sd-attachment-preview-tools" ${attribute} role="group" aria-label="预览显示" hidden>
+    <button type="button" data-attachment-zoom-out aria-label="缩小" title="${fitToggle ? '缩小（-）' : '缩小'}">−</button>
+    <output data-attachment-zoom-value aria-label="缩放比例" aria-live="polite"></output>
+    <button type="button" data-attachment-zoom-in aria-label="放大" title="${fitToggle ? '放大（+ 或 =）' : '放大'}">＋</button>
+    <button type="button" data-attachment-zoom-reset title="${resetTitle}"${fitToggle ? ' aria-keyshortcuts="0" disabled' : ''}>${fitToggle ? '适应窗口' : '重置'}</button>
+    ${fullscreen ? '<button type="button" data-attachment-fullscreen aria-pressed="false">全屏</button>' : ''}
+    ${extra}
+  </div>`;
+}
+
+export function previewZoomDisplay(tools, { fitToggle = false } = {}) {
+  const zoomIn = tools.querySelector('[data-attachment-zoom-in]');
+  const zoomOut = tools.querySelector('[data-attachment-zoom-out]');
+  const reset = tools.querySelector('[data-attachment-zoom-reset]');
+  const value = tools.querySelector('[data-attachment-zoom-value]');
+  function updateZoom({ percent, canZoomIn, canZoomOut, sizeAction }) {
+    const focused = tools.ownerDocument.activeElement;
+    zoomIn.disabled = !canZoomIn;
+    zoomOut.disabled = !canZoomOut;
+    if (fitToggle) {
+      reset.disabled = !sizeAction;
+      reset.textContent = sizeAction === 'actual' ? '实际大小' : '适应窗口';
+      reset.title = reset.textContent + '（0）';
+    } else reset.disabled = percent === 100;
+    value.textContent = `${percent}%`;
+    if (focused === zoomIn && zoomIn.disabled) zoomOut.focus({ preventScroll: true });
+    if (focused === zoomOut && zoomOut.disabled || focused === reset && reset.disabled) zoomIn.focus({ preventScroll: true });
+  }
+  return updateZoom;
+}
+
 const minimumPercent = 50;
 const maximumPercent = 200;
 const fitPercent = 100;

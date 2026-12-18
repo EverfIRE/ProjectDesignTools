@@ -1,6 +1,7 @@
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {createWpsOAuthClient} from './wps-oauth-client.js';
 import {normalizeWpsAvatarUrl} from '../public/core/wps-identity.js';
+import {isWorkspaceDomain,wpsOriginMismatch} from '../public/core/workspace-origin.js';
 
 const DAY=86400000,STATE_TTL=600000,COMPLETE='/wps-auth-complete.html';
 const LOGIN_STATE='lw_wps_state';
@@ -14,28 +15,68 @@ function setCookie(request,response,name,value,maxAge){const secure=request.sock
 function redirect(response,url,status=303){response.writeHead(status,{Location:url,'Cache-Control':'no-store'});response.end();}
 const validString=(value,max=256)=>typeof value==='string'&&value.trim()===value&&value.length>0&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value);
 
+function browserOrigin(request){
+ const scheme=request.socket.encrypted||request.headers['x-forwarded-proto']==='https'?'https:':'http:';
+ const host=request.headers.host;
+ if(!host||/[\s@/?#\\%]/.test(host))return null;
+ return URL.parse(scheme+'//'+host);
+}
+
 /** Opaque browser login sessions. Provider codes/tokens are never persisted or returned. */
-export function createWpsAuthentication({client,env=process.env,onAuthResult,onLogout=async()=>{},onCloudRelationsAuthorized,now=Date.now,maxIdentities=10000,cloudFilesEnabled=false,cloudRelationsEnabled=false,wikiEnabled=false}={}){
+export function createWpsAuthentication({client,env=process.env,workspaceOrigin=()=>'',isReservedDomain,onAuthResult,onLogout=async()=>{},onCloudRelationsAuthorized,now=Date.now,maxIdentities=10000,cloudFilesEnabled=false,cloudRelationsEnabled=false,wikiEnabled=false}={}){
  if(typeof now!=='function'||!Number.isSafeInteger(maxIdentities)||maxIdentities<1||maxIdentities>10000)throw new Error('WPS 身份会话配置无效');
- let configured=client,callbackOrigin='',message='WPS 登录未配置。';
+ let configured=client,callback,domainClient,createClient,message='WPS 登录未配置。';
  if(client===undefined){
   const appId=env.WENSHU_WPS_APP_ID,appSecret=env.WENSHU_WPS_APP_SECRET,redirectUri=env.WENSHU_WPS_REDIRECT_URI;
   if(appId||appSecret||redirectUri)try{
-   configured=createWpsOAuthClient({appId,appSecret,redirectUri});
+   createClient=uri=>createWpsOAuthClient({appId,appSecret,redirectUri:uri});
+   configured=createClient(redirectUri);
    const url=new URL(redirectUri);
    if(url.pathname!=='/api/auth/wps/callback'||['code','state','error'].some(key=>url.searchParams.has(key))){
     configured=null;message='WPS 回调地址应使用 /api/auth/wps/callback，不能预设授权参数。';
-   }else callbackOrigin=url.origin;
+   }else callback=url;
   }catch{configured=null;message='请检查服务器的 WPS 应用 ID、密钥和回调地址配置。';}
  }
  let available=false;
  try{const url=new URL(configured?.redirectUri);available=!!configured&&validString(configured.appId,128)&&/^[A-Za-z0-9_-]+$/.test(configured.appId)&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.hash&&['authorizationUrl','exchangeCode','fetchUser'].every(method=>typeof configured[method]==='function');}catch{}
  const states=new Map(),identities=new Map(),loginAttempts=new Map();
- function originError(request){
-  if(!callbackOrigin)return '';
-  const scheme=request.socket.encrypted||request.headers['x-forwarded-proto']==='https'?'https':'http';
-  try{if(new URL(scheme+'://'+request.headers.host).origin===callbackOrigin)return '';}catch{}
-  return '请从 '+callbackOrigin+' 打开络简再登录 WPS，或联系管理员检查回调地址和反向代理配置。';
+ // The trusted URL comes from server configuration or the verified DuckDNS
+ // listener. Host is only compared against it and never copied into OAuth.
+ function domainRedirectUri(request){
+  if(!available||!callback||callback.search)return '';
+  const site=URL.parse(workspaceOrigin(request));
+  if(site?.protocol!=='https:'||!isWorkspaceDomain(site)||site.origin===callback.origin)return '';
+  return site.origin+'/api/auth/wps/callback';
+ }
+ function loginEntry(request){
+  if(!available)return {problem:message};
+  if(!callback)return {loginOrigin:new URL(configured.redirectUri).origin};
+  const current=browserOrigin(request);
+  // Keep a deliberately registered HTTPS domain working while a second
+  // trusted entry is being rolled out. Never prefer a legacy IP this way.
+  if(current?.origin===callback.origin&&callback.protocol==='https:'&&isWorkspaceDomain(callback)&&!isReservedDomain?.(callback.hostname)){
+   return {loginOrigin:callback.origin};
+  }
+  const domainUri=domainRedirectUri(request);
+  const destination=domainUri?new URL(domainUri):callback;
+  const loginOrigin=destination.origin;
+  // A saved callback alone cannot establish that the reserved hostname has
+  // passed its TLS checks. The exact verified connection is also accepted.
+  if(isReservedDomain?.(destination.hostname)&&workspaceOrigin(request)!==loginOrigin){
+   return {problem:'WPS 回调域名尚未通过 HTTPS 验证，请管理员在「局域网接入」检查域名和证书。'};
+  }
+  if(current?.origin===loginOrigin)return {loginOrigin};
+  if(!current||isWorkspaceDomain(current)&&(!isWorkspaceDomain(destination)||destination.protocol!=='https:')){
+   return {problem:wpsOriginMismatch};
+  }
+  const problem='请从 '+loginOrigin+' 打开络简再登录 WPS，或联系管理员检查回调地址和反向代理配置。';
+  return destination.protocol==='https:'?{problem,loginOrigin,secureOrigin:loginOrigin}:{problem};
+ }
+ function providerFor(entry){
+  if(!callback||entry.loginOrigin===callback.origin)return configured;
+  const uri=entry.loginOrigin+'/api/auth/wps/callback';
+  if(domainClient?.redirectUri!==uri)domainClient=createClient(uri);
+  return domainClient;
  }
  // Consume each OAuth state once, but retain its browser binding through provider I/O.
  function cancelLogins(request){
@@ -101,7 +142,7 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
  }
  function clearCloudGrant(flow,id,grant){return !!grant&&flow.grants.get(id)===grant&&flow.grants.delete(id);}
 
- function begin(request,response,url,flow){
+ function begin(request,response,url,flow,provider){
   if(flow)cloudEnabled(flow);
   else enabled();
   const principal=flow?current(request):null;
@@ -109,9 +150,9 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
   if(url.searchParams.getAll('returnTo').length>1||returnTo!==COMPLETE)fail(400,'WPS_RETURN_INVALID','WPS 登录返回地址无效。');
   const flowStates=flow?.states??states;
   if((flow?flowStates:loginAttempts).size>=1000)fail(429,'RATE_LIMITED','WPS 登录请求较多，请稍后重试。');
-  const state=(flow?.prefix??'')+token(),binding=token(),redirectUri=configured.redirectUri;
+  const state=(flow?.prefix??'')+token(),binding=token(),redirectUri=provider.redirectUri;
   let target;
-  try { target=new URL(flow?configured[flow.method](state):configured.authorizationUrl(state)); }
+  try { target=new URL(flow?provider[flow.method](state):provider.authorizationUrl(state)); }
   catch { fail(503,'WPS_CONFIG_INVALID','WPS 授权地址无效。'); }
   if(!['http:','https:'].includes(target.protocol)||target.username||target.password||target.hash)fail(503,'WPS_CONFIG_INVALID','WPS 授权地址无效。');
   const pending={state,binding,returnTo,redirectUri,workspace:!flow&&url.searchParams.get('workspace')==='1',expiresAt:now()+STATE_TTL,...(principal?{wpsSessionId:principal.id}:{})};
@@ -129,7 +170,7 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
   redirect(response,target.href,302);
  }
 
- async function callback(request,response,url){
+ async function finishAuthorization(request,response,url,provider){
   const state=url.searchParams.get('state')??'';
   const flow=cloudFlows.find(item=>state.startsWith(item.prefix)&&stateTokenPattern.test(state.slice(item.prefix.length)));
   const flowStates=flow?.states??states,stateCookie=flow?.stateCookie??LOGIN_STATE;
@@ -171,7 +212,7 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
    if(flow)cloudEnabled(flow);
    else enabled();
    const binding=cookie(request,stateCookie),expected=pending&&Buffer.from(pending.binding),received=Buffer.from(binding);
-   if(url.searchParams.getAll('state').length!==1||!pending||pending.expiresAt<=now()||pending.redirectUri!==configured.redirectUri
+   if(url.searchParams.getAll('state').length!==1||!pending||pending.expiresAt<=now()||pending.redirectUri!==provider.redirectUri
       ||received.length!==expected.length||!timingSafeEqual(received,expected)){
     fail(400,'WPS_STATE_INVALID','WPS 登录状态已失效，请重新登录。');
    }
@@ -186,11 +227,11 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
    if(url.searchParams.has('error'))fail(401,'WPS_AUTH_DENIED','WPS 授权已取消。');
    const code=url.searchParams.get('code');
    if(url.searchParams.getAll('code').length!==1||!validString(code,8192))fail(400,'WPS_CODE_INVALID','WPS 授权码无效。');
-   const startedAt=now(),credential=await configured.exchangeCode(code);
+   const startedAt=now(),credential=await provider.exchangeCode(code);
    if(!Number.isSafeInteger(credential?.expiresIn)||credential.expiresIn<1)fail(502,'WPS_RESPONSE_INVALID','WPS 凭证有效期无效。');
    if(flow)cloudPrincipal();else checkLogin();
    if(!validString(credential.accessToken,16384)||!/^[\x21-\x7e]+$/u.test(credential.accessToken))fail(502,'WPS_RESPONSE_INVALID','WPS 授权凭证无效。');
-   const user=await configured.fetchUser(credential.accessToken);
+   const user=await provider.fetchUser(credential.accessToken);
    if(!flow)checkLogin();
    const avatarUrl=normalizeWpsAvatarUrl(user?.avatar);
    const identity={appId,companyId:user?.companyId,userId:user?.id,name:user?.name,...(avatarUrl?{avatarUrl}:{})};
@@ -228,10 +269,7 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
   }
  }
 
- function secureOrigin(request){
-  return available&&callbackOrigin.startsWith('https://')&&originError(request)?callbackOrigin:'';
- }
- return {available,secureOrigin,configurationError:available?'':message,appId,get,current,prune,
+ return {available,loginEntry,domainRedirectUri,configurationError:available?'':message,appId,get,current,prune,
   forEachLogin(visit){for(const [id,entry] of identities)if(get(id))visit(id,entry.identity.name,entry.since);},
   cloudFilesAvailable:cloudFiles.available,cloudFileGrant:id=>cloudGrant(cloudFiles,id),clearCloudFileGrant:(id,grant)=>clearCloudGrant(cloudFiles,id,grant),
   cloudRelationsAvailable:cloudRelations.available,cloudRelationGrant:id=>cloudGrant(cloudRelations,id),clearCloudRelationGrant:(id,grant)=>clearCloudGrant(cloudRelations,id,grant),
@@ -241,25 +279,25 @@ export function createWpsAuthentication({client,env=process.env,onAuthResult,onL
    if(!url.pathname.startsWith('/api/auth/wps/'))return false;
    await prune();
    const endpoint=url.pathname.slice('/api/auth/wps/'.length);
-   const problem=available?originError(request):message;
+   const entry=loginEntry(request),{problem,secureOrigin}=entry;
    if(endpoint==='status'&&request.method==='GET'){
     const value=problem?null:current(request,false);
-    json(response,200,{available:!problem,authenticated:!!value,...(value?{identity:{...value.identity}}:{}),...(problem?{message:problem}:{}),...(secureOrigin(request)&&{secureLogin:true})});
+    json(response,200,{available:!problem,authenticated:!!value,...(value?{identity:{...value.identity}}:{}),...(problem?{message:problem}:{}),...(secureOrigin&&{secureLogin:true,secureOrigin})});
     return true;
    }
    // A secure session cookie must never be relayed back to an HTTP alias.
    // Start at the registered origin so both state and identity bind there.
-   if(request.method==='GET'&&secureOrigin(request)&&(endpoint==='workspace'||
+   if(request.method==='GET'&&secureOrigin&&(endpoint==='workspace'||
       endpoint==='start'&&request.headers['sec-fetch-mode']==='navigate'&&!url.searchParams.has('workspace'))){
-    redirect(response,callbackOrigin+'/api/auth/wps/start?workspace=1');return true;
+    redirect(response,secureOrigin+'/api/auth/wps/start?workspace=1');return true;
    }
    if(available&&problem)fail(400,'WPS_CONFIG_INVALID',problem);
    if(endpoint==='workspace'&&request.method==='GET'){
     redirect(response,'/api/auth/wps/start?workspace=1');return true;
    }
    const flow=cloudFlows.find(item=>endpoint===item.id+'/start');
-   if((endpoint==='start'||flow)&&request.method==='GET'){begin(request,response,url,flow);return true;}
-   if(endpoint==='callback'&&request.method==='GET'){await callback(request,response,url);return true;}
+   if((endpoint==='start'||flow)&&request.method==='GET'){begin(request,response,url,flow,providerFor(entry));return true;}
+   if(endpoint==='callback'&&request.method==='GET'){await finishAuthorization(request,response,url,providerFor(entry));return true;}
    if(endpoint==='logout'&&request.method==='POST'){
     request.resume();
     const active=get(cookie(request,'lw_wps_identity'))?.identity;

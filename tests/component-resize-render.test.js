@@ -27,7 +27,7 @@ test('sizing wraps the original visual and authored content for both reading and
  for(const editing of [false,true]){
   const article=renderArticle(page,project,{editing}).html;
   for(const block of page.blocks){
-   const content=renderBlock(block,project,{prefix:page.id,editable:editing&&['markdown','callout','diagram','model'].includes(block.type)}).html;
+   const content=renderBlock(block,project,{prefix:page.id,editable:editing&&['markdown','callout','diagram','model','pdf'].includes(block.type)}).html;
    assert.ok(article.includes(`<div class="block-content component-size-content">${content}</div>`),`${block.type} retains original content inside the sized viewport`);
   }
  }

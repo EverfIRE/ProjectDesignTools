@@ -230,3 +230,58 @@ test('Maya ZIP and server roundtrip preserve references, original files and revi
   assert.deepEqual(Buffer.from(await asset.blob.arrayBuffer()),bytes);
  }
 });
+
+test('page and home PDF blocks retain one original with its outline in Markdown, ZIP and server transfers',async t=>{
+ const {makeAttachmentPdf}=await import('./helpers/pdf-fixture.js');
+ const {createDefaultHome,createHomeModule}=await import('../public/core/home.js');
+ const {collectProjectResources}=await import('../public/core/resource-index.js');
+ const {openPortableZip}=await import('../public/core/portable-archive.js');
+ const {importMarkdown}=await import('../public/wiki-import.js');
+ const source=await bundle(),id='a_'+'b'.repeat(32),mime='application/pdf';
+ const original=makeAttachmentPdf(0,true),name='设计资料.pdf',data=new Blob([original],{type:mime});
+ source.assets.push({id,name,mime,size:data.size,blob:data});
+ const file={url:'local-asset:'+id,assetId:id,alt:name};
+ const page=source.project.pages[0], block=createBlock('pdf',{...file,height:520,caption:'参考设计'});
+ page.blocks.push(block);
+ source.project.home??=createDefaultHome();
+ source.project.home.modules.push(createHomeModule('content',{block:createBlock('pdf',file)}));
+ for(const bad of ['https://example.invalid/elsewhere.pdf','local-asset:'+aid]){
+  block.url=bad;
+  assert.throws(()=>validateProject(source.project),/PDF/);
+ }
+ block.url=file.url;
+ source.project=validateProject(source.project);
+ const records=collectProjectResources(source.project).filter(record=>record.kind==='pdf');
+ assert.equal(records.length,1);
+ assert.equal(records[0].locations.length,2);
+ const {blob}=await prepareLocalBackup(source),zip=await openPortableZip(blob);
+ const markdown=await (await zip.read('pages/p_budget.md')).text();
+ assert.ok(markdown.includes('(<../media/'+id+'.pdf>)'));
+ const imported=importMarkdown(markdown,'设计.md',source.project).page.blocks.at(-1);
+ assert.equal(imported.type,'pdf');
+ assert.equal(imported.height,520);
+ assert.equal(imported.assetId,id);
+ const local=await readProjectBackup(blob);
+ assert.deepEqual(local.project,source.project);
+ assert.equal(await local.assets.find(asset=>asset.id===id).blob.text(),original);
+ const dataDir=await mkdtemp(path.join(tmpdir(),'luojian-pdf-transfer-'));
+ const app=await createApp({dataDir,host:'127.0.0.1',port:0});
+ t.after(async()=>{await app.close();await rm(dataDir,{recursive:true,force:true});});
+ const origin='http://127.0.0.1:'+app.port,fetchImpl=(url,opts)=>fetch(new URL(url,origin),opts);
+ const session={localRepository:repository(source),activeLocalProjectId:source.project.id,project:source.project,
+  isShared:false,writable:true,pending:[],status:'local',async flushLocalWrites(){},
+  enter(result){this.project=result.project;this.room={projectId:result.project.id,token:result.token};this.isShared=true;},
+  async openLocalProject(id){this.project=(await this.localRepository.read(id)).project;this.isShared=false;}};
+ const server=await projectTransfer.copyLocalToServer({session,fields:{name:'设计参考',nickname:'迁移测试',password:'secret123'},
+  transport:transport(origin),fetchImpl});
+ const remote=server.project.pages[0].blocks.at(-1);
+ assert.equal(remote.url,'/api/projects/'+server.project.id+'/assets/'+remote.assetId);
+ assert.equal(server.project.home.modules.at(-1).block.url,remote.url);
+ const response=await fetchImpl(remote.url+'?preview=1',{headers:{Authorization:'Bearer '+session.room.token}});
+ assert.equal(response.status,200);
+ assert.equal(await response.text(),original);
+ const restored=await migrateServerToLocal({session,fetchImpl});
+ const restoredFile=restored.project.pages[0].blocks.at(-1);
+ assert.equal(restoredFile.url,'local-asset:'+restoredFile.assetId);
+ assert.equal(restored.project.home.modules.at(-1).block.url,restoredFile.url);
+});

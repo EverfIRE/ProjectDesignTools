@@ -3,6 +3,7 @@ import { isSmartPrintTextLayout, isSmartRichText } from './smart-document-rich-t
 import { invoiceAttachmentSignature } from './smart-document-invoice.js';
 import { bundledAssetPath, safeUrl } from './wiki-url.js';
 import { smartExtractionSourceSignature } from './smart-document-extraction.js';
+import { projectAssetMime } from './project-asset-types.js';
 
 const projectAssetPath = /^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/assets\/([A-Za-z_][A-Za-z0-9_-]{0,63})$/;
 const localAssetPath = /^local-asset:(a_[a-f0-9]{32})$/;
@@ -65,6 +66,18 @@ export function* smartTableMediaReferences(project) {
   for (const [node, attribute] of projectMediaSlots(project)) yield node[attribute];
 }
 
+// Recognised image fields only. Cloud originals, document mentions and
+// hyperlinks may share a URL with an image but retain their own semantics.
+function imageSlot(node, attribute) {
+  return attribute === 'src' || (attribute === 'url' && !node.wpsSource &&
+    projectAssetMime(node.name, node.mime).startsWith('image/'));
+}
+export function* smartTableImageFiles(project) {
+  for (const [node, attribute] of projectMediaSlots(project)) {
+    if (imageSlot(node, attribute)) yield attribute === 'src' ? {url:node.src} : node;
+  }
+}
+
 export function* smartTableAttachmentItems(project) {
   for (const document of projectSmartDocuments(project, true)) yield* smartDocumentAttachmentItems(document);
 }
@@ -84,7 +97,7 @@ export function* smartTableAttachmentMediaContainers(project) {
 }
 
 /** The caller owns this private copy and has prepared complete, exact replacements. */
-export function rewriteSmartTableMedia(project, mapping) {
+export function rewriteSmartTableMedia(project, mapping, {imagesOnly = false} = {}) {
   const currentRecognitionSnapshots = [];
   for (const document of projectSmartDocuments(project, true)) for (const table of document?.tables ?? []) {
     for (const field of table.fields) {
@@ -101,7 +114,7 @@ export function rewriteSmartTableMedia(project, mapping) {
     }
   }
   for (const [node, attribute] of projectMediaSlots(project, true)) {
-    if (mapping.has(node[attribute])) node[attribute] = mapping.get(node[attribute]);
+    if ((!imagesOnly || imageSlot(node, attribute)) && mapping.has(node[attribute])) node[attribute] = mapping.get(node[attribute]);
   }
   for (const { snapshot, files, signature } of currentRecognitionSnapshots) snapshot.sourceSignature = signature(files);
 }

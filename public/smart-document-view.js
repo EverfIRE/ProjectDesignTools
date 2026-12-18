@@ -150,7 +150,7 @@ export function mountSmartDocumentViews(root, {
     const target = presenceContext?.(host.dataset.smartBlockId);
     const presence = target?.session?.isShared && target.session.observeCollaboration
       ? bindSmartPresence(host, target, () => ({tableId,viewId}), true) : null;
-    let stopFreezing, stopFittingLinks, stopFlow;
+    let stopFreezing, stopFittingLinks, stopFlow, flowViewport;
     function update(options = local) {
       attachments.dismiss();
       const overrides = fieldGroupOverrides.get(fieldGroupViewKey());
@@ -168,8 +168,12 @@ export function mountSmartDocumentViews(root, {
       const picker=host.querySelector('[data-reader-view]');
       picker.parentElement.querySelector('.sd-view-icon')?.remove();
       picker.insertAdjacentHTML('beforebegin',viewSymbol(result.projection.view.type));
-      stopFlow = !disposed && result.projection.view.type === 'flow'
-        ? bindTaskFlow(body, { projection: result.projection, session: target?.session }) : undefined;
+      stopFlow = undefined;
+      if (!disposed && result.projection.view.type === 'flow') {
+        if (flowViewport?.tableId !== tableId || flowViewport?.viewId !== viewId || flowViewport?.search !== search)
+          flowViewport = { tableId, viewId, search };
+        stopFlow = bindTaskFlow(body, { projection: result.projection, session: target?.session, viewport: flowViewport });
+      } else flowViewport = undefined;
       presence?.render(document);
       if (loadActorAvatars) loadSmartActorAvatars(body);
       const grid = body.querySelector('[data-smart-grid]');
@@ -286,6 +290,8 @@ export function mountSmartDocumentViews(root, {
           dateValueFilters.dismiss();
           attachments.dismiss();
           stopFittingLinks?.();
+          stopFlow?.();
+          stopFlow = flowViewport = undefined;
           body.replaceChildren();
           clearRecordDetail();
           return;

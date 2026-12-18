@@ -87,6 +87,11 @@ function exportBlock(block, project) {
       const alt = markdownText(block.alt || block.caption || '图片');
       return url ? `![${alt}](<${url}>)` : `> 图片不可用：${alt}`;
     }
+    case 'pdf': {
+      const url = safeUrl(block.url, { image:true });
+      const label = markdownText(block.alt || 'PDF 文档');
+      return url ? `[${label}](<${url}>)` : `> PDF 不可用：${label}`;
+    }
     case 'model': {
       const url = safeUrl(block.url, { image:true });
       const label = markdownText(block.alt || '三维模型');

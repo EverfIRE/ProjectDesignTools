@@ -114,6 +114,25 @@ test('CSV attachment preview rejects broken quotation, nontext content and dimen
   await assert.rejects(read('值\n'.repeat(5001)), /5000 行/u);
 });
 
+test('PDF.js requests the scoped inline preview for WPS readers without download permission', async t => {
+  const session = { room: { projectId: 'p_demo', token: 'reader-token', access: { mode: 'wps', canDownload: false } } };
+  const { documentPreview } = createSmartAttachmentSource(session, { projectId: 'p_demo', shared: true },
+    () => assert.fail('reading a PDF never requires an edit'), () => {});
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://project.example/') });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'location', previous); else delete globalThis.location; });
+  assert.equal(documentPreview.canDownload(), false);
+  assert.deepEqual(await documentPreview.pdfInput({ ...sharedPdf, url: sharedPdf.url + '?download=1#page=2' }), {
+    url: 'https://project.example' + sharedPdf.url + '?preview=1',
+    httpHeaders: { Authorization: 'Bearer reader-token' },
+  });
+  for (const url of [localImage.url, 'https://other.example/spec.pdf', sharedPdf.url.replace('p_demo', 'foreign')]) {
+    await assert.rejects(documentPreview.pdfInput({ ...sharedPdf, url }), /不可用/);
+  }
+  session.blocked = true;
+  await assert.rejects(documentPreview.pdfInput(sharedPdf), /授权已改变/);
+});
+
 test('shared legacy workbook preview reads only the scoped asset with the expected response type', async () => {
   const bytes = legacyWorkbookBytes();
   const session = { room: { projectId: 'p_demo', clientId: 'reader', token: 'session-token' } };

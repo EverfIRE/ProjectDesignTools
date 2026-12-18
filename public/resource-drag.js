@@ -1,7 +1,7 @@
 // Native drag data is protected until drop. This in-memory registry authorizes
 // that interval without treating a copied MIME payload as permission to write.
 export const RESOURCE_DRAG_MIME='application/x-wenshu-resource+json';
-const kinds=new Set(['spreadsheet','smartTable','graph','plot','webgl','image','video']);
+const kinds=new Set(['spreadsheet','smartTable','graph','plot','webgl','image','video','pdf']);
 const identityKeys=['projectId','workspaceId','shared','localId','clientId','pageId'];
 const sameIdentity=(a,b)=>identityKeys.every(key=>a?.[key]===b?.[key]);
 const sameContext=(a,b)=>!!a&&!!b&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(key=>a[key]===b[key]);

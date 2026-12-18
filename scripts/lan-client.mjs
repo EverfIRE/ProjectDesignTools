@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Run on an authorized client. This helper never reads project credentials.
 import { installMcp } from './install-mcp.mjs';
-import { pairing, downloadServerCA, localServerCA, serverAddress } from '../third-party/luojian-mcp/dist/server-ca.mjs';
+import { pairing, downloadServerCA, localServerCA, serverAddress, knownCertificate } from '../third-party/luojian-mcp/dist/server-ca.mjs';
 import { X509Certificate } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { lookup } from 'node:dns/promises';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { get } from 'node:https';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -25,7 +26,7 @@ export function checkPublicCA(bytes, expected) {
   return { ca, fingerprint };
 }
 
-export async function checkServer(origin, ca, address) {
+export async function checkServer(origin, ca, address, onStage) {
   // Dial the selected adapter before DNS exists. Keep HTTPS Host, SNI and
   // certificate name validation bound to the original domain.
   if (address && !isLanIPv4(address) && address!=='127.0.0.1') throw Error('请使用本机或局域网 IPv4。');
@@ -33,9 +34,10 @@ export async function checkServer(origin, ca, address) {
     const request = get(origin + '/api/v1/health', {
       ...(address?{family:4,autoSelectFamily:false,
         lookup:(_host,options,done)=>done(null,options.all?[{address,family:4}]:address,4)}:{}),
-      ca: ca.toString(), agent: false, rejectUnauthorized: true, signal: AbortSignal.timeout(10000)
+      ...(ca ? {ca:ca.toString()} : {}), agent: false, rejectUnauthorized: true, signal: AbortSignal.timeout(10000)
     }, response => {
       const leaf = response.socket.getPeerCertificate().raw;
+      onStage?.('TLS',leaf);
       const chunks = [];
       let size = 0;
       response.on('error', reject);
@@ -46,11 +48,15 @@ export async function checkServer(origin, ca, address) {
       response.on('end', () => {
         try {
           const data = JSON.parse(Buffer.concat(chunks));
-          if (response.statusCode !== 200 || !data.ok || typeof data.version !== 'string' ||
-            !new X509Certificate(leaf).verify(ca.publicKey)) throw Error();
+          if (response.statusCode !== 200 || data.ok!==true || typeof data.version !== 'string' ||
+            (ca && !new X509Certificate(leaf).verify(ca.publicKey))) throw Error();
           resolve({ leaf, version: data.version });
         } catch { reject(Error('服务或证书与预期不一致，请检查服务器地址。')); }
       });
+    });
+    if(onStage)request.on('socket',socket=>{
+      socket.once('connect',()=>onStage('TCP'));
+      socket.once('secureConnect',()=>onStage('TLS',socket.getPeerCertificate()?.raw));
     });
     request.on('error', reject);
   });
@@ -100,11 +106,104 @@ export async function configurePairedMcp(origin, fingerprint, root = path.join(h
   return {config};
 }
 
+// Only the verified public listener uses DuckDNS on 443. Explicitly pinned
+// LAN profiles retain their existing CA and never switch trust mechanisms.
+export function isDuckDnsOrigin(origin) {
+  return typeof origin==='string' && /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.duckdns\.org$/.test(origin);
+}
+
+export async function diagnoseDomain({domain,address,fingerprint},{resolve=lookup,probe=checkServer,timeoutMs=5000}={}) {
+  if(typeof domain!=='string'||!isDuckDnsOrigin('https://'+domain)||!isLanIPv4(address)||
+    (fingerprint!==undefined&&(typeof fingerprint!=='string'||!/^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(fingerprint))))
+    throw Error('请使用完整的 DuckDNS 域名接入包，核对域名和预期内网网卡。');
+  const url='https://'+domain;
+  const lines=['域名 '+url+'，预期网卡 '+address+'。结果仅向可信管理员反馈。'];
+  async function dns() {
+    let timer;
+    try {
+      const answers=await Promise.race([resolve(domain,{all:true}),new Promise(done=>{
+        timer=setTimeout(()=>done([]),timeoutMs);
+      })]);
+      const ips=[...new Set(answers.map(item=>item.address))];
+      if(!ips.length)throw Error();
+      return ips.length===1&&ips[0]===address?'[DNS_OK] 系统解析与预期网卡一致。':
+        '[DNS_MISMATCH] 当前解析为 '+ips.slice(0,8).join('、')+'。请检查 DNS、代理或 VPN。虚拟代理地址可能仍可访问，以下方域名实测为准。';
+    }catch{return '[DNS_FAIL] 系统解析失败或超时，请检查内网 DNS 和代理。';}
+    finally{clearTimeout(timer);}
+  }
+  // The fixed-address probe preserves SNI and HTTP Host. An independent
+  // ordinary HTTPS request can still succeed via a virtual DNS address.
+  async function health(ip) {
+    const result={step:'TCP'};
+    try{
+      const {version,leaf}=await probe(url,null,ip,(completed,raw)=>{
+        result.step=completed==='TCP'?'TLS':'HEALTH';
+        if(raw)result.leaf=raw;
+      });
+      result.step='HEALTH';
+      if(leaf)result.leaf=leaf;
+      if(typeof version==='string'&&/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/.test(version))result.version=version;
+    }catch{/* Never print an upstream error, URL or response. */}
+    if(result.leaf)try{result.cert=new X509Certificate(result.leaf);}catch{}
+    return result;
+  }
+  const [record,direct,normal]=await Promise.all([dns(),health(address),health()]);
+  lines.push(record);
+  if(!fingerprint)lines.push('[TLS_NO_REFERENCE] 未提供站点证书参考值，只能对照两条路径，无法排除相同的代理。');
+  function checkLeaf({cert},mode) {
+    if(!cert)lines.push('[TLS_UNVERIFIED] '+mode+' 未读取到站点证书。');
+    else if(/Luojian Workspace Local CA/i.test(cert.issuer))
+      lines.push('[TLS_LOCAL_CA] '+mode+' 收到了络简本地证书。请暂停登录，核对 DuckDNS 公开证书与 443 监听。');
+    else if(fingerprint&&cert.fingerprint256!==fingerprint)
+      lines.push('[TLS_DIFFERENT] '+mode+' 站点证书与诊断包不符，请暂停登录并核对代理与签发者。若已续签请重新下载诊断包。');
+    else if(direct.cert&&cert.fingerprint256!==direct.cert.fingerprint256)
+      lines.push('[TLS_DIFFERENT] 两条路径的站点证书不同，请暂停登录，检查代理、目标地址和签发者。');
+    else if(!fingerprint&&!direct.cert)
+      lines.push('[TLS_UNVERIFIED] 未能取得直连证书，缺少站点证书参考值。请下载带证书参考值的诊断包。');
+    else return true;
+    return false;
+  }
+  if(direct.step==='TCP')lines.push('[TCP_FAIL] 预期网卡 TCP 443 未连接，请检查监听地址、防火墙、访客网和无线隔离。');
+  else {
+    lines.push('[TCP_OK] 已连接预期网卡 TCP 443。');
+    if(direct.step==='TLS')lines.push('[TLS_FAIL] 直连 TLS 握手或证书验证失败，请核对域名、证书链、系统时间和代理。请勿跳过警告。');
+    else if(checkLeaf(direct,'网卡直连')) {
+      lines.push('[TLS_OK] 直连时 Node.js 已验证域名和证书链。');
+      lines.push(direct.version?'[HEALTH_OK] 络简健康接口正常，版本 '+direct.version+'。':
+        '[HEALTH_FAIL] 未收到有效的络简健康响应，请核对 443 服务和反向代理。');
+    }
+  }
+  const verified=normal.step==='HEALTH'&&checkLeaf(normal,'域名访问');
+  const ok=!!normal.version&&verified;
+  lines.push(ok?'[DOMAIN_OK] Node.js 已通过域名访问络简，版本 '+normal.version+'。浏览器仍告警时请检查完整域名、浏览器代理和证书签发者。':
+    '[DOMAIN_FAIL] 域名访问未通过 '+(normal.step==='HEALTH'&&!verified?'证书比对':normal.step)+' 检查。请对照直连结果检查 DNS、代理和证书。');
+  return {ok,lines};
+}
+
+async function configureDomainMcp(origin) {
+  const root=path.join(homedir(),'.config','luojian-mcp');
+  const previous=knownCertificate(origin,root);
+  const pinned=await lstat(previous).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  if(pinned)throw Error('此域名已有本地证书绑定，已保留旧配置。请与管理员核对域名和证书变更，确认后备份并移走旧绑定再安装。文件为 '+previous);
+  const config=path.join(root,'https-'+new URL(origin).hostname+'.json');
+  await mkdir(root,{recursive:true,mode:0o700});
+  await createOnly(config,JSON.stringify({url:origin},null,2)+'\n');
+  return {config};
+}
+
 async function main() {
   const { values } = parseArgs({options:{
     url:{type:'string'}, ca:{type:'string'}, fingerprint:{type:'string'},
-    mcp:{type:'boolean'}, interactive:{type:'boolean'}, 'trust-windows':{type:'boolean'}, client:{type:'string'}, name:{type:'string'}
+    mcp:{type:'boolean'}, interactive:{type:'boolean'}, 'trust-windows':{type:'boolean'}, client:{type:'string'}, name:{type:'string'},
+    diagnose:{type:'boolean'}
   }});
+  if(values.diagnose){
+    const target=await readFile(new URL('../domain-check.json',import.meta.url),'utf8');
+    const result=await diagnoseDomain(JSON.parse(target));
+    console.log(result.lines.join('\n'));
+    if(!result.ok)process.exitCode=1;
+    return;
+  }
   const ui = values.interactive && process.stdin.isTTY ? createInterface({input:process.stdin,output:process.stdout}) : null;
   const ask = async message => (await ui?.question(message))?.trim() || '';
   const yes = async message => /^y(es)?$/i.test(await ask(message + ' [y/N] '));
@@ -121,11 +220,12 @@ async function main() {
     const legacy=values.ca || (!pin && suggested && !paired && !values.url ? fileURLToPath(new URL('../local-ca.crt',import.meta.url)) : null);
     if (values['trust-windows'] && !values.fingerprint && !values.url?.includes('#sha256='))
       throw Error('安装 Windows 系统信任需要管理员单独提供的 --fingerprint 或完整的 --url 配对地址。仅使用 MCP 可去掉 --trust-windows。');
-    const ca=legacy ? checkPublicCA(await readFile(path.resolve(legacy)),pin).ca
+    const publicDomain=!legacy&&!pin&&isDuckDnsOrigin(origin);
+    const ca=publicDomain ? null : legacy ? checkPublicCA(await readFile(path.resolve(legacy)),pin).ca
       : pin ? await downloadServerCA(origin,pin) : await localServerCA(origin,{address:target});
-    if(!ca)throw Error('未找到内置的局域网服务器证书。受信任的外部 HTTPS 服务可直接配置 MCP 的 url。');
-    const fingerprint=ca.fingerprint256.replaceAll(':','').toLowerCase();
-    console.log(`服务器：${origin}\n根证书 SHA-256：${fingerprint}`);
+    if(!publicDomain&&!ca)throw Error('未找到内置的局域网服务器证书。受信任的外部 HTTPS 服务可直接配置 MCP 的 url。');
+    const fingerprint=ca?.fingerprint256.replaceAll(':','').toLowerCase();
+    console.log(`服务器：${origin}`+(fingerprint?'\n根证书 SHA-256：'+fingerprint:''));
     if (!pin && legacy) {
       if (!ui || !await yes('请与管理员给出的服务器启动日志核对，指纹完全一致吗？')) throw Error('未确认根证书指纹，没有修改客户端设置。');
     }
@@ -144,7 +244,8 @@ async function main() {
       console.log(trusted ? 'Windows 当前用户已信任此证书。' : '未修改 Windows 证书信任设置。');
     }
     if (values.mcp || (ui && await yes('是否一并安装络简 MCP 并接入 Codex？保留已有连接。'))) {
-      const profile = legacy ? await configureMcp(origin,ca,undefined,true) : await configurePairedMcp(origin,fingerprint);
+      const profile = publicDomain ? await configureDomainMcp(origin)
+        : legacy ? await configureMcp(origin,ca,undefined,true) : await configurePairedMcp(origin,fingerprint);
       const result = await installMcp(profile,{client:values.client,name:values.name});
       console.log('MCP 连接设置：'+profile.config);
       console.log(result.registered ? '已核实 Codex MCP 注册。请重新打开 Codex 任务。' : 'MCP 已安装，客户端请导入连接文件：'+result.descriptor);

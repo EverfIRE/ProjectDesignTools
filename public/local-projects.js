@@ -8,6 +8,8 @@ import { collectSmartAutomationChanges, collectSmartAutomationDue, hasSmartAutom
 import { markSmartNotificationsRead, mergeNotices, SMART_NOTIFICATION_ID, smartNotificationInbox } from './core/smart-notification-inbox.js';
 import {isVisualAssetMime,projectMediaIds,projectMediaURLs,projectOwnedMediaId} from './core/embedded-media.js';
 import {boardAssetIds} from './core/visual-board.js';
+import {collectFolderImages, pendingFolderImages} from './local-project-images.js';
+import {createBoundedCache} from './core/bounded-cache.js';
 
 const ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 const ASSET_ID = /^a_[a-f0-9]{32}$/;
@@ -220,6 +222,23 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
   const urls = new Map();
   const folderQueues = new Map();
   const diskHeads = new Map();
+  const folderImageState = createBoundedCache({maxEntries:8,maxWeight:8});
+  function copyImages(project, assets, retry = false, importedImageSources) {
+    // An unreachable URL should not delay every keystroke in a directory.
+    const {recentFailures, importedSources} = folderImageState.get(project.id) ??
+      folderImageState.set(project.id, {
+        recentFailures:createBoundedCache({maxEntries:256,maxWeight:256}),
+        importedSources:createBoundedCache({maxEntries:256,maxWeight:256}),
+      });
+    for (const [id,path] of importedImageSources ?? []) importedSources.set(id,path);
+    const recover = async id => {
+      // Older installations could leave originals in the project's own
+      // browser backup. Read only explicitly referenced, absent images.
+      const old = await transaction(['assets'],'readonly',stores=>requestResult(stores.assets.get([project.id,id])));
+      if (old?.mime?.startsWith('image/') && readableAsset(old)) return (await prepareAssets([old]))[0];
+    };
+    return collectFolderImages(project, assets, {recentFailures,retry:retry||!!importedImageSources?.length,importedSources,recover});
+  }
   db.onversionchange = () => { closed = true; db.close(); revokeAssetURLs(); };
 
   async function transaction(names, mode, work) {
@@ -795,7 +814,8 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
         return { savedTo: 'folder', id, version: bundle.recordVersion, savedAt };
       }
       // A legacy import can have a different bookmark ID from its source.
-      const payload = old && old.projectId !== id ? {...bundle,project:{...bundle.project,id:old.projectId}} : bundle;
+      const copied = await copyImages(bundle.project,bundle.assets);
+      const payload = {...bundle,project:{...copied.project,id:old?.projectId ?? id},assets:copied.assets};
       const {manifest} = await writeFolderGeneration(binding.handle, previous, payload, {
         publish: (base, blob, hash) => publishFolderManifest(binding, base, blob, hash,
           () => updateFolderBinding(binding, bundle.recordVersion, {pendingManifestHash:hash})),
@@ -804,7 +824,8 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
           pendingManifestHash:null, changedOnDisk:false,
         }),
       });
-      return { savedTo: 'folder', id, version: bundle.recordVersion, savedAt: manifest.savedAt };
+      return { savedTo: 'folder', id, version: bundle.recordVersion, savedAt: manifest.savedAt,
+        pendingImages:pendingFolderImages(payload.project,payload.assets) };
     } catch (cause) {
       if (cause.code === 'LOCAL_FOLDER_CONFLICT') throw cause;
       throw folderFailure('写入文件夹未完成或工程在保存期间发生变化', cause, 'LOCAL_FOLDER_WRITE_FAILED');
@@ -866,6 +887,7 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
     createdAt:project.createdAt, updatedAt:project.updatedAt, assetCount:manifest.assets.length,
     project:clone(project), directoryOnly:true, folderBound:true, folderSavedVersion:manifest.recordVersion,
     folderSavedAt:manifest.savedAt, folderNeedsSync:false, folderHash:hash,
+    pendingImages:pendingFolderImages(project,manifest.assets),
   });
   async function diskSnapshot(binding, { cache = true, reuseProject = true, allowPrompt = false } = {}) {
     await directoryPermission(binding.handle,allowPrompt ? 'readwrite' : 'read',allowPrompt);
@@ -1006,10 +1028,13 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
         for await (const _ of folder.keys()) throw failure('LOCAL_FOLDER_OCCUPIED', '请选择一个空文件夹。');
       }
       const binding = {id:row.id, handle:folder, bindingId:randomId('b_'), directoryOnly:true, sourceProjectId};
-      const {manifest,hash} = await writeFolderGeneration(folder, null, {project:row.project, assets, recordVersion:1},
+      const copied = await copyImages(row.project,assets);
+      const {manifest,hash} = await writeFolderGeneration(folder, null, {project:copied.project, assets:copied.assets, recordVersion:1},
         {publish:(base, blob, digest) => publishFolderManifest(binding, base, blob, digest)});
-      diskHeads.set(row.id, {hash, manifest, project:row.project, assets:folderAssetIndex(manifest)});
-      return rememberDisk(binding, diskRecord(row.project,manifest,hash), {create:true, notifications:row.smartNotifications});
+      diskHeads.set(row.id, {hash, manifest, project:copied.project, assets:folderAssetIndex(manifest)});
+      const record = await rememberDisk(binding, diskRecord(copied.project,manifest,hash), {create:true, notifications:row.smartNotifications});
+      if (copied.mapping.size) record.imageCopies = {mapping:copied.mapping, additions:copied.additions.map(publicAsset)};
+      return record;
     }).catch(error=>{throw diskError(error);});
   }
   async function changeDisk(binding, expectedVersion, update, expectedFolderHash) {
@@ -1061,16 +1086,18 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
   }
   const diskMethods = {
     read:readDisk,
-    async save(binding, project, {expectedVersion, expectedFolderHash, assets:values, importedMissingAssetIds = []} = {}) {
+    async save(binding, project, {expectedVersion, expectedFolderHash, assets:values, importedMissingAssetIds = [], importedImageSources, retryImages = false} = {}) {
       const normalized = validateProject(project);
       if (normalized.id !== binding.id) throw failure('LOCAL_INVALID_ID','工程内容与目录编号不一致。');
       const supplied = values === undefined ? null : await prepareAssets(values);
-      const {record} = await changeDisk(binding,expectedVersion, current => {
+      const {record} = await changeDisk(binding,expectedVersion, async current => {
         const previous = [...current.assets.values()];
         const allowed = missingReferences(current.project,previous);
         for (const id of importedMissingAssetIds) allowed.add(assetReference(id));
         verifyReferences(normalized,supplied ?? previous,allowed);
-        return {project:normalized, assets:supplied ? new Map(supplied.map(asset => [asset.id,asset])) : current.assets};
+        const copied = await copyImages(normalized,supplied ?? previous,retryImages,importedImageSources);
+        if (retryImages && !copied.mapping.size && !copied.additions.length) return {};
+        return {project:copied.project, assets:new Map(copied.assets.map(asset => [asset.id,asset]))};
       },expectedFolderHash);
       return record;
     },

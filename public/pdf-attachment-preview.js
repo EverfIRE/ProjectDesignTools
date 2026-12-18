@@ -8,7 +8,7 @@ const canvasPixelLimit = 4_000_000;
 const canvasEdgeLimit = 2048;
 GlobalWorkerOptions.workerSrc = new URL('pdf.worker.mjs', vendor).href;
 
-export async function bindSmartPdfPreview(root, input, { signal, canRead, position }) {
+export async function bindSmartPdfPreview(root, input, { signal, canRead, position, canDownload }) {
   if (signal.aborted || !canRead()) return;
   const status = root.querySelector('[data-attachment-pdf-status]');
   const navigation = root.querySelector('[data-attachment-pdf-navigation]');
@@ -39,7 +39,8 @@ export async function bindSmartPdfPreview(root, input, { signal, canRead, positi
   function failure(error) {
     if (signal.aborted || !canRead()) return;
     failed = true;
-    status.textContent = error?.name === 'PasswordException' ? '此 PDF 需要密码，请下载原件打开' : '无法预览此 PDF，请下载原件';
+    const message = error?.name === 'PasswordException' ? '此 PDF 需要密码' : '无法预览此 PDF';
+    status.textContent = canDownload ? message + '，请下载原件打开' : message;
     navigation.hidden = viewport.hidden = displayTools.hidden = true;
     find?.close(false);
     bookmarks?.hide();
@@ -80,13 +81,14 @@ export async function bindSmartPdfPreview(root, input, { signal, canRead, positi
       if (!canRead()) return;
       source.cleanup();
       page = { number, source, area, viewRotation };
+      bookmarks?.setPage(number);
       pageInput.value = String(number);
       pageInput.readOnly = false;
       counter.textContent = `${number} / ${pdf.numPages}`;
       previous.disabled = number === 1;
       next.disabled = number === pdf.numPages;
       navigation.hidden = viewport.hidden = false;
-      viewport.scrollTop = 0;
+      viewport.scrollTo({ left:0, top:0 });
       status.textContent = '';
       if ((focused === previous || focused === next) && root.ownerDocument.activeElement === root.ownerDocument.body) {
         (focused.disabled ? (previous.disabled ? next : previous) : focused).focus({ preventScroll:true });

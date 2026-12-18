@@ -40,7 +40,7 @@ async function main(){
     }
     if(!/^y(es)?$/i.test((await prompt.question('保存并重启络简服务？现有协作连接将短暂中断 [y/N]  ')).trim()))return;
   }finally{prompt.close();}
-  const fields=validateSettings({...settings,httpAddress,...(httpAddress?{host:'0.0.0.0'}:{})},3211);
+  const fields=validateSettings({...settings,httpAddress,...(httpAddress?{host:'0.0.0.0'}:{})},3211,settings);
   await control('configure',fields);
   const next=await readStatus();
   if(!next.runtime||next.settings.httpAddress!==httpAddress)throw Error('运行状态与所选设置不一致，请重新检查。');

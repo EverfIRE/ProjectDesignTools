@@ -1294,7 +1294,7 @@ export function renderSmartBody(document, { tableId, viewId, search = '', option
   context.linkPresentations = recordLinkPresentations(projection.table, document, projection.table.fields);
   let html;
   switch (projection.view.type) {
-    case 'flow': html = renderTaskFlow(projection, context); break;
+    case 'flow': html = renderTaskFlow(projection, context, choiceTags); break;
     case 'kanban': html = renderKanban(projection, context); break;
     case 'calendar': html = renderCalendar(projection, context); break;
     case 'gantt': html = renderGantt(projection, context); break;

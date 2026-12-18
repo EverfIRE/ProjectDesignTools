@@ -34,7 +34,7 @@ const DIRECTIONS = new Set(['LR', 'RL', 'TB', 'BT']);
 const PORTS = new Set(['auto', 'top', 'right', 'bottom', 'left']);
 const OPTIONAL_NODE_FIELDS = ['appearance','nameRouter','autoSize','note'];
 const OPTIONAL_EDGE_FIELDS = ['sourcePort', 'targetPort', 'routing', 'stroke', 'lineType', 'bend', 'waypoints', 'curveControls'];
-const BLOCK_TYPES = new Set(['markdown', 'heading', 'callout', 'image', 'video', 'model', 'diagram', 'pageLink', 'divider', 'code', 'spreadsheet', 'smartTable', 'plot', 'webgl','extension']);
+const BLOCK_TYPES = new Set(['markdown', 'heading', 'callout', 'image', 'video', 'pdf', 'model', 'diagram', 'pageLink', 'divider', 'code', 'spreadsheet', 'smartTable', 'plot', 'webgl','extension']);
 const COVERS = new Set(['sage', 'blue', 'amber', 'rose', 'violet', 'slate']);
 const SPANS = new Set(Array.from({length: 12}, (_, index) => index + 1));
 const PAGE_KINDS = new Set(['document', 'spreadsheet', 'smartTable', 'board', 'graph']);
@@ -284,9 +284,9 @@ function block(value, resources, keepReferencePayload = false) {
   if (canonical) optional.push(...RESOURCE_PAYLOAD_FIELDS[canonical.type]);
   const clean = entity(source, blockValidationFields(source.type, source.language ?? canonical?.language), '内容块', optional);
   if(clean.type==='model'&&value.modelNotes!==undefined)clean.modelNotes=normalizeModelNotes(value.modelNotes);
-  if (clean.type === 'model' && clean.url) {
+  if ((clean.type === 'model' || clean.type === 'pdf') && clean.url) {
     const asset = /^(?:local-asset:|\/api\/projects\/[A-Za-z_][A-Za-z0-9_-]{0,63}\/assets\/)(a_[a-f0-9]{32})$/.exec(clean.url);
-    requireValue(asset && (!clean.assetId || clean.assetId === asset[1]), '三维模型只能使用匹配的项目附件');
+    requireValue(asset && (!clean.assetId || clean.assetId === asset[1]), clean.type === 'pdf' ? 'PDF 只能使用匹配的项目附件' : '三维模型只能使用匹配的项目附件');
     clean.assetId = asset[1];
   }
   if (clean.height === null) delete clean.height;

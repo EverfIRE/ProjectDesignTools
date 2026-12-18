@@ -1,6 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ProjectSession} from '../public/session.js';
+import {initializeWorkspace} from '../public/workspace-context.js';
+
+test('workspace suppresses a stale IP sign-in link on a domain, retains the reason and preserves HTTPS upgrades', async t=>{
+ const domain='https://studio.example.org:8443',ip='https://192.168.3.20:3210';
+ const data={workspaceId:'ws_'+'1'.repeat(64),projects:[],wpsSignIn:true,secureOrigin:ip,publicUrl:ip};
+ globalValue(t,'location',new URL(domain));
+ globalValue(t,'fetch',async()=>Response.json(data));
+ const legacy=await initializeWorkspace();
+ assert.equal(legacy.secureOrigin,undefined);
+ assert.equal(legacy.publicUrl,undefined);
+ assert.equal(legacy.wpsSignIn,undefined);
+ assert.match(legacy.wpsSignInError,/回调.*域名/);
+ delete data.secureOrigin;
+ data.wpsSignInError='请联系管理员核对 WPS 已登记的回调地址。';
+ const blocked=await initializeWorkspace();
+ assert.equal(blocked.wpsSignInError,data.wpsSignInError);
+ assert.equal(blocked.wpsSignIn,undefined);
+ delete data.wpsSignInError;
+ data.secureOrigin=data.publicUrl=domain;
+ globalThis.location=new URL('http://192.168.3.20/');
+ assert.deepEqual(await initializeWorkspace(),data);
+});
 
 function globalValue(t,key,value){const original=Object.getOwnPropertyDescriptor(globalThis,key);Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});t.after(()=>original?Object.defineProperty(globalThis,key,original):delete globalThis[key]);}
 const identity={appId:'app',companyId:'company',userId:'user',name:'真实 WPS 昵称'};

@@ -1,3 +1,4 @@
+import { makeAttachmentPdf } from './helpers/pdf-fixture.js';
 import {useTestNickname} from './helpers/test-nickname.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,35 +21,6 @@ import { hostSmartDocument } from './helpers/smart-document-fixture.js';
 
 const executable = process.env.WENSHU_TEST_BROWSER_PATH;
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=';
-function makeAttachmentPdf(secondPageRotation = 0, withBookmarks = false) {
-  const page = (contents, rotation) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 ${withBookmarks ? 480 : 240}] /Rotate ${rotation} /Contents ${contents} 0 R /Resources << /Font << /F1 7 0 R >> >> >>`;
-  const stream = (color, text) => {
-    const drawing = `${color} rg\n32 30 296 180 re f\n0 g BT /F1 14 Tf 24 220 Td (${text}) Tj ET\n`;
-    return `<< /Length ${drawing.length} >>\nstream\n${drawing}endstream`;
-  };
-  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
-    page(4, 0), stream('0.8 0.1 0.6', 'Cargo Cargo'), page(6, secondPageRotation), stream('0.1 0.7 0.8', 'Final cargo.'),
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
-  if (withBookmarks) {
-    objects[0] = '<< /Type /Catalog /Pages 2 0 R /Outlines 8 0 R /Names << /Dests 13 0 R >> >>';
-    objects.push('<< /Type /Outlines /First 9 0 R /Last 11 0 R /Count 4 >>',
-      '<< /Title (Page one) /Parent 8 0 R /First 10 0 R /Last 12 0 R /Next 11 0 R /Count 2 /Dest [3 0 R /Fit] >>',
-      '<< /Title (Part <two>) /Parent 9 0 R /Next 12 0 R /Dest (second) >>',
-      '<< /Title (External reference) /Parent 8 0 R /Prev 9 0 R /A << /S /URI /URI (https://example.invalid/) >> >>',
-      '<< /Title (Lower section) /Parent 9 0 R /Prev 10 0 R /Dest [5 0 R /XYZ 0 48 null] >>',
-      '<< /Names [(second) [5 0 R /Fit]] >>');
-  }
-  let file = '%PDF-1.7\n';
-  const offsets = objects.map((object, index) => {
-    const offset = file.length;
-    file += `${index + 1} 0 obj\n${object}\nendobj\n`;
-    return String(offset).padStart(10, '0');
-  });
-  const xref = file.length;
-  const size = objects.length + 1;
-  return file + `xref\n0 ${size}\n0000000000 65535 f \n${offsets.map(offset => `${offset} 00000 n \n`).join('')}`
-    + `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-}
 const pdf = makeAttachmentPdf();
 const richFilename = '说明资料.txt';
 const richFileText = '富文本附件\n第二行';
@@ -386,8 +358,20 @@ test('Chrome releases a document preview when its read access or record detail i
         session.blocked = true;
         reader.refreshAttachmentAccess?.();
         const pdfRevoked = !panelPresent() && document.activeElement === root.querySelector('[data-attachment-open]');
+        session.blocked = false;
+        let allowed = false;
+        documentPreview.canDownload = () => allowed;
+        documentPreview.pdfInput = async () => ({ data: new Uint8Array([0]) });
+        root.querySelector('[data-attachment-open]').click();
+        root.querySelector('[data-attachment-preview="1"]').click();
+        const readerOnly = !!root.querySelector('[data-attachment-pdf-fallback]') &&
+          !root.querySelector('[data-attachment-index="1"] a[download], .sd-attachment-pdf-viewer a[download], [data-attachment-pdf-switch]');
+        allowed = true;
+        reader.refreshAttachmentAccess?.();
+        const changedAccess = !panelPresent();
         return { gridShowsEmptyHint, typedDetailHint, readerDetailHint, visibleUploadControls,
-          typedOpened, typedRevoked, detailOpened, detailClosed, readerOpened, readerRevoked, pdfOpened, pdfRevoked };
+          typedOpened, typedRevoked, detailOpened, detailClosed, readerOpened, readerRevoked, pdfOpened, pdfRevoked,
+          readerOnly, changedAccess };
       } finally { typed.destroy(); reader?.(); root.remove(); }
     })()`, returnByValue: true, awaitPromise: true,
   }, sessionId);
@@ -395,7 +379,7 @@ test('Chrome releases a document preview when its read access or record detail i
   assert.deepEqual(result.result.value, {
     gridShowsEmptyHint: false, typedDetailHint: true, readerDetailHint: true, visibleUploadControls: 0,
     typedOpened: true, typedRevoked: true, detailOpened: true, detailClosed: true, readerOpened: true, readerRevoked: true,
-    pdfOpened: true, pdfRevoked: true,
+    pdfOpened: true, pdfRevoked: true, readerOnly: true, changedAccess: true,
   });
 });
 
@@ -1154,6 +1138,9 @@ test('project PDF jumps to entered pages, paginates and zooms with native PDF su
     source, filename:'运单.pdf', mime:'application/pdf', verifyEveryPreview:true,
     previewReady:`document.querySelector('${field}')?.textContent === '1 / 2'`,
     async verifyPreview({ click, evaluate, wait, downloadOriginal, pressKey }) {
+      await click('[data-attachment-pdf-bookmarks-toggle]');
+      await wait("document.querySelector('[data-attachment-pdf-bookmarks]')?.textContent.includes('未嵌入目录')");
+      await click('[data-attachment-pdf-bookmarks-toggle]');
       const zoom = '[data-attachment-pdf-tools]';
       const canvas = '[data-attachment-pdf-canvas]';
       const pageInput = '[data-attachment-pdf-page-input]';
@@ -1289,7 +1276,7 @@ test('project PDF finds and rotates across pages in editable and read-only attac
   });
 });
 
-test('PDF fallback uses nested document bookmarks to jump to pages and a position on the same page', {
+test('PDF reader shows and collapses the nested outline, jumps to pages and a position on the same page', {
   skip: !executable, timeout: 60000,
 }, async t => {
   const source = Buffer.from(makeAttachmentPdf(0, true));
@@ -1298,18 +1285,22 @@ test('PDF fallback uses nested document bookmarks to jump to pages and a positio
   const panel = '[data-attachment-pdf-bookmarks]';
   const viewport = '[data-attachment-pdf-viewport]';
   await verifyAttachmentPreview(t, {
-    source, filename:'书签样本.pdf', mime:'application/pdf', disableNativePdf:true, verifyEveryPreview:true,
+    source, filename:'书签样本.pdf', mime:'application/pdf', disableNativePdf:true, verifyEveryPreview:true, previewWidth:960,
     previewReady:`document.querySelector('${counter}')?.textContent === '1 / 2'`,
     async verifyPreview({ click, evaluate, wait, downloadOriginal }) {
-      assert.equal(await evaluate(`return document.querySelector('${toggle}')?.getAttribute('aria-expanded')`), 'false');
-      await click(toggle);
       await wait(`document.querySelectorAll('${panel} li').length === 4`);
-      assert.deepEqual(await evaluate(`return [...document.querySelectorAll('${panel} li > button')].map(node => node.textContent)`),
+      assert.equal(await evaluate(`return document.querySelector('${toggle}')?.getAttribute('aria-expanded')`), 'true');
+      assert.deepEqual(await evaluate(`return [...document.querySelectorAll('${panel} li > button:not(.pdf-outline-branch)')].map(node => node.textContent)`),
         ['Page one', 'Part <two>', 'Lower section']);
       assert.equal(await evaluate(`return document.querySelector('${panel} li > span').textContent`), 'External reference');
       assert.equal(await evaluate(`return !!document.querySelector('${panel} a[href], ${panel} two')`), false);
+      await click(`${panel} .pdf-outline-branch`);
+      assert.equal(await evaluate(`return document.querySelector('${panel} li ul').hidden`), true);
+      await click(`${panel} .pdf-outline-branch`);
+      assert.equal(await evaluate(`return document.querySelector('${panel} li ul').hidden`), false);
       await click(`${panel} li li:nth-child(1) > button`);
       await wait(`document.querySelector('${counter}').textContent === '2 / 2'`);
+      await wait(`document.querySelector('${panel} [aria-current]')?.textContent === 'Part <two>'`);
       assert.equal(await evaluate(`return document.querySelector('[data-attachment-pdf-page-input]').value`), '2');
       const zoom = '[data-attachment-pdf-tools]';
       await click(`${zoom} [data-attachment-zoom-in]`);
@@ -1318,11 +1309,16 @@ test('PDF fallback uses nested document bookmarks to jump to pages and a positio
       await click(`${panel} li li:nth-child(2) > button`);
       await wait(`document.querySelector('${viewport}').scrollTop > 20`);
       assert.equal(await evaluate(`return document.querySelector('${counter}').textContent`), '2 / 2');
-      await click(`${panel} > ul > li:first-child > button`);
+      await wait(`document.querySelector('${panel} [aria-current]')?.textContent === 'Lower section'`);
+      await click(`${panel} > ul > li:first-child > button:not(.pdf-outline-branch)`);
       await wait(`document.querySelector('${counter}').textContent === '1 / 2'`);
       assert.equal(await evaluate(`return document.querySelector('${zoom} [data-attachment-zoom-value]').textContent`), '150%');
       await click(toggle);
       assert.equal(await evaluate(`return document.querySelector('${panel}').hidden`), true);
+      await evaluate(`document.querySelector('.sd-attachment-pdf-viewer').style.width='340px';`);
+      await click(toggle);
+      await click(`${panel} li li:nth-child(1) > button`);
+      await wait(`document.querySelector('${counter}').textContent === '2 / 2' && document.querySelector('${panel}').hidden`);
       assert.deepEqual(await downloadOriginal(), source);
     },
   });
@@ -2836,6 +2832,7 @@ async function verifyWorkbookAttachment(t, { firstCell, verifySheets, ...attachm
 
 async function verifyAttachmentPreview(t, {
   source, filename, mime, inputMime = mime, previewReady, verifyPreview, verifyEveryPreview = false, disableNativePdf = false,
+  previewWidth = 375,
 }) {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'wenshu-attachment-preview-browser-'));
   let app, browser, cdp;
@@ -2916,7 +2913,7 @@ async function verifyAttachmentPreview(t, {
     return result.resources.find(item => item.id === resource.id).smartTable.tables[0].records[0].values.media;
   };
   async function join(role, pageId) {
-    await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 690, deviceScaleFactor: 1, mobile: false });
+    await send('Emulation.setDeviceMetricsOverride', { width: previewWidth, height: 690, deviceScaleFactor: 1, mobile: false });
     await useTestNickname(send, '浏览器验证');
     await send('Page.navigate', { url: origin + '/?project=' + project.id + '#/page/' + pageId });
     await wait('document.querySelector("#join-form")');

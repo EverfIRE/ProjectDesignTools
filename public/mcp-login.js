@@ -1,6 +1,7 @@
 import {openWpsLogin} from './wps-login.js';
 import {initializeWorkspace, storageKey} from './workspace-context.js';
 import {cleanLoginName,localComputerName} from './computer-name.js';
+import {workspaceHttpsOrigin,wpsOriginMismatch} from './core/workspace-origin.js';
 
 const field = id => document.getElementById(id);
 const form = field('consent');
@@ -202,11 +203,19 @@ void run(async () => {
   field('project-id').textContent = project.projectId;
   field('scope').textContent = '申请权限 · ' + (permissions[project.role] || '按登录身份确定');
   field('details').hidden = form.hidden = false;
+  if (typeof project.loginError === 'string' && project.loginError) {
+    approve.hidden = true;
+    return message(project.loginError.slice(0, 1000), true);
+  }
   if (project.loginOrigin) {
     const target = new URL(project.loginOrigin);
     if (!['https:','http:'].includes(target.protocol) || target.username || target.password ||
         target.href !== target.origin + '/') throw new Error('WPS 登录地址无效，请联系管理员。');
     if (target.origin !== location.origin) {
+      if (!workspaceHttpsOrigin(target.origin)) {
+        approve.hidden = true;
+        return message(wpsOriginMismatch, true);
+      }
       field('login-origin').textContent = target.origin;
       field('login-origin').href = target.origin + '/mcp-login.html#' + requestId;
       field('change-site').hidden = false;

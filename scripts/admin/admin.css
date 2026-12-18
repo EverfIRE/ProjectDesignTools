@@ -90,6 +90,10 @@ fieldset.card{margin:0;min-inline-size:0}
 #wps-fields>label:not(.check){margin-top:16px}
 #wps-fields button{flex-shrink:0}
 #acl-status,#wps-result,#wps-uri,#wps-runtime{overflow-wrap:anywhere}
+#wps-domain{margin-top:12px;padding:12px 14px;border-radius:8px;background:var(--warning-bg)}
+#wps-domain-note{margin:0;color:var(--warning)}
+#wps-login-entry,#wps-domain-actions{margin-top:8px;gap:4px 12px;flex-wrap:wrap;font-size:13px}
+#wps-login-entry code,#wps-domain-actions code{user-select:all}
 .failure,.activity-row .error{color:var(--danger)}
 .activity-row .warn{color:var(--warning)}
 #wps-result:empty,#wps-uri:empty{display:none}
@@ -140,7 +144,14 @@ fieldset.card{margin:0;min-inline-size:0}
 #wps-directory-ids>div{justify-content:space-between}
 #wps-directory-checks:empty+#wps-directory-ids:empty~#wps-directory-status{margin-top:0}
 
-#open-https{margin-top:14px}
+#local-manual summary{cursor:pointer;color:var(--green);font-weight:550}
+#local-manual label{margin-top:16px}
+#management-access{margin-bottom:16px;padding:14px 18px;border:1px solid var(--line);border-radius:12px;background:var(--paper);overflow-wrap:anywhere;font-size:13px}
+#management-access p{margin-top:5px}
+#management-access.unverified{background:var(--warning-bg)}
+#management-access.unverified strong,#management-access.unverified p{color:var(--warning)}
+#management-entry{flex-wrap:wrap;gap:5px 12px;margin-top:6px}
+#open-https{display:inline;color:var(--green);padding:0;border:none;overflow-wrap:anywhere}
 #maintenance,#administrators{max-width:880px}
 #maintenance .group h2{margin:0}
 #maintenance .buttons,#maintenance label,#rollback,#administrators details{margin-top:18px}
@@ -168,3 +179,24 @@ fieldset.card{margin:0;min-inline-size:0}
 #duck-url{color:var(--green);padding:0;border:0;overflow-wrap:anywhere}
 #duck-status{overflow-wrap:anywhere}
 #duck-error:empty{display:none}
+#network-settings>details{padding-top:14px;margin-top:14px;border-top:1px solid var(--line)}
+#network-settings summary,#lan-http summary{font-weight:550;cursor:pointer;overflow-wrap:anywhere}
+#network-settings summary small,#lan-http summary small{margin-left:12px;font-weight:400}
+#network-settings .check{margin:14px 0}
+#network-settings .check:last-child{margin-bottom:0}
+#network-settings details>label:not(.check),#edit-ip{margin-top:14px}
+.domain-summary,#domain-conflict{margin-top:18px;padding:12px 16px;border-radius:9px;background:var(--bg);overflow-wrap:anywhere}
+.domain-summary .line,#domain-conflict .line{flex-wrap:wrap;gap:6px 12px}
+.domain-summary p{margin-top:4px}
+#domain-conflict{background:var(--warning-bg)}
+#domain-warning{color:var(--warning);margin:0 0 10px}
+#domain-conflict button:not(.link){padding:7px 11px;font-size:13px}
+#domain-diagnostics{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;margin-top:16px}
+#domain-diagnostics small{flex:1 1 240px}
+#domain-download-status{margin:0;flex-basis:100%}
+#domain-download-status:empty{display:none}
+#duck-help{font-size:13px;color:var(--mute);overflow-wrap:anywhere}
+#duck-help summary{color:var(--green)}
+#duck-help ol{padding-left:20px;margin-bottom:0}
+#duck-help li{margin-top:6px}
+#duck-duplicate{color:var(--warning)}

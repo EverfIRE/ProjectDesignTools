@@ -3,7 +3,7 @@ import {createResource,RESOURCE_KINDS} from './resources.js';
 import {boardAssetError,boardAssetIds} from './visual-board.js';
 import {convertWpsDbsheetSnapshot} from './wps-dbsheet-import.js';
 import {rewriteImportedSmartRelationSources} from './smart-document-import-links.js';
-import {rewriteSmartTableMedia, smartTableMediaReferences, splitSmartTableMediaReference} from './smart-document-media.js';
+import {rewriteSmartTableMedia, smartTableImageFiles, smartTableMediaReferences, splitSmartTableMediaReference} from './smart-document-media.js';
 
 const fileTitle=name=>String(name||'资料').replace(/\.[^.]+$/,'').trim().slice(0,120)||'资料';
 
@@ -23,7 +23,7 @@ export async function checkBoardImport(resource, repository, projectId) {
 }
 
 /** A standalone JSON carries attachment references but no original files. */
-export async function prepareLocalSmartTableImport(resource, repository, projectId) {
+export async function prepareLocalSmartTableImport(resource, repository, projectId, {directory = false} = {}) {
  if(resource.type!=='smartTable')return {resource,missingAssetIds:[]};
  const project={resources:[resource]},mapping=new Map(),requested=new Set();
  for(const url of smartTableMediaReferences(project)){
@@ -36,13 +36,21 @@ export async function prepareLocalSmartTableImport(resource, repository, project
  if(!requested.size)return {resource,missingAssetIds:[]};
  const present=new Set((await repository.listAssetMetadata(projectId)).map(asset=>asset.id));
  const missingAssetIds=[...requested].filter(id=>!present.has(id));
+ const imageSources=[];
+ // Keep cross-project references out of project data. Only pass source
+ // paths to the directory writer for the confirmed import.
+ if(directory)for(const {url} of smartTableImageFiles(project)){
+  const ref=splitSmartTableMediaReference(url);
+  if(ref?.projectId&&!present.has(ref.assetId))imageSources.push([ref.assetId,ref.pathname]);
+ }
  if(mapping.size){
   const draft=structuredClone(project);
   rewriteSmartTableMedia(draft,mapping);
   resource=draft.resources[0];
  }
- return {resource,missingAssetIds,...(missingAssetIds.length?{warning:
-  `此文件引用了 ${missingAssetIds.length} 个本工程中没有的附件原件。导入后会保留附件信息，可重新上传原件。要一并恢复原件，请使用完整工程 ZIP。`}:{})};
+ const copying=imageSources.length?'确认导入后会尝试下载有权限的图片到工程文件夹。':'';
+ return {resource,missingAssetIds,...(imageSources.length?{imageSources}:{}),...(missingAssetIds.length?{warning:
+  `此文件引用了 ${missingAssetIds.length} 个本工程中没有的附件原件。${copying}导入后会保留附件信息，可重新上传原件。要一并恢复原件，请使用完整工程 ZIP。`}:{})};
 }
 
 /** Parse only the standalone formats; never execute imported code. */

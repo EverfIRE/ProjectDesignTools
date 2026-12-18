@@ -13,6 +13,9 @@ const run=(env,...args)=>promisify(execFile)(process.execPath,[cli,...args],{env
 test('WPS deployment preflight validates the environment without publishing any secret',async()=>{
  const local=await run(config);
  assert.match(local.stdout,/test\.example/);
+ const domain=await run({...config,WENSHU_PUBLIC_URL:'https://team.example:9443',WENSHU_WPS_REDIRECT_URI:'https://192.168.1.20/api/auth/wps/callback'});
+ assert.match(domain.stdout,/team\.example:9443/);
+ assert.doesNotMatch(domain.stdout,/192\.168|secret-fixture/);
  assert.doesNotMatch(local.stdout+local.stderr,/secret-fixture/);
  for(const env of [{},{...config,WENSHU_WPS_REDIRECT_URI:'https://test.example/wrong'}]){
   await assert.rejects(run(env),error=>error.code===1&&!error.stderr.includes('secret-fixture'));

@@ -1,5 +1,5 @@
 import { normalizeSmartAttachments } from './core/smart-document-attachment.js';
-import { PROJECT_ASSET_MIME_EXTENSIONS, projectAssetFileLimit, projectAssetMime,
+import { PROJECT_ASSET_MIME_EXTENSIONS, projectAssetFileLimit, projectAssetMime, projectAssetPdfPreviewUrl,
   WORD_ATTACHMENT_PREVIEW_FORMATS, XML_PRESENTATION_ATTACHMENT_FORMATS } from './core/project-asset-types.js';
 import { splitSmartTableMediaReference } from './core/smart-document-media.js';
 import { projectTransferTimeout, STANDARD_REQUEST_BODY_MS } from './core/project-transfer-deadlines.js';
@@ -66,6 +66,7 @@ async function readAttachmentBytes(response, limit, signal, check, label) {
 export function createSmartAttachmentSource(session, origin, assertCurrent, assertReadable, {
   fetchWorkbook = globalThis.fetch,
   fetchDocument = globalThis.fetch,
+  canDownload = () => !origin.shared || session.room?.access?.canDownload !== false,
 } = {}) {
   if (!origin.projectId || !origin.shared && (!origin.localId || typeof session.putLocalAsset !== 'function')) return {};
   const assetsUrl = `/api/projects/${encodeURIComponent(origin.projectId)}/assets`;
@@ -297,7 +298,7 @@ export function createSmartAttachmentSource(session, origin, assertCurrent, asse
       accepts: file => Boolean(previewAttachment(file, options.formats)),
       captureAccess: () => capturePreviewAccess(options.label).assertAccess,
       read: (file, settings) => readPreview(file, options, settings),
-      ...(options.pdfInput ? { pdfInput:options.pdfInput } : {}),
+      ...(options.pdfInput ? { pdfInput:options.pdfInput, canDownload } : {}),
     };
   }
 
@@ -325,14 +326,14 @@ export function createSmartAttachmentSource(session, origin, assertCurrent, asse
       },
     }),
     documentPreview: createPreview({
-      async pdfInput(file, { signal } = {}) {
+      async pdfInput(file, { signal, onLocalBlob } = {}) {
         const attachment = previewAttachment(file, ['pdf']);
         if (!attachment) throw Error('工程 PDF 附件不可用');
         const { token, assertAccess } = capturePreviewAccess('PDF');
         const check = () => { signal?.throwIfAborted(); assertAccess(); };
         check();
         if (origin.shared) return {
-          url: new URL(attachment.path, location.origin).href,
+          url: new URL(projectAssetPdfPreviewUrl(attachment.path), location.origin).href,
           httpHeaders: { Authorization: `Bearer ${token}` },
         };
         const asset = await readLocalAsset(attachment.path, check);
@@ -342,6 +343,7 @@ export function createSmartAttachmentSource(session, origin, assertCurrent, asse
         const bytes = new Uint8Array(await asset.blob.arrayBuffer());
         if (!await asset.isCurrent()) throw Error('本机 PDF 附件已改变');
         check();
+        onLocalBlob?.(asset.blob);
         return { data: bytes };
       },
       formats: [...WORD_ATTACHMENT_PREVIEW_FORMATS, ...XML_PRESENTATION_ATTACHMENT_FORMATS, 'ppt', 'key', 'dxf', 'dwg', 'ofd', 'txt', 'zip'],

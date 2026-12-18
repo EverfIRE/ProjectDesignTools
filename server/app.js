@@ -24,7 +24,8 @@ import {normalizeWpsAccess,withWpsParticipantName,wpsRole,wpsOwner} from './wps-
 import {createWpsProjectDirectory} from './wps-project-directory.js';
 import http from 'node:http';
 import {createDuckDns} from './duckdns.js';
-import {isolateDomain443} from './duckdns-https.js';
+import {workspaceHttpsOrigin} from '../public/core/workspace-origin.js';
+import {isolateDomainTls} from './duckdns-https.js';
 import {DomainError} from './duckdns-provider.js';
 import {listenOn,startLanAliases,startLanHttp,redirectToLan} from './lan-listeners.js';
 import https from 'node:https';
@@ -315,7 +316,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         async ensurePort(address){
           if(server.address().port===443||lanPorts?.https||duckPort?.listening)return;
           const alias=https.createServer(serverTls.options);
-          attach443(alias);
+          attachHttps(alias);
           await listenOn(alias,address,443);
           if(closing){alias.close();throw Error();}
           endpoints.push(alias);
@@ -381,9 +382,17 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }
     const needsPagePermissions=[...rooms.values()].some(({record:{wpsAccess:p}})=>p&&(p.pages?.length||
       p.members.some(m=>['manager','downloader'].includes(m.role))||p.groups?.some(g=>!['reader','editor'].includes(g.role))));
+    const domainState=duck?.status();
+    // While applying or recovering an unreadable configuration, SNI already
+    // reserves the old alias. Do not let an older local address be shared.
+    const reservedName=reservedLocalAlias();
+    const lanDomainTarget=domainState?.configured?
+      {domain:domainState.domain,address:domainState.address,fingerprint:domainState.fingerprint}:
+      reservedName?{domain:reservedName}:null;
     return json(response,200,{...(needsPagePermissions&&{needsPagePermissions:true}),version:VERSION,pid:process.pid,startedAt,at:Date.now(),rss:process.memoryUsage.rss(),
       clients,maxClients,maxRoomClients,connections:connections.size,queued,uploads,projects,listed,inbound,outbound,publicUrl:publicOrigin||null,lanPorts,lanHttp,
-      ...(isLocalMonitorAuthorized(request)&&{duckdns:duck?.status(),activity:activity.snapshot(wps),wps:wpsSummary(wpsEnv,wps,wpsEnterpriseContacts&&wpsDepartmentDirectory)}),
+      ...(lanDomainTarget&&{lanDomainTarget}),
+      ...(isLocalMonitorAuthorized(request)&&{duckdns:domainState,activity:activity.snapshot(wps),wps:wpsSummary(wpsEnv,wps,wpsEnterpriseContacts&&wpsDepartmentDirectory)}),
       listenHost:server.address().address,listenPort:server.address().port,mcpCaFingerprint:serverTls?.caFingerprint});
   }
   const enterpriseContactCursors = createBoundedCache({ maxEntries: 512, maxWeight: 512 });
@@ -430,7 +439,19 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   let pendingWpsDeliveryTick;
   const runningWpsSourceReads = new Map();
   let contactReminderTimer;
-  const wps=createWpsAuthentication({client:wpsOAuthClient,env:wpsEnv,onLogout:revokeWpsIdentity,
+  function reservedLocalAlias(){
+    if(!publicOrigin||!duck)return '';
+    const host=new URL(publicOrigin).hostname;
+    return duck.isCandidate(host)?host:'';
+  }
+  function workspaceOrigin(request){
+    const trusted=duck?.origin()||duck?.servingOrigin(request);
+    if(trusted)return trusted;
+    // The old LAN alias may name the same domain whose local certificate
+    // is deliberately excluded from TLS while DuckDNS is being verified.
+    return reservedLocalAlias()?'':publicOrigin;
+  }
+  const wps=createWpsAuthentication({client:wpsOAuthClient,env:wpsEnv,workspaceOrigin,isReservedDomain:duck?.isCandidate,onLogout:revokeWpsIdentity,
     onAuthResult:code=>activity?.log('WPS 授权','web',null,code),
     onCloudRelationsAuthorized:restoreWpsSourceWatches,cloudFilesEnabled:!!wpsCloudFiles,
     cloudRelationsEnabled:!!wpsCloudDbsheet&&!!wpsCloudRelationFiles,
@@ -746,7 +767,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }
     await Promise.allSettled(clean);
   }
-  const mcpLogin=createMcpLogin({rooms,getRoom,mcpScope:browserSessions.mcpScope,wps,wpsEnv,accessDirectory,bodyJSON,json,RequestError,rate,
+  const mcpLogin=createMcpLogin({rooms,getRoom,mcpScope:browserSessions.mcpScope,wps,accessDirectory,bodyJSON,json,RequestError,rate,
     verifyProjectPassword,sessionFor,issue:issueMcpSession,saveState:savePrivateState,disconnect:disconnectMcp,trustedProxy:aiProxyAllowed});
 
   async function resumeBrowserSession(id,request,response) {
@@ -2908,6 +2929,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     const url = new URL(request.url, 'http://localhost');
     if (await aiAPI(request, response, url, allowLargeBody)) return;
     let pathname = url.pathname;
+    // Only the anonymous, CORS-bound image copier may request external images.
+    if(pathname==='/local-image-worker.js')response.setHeader('Content-Security-Policy',"default-src 'none'; connect-src https: http:; object-src 'none'");
     if(pathname==='/material-parameter-worker.js')response.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'none'; object-src 'none'");
     if(pathname==='/gpu-compiler-worker.js') {
       // The packaged Slang Embind adapter generates JavaScript call wrappers in the worker.
@@ -3041,6 +3064,9 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       }
       if (pathname === '/api/v1/mcp/ca.crt' && request.method === 'GET' &&
           request.socket.encrypted && serverTls?.publicCertificate) {
+        // The public DuckDNS chain is unrelated to the LAN issuer. Let MCP
+        // validate it with the system trust store as with any external cert.
+        if(duck?.servingOrigin(request))throw new RequestError(404,'NOT_FOUND','当前域名使用公开证书。');
         // Only the canonical, public certificate of this running issuer.
         // No filename, project, account or credential is accepted here.
         response.writeHead(200, {
@@ -3115,10 +3141,13 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           if(record.discoverable===true)return true;
           return identity&&wps.current(request,false)?.identity===identity&&accessDirectory.scope(record.wpsAccess,identity).role;
         });
+        const {secureOrigin,problem}=wps.loginEntry(request);
+        const signIn=!identity&&restricted.length&&wps.available;
+        const publicUrl=workspaceHttpsOrigin(workspaceOrigin(request),'https://'+request.headers.host);
         return json(response,200,{workspaceId:storage.workspaceId,projects,demoOnServer:true,
-          ...(!identity&&restricted.length&&wps.available?{wpsSignIn:true}:{}),
-          ...(wps.secureOrigin(request)&&{secureOrigin:wps.secureOrigin(request)}),
-          ...((duck?.origin()||publicOrigin)&&(!serverTls||request.socket.encrypted)?{publicUrl:duck?.origin()||publicOrigin}:{})});
+          ...(signIn&&{wpsSignIn:true,...(problem&&!secureOrigin&&{wpsSignInError:problem})}),
+          ...(secureOrigin&&{secureOrigin}),
+          ...(publicUrl&&(!serverTls||request.socket.encrypted)&&{publicUrl})});
       }
       if (pathname === '/api/workspace/demo' && request.method === 'POST') {
         rate(`auth:${ip}`,30);
@@ -3482,18 +3511,16 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }).finally(() => { requests.delete(task); receivingLargeBodies.delete(request); });
     requests.add(task);
   }
-  function attach443(endpoint){
-    if(duck)isolateDomain443(endpoint,duck);
+  function attachHttps(endpoint){
+    if(duck)isolateDomainTls(endpoint,duck);
     attachEndpoint(endpoint);
   }
   function attachEndpoint(endpoint,allowed){
     endpoint.on(serverTls&&!allowed?'secureConnection':'connection',countConnection);
-    const redirect=allowed&&lanPorts?.https?redirectToLan(publicOrigin):null;
+    const redirect=allowed&&redirectToLan(lanPorts?.https?publicOrigin:null,duck?.origin,403,duck?.isCandidate);
     endpoint.on('request',allowed?(req,res)=>{
       if(allowed(req))return receiveRequest(req,res);
-      const authority=req.headers.host?.toLowerCase();
-      if(redirect&&req.socket.localPort===80&&[new URL(publicOrigin).host,new URL(publicOrigin).host+':80'].includes(authority))
-        return redirect(req,res);
+      if(req.socket.localPort===80)return redirect(req,res);
       res.writeHead(403,{Connection:'close','Content-Length':0});res.end();
     }:receiveRequest);
     endpoint.on('upgrade',allowed?(req,socket,head)=>{
@@ -3650,10 +3677,12 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   notificationTimer?.unref();
 
   try {
-    if(Number(port)===443&&serverTls)attach443(server);else attachEndpoint(server);
+    await duck?.prepare();
+    if(serverTls)attachHttps(server);else attachEndpoint(server);
     await listenOn(server,host,Number(port));
     if(standardPorts && publicOrigin && serverTls){
-      const aliases=await startLanAliases({server,host,origin:publicOrigin,tlsOptions:serverTls.options,attach:attach443,ipEntry:!!httpAddress});
+      const aliases=await startLanAliases({server,host,origin:publicOrigin,tlsOptions:serverTls.options,attach:attachHttps,
+        ipEntry:!!httpAddress,verifiedOrigin:duck?.origin,isReserved:duck?.isCandidate});
       endpoints.push(...aliases.servers);
       publicOrigin=aliases.publicUrl;lanPorts=aliases.report;
     }

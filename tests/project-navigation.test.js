@@ -26,6 +26,16 @@ test('editor navigation carries the explicit local or server project context',()
  assert.equal(projectURL(session,{route:'home'}),'/?project=P_2#/home');
 });
 
+test('page, resource and graph links keep the active domain and port when legacy publicUrl is an IP',()=>{
+ const origin='https://studio.example.org:8443';
+ for (const publicUrl of ['https://192.168.20.8:3210','https://[fd00::2]:3210','https://localhost:3210','http://studio.example.org']) {
+  const session={project:{id:'P_DEV'},isShared:true,workspace:{publicUrl}};
+  for (const options of [{pageId:'intro'},{resourceId:'sheet'},{graph:true,docId:'doc'}]) {
+   assert.equal(navigation.projectShareURL(session,options,origin).origin,origin);
+  }
+ }
+});
+
 test('graph dragging creates a reference to the same graph, in the selected position',()=>{
  const session={project:createDemoProject(),writable:true,workspace:{workspaceId:'ws1'}};
  const page=session.project.pages[0],doc=session.project.documents[0];

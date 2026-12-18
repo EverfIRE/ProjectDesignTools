@@ -9,7 +9,10 @@ import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {DEFAULT_LAN_DOMAIN,validateLanDomain,isLanIPv4} from '../server/lan-domain.js';
+import {tlsReason,verifyListener} from '../server/duckdns-tls.js';
+import {duckName} from '../server/duckdns-provider.js';
 import {diagnoseLan,deploymentKit,serviceAdapters} from './lan-access.mjs';
+import {buildDomainDiagnosticKit} from './export-lan-client.mjs';
 import {WpsAdminError,validateWpsSettings,validateDirectoryCheck,readWpsSettings,saveWpsSettings} from './wps-admin.mjs';
 
 import {APP_VERSION} from '../public/core/app-version.js';
@@ -128,10 +131,13 @@ async function serviceStatus(directory,diagnostic){
     serviceHash:digest(service),lanHash:lan?digest(lan):''};
   return {runtime,state:runtime?'running':state,settings,dataDir:current.DataDir,logs,...addresses};
 }
-export function validateSettings(input,adminPort) {
+export function validateSettings(input,adminPort,previous) {
   if(!input || typeof input.enabled!=='boolean'||!['127.0.0.1','0.0.0.0'].includes(input.host))throw Error('请选择有效的监听范围。');
   const {port,host,enabled,maxClients,projectClients,serviceHash,lanHash}=input;
   const domain=validateLanDomain(String(input.domain??''));
+  if(enabled&&domain.toLowerCase().endsWith('.duckdns.org')&&
+    !(previous?.enabled&&previous.domain?.toLowerCase().replace(/\.$/,'')===domain.toLowerCase()))
+    throw Error('DuckDNS 请在「局域网接入」配置可信 HTTPS，不能在本地证书中新增该域名。');
   if(!Number.isInteger(port)||port<1||port>65535||[adminPort,3211,3213].includes(port))throw Error('端口须在 1–65535 内，不能与管理页重复。');
   if(!Number.isInteger(maxClients)||maxClients>10000||!Number.isInteger(projectClients)||projectClients<1||maxClients<projectClients)throw Error('单工程连接上限须在 1 到全站上限之间，全站最多 10000。');
   if(!/^[a-f0-9]{64}$/.test(serviceHash)||!(lanHash===''||/^[a-f0-9]{64}$/.test(lanHash)))throw Error('设置版本无效，请刷新。');
@@ -194,9 +200,47 @@ export function installedUpdates(status,serviceControl){
   };
 }
 
+// Port 3213 lives in a separate Windows process. A running workspace and
+// a successful 443 handshake tell us nothing about its current TLS identity.
+// The destination is derived exclusively from local service state.
+export function createManagementHttpsCheck({verify=verifyListener,now=Date.now}={}){
+  let cached;
+  return async function check({runtime,adapters},port){
+    const state=runtime?.duckdns;
+    if(!state?.configured){cached=undefined;return;}
+    const {domain,address,fingerprint,expires}=state;
+    const result={domain,port,verified:false};
+    if(!isLanIPv4(address)||!adapters?.some(item=>item.address===address)){
+      cached=undefined;
+      return {...result,message:'尚未确认域名对应的本机网卡，请检查局域网接入。'};
+    }
+    let validName=false;
+    try{validName=duckName(domain)===domain;}catch{}
+    if(!validName||state.url!=='https://'+domain||!(expires>now())||!/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(fingerprint)){
+      cached=undefined;
+      return {...result,message:'尚未取得工作空间已核验的域名和证书指纹，请先核对工作空间版本与 443 检测结果。'};
+    }
+    const key=[domain,address,port,fingerprint,runtime.startedAt].join('|');
+    if(cached?.key===key&&cached.until>now())return cached.check;
+    const entry=cached={key,until:now()+8000};
+    entry.check=(async()=>{
+      try{
+        await verify({domain,address,fingerprint},port,undefined,2000);
+        entry.until=Math.min(now()+30000,expires);
+        return {...result,verified:true,url:state.url+':'+port+'/',message:'管理端口与工作空间的公开证书一致。'};
+      }catch(e){
+        const message=e.code==='ECONNREFUSED'?'未连接到远程管理端口。仅使用本机管理时无需开启远程管理。':
+          '管理端口未通过证书核验，'+tlsReason(e)+'。';
+        return {...result,message};
+      }
+    })();
+    return entry.check;
+  };
+}
+
 // Only the two authenticated transports below and in remote-admin.mjs may call this router.
 // It never accepts a path to forward, an arbitrary command, or a client-supplied monitor key.
-export function createConsoleApi({status=readStatus,apply=control,diagnose=diagnoseLan,createKit=deploymentKit,
+export function createConsoleApi({status=readStatus,apply=control,diagnose=diagnoseLan,createKit=deploymentKit,checkManagementHttps=createManagementHttpsCheck(),
     readWps=readWpsSettings,saveWps=saveWpsSettings,checkDirectory=diagnoseDirectory,projects=projectAccess,
     lock={busy:false},updater=installedUpdates(status,apply)}={}){
   const adminEvents=[];
@@ -206,16 +250,19 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
       ...(typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,63}$/.test(code)?{code}:{})});
     if(adminEvents.length>48)adminEvents.pop();
   }
-  async function snapshot(extra,completed=false){
+  async function snapshot(extra,managementPort,completed=false){
     const current=await status();
-    const maintenance=await updater.info(current).catch(()=>({unavailable:'无法读取更新记录，请检查服务器安装目录与权限。'}));
-    return {...current,logs:current.logs?.map(redactLog),adminEvents,busy:completed?false:lock.busy,
-      maintenance:{...maintenance,forceUpdate:true,controllerVersion:APP_VERSION,duckdns:true},...extra?.(current,maintenance)};
+    const [maintenance,managementHttps]=await Promise.all([
+      updater.info(current).catch(()=>({unavailable:'无法读取更新记录，请检查服务器安装目录与权限。'})),
+      checkManagementHttps(current,managementPort)
+    ]);
+    return {...current,managementHttps,logs:current.logs?.map(redactLog),adminEvents,busy:completed?false:lock.busy,
+      maintenance:{...maintenance,forceUpdate:true,controllerVersion:APP_VERSION,duckdns:true,domainDiagnostics:true},...extra?.(current,maintenance,managementHttps)};
   }
   return async function handle(req,res,{origin,port,extra,valid=()=>true,audit=async()=>{},remote=false}){
     let operation,projectId;
     try{
-      if(req.method==='GET'&&req.url==='/status')return json(res,200,await snapshot(extra));
+      if(req.method==='GET'&&req.url==='/status')return json(res,200,await snapshot(extra,remote?port:3213));
       if(req.method==='GET'&&req.url==='/lan')return json(res,200,await diagnose(await status()));
       if(req.method==='GET'&&/^\/(?:server-projects|recycle)(?:\?offset=\d{1,9}&q=[a-zA-Z0-9%+*_.~-]{0,1300})?$/.test(req.url)){
         operation=req.url.startsWith('/server-projects')?'读取服务器工程':'读取服务器回收站';
@@ -233,7 +280,7 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
       }
       const writeProject=scope&&!scope[1]&&req.url!=='/wps-projects';
       const upload=req.url==='/update',rollback=req.url==='/rollback';
-      if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!['/duckdns','/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
+      if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!['/duckdns','/control','/lan-kit','/domain-diagnostics','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
       if(req.headers.origin!==origin||req.headers['content-type']!==(upload?'application/octet-stream':'application/json'))return json(res,403,{error:'请求来源不匹配。'});
       if(lock.busy)return json(res,409,{error:'已有服务操作正在进行。'});
       const mode=req.headers['x-luojian-update-mode'];
@@ -262,7 +309,7 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
           const result=upload?await updater.install(data,{force}):await updater.rollback();
           return json(res,200,{result});
         }
-        const current=['/control','/wps','/lan-kit'].includes(req.url)?await status():null;
+        const current=['/control','/wps','/lan-kit','/domain-diagnostics'].includes(req.url)?await status():null;
         if(['/control','/wps'].includes(req.url)){
           if((await updater.info(current)).interrupted)return json(res,409,{error:'请先在版本更新中恢复未完成的更新。'});
           if(remote&&req.url==='/control'&&['Stop','Restart'].includes(action)&&
@@ -317,6 +364,15 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
           return json(res,200,result);
         }
         if(current.state==='missing')throw Error('请先在程序目录运行 start.bat 安装服务。');
+        if(req.url==='/domain-diagnostics'){
+          const target=current.runtime?.duckdns;
+          if(Object.keys(data).length!==2||!target?.configured||target.domain!==data.domain||target.address!==address)
+            return json(res,409,{error:'域名或网卡已改变，请刷新后再下载。'});
+          const bytes=await buildDomainDiagnosticKit({domain:target.domain,address:target.address,fingerprint:target.fingerprint});
+          if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
+          res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="Luojian-Domain-Check.zip"'});
+          return res.end(bytes);
+        }
         if(req.url==='/lan-kit'){
           const kit=await createKit(current,address,url);
           if(kit.fingerprint!==fingerprint)throw Error('服务器根证书发生变化，请重新检测。');
@@ -324,13 +380,13 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
           res.end(kit.bytes);return;
         }
         if(action==='configure'){
-          const parsed=validateSettings(settings,port);
+          const parsed=validateSettings(settings,port,current.settings);
           if(parsed.httpAddress&&!current.adapters?.some(o=>o.address===parsed.httpAddress))throw Error('所选网卡已改变，请重新读取。');
           if(parsed.lanHash!==current.settings.lanHash||parsed.serviceHash!==current.settings.serviceHash)throw Error('其他管理员已修改设置，请重新读取。');
           await checkDestination(current.settings.dataDir,parsed.dataDir);
           await apply(action,parsed);
         }else await apply(action);
-        return json(res,200,await snapshot(extra,true));
+        return json(res,200,await snapshot(extra,remote?port:3213,true));
       }finally{lock.busy=false;}
     } catch(error){
       if(req.url==='/duckdns'||req.url.startsWith('/wps')||req.url.startsWith('/mcp-grants')){
@@ -360,7 +416,7 @@ export async function createAdmin({port=3211,key,...options}={}) {
        req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'仅限服务器本机。'});
     try{
       if(await serveConsoleAsset(req,res))return;
-      if (req.method==='GET'&&req.url==='/identity')return json(res,200,{fingerprint:digest(key),protocol:6});
+      if (req.method==='GET'&&req.url==='/identity')return json(res,200,{fingerprint:digest(key),protocol:9});
       const token=Buffer.from(req.headers.authorization||''), expected=Buffer.from('Bearer '+key);
       if(token.length!==expected.length||!timingSafeEqual(token,expected))return json(res,401,{error:'请使用本机管理密钥登录。'});
       await handle(req,res,{origin:'http://'+host,port:server.address().port});

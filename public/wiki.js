@@ -56,7 +56,7 @@ import {renderPageIcon,renderPageIconInput,bindPageIconInput,readPageIconInput} 
 import {renderArticle,renderArticleEditorPanel,valueFor,isEditorCanvasBlankTarget,isInlineTextBlock,renderInlineBlockEditor} from './wiki-editor.js';
 import {mountInlineText,renderTextTools,previewRange,previewCaret} from './wiki-inline-text.js';
 import {refreshArticlePreview,mountEditorPanel,setEditorPanelExpanded,getEditorPanelExpanded} from './wiki-editor-preview.js';
-import {modelFileMime,isModelMime} from './core/project-asset-types.js';
+import {modelFileMime,isModelMime,projectAssetMime} from './core/project-asset-types.js';
 import {BLOCK_TYPES,typeInfo,renderBlock,hydrateMermaids,mountInteractiveBlocks} from './wiki-content.js';
 import {editInlineCaption} from './wiki-inline-caption.js';
 import {openDiagramPreview,closeDiagramPreview} from './wiki-preview.js';
@@ -118,11 +118,16 @@ function smartRelationResourceResolver(){const read=spreadsheetResourceResolver(
 function smartPersonInfoOptions(){
  const origin=captureResourceSession(session),route=state.route,pageId=route==='page'?state.pageId:'',home=route==='home';
  const confirmedProject=()=>matchesResourceSession(session,origin)&&session.authoritative?.id===origin.projectId?session.authoritative:null;
- const assertContext=()=>state.route===route&&(home||state.pageId===pageId)&&!!confirmedProject();
+ const resourceId=state.resourceId;
+ const assertContext=()=>state.route===route&&(route==='resource'?state.resourceId===resourceId:home||state.pageId===pageId)&&!!confirmedProject();
  const assertAttachmentContext=()=>{
   if(!assertContext()||session.blocked||!session.ready)throw new Error('当前页面或工程会话已改变。');
  };
- const attachments=home||pageId?createSmartAttachmentSource(session,origin,assertAttachmentContext,assertAttachmentContext):{};
+ const resource=route==='resource'?currentResource()?.record:null;
+ const pdfResource=resource?.kind==='pdf';
+ const attachments=home||pageId||pdfResource?createSmartAttachmentSource(session,origin,assertAttachmentContext,assertAttachmentContext,{
+  canDownload:()=>canExport(pageId||resource?.pageId),
+ }):{};
  const readSavedBlockSource=blockId=>{
   const confirmed=confirmedProject();
   const module=home?confirmed?.home?.modules?.find(module=>module.type==='content'&&module.block?.id===blockId):undefined;
@@ -136,8 +141,8 @@ function smartPersonInfoOptions(){
  };
  let reader;
  return {
-  ...(home||pageId?{wpsRelationContext:{session,origin,assertContext},
-   workbookPreview:attachments.workbookPreview,documentPreview:attachments.documentPreview}:{}),
+  documentPreview:attachments.documentPreview,
+  ...(home||pageId?{wpsRelationContext:{session,origin,assertContext},workbookPreview:attachments.workbookPreview}:{}),
   initialSelection:initialSmartResource?.hash===location.hash?initialSmartResource:undefined,
   readSavedBlockSource,
   personInfoReader:()=>{
@@ -817,7 +822,9 @@ function renderStatus(status=session.status,count=session.pending.length){
  const label=status==='deleted'?labels.deleted:typedPageController?.isImporting?.()?'白板正在导入媒体':typedPageController?.isBusy()?`${typedLabel||'页面'}正在保存或等待确认`:typedPageController?.isDirty()?`${typedLabel||'页面'}有未保存修改`:homeUploads?.hasPendingUploads()?'首页媒体正在上传':homeDirty?'首页有未保存修改':dirty?`${dirty} 项本机草稿${Object.values(state.drafts).some(d=>d.conflict)?'待处理':'正在保存'}`:labels[status]||status;
  const recoverable=Object.values(state.drafts).some(d=>d.conflict)||currentProjectId&&
   (fieldDrafts.hasOther(currentProjectId,draftWriter)||homeDrafts.hasOther(currentProjectId,draftWriter));
- const markup=`<span class="save-label" data-status="${esc(status)}"><i></i>${esc(label)}${status==='expired'?'<button class="text-link" data-action="join-project">重新加入项目</button>':''}${status==='deleted'||status==='local-unsaved'?'<button class="text-link" data-action="download-project">导出恢复副本</button>':''}${session.hasLocalRecoveries?.()?'<button class="text-link" data-action="local-project-recoveries">查看工程草稿</button>':''}${recoverable?'<button class="text-link" data-action="draft-recovery">查看草稿</button>':''}</span><span>${session.isShared?`${session.role==='reader'?'阅读者':'编辑者'} · ${session.peers.length} 人在线`:({'saving':'本地工程 · 正在同步文件夹','saved':'本地工程 · 文件夹已同步','unsaved':'本地工程 · 文件夹未同步'}[session.localFolderStatus]||'本地工程 · 浏览器保存')} <span>·</span> 络简 ${APP_VERSION}</span>`;
+ const pendingImages=session.pendingFolderImages;
+ const imageAction=pendingImages&&status==='local'?`<button class="text-link" data-action="save-linked-images" title="从原链接读取并保存到文件夹。来源需允许跨域读取和下载。">${pendingImages} 张图片未存入文件夹 · 重试</button>`:'';
+ const markup=`<span class="save-label" data-status="${esc(status)}"><i></i>${esc(label)}${imageAction}${status==='expired'?'<button class="text-link" data-action="join-project">重新加入项目</button>':''}${status==='deleted'||status==='local-unsaved'?'<button class="text-link" data-action="download-project">导出恢复副本</button>':''}${session.hasLocalRecoveries?.()?'<button class="text-link" data-action="local-project-recoveries">查看工程草稿</button>':''}${recoverable?'<button class="text-link" data-action="draft-recovery">查看草稿</button>':''}</span><span>${session.isShared?`${session.role==='reader'?'阅读者':'编辑者'} · ${session.peers.length} 人在线`:({'saving':'本地工程 · 正在同步文件夹','saved':pendingImages?'本地工程 · 正文已保存':'本地工程 · 文件夹已同步','unsaved':'本地工程 · 文件夹未同步'}[session.localFolderStatus]||'本地工程 · 浏览器保存')} <span>·</span> 络简 ${APP_VERSION}</span>`;
  if(target.renderedStatus!==markup){target.innerHTML=markup;target.renderedStatus=markup;}
 }
 function renderHome(){
@@ -894,11 +901,11 @@ function resolveHomeConflict(){
  $('#export-home-draft').onclick=()=>downloadFile(`${fileName(project().name)}_首页草稿.json`,JSON.stringify({format:'linkweave-home-draft',projectId:project().id,home:state.homeDraft.value},null,2),'application/json');
  $('#reload-home').onclick=()=>{clearHomeUploads();state.homeDraft=beginHomeDraft(project().id,project().home||createDefaultHome());state.homeError='';persistHomeDraft();closeModal();render({force:true});};
 }
-async function uploadHomeMedia(file){
+async function uploadHomeMedia(file,mime){
  if(!editable())throw new Error('需要编辑权限。');
  if(!file||file.size>100*1024*1024)throw new Error('文件不能超过 100 MiB。');
  const types={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',mp4:'video/mp4',webm:'video/webm',ogg:'video/ogg'};
- const type=modelFileMime(file)||types[file.name.split('.').pop()?.toLowerCase()];if(!type)throw new Error('不支持此文件格式。');
+ const type=mime==='application/pdf'?mime:modelFileMime(file)||types[file.name.split('.').pop()?.toLowerCase()];if(!type)throw new Error('不支持此文件格式。');
  if(!session.isShared){const id=session.activeLocalProjectId,blob=file.slice(0,file.size,type),asset=await session.putLocalAsset({blob,name:file.name,mime:type});registerLocalMedia(id,{...asset,blob});return asset;}
  const pid=project().id,token=session.room.token;
  const response=await fetch(`/api/projects/${encodeURIComponent(pid)}/assets?name=${encodeURIComponent(file.name)}`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':type},body:file,signal:AbortSignal.timeout(300000)});
@@ -1075,7 +1082,7 @@ function editPageComponent(id,point){
  if(block.type==='diagram'&&block.docId){selectBlock(id);return openPageGraph(block.docId);}
  if(isInlineTextBlock(block,project()))return beginInlineBlockEdit(id,point);
  selectBlock(id);
- if(['image','video','model'].includes(block.type))return mediaModal(page.id,id);
+ if(['image','video','pdf','model'].includes(block.type))return mediaModal(page.id,id);
  if(!block.unconfigured&&['spreadsheet','smartTable','plot','webgl'].includes(block.type))return openRichBlockEditor(id);
  const detail=document.querySelector('[data-component-detail]');
  (detail?.querySelector('[data-block-source] select,[data-block-prop="pageId"]')||detail?.querySelector('.width-option'))?.focus();
@@ -1563,7 +1570,7 @@ function insertPageBlock(type,afterId=null,videoUrl=''){
  state.selectedBlockId=block.id;closeModal();render({force:true});sendPresence();
  $(`[data-block="${block.id}"]`)?.scrollIntoView({block:'nearest'});
  if(videoUrl)return true;
- if(['image','video','model'].includes(type))mediaModal(page.id,block.id);
+ if(['image','video','pdf','model'].includes(type))mediaModal(page.id,block.id);
  else if(RESOURCE_BLOCK_TYPES.includes(type))setEditorPanelExpanded($('#main-content'),true);
  else beginInlineBlockEdit(block.id,null,'select');
  return true;
@@ -2143,20 +2150,20 @@ document.addEventListener('click',event=>{
 },true);
 function mediaModal(pageId,blockId){
  const page=project().pages.find(p=>p.id===pageId),block=page?.blocks.find(b=>b.id===blockId);if(!block||!editable())return;
- const isModel=block.type==='model';
+ const isModel=block.type==='model',isPdf=block.type==='pdf';
  activeMediaTarget={projectId:project().id,pageId,blockId,type:block.type,url:block.url,assetId:block.assetId,token:session.room?.token};
- modal(isModel?'添加三维模型':block.type==='video'?'添加视频':'添加图片或 GIF','',`<div class="upload-zone">${icon(isModel?'cube':block.type==='video'?'video':'image',30)}<strong>拖入文件，或从电脑选择</strong><p>${isModel?'FBX / OBJ / Maya（.ma、.mb）':block.type==='video'?'MP4 / WebM / Ogg':'PNG / JPEG / WebP / GIF'} · 每个文件最多 100 MiB<br>${session.isShared?'保存至服务器工程':'保存至当前本地工程'}</p><button class="button primary" id="choose-media-file">${icon('upload',14)} 选择文件</button><div id="upload-progress" class="form-error" role="status"></div></div>${isModel?'':`<details${block.type==='video'?' open':''}><summary>${block.type==='video'?'使用视频链接':'使用图片地址'}</summary><label class="field"><span>HTTP(S) 图片或视频链接</span><input id="media-url" value="${esc(block.url)}" placeholder="https://…"><small>${block.type==='video'?'支持视频文件直链、哔哩哔哩、YouTube 和 Vimeo。':'请输入图片文件的直接地址。'}</small></label><button class="button quiet small" id="use-media-url">使用这个地址</button></details>`}${'<div class="section-heading" style="margin-top:23px"><h2>项目媒体库</h2><span class="badge-soft">可重复使用</span></div><div class="asset-grid" id="asset-grid"><div class="outline-empty">正在读取媒体…</div></div>'}`,{wide:true});
- $('#choose-media-file').onclick=()=>{$('#media-file').accept=isModel?'.obj,.fbx,.ma,.mb':block.type==='video'?'.mp4,.webm,.ogg,video/mp4,video/webm,video/ogg':'.png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp';$('#media-file').click();};
- if(!isModel)$('#use-media-url').onclick=()=>{const value=$('#media-url').value.trim(),url=safeUrl(value,{image:true});if(!url){toast('请输入有效的 HTTP(S) 媒体文件地址。','error');return;}applyMedia({url,id:''},activeMediaTarget);};
+ modal(isPdf?'添加 PDF 文档':isModel?'添加三维模型':block.type==='video'?'添加视频':'添加图片或 GIF','',`<div class="upload-zone">${icon(isPdf?'pdf':isModel?'cube':block.type==='video'?'video':'image',30)}<strong>拖入文件，或从电脑选择</strong><p>${isPdf?'PDF':isModel?'FBX / OBJ / Maya（.ma、.mb）':block.type==='video'?'MP4 / WebM / Ogg':'PNG / JPEG / WebP / GIF'} · 每个文件最多 100 MiB<br>${session.isShared?'保存至服务器工程':'保存至当前本地工程'}</p><button class="button primary" id="choose-media-file">${icon('upload',14)} 选择文件</button><div id="upload-progress" class="form-error" role="status"></div></div>${isModel||isPdf?'':`<details${block.type==='video'?' open':''}><summary>${block.type==='video'?'使用视频链接':'使用图片地址'}</summary><label class="field"><span>HTTP(S) 图片或视频链接</span><input id="media-url" value="${esc(block.url)}" placeholder="https://…"><small>${block.type==='video'?'支持视频文件直链、哔哩哔哩、YouTube 和 Vimeo。':'请输入图片文件的直接地址。'}</small></label><button class="button quiet small" id="use-media-url">使用这个地址</button></details>`}${'<div class="section-heading" style="margin-top:23px"><h2>项目媒体库</h2><span class="badge-soft">可重复使用</span></div><div class="asset-grid" id="asset-grid"><div class="outline-empty">正在读取媒体…</div></div>'}`,{wide:true});
+ $('#choose-media-file').onclick=()=>{$('#media-file').accept=isPdf?'.pdf,application/pdf':isModel?'.obj,.fbx,.ma,.mb':block.type==='video'?'.mp4,.webm,.ogg,video/mp4,video/webm,video/ogg':'.png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp';$('#media-file').click();};
+ if(!isModel&&!isPdf)$('#use-media-url').onclick=()=>{const value=$('#media-url').value.trim(),url=safeUrl(value,{image:true});if(!url){toast('请输入有效的 HTTP(S) 媒体文件地址。','error');return;}applyMedia({url,id:''},activeMediaTarget);};
  const zone=document.querySelector('.upload-zone');zone.ondragover=e=>{e.preventDefault();};zone.ondrop=e=>{e.preventDefault();if(e.dataTransfer.files[0])uploadMedia(e.dataTransfer.files[0]);};
  loadAssets(block.type,activeMediaTarget);
 }
-async function loadAssets(type,target){try{let body;if(!session.isShared){body={assets:await session.localRepository.listAssetMetadata(session.activeLocalProjectId)};}else{const res=await fetch(`/api/projects/${encodeURIComponent(target.projectId)}/assets`,{headers:{Authorization:`Bearer ${session.room.token}`}});body=await res.json();if(!res.ok)throw new Error(body.message||body.error||'媒体库读取失败');}const grid=$('#asset-grid');if(!grid||activeMediaTarget!==target)return;const assets=body.assets.filter(a=>type==='model'?isModelMime(a.mime):type==='video'?a.mime.startsWith('video/')||a.mime==='application/ogg':a.mime.startsWith('image/'));grid.innerHTML=assets.map(a=>`<button class="asset-card" data-asset-id="${esc(a.id)}">${a.mime.startsWith('image/')?`<img src="${esc(renderedMediaURL(a.url))}" alt="${esc(a.name)}" loading="lazy">`:`<span class="asset-thumb">${icon(type==='model'?'cube':'video',25)}</span>`}<strong>${esc(a.name)}</strong><small>${(a.size/1024/1024).toFixed(2)} MiB</small></button>`).join('')||'<p class="outline-empty">这里还没有对应类型的媒体。上传第一份文件，它会显示在这里。</p>';for(const el of grid.querySelectorAll('[data-asset-id]'))el.onclick=()=>applyMedia(assets.find(a=>a.id===el.dataset.assetId),target);}catch(error){const grid=$('#asset-grid');if(grid)grid.textContent=error.message;}}
+async function loadAssets(type,target){try{let body;if(!session.isShared){body={assets:await session.localRepository.listAssetMetadata(session.activeLocalProjectId)};}else{const res=await fetch(`/api/projects/${encodeURIComponent(target.projectId)}/assets`,{headers:{Authorization:`Bearer ${session.room.token}`}});body=await res.json();if(!res.ok)throw new Error(body.message||body.error||'媒体库读取失败');}const grid=$('#asset-grid');if(!grid||activeMediaTarget!==target)return;const assets=body.assets.filter(a=>type==='pdf'?a.mime==='application/pdf':type==='model'?isModelMime(a.mime):type==='video'?a.mime.startsWith('video/')||a.mime==='application/ogg':a.mime.startsWith('image/'));grid.innerHTML=assets.map(a=>`<button class="asset-card" data-asset-id="${esc(a.id)}">${a.mime.startsWith('image/')?`<img src="${esc(renderedMediaURL(a.url))}" alt="${esc(a.name)}" loading="lazy">`:`<span class="asset-thumb">${icon(type==='pdf'?'pdf':type==='model'?'cube':'video',25)}</span>`}<strong>${esc(a.name)}</strong><small>${(a.size/1024/1024).toFixed(2)} MiB</small></button>`).join('')||'<p class="outline-empty">这里还没有对应类型的媒体。上传第一份文件，它会显示在这里。</p>';for(const el of grid.querySelectorAll('[data-asset-id]'))el.onclick=()=>applyMedia(assets.find(a=>a.id===el.dataset.assetId),target);}catch(error){const grid=$('#asset-grid');if(grid)grid.textContent=error.message;}}
 async function uploadMedia(file){
  if(!file||!activeMediaTarget)return;if(!editable()){toast('需要工程编辑权限。','error');return;}if(file.size>100*1024*1024){toast('文件不能超过 100 MiB。','error');return;}
  const target=activeMediaTarget,token=session.room?.token,block=project().pages.find(p=>p.id===target.pageId)?.blocks.find(b=>b.id===target.blockId);if(!block)return;
- const mime=block.type==='model'?modelFileMime(file):file.type||({png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',mp4:'video/mp4',webm:'video/webm',ogg:'video/ogg'}[file.name.split('.').at(-1).toLowerCase()]);
- if(!mime||!mime.startsWith(block.type+'/')){toast('请选择与当前内容块相符的文件。','error');return;}
+ const mime=block.type==='pdf'?projectAssetMime(file.name,file.type):block.type==='model'?modelFileMime(file):file.type||({png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',mp4:'video/mp4',webm:'video/webm',ogg:'video/ogg'}[file.name.split('.').at(-1).toLowerCase()]);
+ if(block.type==='pdf'?mime!=='application/pdf':!mime||!mime.startsWith(block.type+'/')){toast('请选择与当前内容块相符的文件。','error');return;}
  pendingPageUploads++;const progress=$('#upload-progress'),button=$('#choose-media-file');if(button)button.disabled=true;if(progress)progress.innerHTML=`<span class="spin"></span> 正在上传 ${(file.size/1024/1024).toFixed(2)} MiB…`;
  try{if(!session.isShared){const id=session.activeLocalProjectId,blob=file.slice(0,file.size,mime),asset=await session.putLocalAsset({blob,name:file.name,mime});if(project()?.id===target.projectId){registerLocalMedia(id,{...asset,blob});applyMedia(asset,target);}return;}const res=await fetch(`/api/projects/${encodeURIComponent(target.projectId)}/assets?name=${encodeURIComponent(file.name)}`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':mime},body:file,signal:AbortSignal.timeout(300000)});const body=await res.json();if(!res.ok)throw new Error(body.message||body.error||'上传失败');if(project().id!==target.projectId){toast('媒体已上传到原项目的媒体库。');return;}if(applyMedia(body.asset,target))toast('媒体已上传至项目媒体库。');}catch(error){if(progress?.isConnected)progress.textContent=error.message;else toast(error.message,'error');if(button?.isConnected)button.disabled=false;}finally{pendingPageUploads--;}
 }
@@ -2166,7 +2173,7 @@ function applyMedia(asset,target){
  if(!block||block.type!==target.type||block.url!==target.url||block.assetId!==target.assetId){
   toast('原内容块已被移除或更换，上传文件仍保留在媒体库。');closeModal();return;
  }
- const patch={url:asset.url,assetId:asset.id||'',alt:(block.type==='model'?'':block.alt)||asset.name||''};
+ const patch={url:asset.url,assetId:asset.id||'',alt:(block.type==='model'||block.type==='pdf'?'':block.alt)||asset.name||''};
  if(commit([{kind:'block:update',pageId:target.pageId,id:target.blockId,patch,expected:{url:block.url,assetId:block.assetId}}])){
   closeModal();render({force:true});return true;
  }
@@ -2220,7 +2227,7 @@ function confirmWorkbookImport(resource,origin,warnings=[],fileName=resource.nam
   if(pageId){state.mode=target==='current'?'edit':'read';navigatePage(pageId);}else navigateResource('resource:'+resource.id);
  }catch(error){if(isCurrent()){importError.textContent=error.message;trigger.disabled=false;}}};
 }
-function confirmStandaloneImport(resource,origin,warnings=[],missingAssetIds=[]){
+function confirmStandaloneImport(resource,origin,warnings=[],missingAssetIds=[],imageSources){
  if(resource.type==='spreadsheet')return confirmWorkbookImport(resource,origin,warnings);
  const label={smartTable:'智能表格',spreadsheet:'电子表格',plot:'函数绘图',webgl:'渲染预览',extension:'扩展资料',visualBoard:'视觉白板'}[resource.type];
  const notices=warnings.length?`<ul class="hint-note">${warnings.map(warning=>`<li>${esc(warning)}</li>`).join('')}</ul>`:'';
@@ -2228,7 +2235,7 @@ function confirmStandaloneImport(resource,origin,warnings=[],missingAssetIds=[])
  const button=$('#confirm-resource-import'),importError=$('#resource-import-error');button.onclick=async()=>{if(button.disabled)return;const isCurrent=captureResourceModal(button,session,()=>location.hash);button.disabled=true;try{
   if(!matchesResourceSession(session,origin)||!editable())throw new Error('工程或权限已改变，请重新导入。');
   const result=await commitAutomation({session,ops:[{kind:'resource:add',resource}],commit:(ops,context)=>
-   commit(ops,missingAssetIds.length?{...context,importedMissingAssetIds:missingAssetIds}:context)});
+   commit(ops,missingAssetIds.length?{...context,importedMissingAssetIds:missingAssetIds,importedImageSources:imageSources}:context)});
   if(!isCurrent()||!matchesResourceSession(session,origin))return;closeModal();
   if(result.status!=='saved'){toast('资料已提交，正在等待保存确认，请勿重复导入。');return;}
   navigateResource('resource:'+resource.id);
@@ -2283,10 +2290,10 @@ async function importFile(file){if(!file)return;
      }}:session.localRepository;
      await checkBoardImport(resource,repository,origin.shared?origin.projectId:origin.localId);
     }
-    const prepared=origin.shared?{resource}:await prepareLocalSmartTableImport(resource,session.localRepository,origin.localId);
+    const prepared=origin.shared?{resource}:await prepareLocalSmartTableImport(resource,session.localRepository,origin.localId,{directory:session.isDirectoryProject});
     if(!canOpen())return;
     if(prepared.warning)warnings.push(prepared.warning);
-    confirmStandaloneImport(prepared.resource,origin,warnings,prepared.missingAssetIds);
+    confirmStandaloneImport(prepared.resource,origin,warnings,prepared.missingAssetIds,prepared.imageSources);
     return;
    }
   }
@@ -2506,6 +2513,14 @@ const actions={'import-markdown':chooseMarkdown,'import-board-markdown':openPage
 
 
 actions['local-project-recoveries']=()=>projectManager.localRecoveries();
+actions['save-linked-images']=async()=>{
+ if(homeDraftDirty(state.homeDraft)||Object.keys(state.drafts).length||typedPageController?.isDirty()||typedPageController?.isBusy()){
+  toast('请先保存当前修改，再收集图片。','warning');return;
+ }
+ const id=session.activeLocalProjectId;
+ try{await session.retryFolderImages();}
+ catch(error){if(!session.isShared&&id===session.activeLocalProjectId)toast(error.message,'error');}
+};
 actions['new-extension']=()=>newResourceModal('extension');
 actions['new-visualBoard']=()=>newResourceModal('visualBoard');
 

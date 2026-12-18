@@ -3,6 +3,7 @@ import { flowBinding, flowDirection, flowLayout, flowLinkOperations, newFlowFiel
 import { formatSmartValue } from './core/smart-document-query.js';
 import { withResourcePayload } from './core/resource-references.js';
 import { cubicPath } from './edge-geometry.js';
+import { icon } from './icons.js';
 import { captureResourceSession, matchesResourceSession } from './resource-actions.js';
 
 const width = 216, height = 114, stepX = 312, stepY = 158, margin = 40;
@@ -24,10 +25,10 @@ function route(a, b) {
     const y = 15;
     d = `M${start.x} ${start.y} q18 0 18 -18 V${y + 14} q0 -14 14 -14 H${end.x - 32} q14 0 14 14 V${end.y - 18} q0 18 18 18`;
   }
-  return `<path d="${d}"/><path class="sd-flow-hit" d="${d}"/><path d="M${end.x - 6} ${end.y - 5} l7 5 -7 5"/>`;
+  return `<path d="${d}"/><path class="sd-flow-current" d="${d}"/><path class="sd-flow-hit" d="${d}"/><path d="M${end.x - 6} ${end.y - 5} l7 5 -7 5"/>`;
 }
 
-export function renderTaskFlow(projection, { editable, options }) {
+export function renderTaskFlow(projection, { editable, options }, choiceTags) {
   const { records, fields, table } = projection;
   const layout = flowLayout(projection);
   const { field, direction, edges, cycle, positions } = layout;
@@ -48,23 +49,31 @@ export function renderTaskFlow(projection, { editable, options }) {
   const cards = records.map(record => {
     const { id, values } = record, { x, y } = origin(positions.get(id)), count = embeds.get(id) ?? 0;
     const label = status && status !== title && formatSmartValue(status, values[status.id]);
-    const sub = detail && detail !== title && formatSmartValue(detail, values[detail.id]);
+    const sub = detail && detail !== title && detail !== status && formatSmartValue(detail, values[detail.id]);
+    const tag = !label ? '' : status.type === 'select' && choiceTags ? choiceTags(status, values[status.id])
+      : `<span class="sd-tag sd-option-0" title="${esc(label)}">${esc(label)}</span>`;
     return `<article class="sd-flow-card${cycle.has(id) ? ' is-cycle' : ''}" style="left:${x}px;top:${y}px;width:${width}px;height:${height}px" data-task="${id}">
       ${editable ? button('data-flow-in', '●', '设为后续任务') : ''}
       ${button(`data-action="record-detail" data-record-id="${id}"`, names.get(id))}
-      <div>${label ? `<span>${esc(label)}</span>` : ''}${sub ? `<small>${esc(sub)}</small>` : ''}</div>
+      <div>${tag}${sub ? `<small title="${esc(detail.title + ' · ' + sub)}">${esc(sub)}</small>` : ''}</div>
       ${count || editable ? button('data-flow-components', count ? '组件 · ' + count : '＋ 嵌入组件') : ''}
       ${editable ? button('data-flow-out', '＋', '拖至后续任务，或点击后选择任务') : ''}
     </article>`;
   }).join('');
-  return `<div class="sd-flow">
-    <div class="sd-flow-tools">${tools}<span>${records.length} 项任务 · ${edges.length} 条依赖</span>
-      <div>${button('data-scale="-1"', '−', '缩小')}${button('data-scale="0"', '100%', '恢复缩放')}${button('data-scale="1"', '＋', '放大')}${button('data-scale="fit"', '适应', '适应画布')}</div>
+  return `<div class="sd-flow" data-component-interactive>
+    <div class="sd-flow-tools">
+      <div class="sd-flow-fields">${tools}</div><span>${records.length} 项任务 · ${edges.length} 条依赖</span>
+      <div class="sd-flow-controls" role="group" aria-label="画布控制">
+        ${edges.length ? `<button type="button" data-flow-motion aria-label="连线流动" aria-pressed="false">${icon('edge', 16)}流动</button>` : ''}
+        ${button('data-scale="-1"', '−', '缩小')}${button('data-scale="0"', '100%', '恢复缩放')}${button('data-scale="1"', '＋', '放大')}
+        <button type="button" data-scale="fit" aria-label="适应画布" title="适应画布并居中">${icon('fit', 16)}适应</button>
+      </div>
     </div>
-    <div class="sd-flow-scroll"><div class="sd-flow-plane" style="width:${Math.max(1, layout.columns) * stepX - stepX + width + margin * 2}px;height:${Math.max(1, layout.rows) * stepY - stepY + height + margin * 2}px">
+    <div class="sd-flow-scroll" tabindex="0" role="region" aria-label="任务流程图画布" aria-description="拖动空白处或用方向键平移，按住 Shift 滚动可左右移动">
+      <div class="sd-flow-space"><div class="sd-flow-plane" style="width:${Math.max(1, layout.columns) * stepX - stepX + width + margin * 2}px;height:${Math.max(1, layout.rows) * stepY - stepY + height + margin * 2}px">
       <svg width="100%" height="100%">${links}<path class="sd-flow-ghost"/></svg>${cards}
       ${!records.length ? '<p>暂无可显示的任务</p>' : ''}
-    </div></div>
+    </div></div></div>
     <div class="sd-flow-message" role="status"><span></span>${editable ? button('data-unlink hidden', '解除依赖') + button('data-cancel-link hidden', '取消') : ''}</div>
   </div>`;
 }
@@ -173,11 +182,116 @@ function showComponents(root, session, recordId, options, edit, onClose) {
   return close;
 }
 
+// Keep native scrolling (including touch, keyboard and trackpad inertia). The
+// extra space lets even a single task move to either side of the viewport.
+function bindViewport(root, viewport, signal) {
+  const scroll = root.querySelector('.sd-flow-scroll'), space = scroll.querySelector('.sd-flow-space');
+  const plane = space.querySelector('.sd-flow-plane'), meter = root.querySelector('[data-scale="0"]');
+  const motion = root.querySelector('[data-flow-motion]');
+  let scale = viewport.scale ?? 1, insetX = 0, insetY = 0, pan, moved;
+  let clientWidth = 0, clientHeight = 0;
+  const center = () => ({
+    x: (scroll.scrollLeft - insetX + clientWidth / 2) / scale,
+    y: (scroll.scrollTop - insetY + clientHeight / 2) / scale,
+  });
+  function size(value, point, x, y) {
+    clientWidth = scroll.clientWidth;
+    clientHeight = scroll.clientHeight;
+    if (!clientWidth || !clientHeight) return;
+    const w = plane.offsetWidth, h = plane.offsetHeight;
+    const fit = Math.min(1, clientWidth / w, clientHeight / h);
+    scale = value === 'fit' ? fit : Math.min(2, Math.max(Math.min(.2, fit), value));
+    insetX = Math.max(0, clientWidth - (width / 2 + margin) * scale);
+    insetY = Math.max(0, clientHeight - (height / 2 + margin) * scale);
+    space.style.width = (w * scale + insetX * 2) + 'px';
+    space.style.height = (h * scale + insetY * 2) + 'px';
+    plane.style.transform = `translate(${insetX}px,${insetY}px) scale(${scale})`;
+    meter.textContent = scale < .01 ? '<1%' : Math.round(scale * 100) + '%';
+    // Initially center short flows and open larger ones at their first task.
+    const left = point ? point.x * scale - (x ?? clientWidth / 2) : Math.min(0, (w * scale - clientWidth) / 2);
+    const top = point ? point.y * scale - (y ?? clientHeight / 2) : Math.min(0, (h * scale - clientHeight) / 2);
+    scroll.scrollTo(insetX + left, insetY + top);
+  }
+  size(scale, viewport.center);
+  const resize = new ResizeObserver(() => {
+    if (clientWidth !== scroll.clientWidth || clientHeight !== scroll.clientHeight)
+      size(scale, clientWidth && clientHeight ? center() : viewport.center);
+  });
+  resize.observe(scroll);
+  signal.addEventListener('abort', () => resize.disconnect(), { once: true });
+  if (motion) {
+    const reduced = root.ownerDocument.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncMotion = () => {
+      const enabled = viewport.motion ?? !reduced.matches;
+      motion.setAttribute('aria-pressed', String(enabled));
+      motion.title = enabled ? '暂停连线流动' : '开启连线流动';
+      root.classList.toggle('is-flowing', enabled);
+    };
+    syncMotion();
+    reduced.addEventListener('change', () => { delete viewport.motion; syncMotion(); }, { signal });
+    motion.addEventListener('click', () => {
+      viewport.motion = !root.classList.contains('is-flowing');
+      syncMotion();
+    }, { signal });
+  }
+  root.querySelector('.sd-flow-controls').addEventListener('click', event => {
+    const key = event.target.closest('[data-scale]')?.dataset.scale;
+    if (key === 'fit' || key === '0') size(key === 'fit' ? 'fit' : 1);
+    else if (key) size(scale + Number(key) * .1, center());
+  }, { signal });
+  scroll.addEventListener('wheel', event => {
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? clientHeight : 1);
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      const rect = scroll.getBoundingClientRect();
+      const x = event.clientX - rect.left, y = event.clientY - rect.top;
+      size(scale * Math.exp(-delta * .006), {
+        x: (scroll.scrollLeft - insetX + x) / scale,
+        y: (scroll.scrollTop - insetY + y) / scale,
+      }, x, y);
+    } else if (event.shiftKey && !event.deltaX) {
+      event.preventDefault();
+      scroll.scrollLeft += delta;
+    }
+  }, { signal, passive: false });
+  scroll.addEventListener('pointerdown', event => {
+    moved = false;
+    if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0 && event.button !== 1) return;
+    if (event.button === 0 && event.target.closest('[data-task], .sd-flow-edge[role]')) return;
+    const rect = scroll.getBoundingClientRect();
+    if (event.clientX >= rect.left + clientWidth || event.clientY >= rect.top + clientHeight) return;
+    event.preventDefault();
+    scroll.focus({ preventScroll: true });
+    scroll.setPointerCapture(event.pointerId);
+    pan = { id: event.pointerId, x: event.clientX, y: event.clientY, left: scroll.scrollLeft, top: scroll.scrollTop };
+    scroll.classList.add('is-panning');
+  }, { signal });
+  scroll.addEventListener('pointermove', event => {
+    if (event.pointerId !== pan?.id) return;
+    const dx = event.clientX - pan.x, dy = event.clientY - pan.y;
+    if (!moved && Math.hypot(dx, dy) < 3) return;
+    moved = true;
+    scroll.scrollTo(pan.left - dx, pan.top - dy);
+  }, { signal });
+  scroll.addEventListener('lostpointercapture', event => {
+    if (event.pointerId !== pan?.id) return;
+    scroll.classList.remove('is-panning');
+    pan = undefined;
+  }, { signal });
+  // Preserve a selected link or a pending click-to-connect while panning.
+  scroll.addEventListener('click', event => {
+    if (moved && event.target === scroll) event.stopPropagation();
+  }, { signal });
+  return () => {
+    if (clientWidth && clientHeight) Object.assign(viewport, { center: center(), scale });
+  };
+}
+
 export function bindTaskFlow(stage, { projection, session, change, viewport = {} }) {
   const root = stage.querySelector('.sd-flow');
   if (!root) return;
   const { table, view } = projection;
-  const scroll = root.querySelector('.sd-flow-scroll'), plane = root.querySelector('.sd-flow-plane');
+  const plane = root.querySelector('.sd-flow-plane');
   if (view.options.flowEmbeds?.length && session?.project) {
     const sources = flowSources(session.project);
     const labels = new Map();
@@ -196,18 +310,13 @@ export function bindTaskFlow(stage, { projection, session, change, viewport = {}
   const message = root.querySelector('.sd-flow-message span'), unlink = root.querySelector('[data-unlink]'), cancel = root.querySelector('[data-cancel-link]');
   const ghost = root.querySelector('.sd-flow-ghost');
   const controller = new AbortController(), { signal } = controller;
-  let from, selected, drag, close, scale = viewport.scale ?? 1;
-  const zoom = value => {
-    scale = Math.max(.2, Math.min(2, value));
-    plane.style.zoom = scale;
-    root.querySelector('[data-scale="0"]').textContent = Math.round(scale * 100) + '%';
-  };
-  zoom(scale);
-  scroll.scrollTo(viewport.left ?? 0, viewport.top ?? 0);
+  const rememberViewport = bindViewport(root, viewport, signal);
+  let from, selected, drag, close;
   const idle = root.querySelector('.is-cycle') ? '已有循环依赖，请检查标出的任务' : '';
   function reset(text = idle) {
     from?.classList.remove('is-source');
     selected?.classList.remove('is-selected');
+    for (const card of root.querySelectorAll('.is-linked')) card.classList.remove('is-linked');
     selected = from = drag = undefined;
     ghost.removeAttribute('d');
     message.textContent = text;
@@ -218,6 +327,8 @@ export function bindTaskFlow(stage, { projection, session, change, viewport = {}
     reset(edge.getAttribute('aria-label'));
     selected = edge;
     selected.classList.add('is-selected');
+    for (const id of [edge.dataset.from, edge.dataset.to])
+      root.querySelector(`[data-task="${id}"]`)?.classList.add('is-linked');
     cancel.hidden = unlink.hidden = false;
   }
   function start(card) {
@@ -272,11 +383,8 @@ export function bindTaskFlow(stage, { projection, session, change, viewport = {}
   }, { signal });
   root.addEventListener('click', event => {
     const target = event.target, card = target.closest('[data-task]'), edge = target.closest('.sd-flow-edge');
-    if (target.matches('[data-scale]')) {
-      const key = target.dataset.scale;
-      zoom(key === 'fit' ? Math.min(1, scroll.clientWidth / plane.offsetWidth, scroll.clientHeight / plane.offsetHeight) :
-        key === '0' ? 1 : scale + Number(key) * .1);
-    } else if (from && card) {
+    if (target.closest('.sd-flow-controls')) return;
+    if (from && card) {
       event.stopPropagation();
       if (from === card) reset();
       else link(from.dataset.task, card.dataset.task);
@@ -301,8 +409,8 @@ export function bindTaskFlow(stage, { projection, session, change, viewport = {}
       start(active.card);
       drag = { ...active, active: true };
     }
-    const rect = plane.getBoundingClientRect();
-    ghost.setAttribute('d', `M${(drag.x - rect.left) / scale} ${(drag.y - rect.top) / scale} L${(event.clientX - rect.left) / scale} ${(event.clientY - rect.top) / scale}`);
+    const rect = plane.getBoundingClientRect(), scale = rect.width / plane.offsetWidth;
+    ghost.setAttribute('d', `M${drag.card.offsetLeft + width} ${drag.card.offsetTop + height / 2} L${(event.clientX - rect.left) / scale} ${(event.clientY - rect.top) / scale}`);
   }, { signal });
   root.addEventListener('pointerup', event => {
     if (drag?.id !== event.pointerId) return;
@@ -315,9 +423,9 @@ export function bindTaskFlow(stage, { projection, session, change, viewport = {}
     }
     drag = undefined;
   }, { signal });
-  root.addEventListener('pointercancel', () => reset(), { signal });
+  root.addEventListener('pointercancel', event => { if (drag?.id === event.pointerId) reset(); }, { signal });
   return () => {
-    Object.assign(viewport, { left: scroll.scrollLeft, top: scroll.scrollTop, scale });
+    rememberViewport();
     close?.();
     controller.abort();
   };

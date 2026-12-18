@@ -86,20 +86,20 @@ function routeHello(socket,dispatch){
   socket.on('readable',read);
 }
 
-// Install only on the workspace's 443 listener, before attaching application
-// handlers. Never seed the domain handshake with the local ECDSA key: some
+// Never seed the domain handshake with the local ECDSA key: some
 // Node/OpenSSL builds retain it when SNI supplies a different (RSA) key.
-export function isolateDomain443(server,duck){
+export function isolateDomainTls(server,duck){
   const [local]=server.listeners('connection');
-  const publicTls=createServer({ALPNProtocols:['http/1.1'],SNICallback:duck.sni},
+  const publicTls=createServer({minVersion:'TLSv1.2',ALPNProtocols:['http/1.1'],SNICallback:duck.sni},
     socket=>server.emit('secureConnection',socket));
   server.off('connection',local);
   server.on('connection',socket=>{
-    const domain=duck.activeDomain();
-    if(!domain)return local.call(server,socket);
+    if(duck.needsIsolation?.()===false)return local.call(server,socket);
     routeHello(socket,name=>{
-      if(name===domain)publicTls.emit('connection',socket);
+      if(name===duck.activeDomain?.()||duck.isCandidate?.(name))publicTls.emit('connection',socket);
       else local.call(server,socket);
     });
   });
 }
+
+export {isolateDomainTls as isolateDomain443};

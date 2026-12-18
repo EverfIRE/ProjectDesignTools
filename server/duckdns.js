@@ -45,15 +45,25 @@ function identity({domain,address,cert,key}){
 export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>lanAddresses(host),
   update=updateDuck,lookup=records,matches=addressMatches,issue=issueCertificate,validate=validateChain,verify=verifyListener,wait=waitForRecord,now=Date.now}){
   let saved,active,task,timer,message='',stage='',dns=false,nextCheck=0,stopped=false;
+  let preparation,unreadable=false,applying='';
   const shutdown=new AbortController();
   const available=address=>isLanIPv4(address)&&addresses().some(a=>a.address===address);
   const current=()=>active?.expires>now()?active:null;
   const origin=()=>dns&&current()?'https://'+active.domain:'';
+  // Local DNS checks may fail behind a resolver or proxy even while a LAN
+  // client has already established this exact, verified TLS connection.
+  function servingOrigin(request){
+    const entry=current(),socket=request?.socket;
+    if(!entry||!socket?.encrypted||socket.localPort!==443||!socket.servername||socket.servername.toLowerCase()!==entry.domain)return '';
+    const host=request.headers.host?.toLowerCase();
+    if(host!==entry.domain&&host!==entry.domain+':443')return '';
+    return socket.getCertificate()?.fingerprint256===entry.fingerprint?'https://'+entry.domain:'';
+  }
   const status=()=>({domain:saved?.domain,address:saved?.address,configured:!!saved,pendingCertificate:!!saved?.candidate,busy:!!task,stage,message,
-    expires:current()?.expires,renewAt:current()?.renewAt,issuer:current()?.issuer,url:origin(),nextCheck});
+    expires:current()?.expires,renewAt:current()?.renewAt,issuer:current()?.issuer,fingerprint:current()?.fingerprint,url:origin(),nextCheck});
   const persist=async settings=>{
     await replaceFile(file(data),JSON.stringify(settings),0o600);
-    saved=settings;
+    saved=settings;unreadable=false;
   };
   async function activate(pair){
     stage='验证公开证书链';
@@ -71,6 +81,27 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
     }else await persist({...saved,cert,key,candidate:undefined});
     active=entry;
     dns=false;
+  }
+  // Reserve the exact SNI before any workspace listener starts. Restoring
+  // the saved identity only needs the local chain check. Network operations
+  // (including the self-probe of port 443) must wait for listen().
+  function prepare(){
+    return preparation??=(async()=>{
+      try{saved=await readSaved(data);}
+      catch(e){
+        if(e.code!=='ENOENT'){
+          unreadable=true;
+          message='无法读取 DuckDNS 配置，请核对证书目录。';
+        }
+        return;
+      }
+      if(!saved.cert||!available(saved.address))return;
+      try{
+        if(Date.parse(new X509Certificate(saved.cert).validTo)>now())await activate(saved);
+      }catch{
+        // start() retries with the normal status, error and renewal handling.
+      }
+    })();
   }
   async function checkEndpoint(){
     stage='核对内网 443 证书';
@@ -152,12 +183,13 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
   function launch(input){
     clearTimeout(timer);
     message='';stage='处理中';nextCheck=0;
+    applying=input.action==='apply'?input.domain:'';
     const signal=AbortSignal.any([shutdown.signal,AbortSignal.timeout(480000)]);
     task=Promise.resolve().then(()=>run(input,signal)).catch(error=>{
       message=error instanceof DomainError?error.message:signal.aborted?'操作超时，请检查外网和 DNS 后重试。':'操作未完成，请检查服务账户和证书目录权限。';
       if(!saved)releasePort();
     }).finally(()=>{
-      task=null;stage='';
+      task=null;stage='';applying='';
       if(!saved||stopped)return;
       const delay=message||!current()?hour:Math.min(6*hour,Math.max(60000,active.renewAt-now()));
       nextCheck=now()+delay;
@@ -167,16 +199,19 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
     return status();
   }
   return {
-    status,origin,
+    status,origin,servingOrigin,prepare,
     activeDomain:()=>current()?.domain,
+    // Missing, expired and unverified keys must never hand a public name
+    // back to the local CA. Other LAN names and loopback keep their identity.
+    needsIsolation:()=>!!(saved||applying||unreadable),
+    isCandidate:name=>name===saved?.domain||!!applying&&name===applying||unreadable&&name.endsWith('.duckdns.org'),
     sni(name,callback){
       const entry=current();
       callback(null,entry?.domain===name.toLowerCase()?entry.context:null);
     },
     async start(){
-      try{saved=await readSaved(data);}
-      catch(e){if(e.code!=='ENOENT')message='无法读取 DuckDNS 配置，请核对证书目录。';return;}
-      launch({action:'check'});
+      await prepare();
+      if(saved&&!stopped&&!task)launch({action:'check'});
     },
     submit(input){
       if(task||stopped)fail('已有域名操作正在进行，请稍后重试。');
@@ -202,7 +237,11 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
 export function maintenanceDomain(data){
   let last;
   return {
+    // This listener has no resident workspace. Route candidate names to an
+    // empty TLS context, then match the exact configured name inside sni().
+    isCandidate:name=>name.endsWith('.duckdns.org'),
     async sni(name,done){
+      name=name.toLowerCase();
       if(!name.endsWith('.duckdns.org'))return done(null,null);
       try{
         const config=await readSaved(data);

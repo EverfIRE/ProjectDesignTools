@@ -4,6 +4,7 @@ export const BLOCK_TYPES=[
  {type:'callout',name:'提示块',icon:'callout',hint:'突出要点、提示或注意事项'},
  {type:'image',name:'图片 / GIF',icon:'image',hint:'上传图片或动态示意'},
  {type:'video',name:'视频',icon:'video',hint:'演示、录屏与完整过程'},
+ {type:'pdf',name:'PDF 文档',icon:'pdf',hint:'阅读 PDF、查看目录与查找文字'},
  {type:'model',name:'三维模型',icon:'cube',hint:'旋转、缩放查看 FBX / OBJ / Maya'},
  {type:'diagram',name:'关系图表',icon:'nodes',hint:'引用可拖拽编辑的图表'},
  {type:'spreadsheet',name:'电子表格',icon:'grid',hint:'单元格、公式与 Excel / WPS 文件'},

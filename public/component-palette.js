@@ -6,7 +6,7 @@ export {buildPlacementOperations,planBlockPlacement,buildBlockMoveOperations,pla
 
 const groups=[
  {name:'文字与页面',types:['markdown','heading','callout','code','pageLink','divider']},
- {name:'媒体',types:['image','video','model']},
+ {name:'媒体',types:['image','video','pdf','model']},
  {name:'交互内容',types:['diagram','spreadsheet','smartTable','plot','webgl']},
 ];
 const mounted=new WeakMap();

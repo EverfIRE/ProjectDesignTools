@@ -126,6 +126,13 @@ test('MCP consent requires explicit confirmation after login, refresh and identi
   project.accessMode='wps';
   project.loginOrigin='https://intranet.example:3210';
   const count=calls.length;
+  project.loginError='WPS 回调与域名不一致，请检查配置。';
+  await open();
+  await wait('el("status").textContent.includes("回调与域名")');
+  assert.equal(await evaluate('document.getElementById("login-origin").hasAttribute("href")'),false);
+  assert.equal(await evaluate('document.getElementById("approve").hidden'),true);
+  assert.equal(calls.length,count);
+  delete project.loginError;
   await open();
   await wait('!el("change-site").hidden');
   assert.equal(await evaluate('document.getElementById("login-origin").href'),project.loginOrigin+'/mcp-login.html#'+requestId);

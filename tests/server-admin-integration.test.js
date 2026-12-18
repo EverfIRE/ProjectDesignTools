@@ -28,7 +28,7 @@ test('console WPS requests require credentials and explicit origin, serialize ch
   const admin=await createAdmin({port:0,key,readWps:async()=>{reads++;return state;},
     saveWps:async input=>{writes++;await blocked;throw Error(input.appSecret);}});
   const call=api(t,admin,key);
-  assert.equal((await call('/identity')).data.protocol,6);
+  assert.equal((await call('/identity')).data.protocol,9);
   assert.equal((await call('/wps/read',{}, {Authorization:''})).status,401);
   assert.equal((await call('/wps/read',{}, {Origin:''})).status,403);
   assert.equal((await call('/wps/read',{unexpected:1})).status,400);

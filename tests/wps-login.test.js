@@ -20,6 +20,42 @@ test('completion cannot manufacture an authenticated identity or write to an obs
  for(const mode of ['unauthenticated','obsolete']){let current=true;const windowImpl=windowFixture();const pending=openWpsLogin({windowImpl,isCurrent:()=>current,fetchImpl:async()=>response({available:true,authenticated:false})});if(mode==='obsolete')current=false;windowImpl.message({type:'wenshu-wps-auth-complete',ok:true});await assert.rejects(pending,mode==='obsolete'?/改变|关闭|失效/:/确认|登录/);assert.equal(windowImpl.popup.closed,true);}
 });
 
+test('domain logins retain the original HTTPS authority and only accept callbacks from the original port', async()=>{
+ const windowImpl=windowFixture(),origin='https://studio.example.org:8443';
+ windowImpl.location.origin=origin;
+ const pending=openWpsLogin({windowImpl,fetchImpl:async(path,init)=>{
+  assert.equal(init.redirect,'error');
+  return response({available:true,authenticated:true,identity});
+ }});
+ assert.equal(new URL(windowImpl.opened[0][0],origin).origin,origin);
+ const ok={type:'wenshu-wps-auth-complete',ok:true};
+ for(const other of ['https://192.168.3.20:3210','https://studio.example.org','http://studio.example.org:8443']){
+  windowImpl.message(ok,windowImpl.popup,other);
+  assert.equal(windowImpl.popup.closed,false);
+ }
+ windowImpl.message(ok,windowImpl.popup,origin);
+ assert.deepEqual((await pending).identity,identity);
+});
+
+test('domain WPS forms block stale IP or unknown secure-login targets and retain IP-to-domain upgrades',async()=>{
+ const domain='https://studio.example.org:8443',ip='https://192.168.3.20:3210';
+ for(const [origin,secureOrigin,allowed] of [[domain,ip,false],[domain,undefined,false],[domain,'https://[fd00::1]',false],
+    ['http://studio.example.org',domain,true],['http://192.168.3.20',domain,true],['http://localhost',ip,true]]){
+  const windowImpl=windowFixture(),button=new EventTarget(),form={isConnected:true};
+  windowImpl.location.origin=origin;
+  const container={querySelector:selector=>selector==='[data-wps-login]'?button:null};
+  const fetchImpl=async()=>response({available:false,authenticated:false,secureLogin:true,secureOrigin});
+  const binding=bindWpsIdentity(form,{container,windowImpl,fetchImpl});
+  const state=await binding.refresh();
+  assert.equal(button.disabled,!allowed);
+  await assert.rejects(binding.ensureAuthenticated(),{code:allowed?'WPS_SECURE_WORKSPACE':'WPS_UNAVAILABLE'});
+  assert.equal(windowImpl.opened.length,allowed?1:0);
+  if(allowed)assert.equal(windowImpl.opened[0][0],'/api/auth/wps/workspace');
+  else assert.match(state.message,/回调.*域名/);
+  binding.dispose();
+ }
+});
+
 test('Wiki authorization only resumes after its own popup and server confirmation', async () => {
   const windowImpl = windowFixture();
   const status = { available:true, authorized:true };

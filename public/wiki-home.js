@@ -1,4 +1,4 @@
-import {modelFileMime} from './core/project-asset-types.js';
+import {modelFileMime,projectAssetMime} from './core/project-asset-types.js';
 import {RESOURCE_PAYLOAD_FIELDS} from './core/resources.js';
 import {renderBlockSourcePicker} from './block-source-picker.js';
 import {renderPageIcon} from './page-icon.js';
@@ -94,7 +94,7 @@ function moduleHeading(item, { editing, canEdit, saving } = {}) {
 function modulePreview(item, project, options) {
   const {editing} = options, heading = moduleHeading(item, options);
   const graph = item.block?.type === 'diagram' && project.documents?.some(doc => doc.id === item.block.docId);
-  const editCaption = editing && options.canEdit && !options.saving && !!item.block?.caption && ['image','video','model','diagram'].includes(item.block.type);
+  const editCaption = editing && options.canEdit && !options.saving && !!item.block?.caption && ['image','video','pdf','model','diagram'].includes(item.block.type);
   const inert = editing && !editCaption && !graph && !isInlineTextBlock(item.block, project);
   return `<div class="home-module-preview component-size-content">${heading}<div class="home-module-body"${inert ? ' inert' : ''}>${renderModuleBody(item, project, editCaption)}</div></div>`;
 }
@@ -121,6 +121,9 @@ function contentSettings(item, project, saving) {
   const blockField = (label, name, value, options = {}) => inputField(label, name, value, { block: true, saving, ...options });
   const select = (label, name, options) => field(label, `<select data-home-block-field="${name}" data-home-mutable${disabled(saving)}>${options}</select>`);
   const option = (value, label, selected) => `<option value="${esc(value)}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`;
+  if (block.type === 'pdf') {
+    return `<div class="home-media-edit"><label class="button outline small home-file-button">${icon('upload',15)}选择 / 更换 PDF<input type="file" data-home-upload="${esc(item.id)}" data-home-mutable accept=".pdf,application/pdf"${disabled(saving)}></label><span class="home-upload-status" data-home-upload-status="${esc(item.id)}" role="status"></span></div>${blockField('说明文字','caption',block.caption)}`;
+  }
   if (block.type === 'model') {
     return `<div class="home-media-edit"><label class="button outline small home-file-button">${icon('upload',15)}上传 FBX / OBJ / Maya<input type="file" data-home-upload="${esc(item.id)}" data-home-mutable accept=".fbx,.obj,.ma,.mb"${disabled(saving)}></label><span class="home-upload-status" data-home-upload-status="${esc(item.id)}" role="status"></span></div>${blockField('说明文字','caption',block.caption)}`;
   }
@@ -204,21 +207,21 @@ export function createHomeUploadSession({ projectId, getHome, onChange, onError 
       if (!initial) return;
       let task, updatedHome, failure;
       try {
-        if (!['image', 'video', 'model'].includes(initial.type)) throw new Error('这个内容块不支持上传媒体。');
-        const mime = initial.type === 'model' ? modelFileMime(file) : file.type || ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', webm: 'video/webm', ogg: 'video/ogg' }[String(file.name).split('.').at(-1).toLowerCase()]);
+        if (!['image', 'video', 'pdf', 'model'].includes(initial.type)) throw new Error('这个内容块不支持上传媒体。');
+        const mime = initial.type === 'pdf' ? projectAssetMime(file.name, file.type) : initial.type === 'model' ? modelFileMime(file) : file.type || ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', webm: 'video/webm', ogg: 'video/ogg' }[String(file.name).split('.').at(-1).toLowerCase()]);
         if (file.size > 100 * 1024 * 1024) throw new Error('文件不能超过 100 MiB。');
-        if (initial.type === 'model' ? !mime : initial.type === 'video' ? !['video/mp4', 'video/webm', 'video/ogg', 'application/ogg'].includes(mime) : !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime)) throw new Error('请选择与内容块类型相符的文件。');
+        if (initial.type === 'pdf' ? mime !== 'application/pdf' : initial.type === 'model' ? !mime : initial.type === 'video' ? !['video/mp4', 'video/webm', 'video/ogg', 'application/ogg'].includes(mime) : !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime)) throw new Error('请选择与内容块类型相符的文件。');
         task = { moduleId, blockId: initial.id, type: initial.type, url: initial.url, assetId: initial.assetId, name: file.name || '' };
         pending.set(moduleId, task); publish({ kind: 'started', moduleId });
         if (!uploadFile) throw new Error('请先创建或加入可编辑的服务器项目，再上传媒体。');
-        const asset = await uploadFile(file);
+        const asset = await uploadFile(file, mime);
         const latestHome = currentHome();
         if (!latestHome || pending.get(moduleId) !== task) return;
         const latest = latestHome.modules.find(item => item.id === moduleId)?.block;
         if (!latest || latest.id !== task.blockId || latest.type !== task.type) throw new Error('原内容块已删除或更换；已上传的文件仍保留在项目媒体库中。');
         if (latest.url !== task.url || latest.assetId !== task.assetId) throw new Error('模块的媒体地址已更改；已上传的文件仍保留在项目媒体库中。');
         if (!asset?.url) throw new Error('上传没有返回有效的媒体地址。');
-        const next = applyHomeEdit(latestHome, { kind: 'block', id: moduleId, patch: { url: asset.url, assetId: asset.id || '', alt: (latest.type === 'model' ? '' : latest.alt) || asset.name || file.name || '' } });
+        const next = applyHomeEdit(latestHome, { kind: 'block', id: moduleId, patch: { url: asset.url, assetId: asset.id || '', alt: (latest.type === 'model' || latest.type === 'pdf' ? '' : latest.alt) || asset.name || file.name || '' } });
         onChange?.(clone(next));
         updatedHome = next;
       } catch (error) {

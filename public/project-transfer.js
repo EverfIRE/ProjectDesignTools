@@ -1,4 +1,5 @@
 import {modelNoteMedia} from './core/model-notes.js';
+import {rewriteFolderImages} from './local-project-images.js';
 import { APP_VERSION } from './core/app-version.js';
 import {validateProject} from './core/operations.js';
 import {compactProject} from './core/resources.js';
@@ -137,7 +138,7 @@ async function bundleContent(bundle){
  assets.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));const project=rewriteProjectMedia(bundle.project,mapping,ids);
  // The server importer fills this redundant cache from the media URL. Compare
  // the referenced bytes, including for bundled demo media that had no assetId.
- for(const block of contentBlocks(project))if(['image','video','model'].includes(block.type)&&block.url.startsWith('sha256:'))block.assetId=block.url.split(/[?#]/,1)[0];
+ for(const block of contentBlocks(project))if(['image','video','pdf','model'].includes(block.type)&&block.url.startsWith('sha256:'))block.assetId=block.url.split(/[?#]/,1)[0];
  return JSON.stringify({pages:project.pages,documents:project.documents,home:project.home,resources:project.resources||[],assets});
 }
 
@@ -150,7 +151,13 @@ export async function migrateServerToLocal({session,name,folderHandle,onProgress
  const record=repo.createDirectory
   ? await repo.createDirectory({...bundle,name:name||bundle.project.name,folder:folderHandle,sourceProjectId:bundle.project.id})
   : await repo.importBundle(bundle,{name:name||bundle.project.name,kind:'local'});
- try{await verifyLocal(repo,record.id,bundle);if(folderHandle&&!record.directoryOnly){await repo.bindFolder(record.id,folderHandle);await repo.flushFolder(record.id);}
+ try{
+  // Compare the source plus localised images with the files read back from
+  // the destination before requesting deletion of the source.
+  const copies=record.imageCopies;
+  const expected=copies?{project:rewriteFolderImages(bundle.project,copies.mapping),assets:[...bundle.assets,...copies.additions]}:bundle;
+  await verifyLocal(repo,record.id,expected);if(folderHandle&&!record.directoryOnly){await repo.bindFolder(record.id,folderHandle);await repo.flushFolder(record.id);}
+  if(record.pendingImages)bad(`仍有 ${record.pendingImages} 张图片未存入文件夹，请先核对来源和下载权限`);
   onProgress('目标已校验，正在移除服务器源工程');await deleteServerProject(room,{...bundle.project,name:bundle.manifest.name||bundle.project.name,revision:bundle.manifest.revision},{fetchImpl,expectedAssetIds:bundle.manifest.assets.filter(a=>a.kind==='project').map(a=>a.id)});
  }catch(error){error.destinationId=record.id;error.message+='；目标副本已保留，源工程未确认删除。';throw error;}
  await session.openLocalProject(record.id);return record;

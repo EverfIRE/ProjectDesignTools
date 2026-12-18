@@ -5,14 +5,16 @@
 <body>
 <main id="login" hidden><form id="login-form">
   <div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>络简</div>
-  <h1>登录服务管理</h1><div id="local-login"><p>在服务器上运行 <code>manage-server.ps1</code> 可直接打开管理页。也可输入当前 Windows 用户的管理密钥。</p>
+  <h1>登录服务管理</h1><div id="local-login"><p>这是服务器本机管理页。请在服务器的安装目录运行 <code>manage-server.ps1</code> 自动登录。</p>
+  <details id="local-manual"><summary>手动登录本机管理页</summary>
   <label>本机管理密钥<input id="key" type="password" autocomplete="off" required maxlength="64"></label>
-  <small>%LOCALAPPDATA%\Luojian\Admin\access.key</small></div>
+  <small>%LOCALAPPDATA%\Luojian\Admin\access.key</small></details></div>
   <div id="remote-login" hidden>
+    <p>这里仅供维护账号登录。访问项目请使用工作空间链接。若浏览器提示证书不受信任，请停止访问并联系服务器管理员。</p>
     <label>维护账号<input name="username" required maxlength="40" autocomplete="username"></label>
     <label>密码<input name="password" type="password" required maxlength="256" autocomplete="current-password"></label>
   </div><p id="login-error" role="alert"></p>
-  <button class="primary" type="submit">登录</button></form></main>
+  <button class="primary" type="submit" id="admin-login-submit">登录</button></form></main>
 <div id="shell" hidden>
 <aside><div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>络简<span>服务管理</span></div>
 <nav aria-label="服务管理"><button data-tab="overview" aria-current="page"><span data-icon="grid"></span>运行概览</button>
@@ -32,6 +34,15 @@
 <header><h1 id="title">运行概览</h1><div class="refresh"><select id="theme" aria-label="管理页外观" title="管理页外观"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><span id="updated"></span><button id="refresh" aria-label="刷新状态" title="刷新状态"><span data-icon="refresh"></span></button></div></header>
 <div id="notice" role="status" hidden></div>
 <div id="monitor-warning" hidden>详细监控尚未连接。升级后首次接入，请在无人在线时从运行概览重启服务。若仍未恢复，请检查服务器管理权限。</div>
+<section id="management-access" hidden>
+  <strong id="management-ports"></strong>
+  <p id="management-status"></p>
+  <p id="management-repair" hidden></p>
+  <div class="line" id="management-entry" hidden>
+    <a id="open-https" target="_blank" rel="noopener noreferrer"></a>
+    <button type="button" class="link" id="management-copy">复制管理地址</button>
+  </div>
+</section>
 <section id="overview" class="view">
 <div class="card service"><div class="service-title"><span class="server-icon" data-icon="server"></span><div>
 <div class="line"><h2>络简服务</h2><span class="badge" id="state">读取中</span></div>
@@ -58,15 +69,34 @@
 </section>
 <section id="settings" hidden class="view">
 <form id="config">
-<div class="card group"><h2>访问与域名</h2>
+<div class="card group" id="network-settings"><h2>访问与域名</h2>
 <div class="pair"><label>监听范围<select name="host"><option value="0.0.0.0">允许局域网访问</option><option value="127.0.0.1">仅允许本机访问</option></select></label>
 <label>HTTPS 端口<input type="number" name="port" min="1" max="65535" required></label></div>
-<label>同子网 IP 直连（HTTP）<select name="httpAddress"><option value="">关闭</option></select></label>
-<p>仅在可信内网选择网卡。同一子网的用户可直接用浏览器访问，无需设置域名或证书。HTTP 未加密，密码和工程内容可能被截取。保留原 HTTPS 入口。</p>
-<label class="check"><input type="checkbox" name="enabled">启用局域网域名</label>
-<label>局域网域名<input name="domain" required maxlength="253" spellcheck="false" placeholder="luojian.Project.home"></label>
-<label class="check"><input type="checkbox" name="standardPorts" checked>优先使用不带端口号的 HTTPS 地址，保留原端口</label>
-<p>此处使用内网 DNS 和本地证书。配置 DuckDNS 公开可信证书请前往<button type="button" class="link" data-go="lan">局域网接入</button>。</p></div>
+<div class="domain-summary">
+  <div class="line between"><strong>DuckDNS · 公开证书</strong><button type="button" class="link" data-go="lan">局域网接入</button></div>
+  <p id="domain-state"></p>
+</div>
+<div id="domain-conflict" hidden>
+  <p id="domain-warning" role="status"></p>
+  <div class="line">
+    <button type="button" id="domain-disable" hidden>仅停用本地域名</button>
+    <button type="button" id="domain-restore" hidden>还原本地域名设置</button>
+    <button type="button" class="link" data-go="lan">查看 DuckDNS 配置</button>
+  </div>
+</div>
+<details id="local-config">
+  <summary>自定义内网域名 · 本地证书<small id="local-state"></small></summary>
+  <p>适用于自行管理内网 DNS 并在设备上信任本地根证书的网络。DuckDNS 在「局域网接入」单独配置。</p>
+  <label class="check"><input type="checkbox" name="enabled">启用本地域名</label>
+  <label>内网 DNS 名称<input name="domain" required maxlength="253" spellcheck="false" aria-describedby="domain-warning" placeholder="luojian.Project.home"></label>
+  <label class="check"><input type="checkbox" name="standardPorts" checked>优先使用不带端口号的 HTTPS 地址，保留原端口</label>
+</details>
+<details id="ip-config">
+  <summary>同子网 IP 直连 · HTTP<small id="ip-state"></small></summary>
+  <label>直连网卡<select name="httpAddress"><option value="">关闭</option></select></label>
+  <p>仅限可信内网。HTTP 未加密，密码和工程内容可能被截取。关闭此入口仍可使用 HTTPS。</p>
+</details>
+</div>
 <div class="card group"><h2>并发连接</h2><div class="pair">
 <label>全站连接上限<input type="number" name="maxClients" min="1" max="10000" required></label>
 <label>单工程连接上限<input type="number" name="projectClients" min="1" max="10000" required></label></div>
@@ -82,6 +112,22 @@
   <div class="line between"><h2>DuckDNS · 可信 HTTPS</h2><button type="button" class="link" id="duck-check" hidden>重新检测</button></div>
   <div class="line between" id="duck-entry" hidden><a id="duck-url" target="_blank" rel="noreferrer"></a><button type="button" id="duck-copy">复制链接</button></div>
   <p id="duck-status" role="status"></p>
+  <p id="duck-duplicate" hidden>本地证书也配置了相同域名。请从同事电脑验证链接可用，再到<button type="button" class="link" data-go="settings">服务配置</button>停用重复的本地域名。</p>
+  <p id="duck-scope">域名指向服务器内网地址。只有能访问该内网地址的设备才能使用，公开证书不会开放外网访问。</p>
+  <div id="domain-diagnostics" hidden>
+    <button type="button" id="domain-download">下载域名诊断包</button>
+    <small>在无法访问的电脑上解压。Windows 运行 <code>diagnose-domain.cmd</code>，macOS 或 Linux 运行 <code>sh diagnose-domain.sh</code>。只检查连接，不安装证书。使用 Clash 时可查看包内的 <code>Clash-Verge.txt</code>。</small>
+    <p id="domain-download-status" role="status"></p>
+  </div>
+  <details id="duck-help">
+    <summary>同事打不开域名时如何检查</summary>
+    <p id="duck-test"></p>
+    <ol>
+      <li>在同事电脑上核对域名解析。若结果不符或没有记录，请联系网管检查内网 DNS、代理和对私有地址的过滤。</li>
+      <li>解析正确但连接超时，请检查设备是否接入目标内网，以及网段间路由和服务器防火墙是否允许访问 TCP 443。</li>
+      <li>出现证书警告时请停止访问。核对网址、设备时间和证书域名，检查浏览器代理，并在此页重新检测。</li>
+    </ol>
+  </details>
   <button type="button" id="duck-retry" class="link" hidden>重新检查管理接口</button>
   <p id="duck-cert" hidden></p>
   <p id="duck-wps" hidden>请在 WPS 开放平台和<button type="button" class="link" data-go="wps">WPS 配置</button>中同步回调地址<br><code id="duck-callback"></code></p>
@@ -98,11 +144,12 @@
   </details>
   <p role="alert" id="duck-error" class="failure"></p>
 </form>
-<div class="card group">
-  <div class="line between"><h2>同子网 IP 直连</h2><button type="button" class="link" data-go="settings">设置网卡</button></div>
+<details class="card group" id="lan-http">
+  <summary>同子网 IP 直连 · HTTP<small id="lan-http-state"></small></summary>
+  <button type="button" class="link" id="edit-ip" data-go="settings">设置网卡</button>
   <div class="line between" id="lan-ip-row" hidden><a id="lan-ip-url" target="_blank" rel="noreferrer"></a><button type="button" id="copy-ip">复制链接</button></div>
   <p id="lan-ip-status" role="status"></p>
-</div>
+</details>
 <div class="card group">
   <div class="line between"><h2>HTTPS 与 MCP 接入</h2><button class="link" id="lan-refresh"><span data-icon="refresh"></span>重新检测</button></div>
   <p id="lan-result" role="status"></p>
@@ -110,11 +157,11 @@
     <dl><dt data-domain-only>完整访问地址</dt><dd id="lan-url" data-domain-only></dd><dt>服务器网卡</dt></dl>
     <select id="lan-address" aria-label="客户端可访问的服务器网卡"></select>
     <div id="lan-selected" hidden>
-      <dl><dt>局域网直连地址</dt><dd><a id="lan-direct" target="_blank" rel="noreferrer"></a></dd>
+      <dl><dt id="lan-direct-label">局域网直连地址</dt><dd><a id="lan-direct" target="_blank" rel="noreferrer"></a></dd>
       <dt data-domain-only>内网 DNS 记录</dt><dd id="lan-record" data-domain-only></dd></dl>
       <dl><dt>MCP 连接地址</dt><dd id="lan-mcp-url"></dd></dl>
       <div class="buttons"><button type="button" id="copy-mcp"><span data-icon="copy"></span>复制 MCP 连接地址</button></div>
-      <p>可信内网可直接填写服务器地址，MCP 会自动下载并记住首次获取的公开证书。使用上方带指纹的地址可在首次连接时核对身份。</p>
+      <p id="lan-mcp-hint"></p>
     </div>
     <p data-domain-only>选择其他设备能访问的以太网或 Wi-Fi 地址。浏览器使用域名时，可在内网 DNS 添加 A 记录。</p>
   </div>
@@ -147,7 +194,15 @@
   <div class="card group">
     <div class="line between"><h2>WPS 登录</h2><button id="wps-read">读取配置</button></div>
     <p id="wps-runtime"></p><p id="wps-uri"></p>
-    <span id="wps-entry" hidden></span><button type="button" id="wps-copy-entry" class="link" hidden>复制 WPS 登录入口</button>
+    <div id="wps-domain" hidden>
+      <p id="wps-domain-note"></p>
+      <div class="line" id="wps-domain-actions">
+        <code id="wps-domain-uri"></code>
+        <button type="button" class="link" id="wps-copy-domain">复制域名回调</button>
+        <button type="button" class="link" id="wps-use-domain" hidden>填入域名回调</button>
+      </div>
+    </div>
+    <div class="line" id="wps-login-entry" hidden><code id="wps-entry"></code><button type="button" id="wps-copy-entry" class="link">复制 WPS 登录入口</button></div>
     <p>换机部署后，请在新服务器配置同一个 WPS 应用。</p>
   </div>
   <p id="wps-result" role="status"></p>
@@ -249,8 +304,12 @@
 </section>
 <section id="administrators" class="view" hidden>
   <div class="card group"><h2>管理会话</h2><strong id="admin-name"></strong>
-    <p id="admin-scope"></p><div id="links"></div>
-    <a id="open-https" hidden href="https://127.0.0.1:3213/" target="_blank" rel="noreferrer">打开 HTTPS 管理页</a>
+    <p id="admin-scope"></p>
+    <details id="admin-ip" hidden>
+      <summary>备用管理入口 · 本地证书</summary>
+      <p>仅限已信任服务器本地证书的设备。遇到证书警告请停止访问。</p>
+      <div id="links"></div>
+    </details>
   </div>
   <div class="card group" id="local" hidden><h2>局域网管理员</h2>
     <p>维护账号可以配置服务、管理项目权限、更改 WPS 配置和更新程序。请为每位管理员单独开通。</p>

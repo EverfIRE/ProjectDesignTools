@@ -99,3 +99,52 @@ test('real TLS and WebSockets share one workspace on the primary and standard po
       await once(ws,'open');ws.close();await once(ws,'close');
     }
   });
+
+test('HTTP stops redirecting a duplicate local alias while DuckDNS verification is pending',async t=>{
+  const name='workspace-test.duckdns.org',destination='https://'+name;
+  let verified='',reserved=true;
+  const verifiedOrigin=()=>verified,isReserved=host=>reserved&&host===name;
+  const {servers}=await startLanAliases({server:{address:()=>({port:443})},host,origin:destination,
+    verifiedOrigin,isReserved,bind:(server,address)=>listenOn(server,address,0)});
+  const alias=servers[0];
+  const both=http.createServer(redirectToLan(destination,verifiedOrigin,403,isReserved));
+  const other=http.createServer(redirectToLan(url,verifiedOrigin,403,isReserved));
+  t.after(()=>Promise.all([alias,both,other].map(server=>new Promise(done=>server.close(done)))));
+  await listenOn(both,host,0);
+  await listenOn(other,host,0);
+  async function check(server,authority=name){
+    const req=http.get({host,port:server.address().port,headers:{host:authority},agent:false});
+    const [res]=await once(req,'response');
+    res.resume();
+    return [res.statusCode,res.headers.location];
+  }
+  assert.deepEqual(await check(alias),[400,undefined]);
+  assert.deepEqual(await check(both),[403,undefined]);
+  assert.deepEqual(await check(other,domain),[307,url+'/']);
+  verified=destination;
+  for(const redirect of [alias,both])assert.deepEqual(await check(redirect),[307,destination+'/']);
+  verified='';
+  assert.deepEqual(await check(alias),[400,undefined]);
+  reserved=false;
+  assert.deepEqual(await check(alias),[307,destination+'/']);
+});
+
+test('an existing port 80 follows the verified DuckDNS name without requiring a local CA alias',()=>{
+  const destination='https://workspace-test.duckdns.org';
+  let current='';
+  const redirect=redirectToLan(null,()=>current,403);
+  function check(host,method='GET'){
+    let result;
+    redirect({headers:{host},method,url:'/path?p=1'},{writeHead:(code,headers)=>{result=[code,headers.Location];},end(){}});
+    return result;
+  }
+  const name=new URL(destination).hostname;
+  assert.deepEqual(check(name),[403,undefined]);
+  current=destination;
+  assert.deepEqual(check(name),[307,destination+'/path?p=1']);
+  assert.deepEqual(check(name.toUpperCase()+':80','HEAD'),[307,destination+'/path?p=1']);
+  assert.deepEqual(check(name,'POST'),[400,undefined]);
+  assert.deepEqual(check('other.'+name),[403,undefined]);
+  current='';
+  assert.deepEqual(check(name),[403,undefined]);
+});

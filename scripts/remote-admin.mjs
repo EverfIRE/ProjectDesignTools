@@ -7,6 +7,7 @@ import { readFile, writeFile, rename, appendFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import {maintenanceDomain} from '../server/duckdns.js';
+import {isolateDomainTls} from '../server/duckdns-https.js';
 import { loadServerTls } from '../server/local-tls.js';
 import { isLanIPv4 } from '../server/lan-domain.js';
 import { readStatus, createConsoleApi, serveConsoleAsset, installedUpdates, control as applySettings } from './server-admin.mjs';
@@ -109,14 +110,14 @@ export async function openRemoteAdmin({tls,domain,store,updater,status,control,b
       if(route!=='/status'||req.headers['x-admin-poll']!=='1')actor.until=now()+900000;
       if(post&&route==='/logout'){sessions.delete(id);return reply(200,{});}
       const accountAdmin=actor.owner||accounts.some(a=>a.name===actor.name&&a.manageAccounts===true);
-      const extra=({runtime},maintenance)=>({
+      const extra=({runtime},maintenance,managementHttps)=>({
         // Flat counters keep the previous maintenance client working during a transition.
         clients:runtime?.clients,uploads:runtime?.uploads,queued:runtime?.queued,version:runtime?.version,
         previous:maintenance.previous,interrupted:maintenance.interrupted,
         administrator:actor.name,
         ...(accountAdmin&&{owner:actor.owner,accounts:accounts.map(a=>a.name),
           managers:accounts.filter(a=>a.manageAccounts).map(a=>a.name),addresses:[
-            ...(domain&&runtime?.duckdns?.url?[runtime.duckdns.url+':'+server.address().port+'/']:[]),
+            ...(domain&&managementHttps?.verified?[managementHttps.url]:[]),
             ...Object.values(networkInterfaces()).flat().filter(i=>isLanIPv4(i.address)).map(i=>'https://'+i.address+':'+server.address().port+'/')]}),
       });
       if(!post||!['/account','/remove'].includes(route)){
@@ -154,6 +155,7 @@ export async function openRemoteAdmin({tls,domain,store,updater,status,control,b
         {error:error.code||error instanceof TypeError?'操作未完成，请在服务器核对安装目录、权限和服务状态':error.message});
     }
   });
+  if(domain?.isCandidate)isolateDomainTls(server,domain);
   server.maxConnections=48;
   await new Promise((ok,bad)=>{server.once('error',bad);server.listen(port,host,ok);});
   return {server,bootstrap};

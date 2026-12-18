@@ -41,7 +41,7 @@ const color=enumeration('mint','blue','amber','rose','slate','violet');
 const port=enumeration('auto','top','right','bottom','left');
 const blockProperties={
   unconfigured:boolean,
-  type:enumeration('markdown','heading','callout','image','video','model','diagram','pageLink','divider','code','spreadsheet','smartTable','plot','webgl','extension'),
+  type:enumeration('markdown','heading','callout','image','video','pdf','model','diagram','pageLink','divider','code','spreadsheet','smartTable','plot','webgl','extension'),
   span:integer(1,12),height:componentHeight,content:RENDER_CONTENT_SCHEMA,caption:text(2000),url:text(4096),assetId:anchor,alt:text(2000),
   workbook:WORKBOOK_SCHEMA,smartTable:SMART_DOCUMENT_SCHEMA,plot:PLOT_SCHEMA,extension:EXTENSION_RESOURCE_SCHEMA,resourceId:anchor,docId:anchor,pageId:anchor,viewId:anchor,tone:enumeration('info','success','warning','neutral'),language:text(40),level:enumeration(2,3),
 };

@@ -1,0 +1,12 @@
+.pdf-figure.media-figure{margin:0;min-width:0}
+.pdf-block{height:clamp(420px,72dvh,900px);flex:1 0 260px;min-width:0;overflow:hidden;border:1px solid var(--w-border,var(--line));border-radius:12px;background:var(--w-surface,var(--paper));color:var(--w-text,var(--ink))}
+.resource-page .pdf-block{height:max(420px,calc(100dvh - 210px))}
+.pdf-block .sd-attachment-pdf-heading{padding:9px 12px;border-bottom:1px solid var(--pdf-edge)}
+.pdf-block [data-attachment-pdf-fallback]{padding:8px}
+.pdf-block-status{display:flex;align-items:center;justify-content:center;gap:10px;margin:0;height:100%;padding:12px;text-align:center;overflow-wrap:anywhere;color:var(--w-muted,var(--muted))}
+.pdf-block .pdf-download{padding:5px 8px;border-radius:6px;text-decoration:none;color:var(--w-primary,var(--accent));white-space:nowrap;font-size:13px}
+.pdf-block .pdf-download:hover{background:var(--w-hover,var(--accent-soft))}
+.pdf-block .pdf-reading-dialog{position:fixed;inset:0;width:calc(100vw - 32px);height:calc(100dvh - 32px);max-width:none;max-height:none;border:1px solid var(--w-border,var(--line));border-radius:14px;padding:0;margin:auto;color:inherit;background:var(--w-surface,var(--paper));overflow:hidden}
+.pdf-reading-dialog::backdrop{background:#10231eb3}
+body:has(.pdf-reading-dialog[open]){overflow:hidden}
+@media(max-width:650px){.pdf-block .pdf-reading-dialog{width:100vw;height:100dvh;border:0;border-radius:0}}

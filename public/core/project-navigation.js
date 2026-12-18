@@ -1,5 +1,6 @@
 import {createBlock, listChildren} from './wiki.js';
 import {stableWpsCloudOriginalLink} from './smart-document-wps-source.js';
+import {workspaceHttpsOrigin} from './workspace-origin.js';
 
 export const DOCUMENT_DRAG_TYPE = 'application/x-wenshu-document+json';
 
@@ -18,13 +19,7 @@ export function projectURL(session, {graph=false, docId='', pageId='', resourceI
 
 /** Shared invitations use the configured HTTPS entry even when an author is on a LAN alias. */
 export function projectShareOrigin(session,origin=location.origin) {
-  if(session.isShared && session.workspace?.publicUrl){
-    try{
-      const target=new URL(session.workspace.publicUrl);
-      if(target.protocol==='https:'&&target.origin===session.workspace.publicUrl)return target.origin;
-    }catch{ /* Keep the current origin if a legacy server returns an invalid URL. */ }
-  }
-  return origin;
+  return session.isShared ? workspaceHttpsOrigin(session.workspace?.publicUrl, origin) || origin : origin;
 }
 
 export function projectShareURL(session,options={},origin=location.origin) {

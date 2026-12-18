@@ -9872,6 +9872,111 @@ test('task flow creates and edits real links, opens project media, persists and 
   await evaluate('readerCleanup()');
 });
 
+test('task flow pans small diagrams, keeps the zoom anchor and edits correctly after moving', { skip: !executable, timeout: 30000 }, async t => {
+  const { evaluate, send, shot } = await setup(t);
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await evaluate(`(() => {
+    window.q = s => document.querySelector(s);
+    const table = sample.tables[0];
+    table.fields.push({ id:'dep', type:'recordLink', title:'前置任务', recordLinkSettings:{ tableId:'t', multiple:true } });
+    table.records[0].values.title = '整理设计稿';
+    table.records[1].values.title = '检查交付范围';
+    table.records[1].values.dep = ['a'];
+    table.records.push({id:'c', values:{ title:'渲染预览', status:'待办' }});
+    table.views.push({ id:'flow', title:'交付流程', type:'flow' });
+    return reopen(true, { initialViewId:'flow' });
+  })()`);
+  const click = selector => evaluate(`q('${selector}').click()`);
+  const rect = selector => evaluate(`q('${selector}').getBoundingClientRect().toJSON()`);
+  const center = async selector => {
+    const box = await rect(selector);
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  };
+  const drag = async (from, to) => {
+    for (const [type, point] of [['mousePressed', from], ['mouseMoved', to], ['mouseReleased', to]])
+      await send('Input.dispatchMouseEvent', { type, ...point, button:'left', buttons:type === 'mouseReleased' ? 0 : 1, clickCount:1 });
+  };
+  const original = await evaluate('editor.getDocument()');
+  assert.equal(await evaluate("getComputedStyle(q('.sd-flow-current')).animationName"), 'sd-flow-forward');
+  await click('[data-flow-motion]');
+  assert.equal(await evaluate("getComputedStyle(q('.sd-flow-current')).animationName"), 'none');
+  const scroll = await rect('.sd-flow-scroll');
+  const before = await center('[data-task=a]');
+  const start = { x: scroll.left + 200, y: scroll.top + 48 };
+  await click('[data-task=b] [data-flow-out]');
+  await drag(start, { x: start.x - 115, y: start.y + 52 });
+  const moved = await center('[data-task=a]');
+  assert.equal(moved.x - before.x, -115);
+  assert.equal(moved.y - before.y, 52);
+  assert.equal(await evaluate("!!q('[data-task=b].is-source')"), true, 'dragging does not discard the pending dependency');
+  await click('[data-cancel-link]');
+  await send('Input.dispatchMouseEvent', { type:'mouseWheel', ...moved, deltaX:0, deltaY:-40, modifiers:2 });
+  await evaluate(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`);
+  const zoomed = await center('[data-task=a]');
+  assert.ok(Math.abs(zoomed.x - moved.x) < 2 && Math.abs(zoomed.y - moved.y) < 2);
+  assert.ok((await rect('[data-task=a]')).width > 230);
+  await click('[data-scale="fit"]');
+  assert.deepEqual(await center('[data-task=a]'), before);
+  await drag(start, { x: start.x + 75, y: start.y - 22 });
+  await click('[data-scale="1"]');
+  assert.deepEqual(await evaluate('editor.getDocument()'), original, 'view controls are local');
+  const anchored = await center('[data-task=a]');
+  await drag(await center('[data-task=b] [data-flow-out]'), await center('[data-task=c]'));
+  assert.deepEqual(await evaluate('editor.getDocument().tables[0].records[2].values.dep'), ['b']);
+  assert.deepEqual(await center('[data-task=a]'), anchored);
+  assert.equal(await evaluate("q('[data-flow-motion]').getAttribute('aria-pressed')"), 'false');
+  await click('[data-scale="fit"]');
+  await click('[data-flow-motion]');
+  await shot('task-flow-controls');
+});
+
+test('embedded task flow supports narrow screens, wheel and touch with reduced motion and no writes', { skip: !executable, timeout: 30000 }, async t => {
+  const { evaluate, send, shot } = await setup(t);
+  await send('Emulation.setDeviceMetricsOverride', { width:390, height:820, deviceScaleFactor:1, mobile:false });
+  await send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-reduced-motion', value:'reduce' }] });
+  await evaluate(`(() => {
+    window.q = s => document.querySelector('#reader ' + s);
+    const table = sample.tables[0];
+    table.fields.push({ id:'dep', type:'recordLink', title:'前置任务', recordLinkSettings:{ tableId:'t', multiple:true } });
+    table.records = Array.from({length:9}, (_, i) => ({ id: 'r'+i,
+      values:{ title:'任务 '+(i+1), status: i === 0 ? '完成' : '待办', dep:i ? ['r'+(i-1)] : [] } }));
+    table.views.unshift({ id:'flow', title:'交付流程', type:'flow' });
+    editor.destroy();
+    document.querySelector('#app').hidden = true;
+    showReader();
+    window.canvasArea = q('.sd-flow-scroll');
+  })()`);
+  const until = async condition => {
+    for (let i = 0; i < 40; i++) {
+      if (await evaluate(condition)) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.fail(condition);
+  };
+  assert.equal(await evaluate("q('[data-flow-motion]').getAttribute('aria-pressed')"), 'false');
+  assert.equal(await evaluate("getComputedStyle(q('.sd-flow-current')).animationName"), 'none');
+  assert.equal(await evaluate("!!q('[data-flow-out], [data-flow-in], [data-flow-field]')"), false);
+  const area = await evaluate('canvasArea.getBoundingClientRect().toJSON()');
+  const p = { x: area.left + 242, y: area.top + 48 };
+  const left = await evaluate('canvasArea.scrollLeft');
+  await send('Input.dispatchMouseEvent', { type:'mouseWheel', ...p, deltaX:128, deltaY:0 });
+  await until('canvasArea.scrollLeft >= ' + (left + 110));
+  await send('Input.dispatchMouseEvent', { type:'mouseWheel', ...p, deltaX:0, deltaY:100, modifiers:8 });
+  await until('canvasArea.scrollLeft >= ' + (left + 210));
+  await evaluate("q('[data-scale=fit]').click()");
+  assert.equal(await evaluate("q('[data-task=r8]').getBoundingClientRect().right <= canvasArea.getBoundingClientRect().right"), true);
+  assert.equal(await evaluate("q('[data-task=r0]').getBoundingClientRect().left >= canvasArea.getBoundingClientRect().left"), true);
+  await evaluate(`q('[data-scale="0"]').click()`);
+  await shot('task-flow-mobile');
+  await send('Emulation.setTouchEmulationEnabled', { enabled:true });
+  const touchStart = await evaluate('canvasArea.scrollLeft');
+  for (const [type, touchPoints] of [['touchStart', [p]], ['touchMove', [{...p, x:p.x - 110}]], ['touchEnd', []]])
+    await send('Input.dispatchTouchEvent', { type, touchPoints });
+  await until('canvasArea.scrollLeft > ' + (touchStart + 30));
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= 390 && persisted.length === 0'), true);
+  await evaluate('readerCleanup()');
+});
+
 test('view picker, disclosure and detail filters keep editable fields and drafts', {skip:!executable,timeout:30000}, async t=>{
   const {evaluate,shot}=await setup(t);
   await evaluate(`(async()=>{

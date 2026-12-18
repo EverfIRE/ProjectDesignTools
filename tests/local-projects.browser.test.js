@@ -818,3 +818,110 @@ test('local automation saves notices atomically and catches up an overdue task w
     ['关闭期间到期',false],['打开期间到期',false],['勾选提醒',true],
   ]);
 });
+
+test('directory image copies survive offline reopen, retry a denied origin and leave ordinary links untouched', {skip:!executable,timeout:60000},async t=>{
+  const evaluate=await localProjectBrowser(t);
+  const bytes=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64');
+  let allowed=false;
+  const requests=[];
+  const origin=http.createServer((request,response)=>{
+    requests.push([request.url,request.headers.referer,request.headers.cookie]);
+    if(allowed||request.url==='/one.gif')response.setHeader('Access-Control-Allow-Origin','*');
+    response.setHeader('Content-Type','image/gif');
+    response.setHeader('Cache-Control','no-store');
+    response.end(bytes);
+  });
+  await new Promise(resolve=>origin.listen(0,'127.0.0.1',resolve));
+  t.after(()=>origin.close());
+  const result=await evaluate(`(async()=>{
+    const {createLocalProjectRepository}=await import('/local-projects.js');
+    const {ProjectSession}=await import('/session.js');
+    const {createPage,createBlock}=await import('/core/wiki.js');
+    const {createLocalProject}=await import('/wiki-demo.js');
+    const folder=await (await navigator.storage.getDirectory()).getDirectoryHandle('copy-images',{create:true});
+    const workspaceId='ws_'+'4'.repeat(64),repository=await createLocalProjectRepository({workspaceId});
+    const session=new ProjectSession();
+    session.workspace={workspaceId};session.localRepository=repository;
+    document.cookie='fixture=private';
+    const base='http://127.0.0.1:${origin.address().port}',one=base+'/one.gif',two=base+'/two.gif';
+    const link='[link]('+one+')',project=createLocalProject();
+    project.pages=[createPage('Assets',{blocks:[createBlock('image',{url:one}),createBlock('image',{url:two}),
+      createBlock('markdown',{content:'![image]('+one+') '+link})]})];
+    const created=await repository.createDirectory({name:project.name,project,folder});
+    await session.openLocalProject(created.id);
+    const [first,second,markdown]=session.project.pages[0].blocks;
+    const initial=session.pendingFolderImages;
+    const change=title=>session.commit([{kind:'page:add',page:createPage(title)}]);
+    await Promise.all([change('First change'),change('Second change')]);
+    await session.flushLocalWrites();
+    window.copyFixture={session,repository,folder};
+    return {initial,pending:session.pendingFolderImages,first:first.url==='local-asset:'+first.assetId,
+      second:second.url===two,markdown:markdown.content==='![image]('+first.url+') '+link};
+  })()`);
+  assert.deepEqual(result,{initial:1,pending:1,first:true,second:true,markdown:true});
+  allowed=true;
+  const retried=await evaluate(`(async()=>{
+    const {session,repository,folder}=window.copyFixture;
+    await session.retryFolderImages();
+    const manifest=JSON.parse(await (await (await folder.getFileHandle('manifest.json')).getFile()).text());
+    const objects=await (await folder.getDirectoryHandle('assets')).getDirectoryHandle('objects');
+    const keys=[];for await(const key of objects.keys())keys.push(key);
+    return {pending:session.pendingFolderImages,count:manifest.assets.length,
+      dedup:keys.length===1&&manifest.assets.every(item=>item.sha256+'.bin'===keys[0])};
+  })()`);
+  assert.deepEqual(retried,{pending:0,count:2,dedup:true});
+  assert.deepEqual(requests.map(r=>r[0]).sort(),['/one.gif','/two.gif','/two.gif']);
+  assert.ok(requests.every(([,referer,cookie])=>!referer&&!cookie));
+  await new Promise(resolve=>origin.close(resolve));
+  const offline=await evaluate(`(async()=>{
+    const {repository,folder}=window.copyFixture;
+    const record=await repository.openFolder(folder);
+    const bundle=await repository.exportBundle(record.id);
+    return {pages:bundle.project.pages.length,images:bundle.project.pages[0].blocks.slice(0,2).every(b=>b.url.startsWith('local-asset:')),
+      contents:await Promise.all(bundle.assets.map(async f=>Array.from(new Uint8Array(await f.blob.arrayBuffer()))))};
+  })()`);
+  assert.deepEqual(offline,{pages:3,images:true,contents:[[...bytes],[...bytes]]});
+});
+
+test('directory table import requests download access and retries only unresolved images without mixing project IDs', {skip:!executable,timeout:60000},async t=>{
+  const evaluate=await localProjectBrowser(t);
+  const result=await evaluate(`(async()=>{
+    const {createLocalProjectRepository}=await import('/local-projects.js');
+    const {ProjectSession}=await import('/session.js');
+    const {createResource}=await import('/core/resources.js');
+    const {prepareLocalSmartTableImport}=await import('/resource-import.js');
+    const folder=await (await navigator.storage.getDirectory()).getDirectoryHandle('image-import',{create:true});
+    const workspaceId='ws_'+'7'.repeat(64),repository=await createLocalProjectRepository({workspaceId});
+    const session=new ProjectSession();
+    session.workspace={workspaceId};session.localRepository=repository;
+    const created=await session.createLocalProject({name:'Import',folder});
+    const id='a_'+'e'.repeat(32),url='/api/projects/other/assets/'+id;
+    const resource=createResource('smartTable',{name:'Image'});
+    const table=resource.smartTable.tables[0];
+    table.fields.push({id:'files',title:'图片',type:'attachment'});
+    table.records.push({id:'row',values:{files:[{url,name:'art.gif',mime:'image/gif'}]}});
+    const prepared=await prepareLocalSmartTableImport(resource,repository,created.id,{directory:true});
+    const real=window.fetch,requests=[];
+    let allowed=false;
+    window.fetch=async (input,options)=>{
+      if(typeof input!=='string'||!input.startsWith('/api/projects/'))return real(input,options);
+      requests.push([input===url+'?download=1',options.credentials,options.redirect]);
+      return allowed?new Response(Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'),c=>c.charCodeAt(0)),
+        {headers:{'Content-Type':'image/gif'}}):new Response(null,{status:403});
+    };
+    await session.commit([{kind:'resource:add',resource:prepared.resource}],{
+      importedMissingAssetIds:prepared.missingAssetIds,importedImageSources:prepared.imageSources});
+    await session.flushLocalWrites();
+    const pending=session.pendingFolderImages,version=session.localRecordVersion;
+    await session.retryFolderImages();
+    const unchanged=session.localRecordVersion===version;
+    allowed=true;
+    await session.retryFolderImages();
+    window.fetch=real;
+    const exported=await repository.exportBundle(created.id);
+    const file=exported.project.resources[0].smartTable.tables[0].records.at(-1).values.files[0];
+    return {requests,pending,unchanged,remaining:session.pendingFolderImages,asset:exported.assets[0].id===id,
+      local:file.url==='local-asset:'+id&&!JSON.stringify(exported.project).includes('/api/projects/')};
+  })()`);
+  assert.deepEqual(result,{requests:Array(3).fill([true,'same-origin','error']),pending:1,unchanged:true,remaining:0,asset:true,local:true});
+});

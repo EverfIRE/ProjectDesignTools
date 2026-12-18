@@ -66,7 +66,7 @@ export function mcpActor(session,request,delegated){
     name:session.nickname,at:Date.now(),...(subjectId&&{subjectId})};
 }
 
-export function createMcpLogin({rooms,getRoom,mcpScope,wps,wpsEnv,accessDirectory,bodyJSON,json,RequestError,rate,
+export function createMcpLogin({rooms,getRoom,mcpScope,wps,accessDirectory,bodyJSON,json,RequestError,rate,
   verifyProjectPassword,sessionFor,issue,saveState,disconnect,trustedProxy}){
   const pending=new Map();
   const fail=(status,code,message)=>{throw new RequestError(status,code,message);};
@@ -95,19 +95,15 @@ export function createMcpLogin({rooms,getRoom,mcpScope,wps,wpsEnv,accessDirector
     pending.set(requestId,{...input,room,expiresAt,revision:room.record.accessRevision??0});
     return {requestId,expiresAt};
   }
-  function info(requestId){
+  function info(requestId,request){
     const tx=transaction(requestId);
     if(tx.approved||tx.denied)stale();
     const record=tx.room.record,mode=accessMode(record);
-    let loginOrigin;
-    if(mode==='wps'&&wps.available){
-      try{
-        const url=new URL(wpsEnv.WENSHU_WPS_REDIRECT_URI);
-        if(url.protocol==='https:')loginOrigin=url.origin;
-      }catch{}
-    }
+    const entry=mode==='wps'?wps.loginEntry(request):null;
+    const loginOrigin=entry?.loginOrigin?.startsWith('https://')?entry.loginOrigin:undefined;
+    const loginError=!loginOrigin&&entry?.problem;
     return {projectId:tx.projectId,projectName:record.discoverable===false?'':record.project.name,
-      accessMode:mode,role:tx.role??'auto',expiresAt:tx.expiresAt,loginOrigin};
+      accessMode:mode,role:tx.role??'auto',expiresAt:tx.expiresAt,loginOrigin,...(loginError&&{loginError})};
   }
   async function browserIdentity(tx,request){
     const record=tx.room.record;
@@ -247,7 +243,7 @@ export function createMcpLogin({rooms,getRoom,mcpScope,wps,wpsEnv,accessDirector
       fail(403,'HTTPS_REQUIRED','请通过 HTTPS 登录并授权本机 MCP。');
     if(url.search)invalid();
     const infoPath=/^\/api\/mcp-login\/info\/([\w-]{43})$/.exec(url.pathname);
-    if(infoPath&&request.method==='GET')return json(response,200,info(infoPath[1]));
+    if(infoPath&&request.method==='GET')return json(response,200,info(infoPath[1],request));
     if(request.method!=='POST')fail(405,'METHOD_NOT_ALLOWED','请使用 POST。');
     const input=await bodyJSON(request,4096);
     if(decision)return json(response,200,await decide(request,input,decision,ip));

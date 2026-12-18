@@ -107,7 +107,7 @@ export async function validateBackupDirectory(directory, { signal } = {}) {
   if (boardError) fail(boardError);
   for (const ref of references.local) if (!assetsByUrl.has(ref.pathname)) fail(`备份缺少页面引用的媒体：${ref.pathname}`);
   for (const block of projectContentBlocks(project)) {
-    if (['image', 'video', 'model'].includes(block.type) && block.assetId && !block.url && !assetIds.has(block.assetId)) fail('备份缺少内容块引用的媒体');
+    if (['image', 'video', 'pdf', 'model'].includes(block.type) && block.assetId && !block.url && !assetIds.has(block.assetId)) fail('备份缺少内容块引用的媒体');
   }
   return { root, manifest, project, byPath, references };
 }

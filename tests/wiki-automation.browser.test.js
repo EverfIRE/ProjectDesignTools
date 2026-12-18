@@ -1,8 +1,9 @@
+import { makeAttachmentPdf } from './helpers/pdf-fixture.js';
 import {localDemoRoute} from './helpers/local-demo.js';
 import {useTestNickname} from './helpers/test-nickname.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/app.js';
@@ -43,7 +44,7 @@ async function browser(t, route = '/') {
   if(route==='/')route=await localDemoRoute(send,evaluate,app);
   await navigate(route,{shared:route.startsWith('/?project=')});
   const call = (action, args = {}, options = {}) => evaluate(`window.WenShu.call(${JSON.stringify(action)},${JSON.stringify(args)},${JSON.stringify(options)})`);
-  return { app, cdp, send, evaluate, navigate, call, errors };
+  return { app, cdp, send, evaluate, navigate, call, errors, dataDir };
   }
   return { ...await tab(route), tab };
 }
@@ -253,4 +254,112 @@ live('actual wiki undo confirms persistence, keeps failed history, and restores 
   await b.navigate(`/?local=${encodeURIComponent(project.id)}`);
   assert.ok((await b.call('page.get', { pageId: page.id })).blocks.some(item => item.id === block.id));
   assert.deepEqual(b.errors, []);
+});
+
+function pdfControls(evaluate) {
+  const wait = expression => evaluate(`new Promise((resolve,reject)=>{
+    const start=Date.now();
+    function check(){
+      if(${expression}) return resolve(true);
+      if(Date.now()-start>8000) return reject(new Error(${JSON.stringify(expression)}+' '+document.body.innerText.slice(-300)));
+      setTimeout(check,40);
+    }
+    check();
+  })`);
+  const click = async selector => {
+    await wait(`document.querySelector('${selector}')`);
+    await evaluate(`document.querySelector('${selector}').click()`);
+  };
+  const ready = "document.querySelector('[data-pdf-url] [data-attachment-pdf-position]')?.textContent==='1 / 2'";
+  const upload = selector => evaluate(`{
+    const files=new DataTransfer(),input=document.querySelector('${selector}');
+    files.items.add(new File([${JSON.stringify(makeAttachmentPdf(0,true))}],'设计文档.pdf',{type:'application/pdf'}));
+    input.files=files.files;
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+  }`);
+  return {wait,click,ready,upload};
+}
+
+live('page PDF uploads, follows a nested outline and keeps the page when enlarged or closed', async t => {
+  const { evaluate, call, navigate, send, errors, cdp, dataDir } = await browser(t);
+  const {wait,click,ready,upload}=pdfControls(evaluate);
+  const project = await call('project.get');
+  await call('page.create',{title:'设计资料',id:'pdf_test'},{expectedRevision:project.revision});
+  await evaluate("location.hash='#/page/pdf_test'");
+  await click('[data-action=edit-page]');
+  await click('[data-component-type=pdf]');
+  await wait("document.querySelector('.media-placeholder [data-media-block]')");
+  if (!await evaluate("!!document.querySelector('#wiki-modal[open] #choose-media-file')")) await click('.media-placeholder [data-media-block]');
+  await wait("document.querySelector('#wiki-modal[open] #choose-media-file')");
+  await upload('#media-file');
+  await wait("document.querySelector('[data-pdf-url]')");
+  await evaluate("document.querySelector('[data-pdf-url]').scrollIntoView({block:'center'})");
+  await wait(ready);
+  const saved=(await call('page.get',{pageId:'pdf_test'})).blocks.find(block=>block.type==='pdf');
+  assert.equal(saved.url,'local-asset:'+saved.assetId);
+  assert.equal(saved.alt,'设计文档.pdf');
+  assert.equal(await evaluate("document.querySelector('.pdf-block .pdf-download').download"),saved.alt);
+  const next = "document.querySelector('[data-attachment-pdf-position]')?.textContent==='2 / 2'";
+  await wait("document.querySelectorAll('[data-attachment-pdf-bookmarks] li').length===4");
+  await click('[data-attachment-pdf-bookmarks] li li:first-child > button');
+  await wait(next);
+  await click('[data-pdf-enlarge]');
+  await wait("document.querySelector('dialog[open] [data-attachment-pdf-canvas]')");
+  assert.equal(await evaluate(next),true);
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await wait("document.querySelector('.pdf-block > .sd-attachment-pdf-viewer')");
+  assert.equal(await evaluate(next),true);
+  await navigate('/?local='+project.id+'&reopen=1#/page/pdf_test');
+  await wait(ready);
+  await wait("document.querySelector('[data-attachment-pdf-bookmarks] li li')");
+  assert.equal(await evaluate("document.querySelector('.pdf-download').protocol"),'blob:');
+  await cdp.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dataDir,eventsEnabled:true});
+  const download=new Promise(resolve=>{
+    const stop=cdp.on('Browser.downloadProgress',({state})=>{
+      if(state==='completed'||state==='canceled'){stop();resolve(state);}
+    });
+  });
+  await click('.pdf-download');
+  assert.equal(await download,'completed');
+  assert.equal(await readFile(path.join(dataDir,saved.alt),'utf8'),makeAttachmentPdf(0,true));
+  await evaluate(`location.hash='#/resource/'+encodeURIComponent('media:page:pdf_test:${saved.id}:0')`);
+  await wait("document.querySelector('[data-resource-kind=pdf] [data-pdf-url]')");
+  await wait(ready);
+  assert.deepEqual(errors,[]);
+});
+
+live('shared home PDF saves and opens the built-in outline without the native browser plug-in',async t=>{
+  const first=await browser(t);
+  const response=await fetch('http://127.0.0.1:'+first.app.port+'/api/v1/projects',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:'项目资料预览',password:'test-password',nickname:'创建者'}),
+  });
+  assert.equal(response.status,201);
+  const {project}=await response.json();
+  const {evaluate,call,errors}=await first.tab('/?project='+project.id);
+  const {wait,click,ready,upload}=pdfControls(evaluate);
+  await evaluate(`{
+    const join=document.querySelector('#join-form');
+    join.elements.role.value='editor';
+    join.elements.role.dispatchEvent(new Event('change',{bubbles:true}));
+    join.elements.password.value='test-password';
+    join.requestSubmit();
+  }`);
+  await wait("WenShu.state().status==='synced'&&!WenShu.state().projectOperationBusy&&!document.querySelector('#wiki-modal[open]')");
+  await click('[data-home-command=edit]');
+  await click('[data-component-type=pdf]');
+  await wait("document.querySelector('[data-home-upload]')");
+  await upload('[data-home-upload]');
+  await wait("document.querySelector('[data-pdf-url]')&&document.querySelector('[data-home-command=save]:enabled')");
+  await click('[data-home-command=save]');
+  await wait("document.querySelector('[data-home-command=edit]')");
+  const saved=(await call('project.get')).home.modules.at(-1).block;
+  assert.equal(saved.type,'pdf');
+  assert.equal(saved.url,'/api/projects/'+project.id+'/assets/'+saved.assetId);
+  await evaluate("document.querySelector('[data-pdf-url]').scrollIntoView({block:'center'})");
+  await wait(ready);
+  await wait("document.querySelector('[data-attachment-pdf-bookmarks] li li')");
+  assert.equal(await evaluate("document.querySelectorAll('[data-pdf-url] iframe').length"),0);
+  assert.deepEqual(errors,[]);
 });

@@ -121,7 +121,47 @@ function createMaintenance(windowButtons){
       picker.files.length&&error?error:reason||error||'已选择更新包。确认后将校验签名和文件，短暂停服并自动重启。');
     rollback.disabled=locked||!!pending||!m?.previous||(!m.interrupted&&!!readiness(s));
     for(const button of byId('local').querySelectorAll('button'))button.disabled=locked;
+    showEntry();
   }
+  // Older controllers appended the management port to a working workspace URL
+  // without verifying the certificate on that separate listener.
+  function verifiedEntry(probe,domain){
+    if(probe?.verified!==true||!probe.url||!probe.domain||probe.domain!==domain||
+        !Number.isInteger(probe.port)||probe.port<1||probe.port>65535||probe.port===443)return '';
+    try{
+      const url=new URL(probe.url);
+      if(url.protocol==='https:'&&url.hostname===domain&&url.port===String(probe.port)&&
+         url.href===url.origin+'/')return url.href;
+    }catch{}
+    return '';
+  }
+  function showEntry(){
+    const s=snapshot,probe=s?.managementHttps,duck=s?.runtime?.duckdns;
+    const domain=duck?.configured?duck.domain:'';
+    const panel=byId('management-access'),link=byId('open-https');
+    const url=domain&&duck.url==='https://'+domain?verifiedEntry(probe,domain):'';
+    const port=Number.isInteger(probe?.port)?probe.port:3213;
+    panel.hidden=!domain||!['overview','lan','administrators'].some(id=>!byId(id).hidden);
+    panel.classList.toggle('unverified',!url);
+    set('management-ports','工作空间 HTTPS 443 · 远程管理 HTTPS '+port);
+    const same=url&&new URL(url).origin===location.origin;
+    const verified=same?'当前使用已验证的管理域名。':
+      '服务器已验证管理端口的域名证书。请仅向同子网管理员分享管理地址，打开后需单独登录。';
+    set('management-status',url?verified:(probe?.verified===false&&probe.domain===domain&&probe.message)||
+      '当前管理工具无法核实 '+port+' 的证书。工作空间的 443 检测结果只适用于项目访问。');
+    byId('management-repair').hidden=!!url;
+    set('management-repair',url?'':(busy||s?.busy||pending||uploading?'管理操作尚未结束，请勿关闭维护窗口。':reopenRemote)+
+      '如有证书警告，请停止访问，不要跳过警告或输入账号密码。');
+    byId('management-entry').hidden=!url;
+    if(url){if(link.href!==url)link.href=url;}else link.removeAttribute('href');
+    if(link.textContent!==url)link.textContent=url;
+  }
+  byId('management-copy').onclick=async()=>{
+    const link=byId('open-https');
+    if(!link.hasAttribute('href'))return;
+    try{await navigator.clipboard.writeText(link.href);notice('已复制管理地址。');}
+    catch{notice('请选中并复制管理地址。',true);}
+  };
   function render(s){
     const m=s.maintenance||{},r=s.runtime;
     set('version',r?.version?'v'+r.version:'未取得运行版本');
@@ -131,17 +171,20 @@ function createMaintenance(windowButtons){
     byId('recovery').hidden=!m.previous;
     rollback.textContent=(m.interrupted?'恢复到 ':'回退到 ')+(m.previous||'');
     set('admin-name',s.administrator||'本机管理密钥登录');
-    set('admin-scope',s.accounts?'复制同一子网可访问的管理地址。关闭服务器维护窗口后，远程管理将停止。':
+    set('admin-scope',s.accounts?'远程管理仅限本机及同一子网。关闭服务器维护窗口后，远程管理将停止。':
       remoteConsole?'当前维护账号可管理服务器和项目。如需管理其他维护账号，请联系服务器本机管理员授权。':
       '如需局域网登录，在服务器双击 remote-admin.cmd。通过管理员确认后，在新窗口的「管理员」中开通账号。');
-    byId('open-https').hidden=remoteConsole;
     byId('local').hidden=!s.accounts;
     byId('delegate').hidden=!s.owner;
     const state=JSON.stringify([s.addresses,s.accounts,s.managers]);
     if(state===lastRows)return;
     lastRows=state;
     byId('links').replaceChildren();byId('accounts').replaceChildren();
-    for(const url of s.addresses||[])row('links',url,'复制地址',async()=>{
+    // Keep the explicit IP fallback for administrators who already trust the
+    // private CA. Never treat a hostname from a legacy list as a verified link.
+    const ips=(s.addresses||[]).filter(url=>/^https:\/\/(?:\d{1,3}\.){3}\d{1,3}:\d+\/?$/.test(url));
+    byId('admin-ip').hidden=!ips.length;
+    for(const url of ips)row('links',url,'复制地址',async()=>{
       try{await navigator.clipboard.writeText(url);notice('已复制管理地址。');}
       catch{notice('请选中并复制管理地址。',true);}
     });
@@ -194,10 +237,11 @@ function createMaintenance(windowButtons){
     notice('');buttons();void refresh();
   };
   rollback.onclick=()=>{if(confirm('确认恢复程序文件并重启服务？项目数据保持不变。'))void change('rollback',{});};
-  return {render,buttons,authenticate,signOut,check,cancelWaiting,get pending(){return pending;},reset(){
+  return {render,showEntry,buttons,authenticate,signOut,check,cancelWaiting,get pending(){return pending;},reset(){
     cancelWaiting();
     lastRows='';add.reset();update.reset();
     byId('accounts').replaceChildren();byId('links').replaceChildren();byId('local').hidden=true;
+    byId('admin-ip').hidden=true;byId('admin-ip').open=false;
     set('admin-name','');set('admin-scope','');
   }};
 }

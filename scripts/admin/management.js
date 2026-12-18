@@ -44,6 +44,7 @@ function createManagement(){
     checkButton.disabled=wpsLocked||!saved||saved.unreadable;
     checkButton.textContent=checking?'正在检测…':'检测通讯录与用户组';
     byId('wps-read').disabled=wpsLocked||!snapshot||snapshot.state==='missing';
+    byId('wps-use-domain').disabled=wpsLocked||!saved||saved.unreadable;
     byId('wps-fields').disabled=wpsLocked||!!saved?.unreadable;
     byId('wps-save').disabled=wpsLocked||!saved||saved.unreadable;
     byId('wps-remove').disabled=wpsLocked;
@@ -131,17 +132,61 @@ function createManagement(){
     fields.appSecret.required=!saved?.configured||fields.appId.value.trim()!==saved.appId;
     fields.appSecret.placeholder=fields.appSecret.required?'请输入密钥':'留空沿用已保存的密钥';
   }
+  const callback='/api/auth/wps/callback';
+  function renderCallback(reload=false){
+    if(!snapshot)return;
+    const w=snapshot.runtime?.wps;
+    const pending=pendingDuck(snapshot);
+    const addresses=wpsOrigins(snapshot).map(url=>url+callback);
+    // The service reports the callback it actually uses for authorization.
+    // Older versions may still require a manual change before login works.
+    const domain=pending?'':serviceEndpoints(snapshot).domain;
+    const target=domain?domain+callback:'';
+    const active=w?.domainRedirectUri||w?.redirectUri;
+    const override=!!target&&w?.domainRedirectUri===target&&target!==w.redirectUri;
+    const mismatch=target&&w?.redirectUri&&target!==w.redirectUri;
+    const signature=JSON.stringify(addresses);
+    if(saved&&(reload||origin.dataset.options!==signature)){
+      origin.dataset.options=signature;
+      origin.replaceChildren(new Option('自定义地址',''),...addresses.map(url=>new Option(new URL(url).origin,url)));
+      if(reload)fields.redirectUri.value=saved.redirectUri||addresses[0]||'';
+      origin.value=addresses.includes(fields.redirectUri.value)?fields.redirectUri.value:'';
+    }
+    const needsUpdate=target&&saved&&!saved.unreadable&&fields.redirectUri.value.trim()!==target;
+    set('wps-uri',w?.redirectUri?(mismatch||!w.available?'服务配置回调地址 ':'生效回调地址 ')+w.redirectUri:'');
+    byId('wps-domain').hidden=!(pending||mismatch||needsUpdate);
+    byId('wps-domain-actions').hidden=!target;
+    byId('wps-use-domain').hidden=!needsUpdate;
+    set('wps-domain-uri',target);
+    const note=pending?'DuckDNS 域名尚未通过验证。请在「局域网接入」检查解析和 443 证书，再配置登录入口。':
+      override?'域名登录已使用下方回调。请在 WPS 开放平台登记完整地址，并同步保存服务器配置。':
+      '回调地址与工作空间域名不一致。请在 WPS 开放平台登记下方地址，再填入并保存服务器配置。';
+    set('wps-domain-note',note+(mismatch&&!saved?' 点击「读取配置」后可填入。':''));
+    let loginAddress='';
+    if(w?.available&&active&&!pending&&(!target||active===target)){
+      try{loginAddress=new URL(active).origin;}catch{}
+    }
+    byId('wps-login-entry').hidden=!loginAddress;
+    set('wps-entry',loginAddress);
+  }
+  byId('wps-copy-domain').onclick=()=>copyAddress('wps-domain-uri');
+  byId('wps-use-domain').onclick=()=>{
+    const target=byId('wps-domain-uri').textContent;
+    if(!target||!saved||saved.unreadable||pendingDuck(snapshot)||target!==serviceEndpoints(snapshot).domain+callback)return;
+    fields.redirectUri.value=origin.value=target;
+    editing=true;
+    renderCallback();
+    report('wps-result','已填入域名回调，尚未保存。请在 WPS 开放平台登记相同地址后保存配置。');
+    fields.redirectUri.focus();
+  };
   function fill(data){
     clearChecks();saved=data;form.reset();form.hidden=false;editing=false;
-    const addresses=wpsOrigins(snapshot).map(url=>url+'/api/auth/wps/callback');
-    origin.replaceChildren(new Option('自定义地址',''),...addresses.map(url=>new Option(new URL(url).origin,url)));
     for(const name of ['appId','companyId','rootDepartmentId'])fields[name].value=data[name]||'';
     if(data.rootDepartmentId===authorizedRoots){
       fields.departmentMode.value='scope';
       fields.rootDepartmentId.value='';
     }
-    fields.redirectUri.value=data.redirectUri||addresses[0]||'';
-    origin.value=addresses.includes(fields.redirectUri.value)?fields.redirectUri.value:'';
+    renderCallback(true);
     fields.directory.checked=data.directory;fields.mailbox.checked=data.mailbox;
     byId('wps-remove').hidden=!data.configured;
     syncInput();statusButtons();
@@ -149,13 +194,14 @@ function createManagement(){
   form.oninput=event=>{
     editing=true;
     if(['directory','departmentMode','appId','appSecret','companyId','rootDepartmentId'].includes(event.target.name))clearChecks();
-    if(event.target===fields.redirectUri)origin.value='';
+    if(event.target===fields.redirectUri){origin.value='';renderCallback();}
     syncInput();
   };
   origin.onchange=()=>{
     if(origin.value)fields.redirectUri.value=origin.value;
     else fields.redirectUri.focus();
     editing=true;
+    renderCallback();
   };
   byId('wps-copy').onclick=async()=>{
     try{await navigator.clipboard.writeText(fields.redirectUri.value);report('wps-result','已复制回调地址。');}
@@ -346,13 +392,7 @@ function createManagement(){
     const runtime=snapshot?.runtime,a=runtime?.activity,w=runtime?.wps;
     const missing=runtime?'请用启动服务的 Windows 账号打开管理页，升级后需先停止再启动服务。':'尚未取得运行数据，请检查服务和证书。';
     set('wps-runtime',!w?missing:w.available?'服务已加载应用 '+w.appId+' · '+(w.directory?(w.rootDepartmentId===authorizedRoots?'通讯录按 WPS 授权范围开放':'已启用企业通讯录'):'未启用企业通讯录')+'。实际登录和目录权限需通过 WPS 验证。':w.message||'当前服务未配置 WPS 登录。');
-    set('wps-uri',w?.redirectUri?'生效回调地址 '+w.redirectUri:'');
-    let loginAddress='';
-    if(w?.available&&w.redirectUri){
-      try{loginAddress=new URL(w.redirectUri).origin;}catch{}
-    }
-    byId('wps-copy-entry').hidden=!loginAddress;
-    set('wps-entry',loginAddress||'');
+    renderCallback();
     set('activity-state',a?'在线表示协作连接仍在使用，已登录表示 WPS 会话有效，近期访问保留 5 分钟。WPS 短标识可区分同名账号。旧版 MCP 可能显示为 API。':missing);
     set('people-total',a?a.userCount+' 条会话'+(a.userCount>a.users.length?' · 显示前 '+a.users.length+' 条':''):'');
     set('write-total',a?a.writeCount+' 项'+(a.writeCount>a.writes.length?' · 显示前 '+a.writes.length+' 项':''):'');
@@ -474,7 +514,8 @@ function createManagement(){
     readingGrants=false;grantsList.replaceChildren();report('grants-state','点击“读取授权”查看各工程的 MCP 长期授权。');
     session++;revision++;reading=false;editing=false;saved=null;clearProject();project.replaceChildren();
     clearChecks();form.reset();form.hidden=true;origin.replaceChildren();statusButtons();
-    for(const id of ['acl-status','wps-result','wps-runtime','wps-uri','wps-entry','people-list','event-list','admin-list','write-list','history-list','recent','log-list'])set(id,'');
+    byId('wps-domain').hidden=byId('wps-login-entry').hidden=true;
+    for(const id of ['acl-status','wps-result','wps-runtime','wps-uri','wps-entry','wps-domain-note','wps-domain-uri','people-list','event-list','admin-list','write-list','history-list','recent','log-list'])set(id,'');
   }
   return {buttons:statusButtons,render,reset,show(id){
     render();

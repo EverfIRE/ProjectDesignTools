@@ -58,7 +58,8 @@ export function wpsSummary(env,wps,directory){
     const url=new URL(env.WENSHU_WPS_REDIRECT_URI);
     if(['https:','http:'].includes(url.protocol)&&url.pathname==='/api/auth/wps/callback')redirectUri=url.origin+url.pathname;
   }catch{}
-  return {available:wps.available,appId:label(env.WENSHU_WPS_APP_ID),redirectUri,directory:!!directory,
+  const domainRedirectUri=wps.domainRedirectUri?.();
+  return {available:wps.available,appId:label(env.WENSHU_WPS_APP_ID),redirectUri,...(domainRedirectUri&&{domainRedirectUri}),directory:!!directory,
     mailbox:env.WENSHU_WPS_DIRECTORY_MAILBOX==='1',companyId:label(env.WENSHU_WPS_DIRECTORY_COMPANY_ID),
     rootDepartmentId:label(env.WENSHU_WPS_DIRECTORY_ROOT_ID),message:wps.configurationError};
 }

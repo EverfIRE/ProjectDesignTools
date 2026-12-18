@@ -6,22 +6,12 @@ import { attachmentImageMarkup, attachmentPreviewURL, attachmentSummaryMarkup, a
 import { openSmartWpsCloudPicker } from './smart-document-wps-cloud-picker.js';
 import { safeWpsCloudDownloadUrl } from './core/smart-document-wps-source.js';
 import { bindSmartRichTextFind } from './smart-document-rich-text-find.js';
-import { bindAttachmentImageZoom, bindDocumentPreviewZoom, bindPreviewZoom } from './document-preview-zoom.js';
+import { pdfReaderHTML, bindPdfReader } from './pdf-reader.js';
+import { bindAttachmentImageZoom, bindDocumentPreviewZoom, bindPreviewZoom, previewDisplayTools, previewZoomDisplay } from './document-preview-zoom.js';
 import { captureSmartAttachmentPhoto, isSmartAttachmentMobile, startSmartAttachmentCamera } from './smart-attachment-camera.js';
 
 const pageKeys = Object.freeze({ ArrowLeft: -1, ArrowRight: 1, PageUp: -1, PageDown: 1, Home: -Infinity, End: Infinity });
 const imageZoomKeys = Object.freeze({ '+': 1, '=': 1, '-': -1 });
-
-function previewDisplayTools(attribute, resetTitle, { fullscreen = true, extra = '', fitToggle = false } = {}) {
-  return `<div class="sd-attachment-preview-tools" ${attribute} role="group" aria-label="预览显示" hidden>
-    <button type="button" data-attachment-zoom-out aria-label="缩小" title="${fitToggle ? '缩小（-）' : '缩小'}">−</button>
-    <output data-attachment-zoom-value aria-label="缩放比例" aria-live="polite"></output>
-    <button type="button" data-attachment-zoom-in aria-label="放大" title="${fitToggle ? '放大（+ 或 =）' : '放大'}">＋</button>
-    <button type="button" data-attachment-zoom-reset title="${resetTitle}"${fitToggle ? ' aria-keyshortcuts="0" disabled' : ''}>${fitToggle ? '适应窗口' : '重置'}</button>
-    ${fullscreen ? '<button type="button" data-attachment-fullscreen aria-pressed="false">全屏</button>' : ''}
-    ${extra}
-  </div>`;
-}
 
 function fileAction(file) {
   if (/^https?:\/\//i.test(file.url)) {
@@ -44,6 +34,7 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, savin
   const document = host.ownerDocument, win = document.defaultView;
   const listeners = new win.AbortController(), { signal } = listeners;
   const mobile = () => isSmartAttachmentMobile(win);
+  const canDownloadPdf = () => documentPreview?.canDownload?.() !== false;
   let active, highlightedGridCell;
 
   function clearGridDrop() {
@@ -75,7 +66,10 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, savin
   function refreshAccess() {
     if (!active) return;
     if (!active.trigger.isConnected) { dismiss(); return; }
-    try { active.inlinePreview?.checkAccess?.(); }
+    try {
+      active.inlinePreview?.checkAccess?.();
+      if (active.downloadablePdf !== undefined && active.downloadablePdf !== canDownloadPdf()) dismiss(true);
+    }
     catch { dismiss(true); }
   }
   function status(context, message = '', error = false) {
@@ -498,54 +492,16 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, savin
     };
     context.inlinePreview = current;
     if (!previewReadable(current)) return;
-    const canSwitch = win.navigator.pdfViewerEnabled === true;
+    const canDownload = canDownloadPdf();
+    const canSwitch = canDownload && win.navigator.pdfViewerEnabled === true;
     const nativeViewer = canSwitch && (native || !documentPreview?.pdfInput);
-    const title = esc(file.name);
-    preview.innerHTML = `<section class="sd-attachment-pdf-viewer" aria-label="PDF 预览">
-      <div class="sd-attachment-pdf-heading">
-        <strong title="${title}">${title}</strong>
-        ${fileAction(file)}
-        ${nativeViewer ? '' : '<button type="button" data-rich-text-find-toggle aria-expanded="false" aria-label="查找 PDF" title="查找 PDF（Ctrl+F）" hidden>查找</button>'}
-        ${nativeViewer ? '' : '<button type="button" data-attachment-pdf-bookmarks-toggle aria-expanded="false" hidden>书签</button>'}
-        ${canSwitch && documentPreview?.pdfInput ? `<button type="button" data-attachment-pdf-switch>${nativeViewer ? '附件预览' : '浏览器阅读器'}</button>` : ''}
-        <button type="button" data-attachment-fullscreen aria-pressed="false">全屏</button>
-        <button type="button" data-attachment-preview-close aria-label="关闭 PDF 预览">×</button>
-      </div>
-      ${nativeViewer ? `<iframe data-attachment-pdf src="${esc(url)}" title="${title}"></iframe>` : `
-        <div data-attachment-pdf-fallback>
-          <div class="sd-attachment-document-find" data-rich-text-find-panel role="search" aria-label="查找 PDF" hidden>
-            <input type="search" data-rich-text-find-query aria-label="查找 PDF" placeholder="查找 PDF" autocomplete="off">
-            <output data-rich-text-find-count aria-live="polite"></output>
-            <button type="button" data-rich-text-find-prev aria-label="上一个匹配" title="上一个匹配" disabled>↑</button>
-            <button type="button" data-rich-text-find-next aria-label="下一个匹配" title="下一个匹配" disabled>↓</button>
-            <button type="button" data-rich-text-find-close aria-label="关闭查找" title="关闭查找">×</button>
-          </div>
-          <div data-attachment-pdf-navigation role="group" aria-label="PDF 翻页" hidden>
-            <button type="button" data-attachment-pdf-previous disabled>上一页</button>
-            <span class="sd-attachment-pdf-page-entry">
-              <input type="text" data-attachment-pdf-page-input inputmode="numeric" autocomplete="off" aria-label="跳转到 PDF 页码" title="输入页码后按 Enter 跳转">
-              <span data-attachment-pdf-total aria-hidden="true"></span>
-            </span>
-            <output data-attachment-pdf-position aria-label="页码" aria-live="polite"></output>
-            <button type="button" data-attachment-pdf-next disabled>下一页</button>
-          </div>
-          <p data-attachment-pdf-status role="status">正在载入 PDF…</p>
-          <div class="sd-attachment-pdf-reading-area">
-            <nav data-attachment-pdf-bookmarks aria-label="PDF 书签" hidden></nav>
-            <div data-attachment-pdf-viewport tabindex="0" aria-label="PDF 页面" hidden>
-              <div data-attachment-pdf-zoom-frame><div data-attachment-pdf-page>
-                <canvas data-attachment-pdf-canvas aria-label="当前 PDF 页面"></canvas>
-                <div data-attachment-pdf-text-layer aria-hidden="true"></div>
-              </div></div>
-            </div>
-          </div>
-          ${previewDisplayTools('data-attachment-pdf-tools', '恢复适应宽度', { fullscreen:false, extra:`
-            <button type="button" data-attachment-pdf-rotate-left>向左旋转</button>
-            <button type="button" data-attachment-pdf-rotate-right>向右旋转</button>` })}
-        </div>`}
-    </section>`;
+    const actions = `${canDownload ? fileAction(file) : ''}
+      ${canSwitch && documentPreview?.pdfInput ? `<button type="button" data-attachment-pdf-switch>${nativeViewer ? '附件预览' : '浏览器阅读器'}</button>` : ''}
+      <button type="button" data-attachment-fullscreen aria-pressed="false">全屏</button>
+      <button type="button" data-attachment-preview-close aria-label="关闭 PDF 预览">×</button>`;
+    preview.innerHTML = pdfReaderHTML({ title: file.name, actions, nativeURL: nativeViewer ? url : '' });
     preview.querySelector('a[download]')?.addEventListener('click', event => {
-      if (!previewReadable(current)) event.preventDefault();
+      if (!previewReadable(current) || !canDownloadPdf()) event.preventDefault();
     }, { signal: current.controller.signal });
     setupFullWindow(context, current, preview.querySelector('[data-attachment-fullscreen]'));
     if (previous?.fullWindow) current.setFullWindow(true);
@@ -561,20 +517,12 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, savin
       const { signal } = current.controller;
       const canRead = () => previewReadable(current);
       void (async () => {
-        const { bindSmartPdfPreview } = await import('./pdf-attachment-preview.js');
-        if (!canRead()) return;
         const input = documentPreview?.pdfInput ? await documentPreview.pdfInput(file, { signal }) : { url };
-        const find = await bindSmartPdfPreview(viewer, input, { signal, canRead, position });
-        if (!canRead() || !find) return;
-        current.find = find;
-        const viewport = viewer.querySelector('[data-attachment-pdf-viewport]');
-        setupPreviewTools(context, current, viewer.querySelector('[data-attachment-pdf-tools]'),
-          settings => bindDocumentPreviewZoom(viewport.firstElementChild, viewport, settings));
-        current.dispose = () => current.zoom.dispose();
-        position();
+        const reader = await bindPdfReader(viewer, input, { signal, canRead, position, canDownload });
+        if (canRead() && reader) current.find = reader.find;
       })().catch(() => {
         if (!canRead()) return;
-        viewer.querySelector('[data-attachment-pdf-status]').textContent = '无法预览此 PDF，请下载原件';
+        viewer.querySelector('[data-attachment-pdf-status]').textContent = '无法读取此 PDF，请核对附件和访问权限';
         position();
       });
     }
@@ -582,25 +530,9 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, savin
     preview.querySelector('[data-attachment-preview-close]').focus({ preventScroll: true });
   }
   function setupPreviewTools(context, current, tools, bindZoom) {
-    const zoomIn = tools.querySelector('[data-attachment-zoom-in]');
-    const zoomOut = tools.querySelector('[data-attachment-zoom-out]');
-    const reset = tools.querySelector('[data-attachment-zoom-reset]');
-    const value = tools.querySelector('[data-attachment-zoom-value]');
-    function updateZoom({ percent, canZoomIn, canZoomOut, sizeAction }) {
-      const focused = document.activeElement;
-      zoomIn.disabled = !canZoomIn;
-      zoomOut.disabled = !canZoomOut;
-      if (current.toggleImageSize) {
-        reset.disabled = !sizeAction;
-        reset.textContent = sizeAction === 'actual' ? '实际大小' : '适应窗口';
-        reset.title = reset.textContent + '（0）';
-      } else reset.disabled = percent === 100;
-      value.textContent = `${percent}%`;
-      if (focused === zoomIn && zoomIn.disabled) zoomOut.focus({ preventScroll: true });
-      if (focused === zoomOut && zoomOut.disabled || focused === reset && reset.disabled) zoomIn.focus({ preventScroll: true });
-    }
     current.zoom = bindZoom({
-      canRead: () => previewReadable(current), position, onChange: updateZoom,
+      canRead: () => previewReadable(current), position,
+      onChange: previewZoomDisplay(tools, { fitToggle: Boolean(current.toggleImageSize) }),
     });
     const fullscreen = tools.querySelector('[data-attachment-fullscreen]');
     if (fullscreen) setupFullWindow(context, current, fullscreen);
@@ -757,8 +689,11 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, savin
     list.hidden = !context.files.length;
     if (drop) drop.hidden = !list.hidden;
     list.replaceChildren();
+    context.downloadablePdf = undefined;
     context.files.forEach((file, index) => {
       const row = document.createElement('li'), url = attachmentPreviewURL(file);
+      const pdf = url && projectAssetMime(file.name, file.mime) === 'application/pdf';
+      if (pdf) context.downloadablePdf = canDownloadPdf();
       const name = esc(file.name);
       const entry = '<span data-attachment-art aria-hidden="true">' + attachmentArtwork(file, url) + '</span>' +
         '<span class="sd-attachment-filename" title="' + name + '">' + name + '</span>';
@@ -770,7 +705,7 @@ export function bindSmartAttachmentControls(host, { canEdit = () => false, savin
       const reorder = context.input && context.files.length > 1
         ? `<button type="button" draggable="true" data-attachment-reorder="${index}" aria-pressed="false"
             aria-label="调整 ${name} 的顺序" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End" title="拖动或点击调整顺序">⠿</button>` : '';
-      const actions = reorder + fileAction(file) + download + (context.input
+      const actions = reorder + (pdf && !context.downloadablePdf ? '' : fileAction(file)) + download + (context.input
         ? '<button type="button" data-attachment-remove="' + index + '" aria-label="移除 ' + name + '">×</button>' : '');
       row.dataset.attachmentIndex = index;
       row.innerHTML = title + (actions ? '<span class="sd-attachment-file-actions">' + actions + '</span>' : '');

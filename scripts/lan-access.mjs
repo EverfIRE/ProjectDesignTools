@@ -5,7 +5,7 @@ import {Resolver} from 'node:dns/promises';
 import path from 'node:path';
 import {checkLanDomain,isLanIPv4,lanAddresses,virtualAdapter,validateLanDomain} from '../server/lan-domain.js';
 import {checkPublicCA} from './lan-client.mjs';
-import {buildClientKit} from './export-lan-client.mjs';
+import {assertLocalKitAllowed,buildClientKit,verifiedDomainUrl} from './export-lan-client.mjs';
 
 // On some Windows hosts libuv reports only loopback or virtual interfaces.
 // Ask the local .NET network stack, never DNS or a remote address service.
@@ -91,7 +91,10 @@ export async function diagnoseLan(status,dependencies={}) {
 export async function deploymentKit(status,address,expectedUrl) {
   const {url,options}=connectionPlan(status);
   const selected=options.find(o=>o.address===address);
-  if(!selected||url!==expectedUrl)throw Error('服务地址或所选网卡已改变，请重新检查。');
+  const domainUrl=verifiedDomainUrl(status.runtime,address);
+  if(!selected||(domainUrl||url)!==expectedUrl)throw Error('服务地址或所选网卡已改变，请重新检查。');
+  if(domainUrl)return buildClientKit({url:domainUrl,address,publicDomain:true});
+  assertLocalKitAllowed(status.runtime,address,url);
   if(!url)return buildClientKit({url:selected.url,directory:status.settings.dataDir});
   const direct=status.runtime?.lanHttp?.url;
   const httpUrl=direct&&new URL(direct).hostname===address?direct:undefined;

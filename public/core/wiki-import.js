@@ -494,6 +494,7 @@ function importAnnotated(metadata, body, fresh, diagrams, warnings) {
       block.content = token.text.replace(/^\[![A-Z]+\]\r?\n/, '');
       break;
     case 'image':
+    case 'pdf':
     case 'model':
     case 'video': {
       const media = token?.type === 'paragraph' && token.tokens?.length === 1 ? token.tokens[0] : null;
@@ -502,7 +503,7 @@ function importAnnotated(metadata, body, fresh, diagrams, warnings) {
         const url = safeUrl(media.href, { image: true });
         if (!url) throw new Error('媒体地址不安全或不受支持');
         block.url = url;
-      } else if (body && !/^> (?:图片|视频|模型)不可用：/.test(body)) throw new Error('媒体块包含无法对应的额外正文');
+      } else if (body && !/^> (?:图片|视频|PDF |模型)不可用：/.test(body)) throw new Error('媒体块包含无法对应的额外正文');
       break;
     }
     case 'diagram':

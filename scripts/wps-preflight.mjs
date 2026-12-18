@@ -7,7 +7,7 @@ async function checkEnvironment(){
  const keys=['WENSHU_WPS_APP_ID','WENSHU_WPS_APP_SECRET','WENSHU_WPS_REDIRECT_URI'];
  const missing=keys.filter(key=>!process.env[key]?.trim());
  if(missing.length)throw Error('缺少配置项 '+missing.join('、'));
- const wps=createWpsAuthentication();
+ const wps=createWpsAuthentication({workspaceOrigin:()=>process.env.WENSHU_PUBLIC_URL||''});
  if(!wps.available)throw Error(wps.configurationError);
  const {WENSHU_WPS_DIRECTORY_COMPANY_ID:companyId,WENSHU_WPS_DIRECTORY_ROOT_ID:rootDepartmentId,
   WENSHU_WPS_ENTERPRISE_CONTACTS:contacts,WENSHU_WPS_DIRECTORY_MAILBOX:mailbox,WENSHU_WPS_PARTNER_CONTACTS:partners}=process.env;
@@ -20,7 +20,9 @@ async function checkEnvironment(){
     companyId,rootDepartmentId,readEnterpriseMailbox:mailbox==='1'});
   console.log(contacts==='1'?'企业通讯录配置格式有效。':'已配置部门目录，联系人企业通讯录未开启。');
  }
- console.log('当前环境的 WPS 登录配置格式有效。请从 '+new URL(process.env.WENSHU_WPS_REDIRECT_URI).origin+' 打开络简。');
+ const callback=wps.domainRedirectUri()||process.env.WENSHU_WPS_REDIRECT_URI;
+ console.log('当前环境的 WPS 登录配置格式有效。请从 '+new URL(callback).origin+' 打开络简。');
+ if(wps.domainRedirectUri())console.log('请在 WPS 开放平台登记域名回调，并更新服务器配置。');
 }
 
 async function checkService(origin){

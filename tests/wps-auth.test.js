@@ -294,3 +294,46 @@ test('HTTP aliases hand WPS login to the configured HTTPS origin without forward
  assert.equal(accepted.headers.get('location'),'/?openWorkspace=1');
  assert.ok(accepted.headers.get('set-cookie').some(c=>c.startsWith('lw_wps_identity=')));
 });
+
+test('a reserved WPS callback can use a verified domain connection while the DNS check is pending',async()=>{
+ const host='test-duck.duckdns.org',origin='https://'+host;
+ const env={WENSHU_WPS_APP_ID:'fixture',WENSHU_WPS_APP_SECRET:'synthetic',WENSHU_WPS_REDIRECT_URI:origin+'/api/auth/wps/callback'};
+ let verified=false;
+ const h=harness({client:undefined,env,isReservedDomain:name=>name===host,workspaceOrigin:request=>
+  verified&&request?.headers.host===host?origin:''});
+ const headers={host,'x-forwarded-proto':'https'};
+ await assert.rejects(h.request(loginStart,'','GET',headers),{code:'WPS_CONFIG_INVALID'});
+ verified=true;
+ const login=await h.request(loginStart,'','GET',headers);
+ assert.equal(new URL(login.headers.get('location')).searchParams.get('redirect_uri'),env.WENSHU_WPS_REDIRECT_URI);
+ await assert.rejects(h.request('/api/auth/wps/workspace','','GET',{host:'192.168.1.10'}),{code:'WPS_CONFIG_INVALID'});
+});
+
+test('domain selection follows live workspace settings without changing the stored callback or trusting arbitrary hosts',async()=>{
+ const saved='https://192.168.1.10:3210',path='/api/auth/wps/callback';
+ const env={WENSHU_WPS_APP_ID:'fixture',WENSHU_WPS_APP_SECRET:'synthetic',WENSHU_WPS_REDIRECT_URI:saved+path};
+ let workspace='';
+ const h=harness({client:undefined,env,workspaceOrigin:()=>workspace});
+ const login=origin=>h.request(loginStart,'','GET',{host:new URL(origin).host,'x-forwarded-proto':'https'});
+ const uri=start=>new URL(start.headers.get('location')).searchParams.get('redirect_uri');
+ assert.equal(uri(await login(saved)),saved+path);
+ const domain='https://test-duck.duckdns.org';
+ await assert.rejects(login(domain),{code:'WPS_CONFIG_INVALID'});
+ workspace=domain;
+ assert.equal(uri(await login(domain)),domain+path);
+ const legacy=await h.request('/api/auth/wps/workspace','','GET',{host:'192.168.1.10:3210'});
+ assert.equal(legacy.headers.get('location'),domain+'/api/auth/wps/start?workspace=1');
+ const next='https://team.example:9443';
+ workspace=next;
+ assert.equal(uri(await login(next)),next+path);
+ const old=await h.request('/api/auth/wps/status','','GET',{host:'test-duck.duckdns.org','x-forwarded-proto':'https'});
+ assert.equal(old.response.data.secureOrigin,next);
+ const registered=harness({client:undefined,env:{...env,WENSHU_WPS_REDIRECT_URI:domain+path},workspaceOrigin:()=>workspace});
+ assert.equal(uri(await registered.request(loginStart,'','GET',{host:new URL(domain).host,'x-forwarded-proto':'https'})),domain+path);
+ workspace='';
+ assert.equal(uri(await login(saved)),saved+path);
+ for(const host of ['unregistered.test','user@192.168.1.10:3210','unregistered.test/','workspace.example:8443']){
+  await assert.rejects(h.request(loginStart,'','GET',{host,'x-forwarded-host':'192.168.1.10:3210','x-forwarded-proto':'https','sec-fetch-mode':'navigate'}),{code:'WPS_CONFIG_INVALID'});
+ }
+ assert.equal(env.WENSHU_WPS_REDIRECT_URI,saved+path);
+});

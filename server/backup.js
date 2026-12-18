@@ -72,7 +72,7 @@ export function rewriteProjectMedia(project, mapping, assetIds = new Map()) {
     if (['markdown', 'callout'].includes(block.type)) block.content = rewriteMarkdownDestinations(block.content, mapping);
     if (assetIds.has(block.assetId)) block.assetId = assetIds.get(block.assetId);
     const url = OWN_ASSET.exec((block.url || '').split(/[?#]/, 1)[0]);
-    if (['image', 'video', 'model'].includes(block.type) && url) block.assetId = url[2];
+    if (['image', 'video', 'pdf', 'model'].includes(block.type) && url) block.assetId = url[2];
   }
   return result;
 }
@@ -128,7 +128,7 @@ export async function prepareProjectBackup({ snapshot, media, publicDir, appVers
     portableMapping.set(ref.original, `../${asset.path}${ref.suffix}`); portableMapping.set(ref.url, `../${asset.path}${ref.suffix}`); portableMapping.set(ref.pathname, `../${asset.path}`);
   }
   for (const block of projectContentBlocks(project)) {
-    if (['image', 'video', 'model'].includes(block.type) && block.assetId && !block.url && !assets.some(asset => asset.id === block.assetId)) throw new BackupError(409, 'BACKUP_MEDIA_MISSING', `内容块引用的媒体 ${block.assetId} 不存在`);
+    if (['image', 'video', 'pdf', 'model'].includes(block.type) && block.assetId && !block.url && !assets.some(asset => asset.id === block.assetId)) throw new BackupError(409, 'BACKUP_MEDIA_MISSING', `内容块引用的媒体 ${block.assetId} 不存在`);
   }
   const boardError = boardAssetError(project, id => pinnedAssets.get(id));
   if (boardError) throw new BackupError(409, 'BACKUP_MEDIA_INVALID', boardError);

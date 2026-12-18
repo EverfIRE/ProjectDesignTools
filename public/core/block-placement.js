@@ -1,7 +1,7 @@
 /** Pure placement for the existing responsive, sequential 12-column page grid. */
 export const COMPONENT_DRAG_MIME='application/x-wenshu-component+json';
 export const BLOCK_DRAG_MIME='application/x-wenshu-block+json';
-export const COMPONENT_TYPES=Object.freeze(['markdown','heading','callout','image','video','model','diagram','spreadsheet','smartTable','plot','webgl','pageLink','code','divider']);
+export const COMPONENT_TYPES=Object.freeze(['markdown','heading','callout','image','video','pdf','model','diagram','spreadsheet','smartTable','plot','webgl','pageLink','code','divider']);
 const types=new Set(COMPONENT_TYPES),spans=new Set(Array.from({length:12},(_,index)=>index+1)),presetSpans=new Set([12,6,4]);
 const idPattern=/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 const validId=value=>typeof value==='string'&&idPattern.test(value);

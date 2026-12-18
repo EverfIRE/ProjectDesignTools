@@ -370,7 +370,7 @@ export class ProjectSession {
     if (!state?.error && !continuingFolderWrite) {
       state = { id, storageWorkspaceId: record.storageWorkspaceId || this.workspace.workspaceId, version: record.version, persistedProject: clone(record.project), draft: clone(record.project), tail: Promise.resolve(),
         sequence: 0, pendingCount: 0, error: null,
-        directoryOnly:record.directoryOnly === true,
+        directoryOnly:record.directoryOnly === true, pendingImages:record.pendingImages ?? 0,
         folderHash:record.folderHash,
         folderStatus: record.folderBound ? (record.folderSavedVersion === record.version ? 'saved' : 'unsaved') : 'unbound', folderSequence: 0 };
       const recoveries = this.readLocalRecoveries(state);
@@ -470,11 +470,14 @@ export class ProjectSession {
   }
   syncLocalFolder(state, record, options) {
     if (!record.folderBound) { this.setLocalFolderStatus(state, 'unbound'); return; }
-    if (record.directoryOnly) { this.setLocalFolderStatus(state, 'saved'); return; }
+    if (record.directoryOnly) { state.pendingImages=record.pendingImages ?? 0; this.setLocalFolderStatus(state, 'saved'); return; }
     const sequence = ++state.folderSequence;
     this.setLocalFolderStatus(state, 'saving');
     const work = this.localRepository.flushFolder(state.id, options).then(result => {
-      if (sequence === state.folderSequence) this.setLocalFolderStatus(state, result.version === state.version ? 'saved' : 'unsaved');
+      if (sequence === state.folderSequence) {
+        state.pendingImages=result.pendingImages ?? 0;
+        this.setLocalFolderStatus(state, result.version === state.version ? 'saved' : 'unsaved');
+      }
       return result;
     }).catch(error => {
       if (sequence === state.folderSequence) {
@@ -484,6 +487,20 @@ export class ProjectSession {
       throw error;
     });
     work.catch(() => {}); state.folderTail = work;
+  }
+  get pendingFolderImages() {
+    return this.room ? 0 : this.localWriteStates.get(this.activeLocalProjectId)?.pendingImages ?? 0;
+  }
+  async retryFolderImages() {
+    const id = this.activeLocalProjectId, state = this.localWriteStates.get(id);
+    this.assertWorkspaceCurrent();
+    if (this.room || !this.writable || !state?.directoryOnly) throw new Error('请重新打开可写的本地工程文件夹。');
+    if (state.error || state.pendingCount) throw new Error('请先完成当前保存。');
+    if (!state.pendingImages) return;
+    const record = await this.commitLocal(clone(this.project), [], {retryImages:true});
+    if (this.room || this.activeLocalProjectId !== id || this.localWriteStates.get(id) !== state) return;
+    if (record?.pendingImages) this.notify(`仍有 ${record.pendingImages} 张图片未写入文件夹。请检查来源、跨域读取和下载权限，或上传原图替换链接。`, 'warning');
+    else if (record) this.notify('图片已写入工程文件夹。');
   }
   async putLocalAsset(value, { beforeWrite, idempotent } = {}) {
     const repository = this.requireLocalRepository();
@@ -560,7 +577,7 @@ export class ProjectSession {
   commitLocal(next, ops, context) {
     const id = this.activeLocalProjectId, state = this.localWriteStates.get(id);
     if (!id || !state) throw new Error('请先打开本地工程');
-    const historyWrite = ops[0]?.kind === 'history:apply';
+    const historyWrite = ops[0]?.kind === 'history:apply' || context?.retryImages === true;
     if (state.historyWrite || historyWrite && (state.pendingCount || state.error)) throw new Error('请等待当前修改保存后继续编辑。');
     if (this.project.revision === Number.MAX_SAFE_INTEGER) throw new Error('工程版本已达上限，请导出后创建副本');
     state.historyWrite = historyWrite;
@@ -577,7 +594,8 @@ export class ProjectSession {
       let saved, error;
       try {
         const assetOptions = item.context?.importedMissingAssetIds?.length
-          ? { importedMissingAssetIds: item.context.importedMissingAssetIds } : {};
+          ? { importedMissingAssetIds: item.context.importedMissingAssetIds, importedImageSources:item.context.importedImageSources } : {};
+        if (item.context?.retryImages) assetOptions.retryImages = true;
         try { saved = await this.localRepository.save(id,snapshot,{expectedVersion:state.version,expectedFolderHash:state.folderHash,...assetOptions}); }
         catch (firstError) {
           if (firstError.code !== 'LOCAL_CONFLICT') throw firstError;
@@ -594,6 +612,7 @@ export class ProjectSession {
       if (error && historyWrite) {
         if (active) { this.localStatus = 'local'; this.setStatus('local'); }
         this.callbacks.onOutcome?.({ ...item, status: 'rejected', project: clone(state.draft), message: error.message, code: error.code });
+        if (item.context?.retryImages) throw error;
         return;
       }
       if (error) {
@@ -1242,7 +1261,7 @@ export class ProjectSession {
     if(this.room&&!this.ready)throw new Error('正在恢复项目连接，请等待图表载入后再编辑。');
     if(this.blocked) throw new Error('请重新加入项目后编辑，或先导出当前项目。');
     if(this.pending.length>=200) throw new Error('有 200 项修改尚未同步，请等待连接恢复或导出项目备份。');
-    if (!this.room && this.localWriteStates.get(this.activeLocalProjectId)?.historyWrite) throw new Error('请等待撤销或重做保存完成。');
+    if (!this.room && this.localWriteStates.get(this.activeLocalProjectId)?.historyWrite) throw new Error('请等待当前修改保存完成。');
     const next = applyOperations(this.project,ops,{actor:this.nickname});
     if(this.callbacks.onCommit)context=this.callbacks.onCommit(ops,this.project,next,context);
     if (!this.room && this.localRepository) return this.commitLocal(next, ops, context);

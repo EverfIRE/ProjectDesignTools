@@ -205,6 +205,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
        ${demo?'<button class="button quiet" data-manager-demo>'+(session.workspace?.demoOnServer&&!session.demoRemoved?'打开示例工程':'恢复示例工程')+'</button>':''}</div>
       </details>
      </div>
+     ${workspace.wpsSignInError?`<p class="form-error" role="status">${esc(workspace.wpsSignInError)}</p>`:''}
      <div class="workspace-filter"><div role="group" aria-label="按位置筛选">
       <button data-location="all" aria-pressed="true">全部</button>
       <button data-location="local" aria-pressed="false">本地</button>

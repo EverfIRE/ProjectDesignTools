@@ -24,9 +24,9 @@ export function completeChain(pem,extra=intermediates){
 
 // Connect by address, check the DNS name and verify the exact leaf under
 // Node's bundled public roots, independently of local CA installations.
-export function verifyListener({address,domain,fingerprint},port=443,ca=rootCertificates){
+export function verifyListener({address,domain,fingerprint},port=443,ca=rootCertificates,timeoutMs=6000){
   return new Promise((resolve,reject)=>{
-    const socket=connect({host:address,port,servername:domain,ca,rejectUnauthorized:true,signal:AbortSignal.timeout(6000)});
+    const socket=connect({host:address,port,servername:domain,ca,rejectUnauthorized:true,signal:AbortSignal.timeout(timeoutMs)});
     socket.once('error',reject);
     socket.once('secureConnect',()=>{
       const valid=socket.authorized&&socket.getPeerX509Certificate()?.fingerprint256===fingerprint;

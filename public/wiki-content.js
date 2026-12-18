@@ -1,3 +1,4 @@
+import {renderPdfBlock,mountPdfBlocks} from './pdf-block.js';
 import {inlineVideo,mountInlineVideos} from './inline-video.js';
 import {mountModelViews} from './model-view.js';
 import {mermaidTask} from './mermaid-theme.js';
@@ -54,6 +55,7 @@ export function renderBlock(block,project,{editable=false,prefix='page',editCapt
     </div>${caption}</figure>`:`<div class="media-placeholder">${icon('cube',28)}<strong>${editable?'添加 FBX / OBJ / Maya':'尚未添加三维模型'}</strong>${editable?`<button class="button outline small" data-media-block="${esc(block.id)}">上传或选择模型</button>`:''}</div>`;
    break;
   }
+  case 'pdf':html=renderPdfBlock(block,{editable,caption});break;
   case 'image':case 'video':{
    const image=block.type==='image';
    const src=renderedMediaURL(safeUrl(block.url,{image:true}));
@@ -118,6 +120,7 @@ export function hydrateMermaids(root){
 }
 
 export function mountInteractiveBlocks(root,{editable=false,onEdit,resolveResource,spreadsheetContext,resolveRelationSource,personInfoReader,readPersonInfoDocument,resolvePersonInfoRelationSource,wpsRelationContext,workbookPreview,documentPreview,initialSelection,readSavedBlockSource,readPrintDocument,readPrintActorName,getAssetSession}={}){
+ const pdfBlocks=mountPdfBlocks(root,documentPreview);
  const cleanupVideos=mountInlineVideos(root,spreadsheetContext);
  const cleanupModels=mountModelViews(root,getAssetSession,spreadsheetContext);
  const cleanupWebGL=mountWebGLViews(root,{getAssetSession});
@@ -153,9 +156,9 @@ export function mountInteractiveBlocks(root,{editable=false,onEdit,resolveResour
  });
  const relationsReady=relations?.refresh();
  const cleanupPlots=mountPlotViews(root,{editable,onEdit:editable?onEdit:undefined});
- const cleanup=()=>{relations?.destroy();cleanupVideos();cleanupModels();cleanupWebGL?.();cleanupSheets?.();cleanupSmart?.();cleanupPlots?.();};
+ const cleanup=()=>{relations?.destroy();pdfBlocks.dispose();cleanupVideos();cleanupModels();cleanupWebGL?.();cleanupSheets?.();cleanupSmart?.();cleanupPlots?.();};
  cleanup.refreshPersonInfo=cleanupSmart.refreshPersonInfo;
- cleanup.refreshAttachmentAccess=cleanupSmart.refreshAttachmentAccess;
+ cleanup.refreshAttachmentAccess=()=>{pdfBlocks.refresh();cleanupSmart.refreshAttachmentAccess?.();};
  cleanup.refreshRelationSources=()=>{cleanupSmart.refreshViewer();return relations?.refresh();};
  cleanup.ready=Promise.all([cleanupSheets?.ready,cleanupSmart?.ready,cleanupPlots?.ready,relationsReady]);return cleanup;
 }

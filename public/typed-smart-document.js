@@ -310,7 +310,14 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
   cloudRelations=createWpsRelationReader({session,origin,assertContext:assertMediaReadable,getSavedDocument:savedPersonInfoDocument,
    onChange:()=>{if(!disposed&&version===mountVersion)mounted?.refreshRelationSources?.();}});
   const uploadRichTextImage=createSmartRichImageUploader(session,origin,assertMediaTarget);
-  const attachments=createSmartAttachmentSource(session,origin,assertMediaTarget,assertMediaReadable);
+  const attachments=createSmartAttachmentSource(session,origin,assertMediaTarget,assertMediaReadable,{
+   canDownload:()=>{
+    const access=session.room?.access;
+    if(!origin.shared||access?.mode!=='wps'||!pageId)return access?.canDownload!==false;
+    const level=access.pagePermissions?.[pageId]??access.permission;
+    return ['downloader','editor','manager'].includes(level);
+   },
+  });
   const wpsCloudFiles=createSmartWpsAttachmentAccess(session,origin,assertMediaReadable,container?.ownerDocument?.defaultView);
   const room = origin.shared ? session.room : undefined;
   const wps = room?.authProvider === 'wps' && room.wpsIdentity;

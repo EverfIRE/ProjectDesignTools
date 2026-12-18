@@ -72,7 +72,8 @@ function destinationRange(token) {
       if (raw[index] === '[') depth++;
       if (raw[index] === ']' && --depth === 0) { end = index; break; }
     }
-    if (end < 0 || raw[end + 1] !== '(') return null; // Reference links use their definition.
+    if (end < 0) return null;
+    if (raw[end + 1] !== '(') return { reference:true, end };
     start = end + 2;
     while (start < raw.length && /\s/.test(raw[start])) start++;
   }
@@ -125,11 +126,21 @@ function editMarkdown(source, isTarget, tokenEdit, locationError) {
 }
 
 /** Replace exact parsed destinations, preserving code, prose, HTML, URL hosts and formatting. */
-export function rewriteMarkdownDestinations(source, mapping) {
-  return editMarkdown(source, token => ['image', 'link', 'def'].includes(token.type) && mapping.has(token.href), (token, map) => {
+export function rewriteMarkdownDestinations(source, mapping, {imagesOnly = false} = {}) {
+  const types = imagesOnly ? ['image'] : ['image', 'link', 'def'];
+  return editMarkdown(source, token => types.includes(token.type) && mapping.has(token.href), (token, map) => {
     const replacement = mapping.get(token.href);
     const range = replacement === token.href ? null : destinationRange(token);
     if (!range) return null;
+    if (range.reference) {
+      // Keep definitions shared with ordinary links untouched. Only inline
+      // the image's destination, preserving its original alt and title.
+      if (!imagesOnly) return null;
+      const close = map[range.end], last = map.at(-1);
+      if (source[close] !== ']' || last < close) throw unsafeLocation();
+      const title = token.title ? ' "' + token.title.replace(/[\\|"\n]/g, ch => ch === '\n' ? '&#10;' : '\\' + ch) + '"' : '';
+      return {start:close + 1, end:last + 1, replacement:'(<' + replacement + '>' + title + ')'};
+    }
     const first = map[range.start]; const last = map[range.end - 1];
     if (first === undefined || last === undefined || source.slice(first, last + 1) !== token.raw.slice(range.start, range.end)) throw unsafeLocation();
     return { start: first, end: last + 1, replacement };

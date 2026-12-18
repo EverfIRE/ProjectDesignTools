@@ -1,0 +1,94 @@
+.sd-attachment-pdf-viewer {
+  --pdf-bg: var(--w-surface, #fff);
+  --pdf-edge: var(--w-border, #dce3e8);
+  --pdf-accent: var(--w-primary, #28705e);
+  --pdf-muted: var(--w-muted-text, #60716c);
+  display: flex; flex-direction: column;
+  container-type: inline-size;
+  width: 100%; height: 100%; min-height: 0; min-width: 0;
+  font: 14px/1.45 system-ui, sans-serif; color: var(--w-text, #233149);
+}
+.sd-attachment-pdf-viewer [hidden] { display: none !important; }
+.sd-attachment-pdf-viewer :is(button, input) {
+  font: inherit; color: inherit; padding: 4px 8px; border-radius: 6px;
+  background: var(--pdf-bg); border: 1px solid var(--pdf-edge); box-sizing: border-box;
+}
+.sd-attachment-pdf-viewer button { cursor: pointer; white-space: nowrap; }
+.sd-attachment-pdf-viewer button:disabled { opacity: .5; cursor: default; }
+.sd-attachment-pdf-viewer button:enabled:hover { color: var(--pdf-accent); border-color: currentColor; }
+.sd-attachment-pdf-heading {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-bottom: 6px;
+}
+.sd-attachment-pdf-heading strong { min-width: 0; flex: 1 1 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-attachment-pdf-heading button[aria-expanded="true"] {
+  color: var(--pdf-accent); border-color: var(--pdf-accent); background: var(--w-primary-soft, #e4f2ed);
+}
+.sd-attachment-pdf-viewer :is([data-attachment-pdf], [data-attachment-pdf-fallback]) {
+  width: 100%; flex: 1 1 min(55dvh, 490px); min-height: 0; border: 0; border-radius: 6px;
+  background: var(--sd-soft, var(--w-elevated, #f1f4f6));
+}
+[data-attachment-pdf-fallback] { display: flex; flex-direction: column; }
+.sd-attachment-pdf-viewer .sd-attachment-document-find { padding: 6px 8px 0; }
+[data-attachment-pdf-navigation], [data-attachment-pdf-tools] {
+  display: flex; justify-content: center; align-items: center; gap: 8px; padding: 6px; flex-wrap: wrap;
+}
+.sd-attachment-pdf-page-entry { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.sd-attachment-pdf-page-entry input { width: 6ch; padding: 2px 4px; text-align: center; }
+[data-attachment-pdf-position] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+[data-attachment-pdf-status] { padding: 4px 10px; margin: 0; }
+[data-attachment-pdf-status]:empty { display: none; }
+.sd-attachment-pdf-reading-area { display: flex; position: relative; flex: 1; min-height: 0; }
+[data-attachment-pdf-viewport] { flex: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 8px; overscroll-behavior: contain; }
+[data-attachment-pdf-bookmarks] {
+  flex: 0 0 clamp(160px, 29%, 290px); min-width: 0; overflow: auto; overscroll-behavior: contain;
+  padding: 6px; background: var(--pdf-bg); border-inline-end: 1px solid var(--pdf-edge);
+}
+[data-attachment-pdf-bookmarks] ul { list-style: none; margin: 0; padding-inline-start: 13px; }
+[data-attachment-pdf-bookmarks] > ul { padding-inline-start: 0; }
+[data-attachment-pdf-bookmarks] p { color: var(--pdf-muted); margin: 8px; }
+[data-attachment-pdf-bookmarks] p:empty { display: none; }
+[data-attachment-pdf-bookmarks] li { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: start; }
+[data-attachment-pdf-bookmarks] li > ul { grid-column: 1 / -1; }
+[data-attachment-pdf-bookmarks] li > :is(button, span) {
+  grid-column: 2; display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  color: inherit; border: 0; background: transparent; min-height: 32px; padding: 5px 6px;
+  overflow-wrap: anywhere; white-space: normal; text-align: start; font-size: 13px;
+}
+[data-attachment-pdf-bookmarks] li > button[data-pdf-page]::after {
+  content: attr(data-pdf-page); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--pdf-muted);
+}
+[data-attachment-pdf-bookmarks] li > button:is(:hover, [aria-current]) {
+  color: var(--pdf-accent); background: var(--w-primary-soft, #e4f2ed);
+}
+[data-attachment-pdf-bookmarks] li > .pdf-outline-branch {
+  grid-column: 1; justify-content: center; padding: 0; color: var(--pdf-muted);
+}
+[data-attachment-pdf-bookmarks] .pdf-outline-branch::before {
+  content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+[data-attachment-pdf-bookmarks] .pdf-outline-branch[aria-expanded="true"]::before { transform: rotate(45deg); }
+@container (width < 560px) {
+  [data-attachment-pdf-bookmarks] {
+    position: absolute; inset: 0 auto 0 0; z-index: 1;
+    width: min(88%, 280px); box-shadow: 4px 0 12px #13242419;
+  }
+  .sd-attachment-pdf-heading { gap: 4px; }
+  .sd-attachment-pdf-heading strong { flex-basis: 100%; }
+  [data-attachment-pdf-tools] button { font-size: 12px; padding: 3px 5px; }
+}
+[data-attachment-pdf-page] { position: relative; margin: 0 auto; overflow: hidden; box-shadow: 0 1px 4px #14223018; }
+[data-attachment-pdf-canvas] { display: block; width: 100%; height: auto; background: #fff; }
+[data-attachment-pdf-text-layer] {
+  --scale-round-x: 1px; --scale-round-y: 1px;
+  position: absolute; top: 0; left: 0; overflow: hidden; transform-origin: 0 0; pointer-events: none; line-height: 1;
+}
+[data-attachment-pdf-text-layer][data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+[data-attachment-pdf-text-layer][data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+[data-attachment-pdf-text-layer][data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+[data-attachment-pdf-text-layer] span[role=presentation] {
+  position: absolute; transform-origin: 0 0; white-space: pre; color: transparent;
+  font-size: calc(var(--total-scale-factor) * var(--font-height) * var(--min-font-size));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+::highlight(wenshu-pdf-find-other) { color: transparent; background-color: #ffe05a80; }
+::highlight(wenshu-pdf-find-current) { color: transparent; background-color: #ff9d1f80; }

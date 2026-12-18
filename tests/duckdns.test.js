@@ -11,7 +11,9 @@ import {once} from 'node:events';
 import WebSocket,{WebSocketServer} from 'ws';
 import {loadServerTls} from '../server/local-tls.js';
 import {completeChain,validateChain,verifyListener} from '../server/duckdns-tls.js';
-import {isolateDomain443} from '../server/duckdns-https.js';
+import {isolateDomainTls} from '../server/duckdns-https.js';
+import {openRemoteAdmin} from '../scripts/remote-admin.mjs';
+import {createManagementHttpsCheck} from '../scripts/server-admin.mjs';
 import {createApp} from '../server/app.js';
 import {createDuckDns,maintenanceDomain} from '../server/duckdns.js';
 import {duckName,updateDuck,issuanceError} from '../server/duckdns-provider.js';
@@ -70,7 +72,7 @@ async function fixture(t){
   return {base,other,open,data,writes,time:value=>{clock=value;}};
 }
 test('DuckDNS binds only a listening adapter, requires consent, redacts secrets and blocks concurrent runs',async t=>{
-  const {open,writes}=await fixture(t);
+  const {open,writes,other}=await fixture(t);
   const service=open({matches:async()=>false});
   for(const input of [{agree:false},{address:'192.168.0.5'},{address:'8.8.8.8'},{token:''},{domain:'evil.com'}])
     assert.throws(()=>service.submit({...apply,...input}));
@@ -84,6 +86,17 @@ test('DuckDNS binds only a listening adapter, requires consent, redacts secrets 
   assert.deepEqual(writes,['ip','txt','clear']);
   assert.ok(service.status().expires);
   assert.match(service.status().message,/443 已通过/);
+  const socket={encrypted:true,localPort:443,servername:domain,getCertificate:()=>new X509Certificate(other.options.cert)};
+  const fromClient=(host=domain,overrides={})=>service.servingOrigin({headers:{host},socket:{...socket,...overrides}});
+  assert.equal(fromClient(),'https://'+domain);
+  assert.equal(fromClient(domain+':443'),'https://'+domain);
+  assert.equal(fromClient(domain+':3210'),'');
+  assert.equal(fromClient('other.duckdns.org'),'');
+  assert.equal(fromClient(domain,{servername:'other.duckdns.org'}),'');
+  assert.equal(fromClient(domain,{servername:false}),'');
+  assert.equal(fromClient(domain,{localPort:3210}),'');
+  assert.equal(fromClient(domain,{getCertificate:()=>({fingerprint256:'wrong'})}),'');
+  assert.equal(fromClient(domain,{encrypted:false}),'');
   service.submit({action:'check'});await service.idle();
   assert.deepEqual(writes,['ip','txt','clear']);
 });
@@ -327,12 +340,12 @@ test('443 isolates the verified RSA chain from the local EC certificate covering
   assert.equal(chain,(leaf.pem+intermediate.pem).replaceAll('\r',''));
   await assert.rejects(validateChain(entry(chain)));
   await validateChain(entry(chain),root.pem);
-  const {open,other:local}=await fixture(t);
+  const {open,other:local,data}=await fixture(t);
   let listener;
   const service=open({issue:async()=>({cert:chain,key}),validate:item=>validateChain(item,root.pem),
     verify:item=>verifyListener({...item,address:'127.0.0.1'},listener.address().port,root.pem)});
   listener=https.createServer({...local.options,SNICallback:service.sni},(req,res)=>res.end(req.socket.remoteAddress));
-  isolateDomain443(listener,service);
+  isolateDomainTls(listener,service);
   await new Promise(done=>listener.listen(0,'127.0.0.1',done));
   t.after(()=>listener.close());
   service.submit(apply);await service.idle();
@@ -359,6 +372,30 @@ test('443 isolates the verified RSA chain from the local EC certificate covering
   }
   assert.equal((await request({servername:domain.toUpperCase()})).fp,fingerprint);
   for(const servername of ['', 'localhost'])assert.equal((await request({servername})).fp,localFp);
+  // The separate admin process loads the current domain from disk. Its
+  // loopback bootstrap must keep the original CA even with the same EC SAN.
+  const admin=await openRemoteAdmin({tls:local.options,domain:maintenanceDomain(data),store:data,host,port:0});
+  t.after(()=>admin.server.close());
+  const adminPort=admin.server.address().port;
+  const status={adapters:[{address}],runtime:{startedAt:42,duckdns:service.status()}};
+  assert.equal(status.runtime.duckdns.fingerprint,fingerprint);
+  const checkAdmin=createManagementHttpsCheck({verify:(entry,port)=>
+    verifyListener({...entry,address:host},port,root.pem)});
+  const checked=await checkAdmin(status,adminPort);
+  assert.equal(checked.verified,true,checked.message);
+  assert.equal(checked.url,'https://'+domain+':'+adminPort+'/');
+  // An older maintenance process may serve only the local EC identity,
+  // even when the workspace on its own port has the correct chain.
+  const stale=https.createServer(local.options);
+  stale.listen(0,host);await once(stale,'listening');
+  t.after(()=>stale.close());
+  const failed=await checkAdmin(status,stale.address().port);
+  assert.equal(failed.verified,false);
+  assert.equal(failed.url,undefined);
+  assert.match(failed.message,/证书核验/);
+  assert.equal((await request({port:adminPort,sigalgs:ec+':'+rsa})).fp,fingerprint);
+  assert.equal((await request({port:adminPort,servername:''})).fp,localFp);
+  await assert.rejects(request({port:adminPort,sigalgs:ec}));
   const wss=new WebSocketServer({server:listener});
   const ws=new WebSocket('wss://'+host+':'+port,{servername:domain,ca:root.pem});
   await once(ws,'open');ws.close();await once(ws,'close');wss.close();
@@ -393,4 +430,47 @@ test('443 isolates the verified RSA chain from the local EC certificate covering
   assert.equal((await request({port:bridge.address().port})).fp,fingerprint);
   service.submit({action:'disable'});await service.idle();
   assert.equal((await request()).fp,localFp);
+});
+
+test('cold start reserves DuckDNS before listen, including unavailable and untrusted certificates',async t=>{
+  const {open,writes,base,other,time}=await fixture(t);
+  const original=open();
+  original.submit(apply);await original.idle();await original.close();
+  const local=other.options; // Its local CA certificate also covers this exact name.
+  const request=async(service,name=domain)=>{
+    const listener=https.createServer({...local,SNICallback:service.sni},(req,res)=>res.end('ok'));
+    isolateDomainTls(listener,service);
+    listener.listen(0,'127.0.0.1');await once(listener,'listening');
+    try{
+      return await new Promise((resolve,reject)=>{
+        const req=https.get({host:'127.0.0.1',port:listener.address().port,servername:name,
+          agent:false,ca:base.publicCertificate,rejectUnauthorized:true},res=>{
+          res.resume();res.once('end',resolve);
+        });
+        req.once('error',reject);
+      });
+    }finally{listener.close();}
+  };
+  let bound=0;
+  const restart=open({ensurePort:async()=>{bound++;}});
+  await restart.prepare();
+  assert.equal(bound,0);
+  assert.equal(restart.origin(),'');
+  assert.equal(restart.activeDomain(),domain);
+  await request(restart);
+  await restart.start();await restart.idle();
+  assert.equal(bound,1);
+  assert.equal(restart.origin(),'https://'+domain);
+  for(const overrides of [{addresses:()=>[]},{validate:validateChain}]){
+    const refused=open(overrides);
+    await refused.prepare();
+    assert.equal(refused.activeDomain(),undefined);
+    await assert.rejects(request(refused),/handshake|alert|reset|disconnected/i);
+    await request(refused,'localhost');
+  }
+  time(restart.status().expires+1);
+  assert.equal(restart.activeDomain(),undefined);
+  await assert.rejects(request(restart),/handshake|alert|reset|disconnected/i);
+  await request(restart,'localhost');
+  assert.deepEqual(writes,['ip','txt','clear']);
 });

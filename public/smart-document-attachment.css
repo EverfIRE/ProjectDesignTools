@@ -1,3 +1,4 @@
+@import url("./pdf-reader.css");
 .sd-attachment-settings { display: grid; gap: .8rem; }
 .sd-attachment-settings[hidden], .sd-attachment-panel [hidden] { display: none !important; }
 [data-watermark-config], [data-watermark-panel], [data-watermark-fields] { display: grid; gap: 7px; }
@@ -211,42 +212,9 @@
 .sd-attachment-media-viewer :is(video, audio) { width: 100%; }
 .sd-attachment-media-viewer [data-attachment-media-status] { margin: 0; }
 .sd-attachment-panel:has([data-attachment-pdf], [data-attachment-pdf-fallback]) { width: min(760px, calc(100vw - 16px)); }
-.sd-attachment-pdf-viewer { width: 100%; min-width: 0; }
-:is(.sd-attachment-pdf-heading, .sd-attachment-media-heading) { display: flex; align-items: center; gap: 8px; padding-bottom: 6px; }
-.sd-attachment-pdf-heading { flex-wrap: wrap; }
-:is(.sd-attachment-pdf-heading, .sd-attachment-media-heading) strong { min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sd-attachment-panel :is([data-attachment-pdf], [data-attachment-pdf-fallback]) { width: 100%; height: min(55dvh, 490px); border: 0; border-radius: 4px; background: var(--w-surface, #fff); }
-.sd-attachment-panel [data-attachment-pdf-fallback] { display: flex; flex-direction: column; background: var(--sd-soft, #f6f7fa); }
-.sd-attachment-pdf-viewer .sd-attachment-document-find { padding: 6px 8px 0; }
-.sd-attachment-panel [data-attachment-pdf-navigation]:not([hidden]) { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 6px; }
-.sd-attachment-pdf-page-entry { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
-.sd-attachment-pdf-page-entry input { width: 6ch; padding: 2px 4px; text-align: center; }
-[data-attachment-pdf-position] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.sd-attachment-panel [data-attachment-pdf-status] { padding: 0 8px; }
-.sd-attachment-panel [data-attachment-pdf-status]:empty { display: none; }
-.sd-attachment-pdf-reading-area { display: flex; flex: 1; min-height: 0; }
-.sd-attachment-panel [data-attachment-pdf-viewport] { flex: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 8px; }
-[data-attachment-pdf-bookmarks] { flex: 0 0 clamp(84px, 30%, 220px); min-width: 0; overflow: auto; padding: 6px; border-inline-end: 1px solid var(--sd-line, #d4dce8); }
-[data-attachment-pdf-bookmarks] ul { list-style: none; margin: 0; padding-inline-start: 10px; }
-[data-attachment-pdf-bookmarks] > ul { padding-inline-start: 0; }
-[data-attachment-pdf-bookmarks] li > :is(button, span) { display: block; max-width: 100%; padding: 4px 6px; overflow-wrap: anywhere; text-align: start; }
-[data-attachment-pdf-bookmarks] li > button { width: 100%; }
-.sd-attachment-panel [data-attachment-pdf-page] { position: relative; margin: 0 auto; overflow: hidden; }
-.sd-attachment-panel [data-attachment-pdf-canvas] { display: block; width: 100%; height: auto; background: #fff; }
-[data-attachment-pdf-text-layer] {
-  --scale-round-x: 1px; --scale-round-y: 1px;
-  position: absolute; top: 0; left: 0; overflow: hidden; transform-origin: 0 0; pointer-events: none; line-height: 1;
-}
-[data-attachment-pdf-text-layer][data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
-[data-attachment-pdf-text-layer][data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
-[data-attachment-pdf-text-layer][data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
-[data-attachment-pdf-text-layer] span[role=presentation] {
-  position: absolute; transform-origin: 0 0; white-space: pre; color: transparent;
-  font-size: calc(var(--total-scale-factor) * var(--font-height) * var(--min-font-size));
-  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
-}
-::highlight(wenshu-pdf-find-other) { color: transparent; background-color: #ffe05a80; }
-::highlight(wenshu-pdf-find-current) { color: transparent; background-color: #ff9d1f80; }
+.sd-attachment-media-heading { display: flex; align-items: center; gap: 8px; padding-bottom: 6px; }
+.sd-attachment-media-heading strong { min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-attachment-panel :is([data-attachment-pdf], [data-attachment-pdf-fallback]) { height: min(55dvh, 490px); flex: none; }
 .sd-attachment-panel:has([data-attachment-workbook]) { width: min(960px, calc(100vw - 16px)); }
 .sd-attachment-panel:has([data-attachment-workbook]) :is([data-attachment-list], [data-attachment-drop], .sd-attachment-actions, [data-attachment-library], [data-attachment-cloud-inputs]) { display: none; }
 .sd-attachment-workbook { width: 100%; max-width: 100%; }
