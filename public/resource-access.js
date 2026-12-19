@@ -20,7 +20,7 @@ export function mountResourceAccess({session,getProject,getContext=()=>({}),onOp
  let clock=0,deleteDialog=null;const order=new WeakMap();
  const visibleDialogs=()=>[...document.querySelectorAll('dialog[open]')].filter(item=>item!==dialog);
  const activeDialog=()=>visibleDialogs().sort((a,b)=>(order.get(b)||0)-(order.get(a)||0))[0];
- const blocksLibrary=target=>target?.matches('[data-resource-library-disabled]');
+ const blocksLibrary=target=>target?.matches('[data-resource-library-disabled]')||target?.querySelector('section[data-resource-library-disabled]');
  const contextMatches=()=>getProject()?.id===sourceProjectId&&['workspaceId','shared','localId','clientId'].every(key=>getContext()[key]===sourceContext?.[key]);
  function relocate(){
   if(disposed||relocating)return;

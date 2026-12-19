@@ -21,7 +21,7 @@ export const ZIP_LIMITS = Object.freeze({
   projectBytes: BACKUP_LIMITS.projectBytes,
 });
 
-const FILE_PATH = /^(?:manifest\.json|project\.json|README\.md|pages\/[A-Za-z_][A-Za-z0-9_-]{0,63}\.md|diagrams\/[A-Za-z_][A-Za-z0-9_-]{0,63}\.mmd)$/;
+const FILE_PATH = /^(?:manifest\.json|project\.json|AI_RULES\.json|README\.md|pages\/[A-Za-z_][A-Za-z0-9_-]{0,63}\.md|diagrams\/[A-Za-z_][A-Za-z0-9_-]{0,63}\.mmd)$/;
 const DIRECTORIES = new Set(['pages/', 'diagrams/', 'media/']);
 const invalid = message => new BackupError(400, 'INVALID_ZIP', message);
 const tooLarge = message => new BackupError(413, 'IMPORT_TOO_LARGE', message);

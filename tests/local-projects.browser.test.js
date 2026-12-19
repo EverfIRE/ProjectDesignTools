@@ -925,3 +925,44 @@ test('directory table import requests download access and retries only unresolve
   })()`);
   assert.deepEqual(result,{requests:Array(3).fill([true,'same-origin','error']),pending:1,unchanged:true,remaining:0,asset:true,local:true});
 });
+
+test('AI_RULES.json follows the published folder generation, never overrides a project, and retires with its generation', {skip:!executable,timeout:60000},async t=>{
+  const evaluate=await localProjectBrowser(t);
+  const result=await evaluate(`(async()=>{
+    const {createLocalProjectRepository}=await import('/local-projects.js');
+    const {createLocalProject}=await import('/wiki-demo.js');
+    const {normalizeAiRules,aiRulesFileText}=await import('/core/ai-rules.js');
+    const folder=await (await navigator.storage.getDirectory()).getDirectoryHandle('ai-rules',{create:true});
+    const workspaceId='ws_'+'8'.repeat(64);
+    let repository=await createLocalProjectRepository({workspaceId});
+    const rules=normalizeAiRules({version:1,instructions:'交付前复核',requiredPaths:['设计/交付'],intervalMinutes:60});
+    const project=createLocalProject();
+    project.aiRules=rules;
+    const record=await repository.createDirectory({name:project.name,project,folder});
+    const dir=await folder.getDirectoryHandle('manifest');
+    const published=async()=>dir.getDirectoryHandle(JSON.parse(await (await (await folder.getFileHandle('manifest.json')).getFile()).text()).generation);
+    const first=await published();
+    const file=await first.getFileHandle('AI_RULES.json');
+    const original=(await (await file.getFile()).text())===aiRulesFileText(rules);
+    const writer=await file.createWritable();
+    await writer.write('{"version":1,"instructions":"不可信的手动修改"}');
+    await writer.close();
+    repository.close();
+    repository=await createLocalProjectRepository({workspaceId});
+    const current=await repository.read(record.id);
+    const restored=current.project.aiRules.instructions;
+    current.project.aiRules.instructions='先写摘要';
+    const next=await repository.save(record.id,current.project,{expectedVersion:current.version});
+    const second=await published();
+    const updated=JSON.parse(await (await (await second.getFileHandle('AI_RULES.json')).getFile()).text()).instructions;
+    delete next.project.aiRules;
+    await repository.save(record.id,next.project,{expectedVersion:next.version});
+    const cleared=await published();
+    const missing=await cleared.getFileHandle('AI_RULES.json').then(()=>false,error=>error.name==='NotFoundError');
+    const absent=(await repository.read(record.id)).project.aiRules===undefined;
+    const retired=await first.getFileHandle('AI_RULES.json').then(()=>false,error=>error.name==='NotFoundError');
+    repository.close();
+    return {original,restored,updated,missing,absent,retired};
+  })()`);
+  assert.deepEqual(result,{original:true,restored:'交付前复核',updated:'先写摘要',missing:true,absent:true,retired:true});
+});

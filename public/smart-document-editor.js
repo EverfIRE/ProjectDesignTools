@@ -630,7 +630,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const { document } = current();
     const viewMenu = (table, view) => editable || view.type === 'grid'
       ? button('view-menu', '⋯', `data-table-id="${esc(table.id)}" data-view-id="${esc(view.id)}" aria-label="视图操作"`) : '';
-    return `<div class="sd-nav-search"><input type="search" data-nav-search value="${esc(navSearch)}" aria-label="搜索数据表和视图" placeholder="搜索数据表 / 视图"></div><div class="sd-nav-items">${document.tables.filter(table => !navSearch || `${table.title} ${table.views.map(v => v.title).join(' ')}`.toLocaleLowerCase().includes(navSearch.toLocaleLowerCase())).map(table => `<section class="sd-nav-table"><div class="sd-nav-table-heading"><strong>${esc(table.title)}</strong>${editable ? `${button('view-add','＋',`data-table-id="${esc(table.id)}" title="添加视图" aria-label="添加视图"`)}${button('table-menu','⋯',`data-table-id="${esc(table.id)}" aria-label="数据表操作"`)}` : ''}</div>${table.views.map(view => `<div class="sd-nav-view${table.id === tableId && view.id === viewId ? ' is-active' : ''}"><button type="button" data-select-table="${esc(table.id)}" data-select-view="${esc(view.id)}" aria-current="${table.id === tableId && view.id === viewId}">${viewSymbol(view.type)}<span class="sd-view-name">${esc(view.title)}</span></button>${viewMenu(table, view)}</div>`).join('')}</section>`).join('')}</div>${editable ? button('table-add','＋ 新建数据表','class="sd-new-table" data-write') : ''}`;
+    return `<div class="sd-nav-search"><input type="search" data-nav-search value="${esc(navSearch)}" aria-label="搜索数据表和视图" placeholder="搜索数据表 / 视图"></div><div class="sd-nav-items">${document.tables.filter(table => !navSearch || `${table.title} ${table.views.map(v => v.title).join(' ')}`.toLocaleLowerCase().includes(navSearch.toLocaleLowerCase())).map(table => `<section class="sd-nav-table"><div class="sd-nav-table-heading"><div class="sd-nav-table-label"><strong>${esc(table.title)}</strong>${editable ? `${button('view-add','＋',`data-table-id="${esc(table.id)}" title="添加视图" aria-label="添加视图"`)}${button('table-menu','⋯',`data-table-id="${esc(table.id)}" aria-label="数据表操作"`)}` : ''}</div></div>${table.views.map(view => `<div class="sd-nav-view${table.id === tableId && view.id === viewId ? ' is-active' : ''}"><button type="button" data-select-table="${esc(table.id)}" data-select-view="${esc(view.id)}" aria-current="${table.id === tableId && view.id === viewId}">${viewSymbol(view.type)}<span class="sd-view-name">${esc(view.title)}</span></button>${viewMenu(table, view)}</div>`).join('')}</section>`).join('')}</div>${editable ? button('table-add','＋ 新建数据表','class="sd-new-table" data-write') : ''}`;
   }
   let stopFreezing, stopFittingLinks, stopFlow, flowViewport = {};
   function render({ detailFullscreen } = {}) {
@@ -685,7 +685,17 @@ export function mountSmartDocumentEditor(container, options = {}) {
     element.querySelector('.sd-navigation').hidden = !navigationOpen;
     element.querySelector('.sd-document-title').textContent = title;
     element.querySelector('.sd-permission').textContent = editable ? '' : '只读';
-    element.querySelector('.sd-navigation').innerHTML = renderNavigation();
+    const navigation = element.querySelector('.sd-navigation');
+    navigation.innerHTML = renderNavigation();
+    // The last view may lie outside the horizontal strip on small screens.
+    if (viewKey !== renderedView && navigation.scrollWidth > navigation.clientWidth) {
+      const active = navigation.querySelector('.sd-nav-view.is-active');
+      if (active) {
+        const bounds = navigation.getBoundingClientRect(), target = active.getBoundingClientRect();
+        if (target.left < bounds.left || target.right > bounds.right)
+          navigation.scrollLeft += target.left - bounds.left - (bounds.width - target.width) / 2;
+      }
+    }
     element.dataset.viewKind = context.view.type;
     element.toggleAttribute('data-smart-readonly', !editable);
     element.querySelector('.sd-view-heading').innerHTML = `${viewSymbol(context.view.type)}<h2>${esc(context.view.title)}</h2><span>${esc(context.table.title)}${context.table.description ? ` · ${esc(context.table.description)}` : ''}</span>`;

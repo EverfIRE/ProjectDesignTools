@@ -1,3 +1,4 @@
+import {checkBrowserAiWrite} from './project-ai-write.js';
 import {editingGuide} from './core/editing-guide.js';
 import {smartProjectActorContact,smartProjectViewerContactId} from './smart-document-contact-actor.js';
 import { compileAction, getActionCatalog, querySmartTable, SMART_TABLE_QUERY_SCHEMA } from './automation-actions.js';
@@ -78,9 +79,10 @@ export function createGraphAutomation(adapter){
       check(Array.isArray(built.ops),'INVALID_ARGUMENT','ops 必须为数组');
       if(action==='operations.apply')check(built.ops.length>0&&built.ops.length<=LIMITS.operations,'INVALID_ARGUMENT','ops 的数量超出范围');
       const proposed=applyOperations(session.project,built.ops,{actor:session.nickname});
+      await checkBrowserAiWrite(session,proposed,built.ops);
       if(options.dryRun===true)return {dryRun:true,editingGuide:editingGuide(proposed),revision:session.project.revision,ops:built.ops,result:built.result,project:proposed};
       if(!built.ops.length||JSON.stringify(proposed)===JSON.stringify(session.project))return {status:'unchanged',revision:session.project.revision,result:built.result};
-      return {...await commitAutomation({session,ops:built.ops,commit:adapter.commit}),result:built.result};
+      return {...await commitAutomation({session,ops:built.ops,commit:adapter.commit,enforceAiRules:true}),result:built.result};
     }
     if(!Object.hasOwn(localActions,action))failure('ACTION_NOT_FOUND','没有这个可调用操作');
     if(options.dryRun===true)failure('UNSUPPORTED_OPTION','dryRun 仅用于项目内容命令和 operations.apply；本机界面操作不支持试运行');

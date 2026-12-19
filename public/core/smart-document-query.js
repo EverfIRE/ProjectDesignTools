@@ -1202,7 +1202,7 @@ export function projectSmartTable(input, { tableId, viewId, search = '', options
   if (!table) throw new Error('数据表不存在');
   const storedView = viewId === undefined ? table.views[0] : table.views.find(view => view.id === viewId); if (!storedView) throw new Error('视图不存在');
   const viewOptions = { ...storedView.options, ...options };
-  const orderedIds = viewOptions.recordOrder === undefined ? undefined : new Set(table.records.map(record => record.id));
+  const orderedIds = viewOptions.recordOrder || viewOptions.flowPositions || viewOptions.flowEmbeds ? new Set(table.records.map(record => record.id)) : undefined;
   const configuration = normalizeSmartViewOptions(viewOptions, table.fields, 'view.options', orderedIds), view = { ...storedView, options: configuration };
   const order = configuration.fieldOrder ?? [], hidden = new Set(configuration.hiddenFieldIds ?? []);
   const orderedFields = [...table.fields].sort((a, b) => { const ai = order.indexOf(a.id), bi = order.indexOf(b.id); return (ai < 0 ? Infinity : ai) - (bi < 0 ? Infinity : bi); });

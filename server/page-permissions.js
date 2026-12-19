@@ -17,6 +17,7 @@ export function visibleProject(project,scope,minimum='reader'){
   if(pages.length===project.pages.length&&atLeast(scope.base,minimum))return project;
   const ids=new Set(pages.map(p=>p.id));
   const result={...project,home:createDefaultHome(),pages:pages.map(p=>p.parentId&&!ids.has(p.parentId)?{...p,parentId:null}:p)};
+  delete result.aiRules;
   for(const [collection,key] of collections){
     const used=new Set(pages.flatMap(p=>[...refs(p,key)]));
     result[collection]=(project[collection]??[]).filter(item=>used.has(item.id));

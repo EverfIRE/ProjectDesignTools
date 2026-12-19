@@ -285,3 +285,32 @@ test('page and home PDF blocks retain one original with its outline in Markdown,
  assert.equal(restoredFile.url,'local-asset:'+restoredFile.assetId);
  assert.equal(restored.project.home.modules.at(-1).block.url,restoredFile.url);
 });
+
+test('AI rules survive both transfer directions and a destination missing the rules cannot remove its source',async t=>{
+ const {normalizeAiRules,aiRulesFileText}=await import('../public/core/ai-rules.js');
+ const {openPortableZip}=await import('../public/core/portable-archive.js');
+ const dataDir=await mkdtemp(path.join(tmpdir(),'luojian-rules-transfer-'));
+ const app=await createApp({dataDir,host:'127.0.0.1',port:0});
+ t.after(async()=>{await app.close();await rm(dataDir,{recursive:true,force:true});});
+ const origin='http://127.0.0.1:'+app.port,fetchImpl=(url,opts)=>fetch(new URL(url,origin),opts);
+ const source=await bundle();
+ const rules=normalizeAiRules({version:1,instructions:'按模块组织，先写结论。',requiredPaths:['设计/交付'],intervalMinutes:1440});
+ source.project.aiRules=rules;
+ const repo=repository(source);
+ const session={localRepository:repo,activeLocalProjectId:source.project.id,project:source.project,
+  isShared:false,writable:true,pending:[],status:'local',async flushLocalWrites(){},
+  enter(result){this.project=result.project;this.room={projectId:result.project.id,token:result.token};this.isShared=true;},
+  async openLocalProject(id){this.project=(await repo.read(id)).project;this.isShared=false;}};
+ const fields={name:'参考设计',nickname:'迁移测试',password:'secret123'};
+ const server=await migrateLocalToServer({session,fields,transport:transport(origin),fetchImpl});
+ assert.deepEqual(server.project.aiRules,rules);
+ assert.equal(await readFile(path.join(dataDir,'projects',server.project.id,'AI_RULES.json'),'utf8'),aiRulesFileText(rules));
+ const zip=await openPortableZip(await projectTransfer.fetchServerBackup(session.room,{fetchImpl}));
+ assert.equal(await (await zip.read('AI_RULES.json')).text(),aiRulesFileText(rules));
+ const exportBundle=repo.exportBundle;
+ repo.exportBundle=async id=>{const value=await exportBundle(id);delete value.project.aiRules;return value;};
+ await assert.rejects(migrateServerToLocal({session,fetchImpl}),/目标本地工程校验失败/);
+ repo.exportBundle=exportBundle;
+ const local=await migrateServerToLocal({session,fetchImpl});
+ assert.deepEqual(local.project.aiRules,rules);
+});

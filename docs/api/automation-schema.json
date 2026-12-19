@@ -40680,6 +40680,38 @@
                                     "successors"
                                   ]
                                 },
+                                "flowPositions": {
+                                  "type": "array",
+                                  "maxItems": 5000,
+                                  "uniqueItems": true,
+                                  "items": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "recordId",
+                                      "x",
+                                      "y"
+                                    ],
+                                    "properties": {
+                                      "recordId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                      },
+                                      "x": {
+                                        "type": "integer",
+                                        "minimum": -2000000,
+                                        "maximum": 2000000
+                                      },
+                                      "y": {
+                                        "type": "integer",
+                                        "minimum": -2000000,
+                                        "maximum": 2000000
+                                      }
+                                    }
+                                  }
+                                },
                                 "flowEmbeds": {
                                   "type": "array",
                                   "maxItems": 1000,
@@ -83876,6 +83908,38 @@
                                 "successors"
                               ]
                             },
+                            "flowPositions": {
+                              "type": "array",
+                              "maxItems": 5000,
+                              "uniqueItems": true,
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "recordId",
+                                  "x",
+                                  "y"
+                                ],
+                                "properties": {
+                                  "recordId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                  },
+                                  "x": {
+                                    "type": "integer",
+                                    "minimum": -2000000,
+                                    "maximum": 2000000
+                                  },
+                                  "y": {
+                                    "type": "integer",
+                                    "minimum": -2000000,
+                                    "maximum": 2000000
+                                  }
+                                }
+                              }
+                            },
                             "flowEmbeds": {
                               "type": "array",
                               "maxItems": 1000,
@@ -125665,6 +125729,38 @@
                                 "predecessors",
                                 "successors"
                               ]
+                            },
+                            "flowPositions": {
+                              "type": "array",
+                              "maxItems": 5000,
+                              "uniqueItems": true,
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "recordId",
+                                  "x",
+                                  "y"
+                                ],
+                                "properties": {
+                                  "recordId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                  },
+                                  "x": {
+                                    "type": "integer",
+                                    "minimum": -2000000,
+                                    "maximum": 2000000
+                                  },
+                                  "y": {
+                                    "type": "integer",
+                                    "minimum": -2000000,
+                                    "maximum": 2000000
+                                  }
+                                }
+                              }
                             },
                             "flowEmbeds": {
                               "type": "array",
@@ -168421,6 +168517,38 @@
                                           "predecessors",
                                           "successors"
                                         ]
+                                      },
+                                      "flowPositions": {
+                                        "type": "array",
+                                        "maxItems": 5000,
+                                        "uniqueItems": true,
+                                        "items": {
+                                          "type": "object",
+                                          "additionalProperties": false,
+                                          "required": [
+                                            "recordId",
+                                            "x",
+                                            "y"
+                                          ],
+                                          "properties": {
+                                            "recordId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]+$"
+                                            },
+                                            "x": {
+                                              "type": "integer",
+                                              "minimum": -2000000,
+                                              "maximum": 2000000
+                                            },
+                                            "y": {
+                                              "type": "integer",
+                                              "minimum": -2000000,
+                                              "maximum": 2000000
+                                            }
+                                          }
+                                        }
                                       },
                                       "flowEmbeds": {
                                         "type": "array",
@@ -211979,6 +212107,38 @@
                                 "successors"
                               ]
                             },
+                            "flowPositions": {
+                              "type": "array",
+                              "maxItems": 5000,
+                              "uniqueItems": true,
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "recordId",
+                                  "x",
+                                  "y"
+                                ],
+                                "properties": {
+                                  "recordId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                  },
+                                  "x": {
+                                    "type": "integer",
+                                    "minimum": -2000000,
+                                    "maximum": 2000000
+                                  },
+                                  "y": {
+                                    "type": "integer",
+                                    "minimum": -2000000,
+                                    "maximum": 2000000
+                                  }
+                                }
+                              }
+                            },
                             "flowEmbeds": {
                               "type": "array",
                               "maxItems": 1000,
@@ -253790,6 +253950,38 @@
                                 "predecessors",
                                 "successors"
                               ]
+                            },
+                            "flowPositions": {
+                              "type": "array",
+                              "maxItems": 5000,
+                              "uniqueItems": true,
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "recordId",
+                                  "x",
+                                  "y"
+                                ],
+                                "properties": {
+                                  "recordId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]+$"
+                                  },
+                                  "x": {
+                                    "type": "integer",
+                                    "minimum": -2000000,
+                                    "maximum": 2000000
+                                  },
+                                  "y": {
+                                    "type": "integer",
+                                    "minimum": -2000000,
+                                    "maximum": 2000000
+                                  }
+                                }
+                              }
                             },
                             "flowEmbeds": {
                               "type": "array",
@@ -299325,6 +299517,38 @@
                                         "successors"
                                       ]
                                     },
+                                    "flowPositions": {
+                                      "type": "array",
+                                      "maxItems": 5000,
+                                      "uniqueItems": true,
+                                      "items": {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "recordId",
+                                          "x",
+                                          "y"
+                                        ],
+                                        "properties": {
+                                          "recordId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          "x": {
+                                            "type": "integer",
+                                            "minimum": -2000000,
+                                            "maximum": 2000000
+                                          },
+                                          "y": {
+                                            "type": "integer",
+                                            "minimum": -2000000,
+                                            "maximum": 2000000
+                                          }
+                                        }
+                                      }
+                                    },
                                     "flowEmbeds": {
                                       "type": "array",
                                       "maxItems": 1000,
@@ -341745,6 +341969,38 @@
                                             "successors"
                                           ]
                                         },
+                                        "flowPositions": {
+                                          "type": "array",
+                                          "maxItems": 5000,
+                                          "uniqueItems": true,
+                                          "items": {
+                                            "type": "object",
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "recordId",
+                                              "x",
+                                              "y"
+                                            ],
+                                            "properties": {
+                                              "recordId": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64,
+                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                              },
+                                              "x": {
+                                                "type": "integer",
+                                                "minimum": -2000000,
+                                                "maximum": 2000000
+                                              },
+                                              "y": {
+                                                "type": "integer",
+                                                "minimum": -2000000,
+                                                "maximum": 2000000
+                                              }
+                                            }
+                                          }
+                                        },
                                         "flowEmbeds": {
                                           "type": "array",
                                           "maxItems": 1000,
@@ -383757,6 +384013,38 @@
                                               "predecessors",
                                               "successors"
                                             ]
+                                          },
+                                          "flowPositions": {
+                                            "type": "array",
+                                            "maxItems": 5000,
+                                            "uniqueItems": true,
+                                            "items": {
+                                              "type": "object",
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "recordId",
+                                                "x",
+                                                "y"
+                                              ],
+                                              "properties": {
+                                                "recordId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 64,
+                                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                                },
+                                                "x": {
+                                                  "type": "integer",
+                                                  "minimum": -2000000,
+                                                  "maximum": 2000000
+                                                },
+                                                "y": {
+                                                  "type": "integer",
+                                                  "minimum": -2000000,
+                                                  "maximum": 2000000
+                                                }
+                                              }
+                                            }
                                           },
                                           "flowEmbeds": {
                                             "type": "array",
@@ -427479,6 +427767,38 @@
                                         "successors"
                                       ]
                                     },
+                                    "flowPositions": {
+                                      "type": "array",
+                                      "maxItems": 5000,
+                                      "uniqueItems": true,
+                                      "items": {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "recordId",
+                                          "x",
+                                          "y"
+                                        ],
+                                        "properties": {
+                                          "recordId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          "x": {
+                                            "type": "integer",
+                                            "minimum": -2000000,
+                                            "maximum": 2000000
+                                          },
+                                          "y": {
+                                            "type": "integer",
+                                            "minimum": -2000000,
+                                            "maximum": 2000000
+                                          }
+                                        }
+                                      }
+                                    },
                                     "flowEmbeds": {
                                       "type": "array",
                                       "maxItems": 1000,
@@ -469387,6 +469707,38 @@
                                             "predecessors",
                                             "successors"
                                           ]
+                                        },
+                                        "flowPositions": {
+                                          "type": "array",
+                                          "maxItems": 5000,
+                                          "uniqueItems": true,
+                                          "items": {
+                                            "type": "object",
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "recordId",
+                                              "x",
+                                              "y"
+                                            ],
+                                            "properties": {
+                                              "recordId": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64,
+                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                              },
+                                              "x": {
+                                                "type": "integer",
+                                                "minimum": -2000000,
+                                                "maximum": 2000000
+                                              },
+                                              "y": {
+                                                "type": "integer",
+                                                "minimum": -2000000,
+                                                "maximum": 2000000
+                                              }
+                                            }
+                                          }
                                         },
                                         "flowEmbeds": {
                                           "type": "array",
@@ -515311,6 +515663,38 @@
                                                       "successors"
                                                     ]
                                                   },
+                                                  "flowPositions": {
+                                                    "type": "array",
+                                                    "maxItems": 5000,
+                                                    "uniqueItems": true,
+                                                    "items": {
+                                                      "type": "object",
+                                                      "additionalProperties": false,
+                                                      "required": [
+                                                        "recordId",
+                                                        "x",
+                                                        "y"
+                                                      ],
+                                                      "properties": {
+                                                        "recordId": {
+                                                          "type": "string",
+                                                          "minLength": 1,
+                                                          "maxLength": 64,
+                                                          "pattern": "^[A-Za-z0-9_-]+$"
+                                                        },
+                                                        "x": {
+                                                          "type": "integer",
+                                                          "minimum": -2000000,
+                                                          "maximum": 2000000
+                                                        },
+                                                        "y": {
+                                                          "type": "integer",
+                                                          "minimum": -2000000,
+                                                          "maximum": 2000000
+                                                        }
+                                                      }
+                                                    }
+                                                  },
                                                   "flowEmbeds": {
                                                     "type": "array",
                                                     "maxItems": 1000,
@@ -557472,6 +557856,38 @@
                                             "predecessors",
                                             "successors"
                                           ]
+                                        },
+                                        "flowPositions": {
+                                          "type": "array",
+                                          "maxItems": 5000,
+                                          "uniqueItems": true,
+                                          "items": {
+                                            "type": "object",
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "recordId",
+                                              "x",
+                                              "y"
+                                            ],
+                                            "properties": {
+                                              "recordId": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64,
+                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                              },
+                                              "x": {
+                                                "type": "integer",
+                                                "minimum": -2000000,
+                                                "maximum": 2000000
+                                              },
+                                              "y": {
+                                                "type": "integer",
+                                                "minimum": -2000000,
+                                                "maximum": 2000000
+                                              }
+                                            }
+                                          }
                                         },
                                         "flowEmbeds": {
                                           "type": "array",
@@ -599715,6 +600131,38 @@
                                             "successors"
                                           ]
                                         },
+                                        "flowPositions": {
+                                          "type": "array",
+                                          "maxItems": 5000,
+                                          "uniqueItems": true,
+                                          "items": {
+                                            "type": "object",
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "recordId",
+                                              "x",
+                                              "y"
+                                            ],
+                                            "properties": {
+                                              "recordId": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64,
+                                                "pattern": "^[A-Za-z0-9_-]+$"
+                                              },
+                                              "x": {
+                                                "type": "integer",
+                                                "minimum": -2000000,
+                                                "maximum": 2000000
+                                              },
+                                              "y": {
+                                                "type": "integer",
+                                                "minimum": -2000000,
+                                                "maximum": 2000000
+                                              }
+                                            }
+                                          }
+                                        },
                                         "flowEmbeds": {
                                           "type": "array",
                                           "maxItems": 1000,
@@ -611630,6 +612078,38 @@
                               "successors"
                             ]
                           },
+                          "flowPositions": {
+                            "type": "array",
+                            "maxItems": 5000,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "recordId",
+                                "x",
+                                "y"
+                              ],
+                              "properties": {
+                                "recordId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64,
+                                  "pattern": "^[A-Za-z0-9_-]+$"
+                                },
+                                "x": {
+                                  "type": "integer",
+                                  "minimum": -2000000,
+                                  "maximum": 2000000
+                                },
+                                "y": {
+                                  "type": "integer",
+                                  "minimum": -2000000,
+                                  "maximum": 2000000
+                                }
+                              }
+                            }
+                          },
                           "flowEmbeds": {
                             "type": "array",
                             "maxItems": 1000,
@@ -618644,6 +619124,38 @@
                                         "predecessors",
                                         "successors"
                                       ]
+                                    },
+                                    "flowPositions": {
+                                      "type": "array",
+                                      "maxItems": 5000,
+                                      "uniqueItems": true,
+                                      "items": {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "recordId",
+                                          "x",
+                                          "y"
+                                        ],
+                                        "properties": {
+                                          "recordId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]+$"
+                                          },
+                                          "x": {
+                                            "type": "integer",
+                                            "minimum": -2000000,
+                                            "maximum": 2000000
+                                          },
+                                          "y": {
+                                            "type": "integer",
+                                            "minimum": -2000000,
+                                            "maximum": 2000000
+                                          }
+                                        }
+                                      }
                                     },
                                     "flowEmbeds": {
                                       "type": "array",
@@ -625761,6 +626273,38 @@
                                   "successors"
                                 ]
                               },
+                              "flowPositions": {
+                                "type": "array",
+                                "maxItems": 5000,
+                                "uniqueItems": true,
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "recordId",
+                                    "x",
+                                    "y"
+                                  ],
+                                  "properties": {
+                                    "recordId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64,
+                                      "pattern": "^[A-Za-z0-9_-]+$"
+                                    },
+                                    "x": {
+                                      "type": "integer",
+                                      "minimum": -2000000,
+                                      "maximum": 2000000
+                                    },
+                                    "y": {
+                                      "type": "integer",
+                                      "minimum": -2000000,
+                                      "maximum": 2000000
+                                    }
+                                  }
+                                }
+                              },
                               "flowEmbeds": {
                                 "type": "array",
                                 "maxItems": 1000,
@@ -627571,6 +628115,10 @@
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
           "maxLength": 64
+        },
+        "aiRules": {
+          "type": "object",
+          "description": "项目级 AI_RULES.json 组织规范，仅在工作空间中由项目管理者维护。"
         },
         "name": {
           "type": "string",

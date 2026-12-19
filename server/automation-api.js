@@ -127,7 +127,7 @@ export function getAutomationSchema() {
     description: 'Out-of-scope or unavailable people and values may be omitted. Returned strings are transient directory projections.' } });
   const credentials = { discoverable:bool, name: { ...str(120), minLength: 1 }, accessMode, password, readerPassword: { anyOf: [password, { type: 'null' }, { const: '' }], writeOnly: true, description: 'Optional separate reader password only in protected mode. WPS rejects password fields.' }, nickname: { ...str(48), minLength: 1, default: '访客' } };
   entities.ProjectAccess = object({ discoverable:bool, mode: { enum: accessMode.enum }, hasEditorPassword: bool, hasReaderPassword: bool,canManageAccess:{...bool,description:'允许管理项目成员权限'},canDeleteProject:{...bool,description:'普通服务器工程的创建者可删除，WPS 工程仅限服务器管理员'},isOwner:bool,canDownload:{...bool,description:'可下载整个项目'},permission:{enum:['deny','reader','downloader','editor','manager']},pagePermissions:{type:'object',additionalProperties:{enum:['deny','reader','downloader','editor','manager']}} },['mode','hasEditorPassword','hasReaderPassword']);
-  entities.Project = { ...object({ id: ID, name: str(120), revision, createdAt: timestamp, updatedAt: timestamp, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: array(ref('Document'), LIMITS.documents), resources: array(ref('Resource'), LIMITS.resources) }, ['id','name','revision','createdAt','updatedAt','home','pages','documents']), additionalProperties: true };
+  entities.Project = { ...object({ id: ID, aiRules:{type:'object',description:'项目级 AI_RULES.json 组织规范，仅在工作空间中由项目管理者维护。'}, name: str(120), revision, createdAt: timestamp, updatedAt: timestamp, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: array(ref('Document'), LIMITS.documents), resources: array(ref('Resource'), LIMITS.resources) }, ['id','name','revision','createdAt','updatedAt','home','pages','documents']), additionalProperties: true };
   entities.MutationResponse.properties.project = ref('Project');
   entities.CreateProjectRequest = { ...object({ ...credentials, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: { ...array(ref('Document'), LIMITS.documents), minItems: 1 }, resources: array(ref('Resource'), LIMITS.resources) }, ['name']), allOf: passwordUnlessOpen };
   entities.JoinProjectRequest = object({ password: { ...password, minLength: 1, description: 'Required for protected access and public-read editor access. Omit for passwordless roles.' }, nickname: credentials.nickname, role: { enum: ['editor', 'reader'], description: 'When omitted, public-read uses reader and other modes use editor. Explicit reader always remains read-only.' } }, []);
@@ -215,7 +215,7 @@ export function createAutomationAPI({ getRoom, bearerSession, requireDownload, s
     if (suffix === '/operations' || suffix === '/actions') {
       method(request, 'POST');
       const input = mutationInput(await bodyJSON(request), suffix === '/actions');
-      const result = await mutate(session, input, {compact,request});
+      const result = await mutate(session, input, {compact,request,automation:true});
       if (input.dryRun) result.editingGuide = editingGuide(result.project);
       json(response, 200, result); return true;
     }

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "instructions": "写入前检查当前页面树，按任务复用已有页面。正文先写结论，再写交付物、验收结果和待解决的问题。跨模块只保留一份原件，其余页面使用引用。",
+  "rootTitles": ["项目总览", "设计", "开发", "交付"],
+  "requiredPaths": ["项目总览", "设计/方案", "开发/任务", "交付/验收"],
+  "maxDepth": 5,
+  "uniqueTitles": true,
+  "requireSummary": false,
+  "placements": [
+    {"kind": "smartTable", "path": "开发/任务", "prefix": ""},
+    {"kind": "pdf", "path": "设计/方案", "prefix": "方案-"},
+    {"kind": "pdf", "path": "交付/验收", "prefix": "验收-"}
+  ],
+  "intervalMinutes": 1440
+}

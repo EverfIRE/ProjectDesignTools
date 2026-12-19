@@ -1,4 +1,5 @@
 import { applyOperations, validateProject } from './core/operations.js';
+import { serverCapabilities, incompatibleWrite, schemaErrorMessage } from './core/project-capabilities.js';
 import { compressTextEdit, compressBoardMove, applyProjectChanges, applyPeerPatches } from './core/collaboration-updates.js';
 import {captureBoardEdit,rebaseShared} from './collaboration.js';
 import { migrateLocalProjectName } from './wiki-copy.js';
@@ -964,9 +965,9 @@ export class ProjectSession {
     if (!id) return [];
     const index=read(globalThis.localStorage,this.storageKey('linkweave:prior-edits:'+id),{});
     return Object.entries(index).flatMap(([clientId,entry])=>{
-      const pending=read(globalThis.localStorage,this.storageKey(`linkweave:pending:${id}:${clientId}`),[]);
+      const pending=entry.pending ?? read(globalThis.localStorage,this.storageKey(`linkweave:pending:${id}:${clientId}`),[]);
       if (!Array.isArray(pending)||!pending.length) return [];
-      return [{projectId:id,clientId,updatedAt:entry.updatedAt,pending,
+      return [{projectId:id,clientId:entry.clientId ?? clientId,updatedAt:entry.updatedAt,pending,
         ...(entry.project?.id===id?{project:entry.project}:{})}];
     });
   }
@@ -1044,9 +1045,22 @@ export class ProjectSession {
       this.expireSession(error.message,{offerLogin:error.status!==404});
     }
   }
+  // Old services don't advertise the project schema. Only those connections
+  // need a separate health request. Never trust a later reply from an old room.
+  async checkLegacyServer(generation) {
+    let version;
+    try {
+      const response=await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(4000)});
+      if (response.ok) version=(await response.json()).version;
+    } catch { /* Unconfirmed features remain unavailable. */ }
+    if (generation!==this.generation || !this.room) return;
+    this.serverSchema=serverCapabilities({version});
+    this.flush();
+  }
   openSocket({afterRecovery=false}={}) {
     if (!this.room || this.blocked) return;
     const generation = ++this.generation;
+    if (this.workspaceRequested && !this.serverSchema) this.serverSchema={checking:true,features:[]};
     const ws = new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/ws`);
     this.socket = ws; this.inflight = null;
     this.setStatus(this.retry ? 'reconnecting' : 'connecting');
@@ -1054,7 +1068,7 @@ export class ProjectSession {
     ws.onopen = () => {
       if (generation!==this.generation) return;
       const {projectId,token,clientId}=this.room;
-      ws.send(JSON.stringify({type:'hello',projectId,token,clientId,requestResumeTicket:true,
+      ws.send(JSON.stringify({type:'hello',projectId,token,clientId,requestResumeTicket:true,requestProjectCapabilities:true,
         projectEncoding:'compact',peerChanges:true,peerPatches:true,projectPatches:true,liveBatch:true,liveDelta:true,liveRemoval:true}));
     };
     ws.onmessage = event => {
@@ -1095,6 +1109,11 @@ export class ProjectSession {
         this.ready=true;
         if(message.type==='snapshot'){
           authenticated=true;
+          if (message.projectCapabilities) this.serverSchema=serverCapabilities(message.projectCapabilities);
+          else if (this.workspaceRequested) {
+            this.serverSchema={checking:true,features:[]};
+            void this.checkLegacyServer(generation);
+          }
           if (message.resumeTicket) this.room.resumeTicket=message.resumeTicket;
           this.liveBatch=message.liveBatch===true;
           this.liveDelta=this.liveBatch&&message.liveDelta===true;
@@ -1200,6 +1219,8 @@ export class ProjectSession {
         if(authenticationFailure) {
           this.expireSession(message.message,{offerLogin:message.code!=='AUTH_REPLACED'});ws.close();return;
         }
+        const schemaError=front && front.opId===message.opId && schemaErrorMessage(message,front.ops);
+        if (schemaError) message.message=schemaError;
         this.notify(message.message || '操作未能保存','error');
         if (message.opId) {
           const rejected=this.pending.find(item=>item.opId===message.opId);
@@ -1231,10 +1252,46 @@ export class ProjectSession {
   contactRemindersFor(item) {
     if (item.contactReminderActor && item.contactReminderActor===smartProjectActorContact(this)?.id) return item.context?.contactReminders;
   }
+  writeVersionError(ops,context) {
+    return this.room && incompatibleWrite(this.serverSchema,ops,context?.enforceAiRules===true && !!this.project?.aiRules);
+  }
+  // A service can be rolled back while this browser has an offline queue.
+  // Keep incompatible edits and any dependents in the existing export UI.
+  preserveIncompatibleEdits(message) {
+    const compatible=this.pending.filter(item=>!this.writeVersionError(item.ops,item.context));
+    const next=reconcilePending(this.authoritative,compatible,[],{actor:this.nickname});
+    const kept=new Set(next.pending.map(item=>item.opId));
+    const pending=this.pending.filter(item=>!kept.has(item.opId));
+    const {projectId,clientId}=this.room;
+    const key=this.storageKey('linkweave:prior-edits:'+projectId);
+    const index=read(globalThis.localStorage,key,{});
+    const entry={clientId,updatedAt:new Date().toISOString(),pending,project:this.project};
+    index[pending[0].opId]=entry;
+    if (!write(globalThis.localStorage,key,index)) {
+      delete entry.project;
+      if (!write(globalThis.localStorage,key,index)) {
+        this.notify(message+'本机存储空间不足，待同步队列已暂停，请立即导出项目。','error');
+        return;
+      }
+    }
+    this.project=next.project;
+    this.pending=next.pending;
+    this.savePending();
+    for (const item of pending) this.callbacks.onOutcome?.({...item,status:'rejected',project:this.project,message});
+    this.notify(message+'已在工作空间保留待导出的修改。','error');
+    this.emit('rejected');
+    this.setStatus(this.pending.length?'saving':'synced');
+    this.flush();
+  }
   flush() {
     if(this.flushTimer)return;
     if (!this.room || this.role==='reader' || this.socket?.readyState!==WebSocket.OPEN || this.inflight || !this.pending.length || this.status==='connecting' || this.status==='reconnecting') return;
     const next=this.pending[0];
+    const versionError=this.writeVersionError(next.ops,next.context);
+    if(versionError) {
+      if(!this.serverSchema.checking)this.preserveIncompatibleEdits(versionError);
+      return;
+    }
     try { checkGuards(this.authoritative,next); }
     catch(error) {
       this.pending.shift();
@@ -1247,10 +1304,11 @@ export class ProjectSession {
     this.inflight=next.opId;
     this.sentOperations=next.ops;
     const contactReminders=this.contactRemindersFor(next);
-    const textEdit=this.liveBatch&&next.context?.sharedText&&next.ops.length===1&&!contactReminders?.length&&compressTextEdit(this.authoritative,next.ops[0]);
-    const boardMove=this.liveDelta&&next.context?.sharedBoard&&next.ops.length===1&&!contactReminders?.length&&compressBoardMove(this.authoritative,next.ops[0]);
+    const enforceAiRules=next.context?.enforceAiRules===true;
+    const textEdit=!enforceAiRules&&this.liveBatch&&next.context?.sharedText&&next.ops.length===1&&!contactReminders?.length&&compressTextEdit(this.authoritative,next.ops[0]);
+    const boardMove=!enforceAiRules&&this.liveDelta&&next.context?.sharedBoard&&next.ops.length===1&&!contactReminders?.length&&compressBoardMove(this.authoritative,next.ops[0]);
     this.socket.send(JSON.stringify({type:'op',opId:next.opId,...(textEdit?{textEdit}:boardMove?{boardMove}:{ops:next.ops}),baseRevision:this.authoritative.revision,
-      ...(next.context?.sharedText||next.context?.sharedBoard?{liveEdit:true}:{}),
+      ...(enforceAiRules ? {enforceAiRules:true} : next.context?.sharedText||next.context?.sharedBoard?{liveEdit:true}:{}),
       ...(contactReminders?.length?{contactReminders}:{}),
     }));
   }
@@ -1262,7 +1320,15 @@ export class ProjectSession {
     if(this.blocked) throw new Error('请重新加入项目后编辑，或先导出当前项目。');
     if(this.pending.length>=200) throw new Error('有 200 项修改尚未同步，请等待连接恢复或导出项目备份。');
     if (!this.room && this.localWriteStates.get(this.activeLocalProjectId)?.historyWrite) throw new Error('请等待当前修改保存完成。');
-    const next = applyOperations(this.project,ops,{actor:this.nickname});
+    const versionError=this.writeVersionError(ops,context);
+    if(versionError) throw new Error(versionError);
+    let next;
+    try { next=applyOperations(this.project,ops,{actor:this.nickname}); }
+    catch(error) {
+      const message=schemaErrorMessage(error,ops);
+      if(message)throw new Error(message,{cause:error});
+      throw error;
+    }
     if(this.callbacks.onCommit)context=this.callbacks.onCommit(ops,this.project,next,context);
     if (!this.room && this.localRepository) return this.commitLocal(next, ops, context);
     if(this.room) {
@@ -1358,6 +1424,7 @@ export class ProjectSession {
     clearTimeout(this.flushTimer);this.flushTimer=null;
     clearTimeout(this.presenceTimer);this.presenceTimer=null;this.lastPresence=0;this.lastPresencePacket=null;
     this.sentOperations=null;
+    this.serverSchema=null;
     this.generation++; clearTimeout(this.timer); this.timer=null;
     clearInterval(this.localNotificationTimer); this.localNotificationTimer=undefined;
     if(this.socket) {this.socket.onclose=null; this.socket.close(); this.socket=null;}

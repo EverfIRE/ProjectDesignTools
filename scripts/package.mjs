@@ -101,10 +101,12 @@ async function validateGpuToolchains() {
 
 async function validateRelease() {
   const required = [
+    'public/core/project-capabilities.js','public/core/ai-rules.js','public/core/ai-audit.js','server/ai-rules.js',
+    'public/project-ai-checks.js','public/project-ai-rules-ui.js','public/project-ai-rules.css','public/project-ai-write.js',
     'server/browser-sessions.js','scripts/admin-assets.mjs','server/duckdns.js','server/duckdns-provider.js','server/acme.cjs',
     'public/computer-name.js','server/local-profile.js','server/device-profile.js','public/core/board-automation.js',
     'public/core/markdown-transfer.js','public/core/external-markdown.js','docs/MARKDOWN.md',
-    'examples/smart-tasks.wenshu-smart-table.json','examples/views-demo.wenshu-sheet.json','docs/V1.20_GUIDE.md','docs/WPS_DBSHEET_SNAPSHOT.md','docs/V1.19_GUIDE.md','docs/V1.18_GUIDE.md','docs/V1.17_GUIDE.md','docs/V1.16_GUIDE.md',
+    'examples/AI_RULES.json','examples/smart-tasks.wenshu-smart-table.json','examples/views-demo.wenshu-sheet.json','docs/V1.20_GUIDE.md','docs/WPS_DBSHEET_SNAPSHOT.md','docs/V1.19_GUIDE.md','docs/V1.18_GUIDE.md','docs/V1.17_GUIDE.md','docs/V1.16_GUIDE.md',
     'public/wps-login.js','public/wps-login.css','public/wps-auth-complete.html','public/wps-auth-complete.js','public/core/workspace-origin.js',
     'public/permissions/wps-permissions.js','public/permissions/wps-access-picker.js','public/permissions/wps-access-picker.css','scripts/admin/management.js','scripts/wps-admin.ps1','scripts/wps-admin.mjs','server/runtime-activity.js','server/wps-admin-access.js','server/wps-project-directory.js',
     'server/wps-auth.js','server/wps-policy.js','server/wps-oauth-client.js','server/wps-department-directory.js','server/wps-cloud-files.js','server/wps-cloud-dbsheet.js',

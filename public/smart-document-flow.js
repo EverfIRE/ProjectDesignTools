@@ -1,37 +1,42 @@
 import { esc } from './core/escape-html.js';
-import { flowBinding, flowDirection, flowLayout, flowLinkOperations, newFlowField } from './core/smart-document-flow.js';
+import { arrangeFlow, flowCanvas, FLOW_CARD, moveFlowTask, flowBinding, flowDirection, flowLayout, flowLinkOperations, newFlowField } from './core/smart-document-flow.js';
 import { formatSmartValue } from './core/smart-document-query.js';
 import { withResourcePayload } from './core/resource-references.js';
 import { cubicPath } from './edge-geometry.js';
 import { icon } from './icons.js';
 import { captureResourceSession, matchesResourceSession } from './resource-actions.js';
 
-const width = 216, height = 114, stepX = 312, stepY = 158, margin = 40;
-const origin = pos => ({ x: margin + pos.column * stepX, y: margin + pos.row * stepY });
+const { width, height, stepX, margin } = FLOW_CARD;
 const button = (key, label, title = label) =>
   `<button type="button" ${key} title="${esc(title)}" aria-label="${esc(title)}">${esc(label)}</button>`;
 
-function route(a, b) {
+function route(a, b, edge) {
   const start = { x: a.x + width + 10, y: a.y + height / 2 }, end = { x: b.x - 15, y: b.y + height / 2 };
   let d;
-  if (b.x - a.x === stepX) {
+  if (end.x > start.x + 12 && b.x - a.x < stepX * 2) {
     const x = (start.x + end.x) / 2;
     d = cubicPath(start, { x, y: start.y }, { x, y: end.y }, end);
-  } else if (b.x === a.x) {
-    // For an imported cycle, use the free lane above the destination.
-    const y = b.y - 16;
-    d = `M${start.x} ${start.y} h16 V${y} H${end.x - 12} V${end.y} H${end.x}`;
   } else {
-    const y = 15;
-    d = `M${start.x} ${start.y} q18 0 18 -18 V${y + 14} q0 -14 14 -14 H${end.x - 32} q14 0 14 14 V${end.y - 18} q0 18 18 18`;
+    // Keep backward connections and cycles outside both cards, including
+    // during a drag. Route a skipped rank above its intermediate nodes.
+    const y = b.x - a.x >= stepX * 2 ? 15 : Math.abs(a.y - b.y) >= height + 24
+      ? (start.y + end.y) / 2 : Math.min(a.y, b.y) - 16;
+    d = `M${start.x} ${start.y} h16 V${y} H${end.x - 12} V${end.y} H${end.x}`;
   }
-  return `<path d="${d}"/><path class="sd-flow-current" d="${d}"/><path class="sd-flow-hit" d="${d}"/><path d="M${end.x - 6} ${end.y - 5} l7 5 -7 5"/>`;
+  const arrow = `M${end.x - 6} ${end.y - 5} l7 5 -7 5`;
+  if (edge) {
+    for (const path of edge.children) path.setAttribute('d', path === edge.lastElementChild ? arrow : d);
+    return;
+  }
+  return `<path d="${d}"/><path class="sd-flow-current" d="${d}"/><path class="sd-flow-hit" d="${d}"/><path d="${arrow}"/>`;
 }
 
 export function renderTaskFlow(projection, { editable, options }, choiceTags) {
   const { records, fields, table } = projection;
   const layout = flowLayout(projection);
-  const { field, direction, edges, cycle, positions } = layout;
+  const { field, direction, edges, cycle } = layout;
+  const canvas = flowCanvas(layout, options);
+  const origin = id => ({ x:canvas.points.get(id).x - canvas.left, y:canvas.points.get(id).y - canvas.top });
   const title = table.fields.find(f => f.id === options.titleFieldId) ?? fields[0] ?? table.fields[0];
   const status = fields.find(f => /状态|阶段|status/i.test(f.title)) ?? fields.find(f => f.type === 'select');
   const detail = fields.find(f => f.type === 'contact') ?? fields.find(f => f.type === 'date' && /结束|截止|到期/.test(f.title)) ?? fields.find(f => f.type === 'date');
@@ -45,14 +50,15 @@ export function renderTaskFlow(projection, { editable, options }, choiceTags) {
     ${field ? `<select data-flow-direction aria-label="关联任务的方向"><option value="predecessors">指向前置任务</option><option value="successors" ${direction === 'successors' ? 'selected' : ''}>指向后置任务</option></select>` : ''}`
     : `<span>${esc(field?.title || '任务流程')}</span>`;
   const links = edges.map(({ source, target }) =>
-    `<g class="sd-flow-edge" data-from="${source}" data-to="${target}" ${editable ? 'role="button" tabindex="0"' : ''} aria-label="${esc(names.get(source))} → ${esc(names.get(target))}">${route(origin(positions.get(source)), origin(positions.get(target)))}</g>`).join('');
+    `<g class="sd-flow-edge" data-from="${source}" data-to="${target}" ${editable ? 'role="button" tabindex="0"' : ''} aria-label="${esc(names.get(source))} → ${esc(names.get(target))}">${route(origin(source), origin(target))}</g>`).join('');
   const cards = records.map(record => {
-    const { id, values } = record, { x, y } = origin(positions.get(id)), count = embeds.get(id) ?? 0;
+    const { id, values } = record, { x, y } = origin(id), count = embeds.get(id) ?? 0;
     const label = status && status !== title && formatSmartValue(status, values[status.id]);
     const sub = detail && detail !== title && detail !== status && formatSmartValue(detail, values[detail.id]);
     const tag = !label ? '' : status.type === 'select' && choiceTags ? choiceTags(status, values[status.id])
       : `<span class="sd-tag sd-option-0" title="${esc(label)}">${esc(label)}</span>`;
     return `<article class="sd-flow-card${cycle.has(id) ? ' is-cycle' : ''}" style="left:${x}px;top:${y}px;width:${width}px;height:${height}px" data-task="${id}">
+      ${editable ? `<button type="button" data-flow-move data-write aria-label="移动任务 ${esc(names.get(id))}" title="拖动卡片，或用方向键移动任务">${icon('grip', 16)}</button>` : ''}
       ${editable ? button('data-flow-in', '●', '设为后续任务') : ''}
       ${button(`data-action="record-detail" data-record-id="${id}"`, names.get(id))}
       <div>${tag}${sub ? `<small title="${esc(detail.title + ' · ' + sub)}">${esc(sub)}</small>` : ''}</div>
@@ -64,13 +70,14 @@ export function renderTaskFlow(projection, { editable, options }, choiceTags) {
     <div class="sd-flow-tools">
       <div class="sd-flow-fields">${tools}</div><span>${records.length} 项任务 · ${edges.length} 条依赖</span>
       <div class="sd-flow-controls" role="group" aria-label="画布控制">
+        ${editable && records.length ? `<button type="button" data-flow-arrange data-write title="${edges.length ? '按依赖关系重新排列已连接的任务' : '整齐排列当前任务'}">${icon('layout', 16)}一键排版</button>` : ''}
         ${edges.length ? `<button type="button" data-flow-motion aria-label="连线流动" aria-pressed="false">${icon('edge', 16)}流动</button>` : ''}
         ${button('data-scale="-1"', '−', '缩小')}${button('data-scale="0"', '100%', '恢复缩放')}${button('data-scale="1"', '＋', '放大')}
         <button type="button" data-scale="fit" aria-label="适应画布" title="适应画布并居中">${icon('fit', 16)}适应</button>
       </div>
     </div>
     <div class="sd-flow-scroll" tabindex="0" role="region" aria-label="任务流程图画布" aria-description="拖动空白处或用方向键平移，按住 Shift 滚动可左右移动">
-      <div class="sd-flow-space"><div class="sd-flow-plane" style="width:${Math.max(1, layout.columns) * stepX - stepX + width + margin * 2}px;height:${Math.max(1, layout.rows) * stepY - stepY + height + margin * 2}px">
+      <div class="sd-flow-space"><div class="sd-flow-plane" data-left="${canvas.left}" data-top="${canvas.top}" style="width:${canvas.width}px;height:${canvas.height}px">
       <svg width="100%" height="100%">${links}<path class="sd-flow-ghost"/></svg>${cards}
       ${!records.length ? '<p>暂无可显示的任务</p>' : ''}
     </div></div></div>
@@ -187,12 +194,15 @@ function showComponents(root, session, recordId, options, edit, onClose) {
 function bindViewport(root, viewport, signal) {
   const scroll = root.querySelector('.sd-flow-scroll'), space = scroll.querySelector('.sd-flow-space');
   const plane = space.querySelector('.sd-flow-plane'), meter = root.querySelector('[data-scale="0"]');
+  // The plane is cropped to the occupied bounds. Remember the viewport in
+  // document coordinates so dragging past the left/top edge never shifts peers.
+  const leftEdge = Number(plane.dataset.left), topEdge = Number(plane.dataset.top);
   const motion = root.querySelector('[data-flow-motion]');
   let scale = viewport.scale ?? 1, insetX = 0, insetY = 0, pan, moved;
   let clientWidth = 0, clientHeight = 0;
   const center = () => ({
-    x: (scroll.scrollLeft - insetX + clientWidth / 2) / scale,
-    y: (scroll.scrollTop - insetY + clientHeight / 2) / scale,
+    x: leftEdge + (scroll.scrollLeft - insetX + clientWidth / 2) / scale,
+    y: topEdge + (scroll.scrollTop - insetY + clientHeight / 2) / scale,
   });
   function size(value, point, x, y) {
     clientWidth = scroll.clientWidth;
@@ -208,11 +218,12 @@ function bindViewport(root, viewport, signal) {
     plane.style.transform = `translate(${insetX}px,${insetY}px) scale(${scale})`;
     meter.textContent = scale < .01 ? '<1%' : Math.round(scale * 100) + '%';
     // Initially center short flows and open larger ones at their first task.
-    const left = point ? point.x * scale - (x ?? clientWidth / 2) : Math.min(0, (w * scale - clientWidth) / 2);
-    const top = point ? point.y * scale - (y ?? clientHeight / 2) : Math.min(0, (h * scale - clientHeight) / 2);
+    const left = point ? (point.x - leftEdge) * scale - (x ?? clientWidth / 2) : Math.min(0, (w * scale - clientWidth) / 2);
+    const top = point ? (point.y - topEdge) * scale - (y ?? clientHeight / 2) : Math.min(0, (h * scale - clientHeight) / 2);
     scroll.scrollTo(insetX + left, insetY + top);
   }
-  size(scale, viewport.center);
+  if (viewport.arrange) { delete viewport.arrange; size('fit'); }
+  else size(scale, viewport.center);
   const resize = new ResizeObserver(() => {
     if (clientWidth !== scroll.clientWidth || clientHeight !== scroll.clientHeight)
       size(scale, clientWidth && clientHeight ? center() : viewport.center);
@@ -246,8 +257,8 @@ function bindViewport(root, viewport, signal) {
       const rect = scroll.getBoundingClientRect();
       const x = event.clientX - rect.left, y = event.clientY - rect.top;
       size(scale * Math.exp(-delta * .006), {
-        x: (scroll.scrollLeft - insetX + x) / scale,
-        y: (scroll.scrollTop - insetY + y) / scale,
+        x: leftEdge + (scroll.scrollLeft - insetX + x) / scale,
+        y: topEdge + (scroll.scrollTop - insetY + y) / scale,
       }, x, y);
     } else if (event.shiftKey && !event.deltaX) {
       event.preventDefault();
@@ -285,6 +296,93 @@ function bindViewport(root, viewport, signal) {
   return () => {
     if (clientWidth && clientHeight) Object.assign(viewport, { center: center(), scale });
   };
+}
+
+// Keep movement local to the active view until release. The model stores
+// logical positions, with no pan, zoom or DOM offsets baked into them.
+function bindTaskMovement(root, plane, view, { signal, canMove, save }) {
+  const cards = new Map(Array.from(plane.querySelectorAll('[data-task]'), card => [card.dataset.task, card]));
+  const origin = card => ({ x:parseFloat(card.style.left), y:parseFloat(card.style.top) });
+  const doc = root.ownerDocument;
+  let motion, suppress;
+  function commit(card, dx, dy) {
+    const points = new Map();
+    for (const [id, node] of cards) {
+      const { x, y } = origin(node);
+      points.set(id, { x:x + Number(plane.dataset.left), y:y + Number(plane.dataset.top) });
+    }
+    const patch = moveFlowTask(view.options, points, card.dataset.task, dx, dy);
+    if (patch) save(() => patch);
+  }
+  function preview({ card, start, edges }, dx, dy) {
+    card.style.left = start.x + dx + 'px';
+    card.style.top = start.y + dy + 'px';
+    for (const edge of edges) {
+      const { from, to } = edge.dataset;
+      route(origin(cards.get(from)), origin(cards.get(to)), edge);
+    }
+  }
+  function finish(apply) {
+    const move = motion;
+    motion = undefined;
+    if (!move?.active) return;
+    move.card.classList.remove('is-moving');
+    preview(move, 0, 0);
+    if (apply) commit(move.card, move.dx, move.dy);
+  }
+  plane.addEventListener('pointerdown', event => {
+    suppress = undefined;
+    const card = event.target.closest('[data-task]');
+    if (!card || event.button || !event.isPrimary || !canMove() ||
+      event.target.closest('[data-flow-out],[data-flow-in],[data-flow-components]')) return;
+    // Capture on the title itself so that a normal click still opens details.
+    const handle = event.target.closest('button') ?? card;
+    handle.setPointerCapture(event.pointerId);
+    handle.focus({ preventScroll:true });
+    const rect = plane.getBoundingClientRect();
+    motion = { card, id:event.pointerId, start:origin(card), scale:rect.width / plane.offsetWidth,
+      x:event.clientX - rect.left, y:event.clientY - rect.top };
+  }, { signal });
+  plane.addEventListener('pointermove', event => {
+    if (event.pointerId !== motion?.id) return;
+    const rect = plane.getBoundingClientRect();
+    const dx = event.clientX - rect.left - motion.x, dy = event.clientY - rect.top - motion.y;
+    if (!motion.active) {
+      if (Math.hypot(dx, dy) < 5) return;
+      motion.active = true;
+      suppress = event.pointerId;
+      const id = motion.card.dataset.task;
+      motion.edges = plane.querySelectorAll(`[data-from="${id}"],[data-to="${id}"]`);
+      motion.card.classList.add('is-moving');
+    }
+    motion.dx = Math.round(dx / motion.scale);
+    motion.dy = Math.round(dy / motion.scale);
+    preview(motion, motion.dx, motion.dy);
+  }, { signal });
+  plane.addEventListener('click', event => {
+    if (suppress !== undefined && event.pointerId === suppress) event.stopImmediatePropagation();
+    suppress = undefined;
+  }, { signal, capture:true });
+  plane.addEventListener('pointerup', event => { if (event.pointerId === motion?.id) finish(true); }, { signal });
+  for (const type of ['pointercancel', 'lostpointercapture'])
+    plane.addEventListener(type, event => { if (event.pointerId === motion?.id) finish(false); }, { signal });
+  doc.defaultView.addEventListener('blur', () => finish(false), { signal });
+  doc.addEventListener('keydown', event => {
+    if (!motion || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    finish(false);
+  }, { signal, capture:true });
+  plane.addEventListener('keydown', event => {
+    if (!event.target.matches('[data-flow-move]') || !canMove() || motion) return;
+    const direction = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] }[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const card = event.target.closest('[data-task]'), stage = root.parentElement, step = event.shiftKey ? 32 : 8;
+    commit(card, direction[0] * step, direction[1] * step);
+    stage.querySelector(`[data-task="${card.dataset.task}"] [data-flow-move]`)?.focus({ preventScroll:true });
+  }, { signal });
 }
 
 export function bindTaskFlow(stage, { projection, session, change, viewport = {} }) {
@@ -341,12 +439,26 @@ export function bindTaskFlow(stage, { projection, session, change, viewport = {}
     viewport.reopen = reopen;
     change(operation, error => {
       close?.();
+      delete viewport.arrange;
       reset(error.message);
       viewport.reopen = undefined;
       const binding = flowBinding(table, view.options);
       root.querySelector('[data-flow-field]').value = binding.field?.id ?? '';
       if (binding.field) root.querySelector('[data-flow-direction]').value = binding.direction;
     });
+  }
+  if (change) {
+    bindTaskMovement(root, plane, view, { signal, save, canMove:() => !from && !drag && !root.closest('[aria-busy=true]') });
+    root.querySelector('[data-flow-arrange]')?.addEventListener('click', () => {
+      const patch = arrangeFlow(projection);
+      reset();
+      if (patch.flowPositions.length === (view.options.flowPositions?.length ?? 0)) {
+        root.querySelector('[data-scale="fit"]').click();
+        return;
+      }
+      viewport.arrange = true;
+      save(() => patch);
+    }, { signal });
   }
   function components(id) {
     close = showComponents(root, session, id, view.options, change && ((patch, reopen) => save(() => patch, reopen)), () => { close = undefined; });

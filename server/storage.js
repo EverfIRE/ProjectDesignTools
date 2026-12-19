@@ -1,3 +1,5 @@
+import {AI_RULES_FILE, aiRulesFileText} from '../public/core/ai-rules.js';
+import {normalizeAiRulesReport} from './ai-rules.js';
 import {normalizeMcpGrants} from './mcp-login.js';
 import {createLiveJournal} from './live-journal.js';
 import { ACCESS_MODES, projectAccess } from './project-access.js';
@@ -140,6 +142,13 @@ function validateRecord(value, filename) {
   const dedupeFloorRevision = value.dedupeFloorRevision ?? 0;
   if (!Number.isSafeInteger(dedupeFloorRevision) || dedupeFloorRevision < 0 || dedupeFloorRevision > project.revision ||
     (appliedOperations.length && dedupeFloorRevision >= appliedOperations[0].revision)) throw new Error('操作历史边界无效');
+  // The latest scan is a cache. A corrupt report cannot block the project
+  // itself or replace its validated rules. The scheduler will run it again.
+  let aiRulesReport;
+  if (project.aiRules && value.aiRulesReport !== undefined) {
+    try { aiRulesReport = normalizeAiRulesReport(value.aiRulesReport); }
+    catch { /* Ignore invalid cached results. */ }
+  }
   const smartNotifications = value.smartNotifications === undefined ? undefined
     : normalizeSmartNotifications(value.smartNotifications, { projectInbox: accessMode !== 'wps' });
   if (value.wpsCardReceipts !== undefined && accessMode !== 'wps') throw Error('只有 WPS 工程可以保存互动卡片回执');
@@ -166,6 +175,7 @@ function validateRecord(value, filename) {
       ...(actor && {actor:{kind:actor.kind,clientId:actor.clientId,name:actor.name,...(actor.kind==='mcp'&&{at:actor.at}),...(actor.subjectId && {subjectId:actor.subjectId})}})})),
     dedupeFloorRevision,
     ...(wpsAccess&&Array.isArray(value.wpsPageHistory)?{wpsPageHistory:value.wpsPageHistory.slice(0,100)}:{}),
+    ...(aiRulesReport ? { aiRulesReport } : {}),
     ...(smartNotifications ? { smartNotifications } : {}),
     ...(wpsCardReceipts ? { wpsCardReceipts } : {}),
     ...(wpsMessageRuns?.length ? { wpsMessageRuns } : {}),
@@ -211,6 +221,42 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory, rec
     await mkdir(filename,{mode:0o700}).catch(error=>{if(error.code!=='EEXIST')throw error;});
     await verifyDirectory(filename);
   }
+  // project.json is authoritative. Stage the derived, human-readable file
+  // beside the project, publish it only after the record commits, and
+  // regenerate it on startup / restore. Never load policy from a sidecar.
+  // Legacy root records also get their own subdirectory to avoid name clashes.
+  async function stageRuleCopy(id, rules) {
+    const folder = projectDirectory(directory,id);
+    await verifyDirectory(projectContainer(directory,id));
+    await safeDirectory(folder);
+    const target = path.join(folder,AI_RULES_FILE);
+    const stat = await lstat(target).catch(error=>{if(error.code!=='ENOENT')throw error;});
+    if (stat && !stat.isFile()) throw new Error('AI_RULES.json 必须是普通文件，不能使用链接或目录。');
+    const temporary = rules ? path.join(folder,'.rules-'+randomBytes(12).toString('hex')+'.tmp') : null;
+    const discard = async () => { if (temporary) await rm(temporary,{force:true}).catch(()=>{}); };
+    if (rules) {
+      const handle = await open(temporary,'wx',0o600);
+      try {
+        try { await handle.writeFile(aiRulesFileText(rules),'utf8'); await handle.sync(); }
+        finally { await handle.close(); }
+      } catch (error) { await discard(); throw error; }
+    }
+    return { discard, async publish() {
+      await verifyDirectory(folder);
+      if (temporary) await rename(temporary,target);
+      else if (stat) await rm(target,{force:true});
+      await syncDirectory(folder);
+    }};
+  }
+  async function refreshRuleCopy(project) {
+    if (!project.aiRules) return;
+    // The projection is recoverable. Never take an otherwise valid project
+    // offline if the destination is unavailable during recovery.
+    try {
+      const copy = await stageRuleCopy(project.id,project.aiRules);
+      try { await copy.publish(); } finally { await copy.discard(); }
+    } catch { console.warn('无法更新工程 '+project.id+' 的 AI_RULES.json 副本，仍按项目内已保存的规则执行。'); }
+  }
   try {
     await safeDirectory(path.join(directory,'projects'));
     await safeDirectory(path.join(directory,'examples'));
@@ -253,6 +299,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory, rec
         durableFingerprints.set(id,summaries.get(id).fingerprint);
       }
     }
+    for (const {project} of records.values()) if (project.aiRules) await refreshRuleCopy(project);
     recycle=await createRecycleStore(directory,{records,deletedIds:lifecycle.deletedIds,now:recycleNow,sync:syncDirectory,limit:RECORD_BYTES,disposal});
   } catch (error) { await releaseLock(); throw error; }
 
@@ -327,6 +374,8 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory, rec
           accessFields.some(key=>JSON.stringify(disk[key])!==JSON.stringify(previous[key]))) {
         throw Object.assign(new Error('磁盘项目已变化。请完成正在进行的协作，或在核对访问设置后重启服务。'),{code:'PROJECT_CHANGED_ON_DISK'});
       }
+      if (disk.project.aiRules) await refreshRuleCopy(disk.project);
+      else if (current.project.aiRules) await (await stageRuleCopy(id,null)).publish();
       records.set(id,disk);
     }
     durableFingerprints.set(id,fingerprint);
@@ -351,7 +400,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory, rec
     const id = record.project.id, target = recordPath(id), targetDirectory = path.dirname(target);
     const temporary = path.join(targetDirectory, `.${id}-${randomBytes(8).toString('hex')}.tmp`);
     const backupDirectory = path.join(directory, 'backups');
-    let backupTemporary,backupPath,journalled=false;
+    let backupTemporary,backupPath,journalled=false,ruleCopy;
     let renamed = false;
     const managedUpdate = !creating && (live || !isLegacyProject(id)) && durableFingerprints.has(id);
     async function checkDiskVersion() {
@@ -377,6 +426,10 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory, rec
           throw Object.assign(new Error('项目目录已有工程记录，不能覆盖'),{code:'EEXIST'});
       }
       if(!live)await journal.checkpoint(id,target);
+      if (!live && previous?.project.aiRules !== record.project.aiRules &&
+          JSON.stringify(previous?.project.aiRules) !== JSON.stringify(record.project.aiRules)) {
+        ruleCopy = await stageRuleCopy(id,record.project.aiRules);
+      }
       const version = record.mcpGrants?.length || record.mediaState || record.pluginRules || record.aiDelegations?.length || record.aiReceipts?.length ||
         record.project.resources?.some(resource=>resource.type === 'extension') ? 2 : 1;
       // Grouped edits already serialized and checked the exact compact project.
@@ -421,6 +474,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory, rec
       renamed = true;
       uncertainWrites.add(record.project.id);
       summaries.delete(record.project.id);
+      if (ruleCopy) await ruleCopy.publish();
       if(!live){
         await syncDirectory(directory);
         if (targetDirectory !== directory) {
@@ -448,6 +502,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory, rec
       if (creating) pendingCreations.delete(record.project.id);
       const remaining = activeWrites.get(record.project.id) - 1;
       if (remaining) activeWrites.set(record.project.id, remaining); else activeWrites.delete(record.project.id);
+      if (ruleCopy) await ruleCopy.discard();
       if(!renamed)await rm(temporary, { force: true }).catch(() => {});
       if (backupTemporary) await rm(backupTemporary, { force: true }).catch(() => {});
     }
@@ -465,7 +520,15 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory, rec
       if (JSON.stringify(diskRecord) !== JSON.stringify(validateRecord(record, `${id}.json`))) {
         throw Object.assign(new Error('磁盘项目已被其他程序修改，请检查并重启服务后再删除'), { code: 'PROJECT_CHANGED_ON_DISK' });
       }
-      const result = await lifecycle.trash(record.project,{legacy:isLegacyProject(id)});
+      // Only project.json and assets are archived. Remove the derived copy
+      // before deleting and reconstruct it if trashing was rolled back.
+      let result;
+      if (record.project.aiRules) await (await stageRuleCopy(id,null)).publish();
+      try { result = await lifecycle.trash(record.project,{legacy:isLegacyProject(id)}); }
+      catch (error) {
+        if (!error.rollbackFailed) await refreshRuleCopy(record.project);
+        throw error;
+      }
       records.delete(id); summaries.delete(id); durableFingerprints.delete(id);
       return result;
     } finally { deletingIds.delete(id); }
@@ -491,6 +554,7 @@ export async function createStorage(dataDir, { lifecycleIO, publicDirectory, rec
       });
       if(entry.layout!=='directory')legacyProjects.add(id);
       const record=await readRecord(id);
+      await refreshRuleCopy(record.project);
       records.set(id,record);
       durableFingerprints.set(id,summaries.get(id).fingerprint);
       return record;

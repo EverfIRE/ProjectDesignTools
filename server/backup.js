@@ -1,3 +1,4 @@
+import {AI_RULES_FILE, aiRulesFileText} from '../public/core/ai-rules.js';
 import {modelNoteMedia} from '../public/core/model-notes.js';
 import { mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -88,6 +89,7 @@ async function checkedMedia(file, mime, size) {
 function readme(project, externalCount) {
   return `# LinkWeave project backup\n\n项目：${project.name}\n\n项目 ID：${project.id}；已保存修订：${project.revision}\n\n` +
     '## 文件说明\n\n- project.json：完整、原始的项目数据，保留首页模块、页面与最后修改人、归档状态、布局、图表与连接点；媒体地址保留服务器原路径，供恢复工具重建引用。\n' +
+    (project.aiRules ? '- AI_RULES.json 是项目 AI 写入规则的可读副本。请在工程内导入和修改规则。\n' : '') +
     '- pages/：方便阅读和编辑的 Markdown，媒体与图表使用相对路径。图表块链接到 diagrams/，避免反复嵌入同一图表。页面链接指向其他 Markdown；原有双括号 Wiki 链接保留。\n' +
     '- diagrams/：每张图的 Mermaid 源码，图形模式带布局和连接点元数据。\n' +
     '- media/：本项目已上传媒体（包括尚未引用的文件）以及首页和页面引用的内置媒体；原文件名见 manifest.json。\n' +
@@ -132,7 +134,7 @@ export async function prepareProjectBackup({ snapshot, media, publicDir, appVers
   }
   const boardError = boardAssetError(project, id => pinnedAssets.get(id));
   if (boardError) throw new BackupError(409, 'BACKUP_MEDIA_INVALID', boardError);
-  if (mediaBytes > MEDIA_LIMITS.projectBytes || assets.length + project.pages.length + project.documents.length + 3 > BACKUP_LIMITS.files) throw tooLarge(`媒体总量超过 ${PROJECT_MEDIA_LIMIT_LABEL} 或备份文件数量超过限制`);
+  if (mediaBytes > MEDIA_LIMITS.projectBytes || assets.length + project.pages.length + project.documents.length + (project.aiRules ? 4 : 3) > BACKUP_LIMITS.files) throw tooLarge(`媒体总量超过 ${PROJECT_MEDIA_LIMIT_LABEL} 或备份文件数量超过限制`);
   const directory = await mkdtemp(path.join(tmpdir(), 'linkweave-export-'));
   const filePath = path.join(directory, 'project.zip');
   let handle;
@@ -147,6 +149,7 @@ export async function prepareProjectBackup({ snapshot, media, publicDir, appVers
       files.push(await zip.add(name, text));
     }
     await addText('project.json', `${JSON.stringify(compactProject(project))}\n`);
+    if (project.aiRules) await addText(AI_RULES_FILE, aiRulesFileText(project.aiRules));
     for (const page of project.pages) portableMapping.set(`#/page/${page.id}`, `${page.id}.md`);
     for (const page of project.pages) {
       const markdown = pageToMarkdown(page,project,{

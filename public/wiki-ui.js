@@ -17,7 +17,13 @@ const paths={
  external:'<path d="M14 3h7v7m-1-6-9 9M10 5H3v16h16v-7"/>',undo:'<path d="m8 4-5 5 5 5M3 9h11a6 6 0 0 1 0 12"/>',play:'<path d="m8 4 13 8-13 8z"/>',shield:'<path d="m12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6zM8 12l3 3 5-6"/>'
 };
 export function icon(name,size=18){return paths[name]?`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`:graphIcon(name,size);}
-export function toast(message,type='info'){const item=document.createElement('div');item.className=`toast ${type}`;item.innerHTML=icon(type==='error'?'help':'check',17)+`<span>${esc(message)}</span>`;$('#toast-region').append(item);setTimeout(()=>item.remove(),type==='error'?8500:4200);}
+export function toast(message,type='info'){
+ const region=$('#toast-region');
+ if(type==='error'&&[...region.querySelectorAll('.toast.error span')].some(label=>label.textContent===message))return;
+ const item=document.createElement('div');item.className=`toast ${type}`;
+ item.innerHTML=icon(type==='error'?'help':'check',17)+`<span>${esc(message)}</span>`;
+ region.append(item);setTimeout(()=>item.remove(),type==='error'?8500:4200);
+}
 export function modal(title,description,body,{wide=false}={}){const dialog=$('#wiki-modal');dialog.classList.toggle('wide',wide);$('#modal-content').innerHTML=`<header class="modal-head"><div><h2>${esc(title)}</h2>${description?`<p>${esc(description)}</p>`:''}</div><button class="icon-btn" data-modal-close aria-label="关闭弹窗">${icon('close')}</button></header><div class="modal-content">${body}</div>`;if(!dialog.open)dialog.showModal();dialog.querySelectorAll('[data-modal-close]').forEach(b=>b.onclick=()=>dialog.close());return dialog;}
 export function closeModal(){$('#wiki-modal').close();}
 export async function copyText(value,message='已复制'){

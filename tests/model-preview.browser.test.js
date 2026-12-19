@@ -508,3 +508,52 @@ test('review lighting separates the faces of an untextured OBJ without WebGL err
   })()`);
   assert.ok(shades.at(-1)-shades[0]>10,'visible faces need distinct brightness: '+shades);
 });
+
+test('task flow at views[6] adds a dependency, drags, persists and auto-arranges on a shared smart page', {skip:!executable,timeout:60000},async t=>{
+  const {open,base,token,project}=await fixture(t,()=>computerName('chen','陈明'));
+  const endpoint=base+'/api/v1/projects/'+project.id;
+  async function request(data){
+    const response=await fetch(endpoint+(data?'/actions':''),{method:data?'POST':'GET',body:JSON.stringify(data),
+      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
+    const body=await response.json();
+    assert.ok(response.ok,JSON.stringify(body));
+    return body;
+  }
+  const smartTable={version:1,activeTableId:'tasks',tables:[{id:'tasks',title:'产线',fields:[{id:'name',title:'工序',type:'text'}],
+    records:[{id:'a',values:{name:'建模'}},{id:'b',values:{name:'验收'}}],
+    views:['grid','kanban','calendar','gantt','gallery','form'].map(type=>({id:type,title:type,type,options:{}}))}]};
+  await request({requestId:'create_pipeline',expectedRevision:0,action:'resource.create',args:{id:'pipeline',type:'smartTable',name:'生产',smartTable}});
+  await request({requestId:'create_page',expectedRevision:1,action:'page.create',args:{title:'生产',id:'tasks_page',kind:'smartTable',resourceId:'pipeline'}});
+  const table=async()=>(await request()).project.resources.find(item=>item.id==='pipeline').smartTable.tables[0];
+  const {read,send,wait,reload}=await open('/?project='+project.id+'#/page/tasks_page');
+  await send('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
+  const click=async selector=>{
+    await wait('!!document.querySelector('+JSON.stringify(selector)+')');
+    await read('document.querySelector('+JSON.stringify(selector)+').click()');
+  };
+  await click('[data-action=view-add]');
+  await wait("!!document.querySelector('[data-panel-form] [name=type]')");
+  await read("(()=>{const form=document.querySelector('[data-panel-form]');form.elements.type.value='flow';form.requestSubmit()})()");
+  await wait("WenShu.state().revision>=3 && !!document.querySelector('[data-flow-arrange]')");
+  const saved=(await table()).views[6];
+  assert.equal(saved.type,'flow');
+  await click('[data-task=a] [data-flow-out]');
+  await click('[data-task=b] [data-flow-in]');
+  await wait("WenShu.state().revision>=4 && !!document.querySelector('[data-from=a][data-to=b]')");
+  const first=await read("(()=>{const r=document.querySelector('[data-task=b] [data-flow-move]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+  for(const type of ['mousePressed','mouseMoved','mouseReleased'])
+    await send('Input.dispatchMouseEvent',{type,x:first.x,y:first.y+(type==='mousePressed'?0:88),button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  await wait('WenShu.state().revision>=5');
+  const manual=await table();
+  assert.deepEqual(manual.views[6].options.flowPositions,[{recordId:'b',x:312,y:88}]);
+  await reload();
+  await click('[data-select-view="'+saved.id+'"]');
+  await wait("!!document.querySelector('[data-from=a][data-to=b]')");
+  assert.equal(await read("document.querySelector('[data-task=b]').offsetTop-document.querySelector('[data-task=a]').offsetTop"),88);
+  await click('[data-flow-arrange]');
+  await wait("WenShu.state().revision>=6 && document.querySelector('[data-task=b]').offsetTop===document.querySelector('[data-task=a]').offsetTop");
+  const arranged=await table();
+  assert.equal(arranged.views[6].options.flowPositions,undefined);
+  assert.deepEqual(arranged.records,manual.records);
+  assert.deepEqual(arranged.records[1].values[manual.views[6].options.flowFieldId],['a']);
+});

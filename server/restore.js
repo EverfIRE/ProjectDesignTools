@@ -1,3 +1,4 @@
+import {AI_RULES_FILE, aiRulesFileText} from '../public/core/ai-rules.js';
 import { readdir, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -11,7 +12,7 @@ import { BackupError, safeRoot, safeRelativePath, openRelativeFile, fileChunks, 
 import { BACKUP_FORMAT, BACKUP_VERSION, BACKUP_LIMITS, MIME_EXTENSION, collectMediaReferences, rewriteProjectMedia, projectContentBlocks } from './backup.js';
 
 const ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
-const FILE_PATH = /^(?:project\.json|README\.md|pages\/[A-Za-z_][A-Za-z0-9_-]{0,63}\.md|diagrams\/[A-Za-z_][A-Za-z0-9_-]{0,63}\.mmd)$/;
+const FILE_PATH = /^(?:project\.json|AI_RULES\.json|README\.md|pages\/[A-Za-z_][A-Za-z0-9_-]{0,63}\.md|diagrams\/[A-Za-z_][A-Za-z0-9_-]{0,63}\.mmd)$/;
 const fail = message => { throw new BackupError(400, 'INVALID_BACKUP', message); };
 
 async function readJsonFile(root, name, maximum, signal) {
@@ -54,6 +55,7 @@ export async function validateBackupDirectory(directory, { signal } = {}) {
       if (!isProjectAssetSize(projectAssetMime(file.path), file.size)) fail('媒体大小无效或超过该格式的文件上限');
       mediaBytes += file.size;
     } else textBytes += file.size;
+    if (file.path === AI_RULES_FILE && file.size > 32768) fail('AI_RULES.json 超过 32 KiB');
     if (file.path === 'project.json' && file.size > BACKUP_LIMITS.projectBytes) fail('项目数据超过 8 MiB');
     byPath.set(file.path, file);
   }
@@ -85,6 +87,13 @@ export async function validateBackupDirectory(directory, { signal } = {}) {
   }
   if (!project || project.id !== manifest.projectId || project.revision !== manifest.revision || !byPath.has('README.md')) fail('备份清单与项目数据不一致');
   const expectedText = new Set(['project.json', 'README.md', ...project.pages.map(page => `pages/${page.id}.md`), ...project.documents.map(doc => `diagrams/${doc.id}.mmd`)]);
+  if (project.aiRules) {
+    expectedText.add(AI_RULES_FILE);
+    // The backup contains a readable copy. Never import separate instructions
+    // in place of the validated project, even if the outer manifest was rebuilt.
+    const digest = createHash('sha256').update(aiRulesFileText(project.aiRules)).digest('hex');
+    if (byPath.get(AI_RULES_FILE)?.sha256 !== digest) fail('AI_RULES.json 与项目规则不一致');
+  }
   const textPaths = [...byPath.keys()].filter(name => !name.startsWith('media/'));
   if (expectedText.size !== textPaths.length || textPaths.some(name => !expectedText.has(name))) fail('页面或图表文件清单与项目不一致');
   const assetIds = new Set(); const assetPaths = new Set(); const assetsByUrl = new Map();

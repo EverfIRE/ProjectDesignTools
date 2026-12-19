@@ -76,6 +76,8 @@ function encode(changes){
 
 // Encode at most once per negotiated format, independent of room size.
 export function projectUpdates(before,after,{whole,patches}){
+  // Rule changes are rare. Send an authoritative snapshot, also on removal.
+  if(JSON.stringify(before.aiRules)!==JSON.stringify(after.aiRules))return {};
   const header={baseRevision:before.revision,revision:after.revision,updatedAt:after.updatedAt,name:after.name};
   const changes={...header},incremental={...header};
   for(const key of ['pages','documents','resources']){

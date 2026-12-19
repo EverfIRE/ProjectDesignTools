@@ -554,3 +554,83 @@ test('expired revision history rejects only the stale operation and continues re
  assert.equal(ws.messages.at(-1).baseRevision,latest.revision);
  assert.notEqual(ws.messages.at(-1).opId,opId);
 });
+
+test('server capabilities distinguish an older flow editor from a server that accepts positions and AI rules',async()=>{
+ const {serverCapabilities,incompatibleWrite}=await import('../public/core/project-capabilities.js');
+ const old=serverCapabilities({version:'1.25.0'});
+ const flowOnly=serverCapabilities({version:'1.26.19'});
+ const pdf=serverCapabilities({version:'1.27.0'});
+ const current=serverCapabilities({version:'1.28.0',features:['flow','flowPositions','pdf','aiRules']});
+ const add=[{kind:'block:add',block:{type:'pdf'}}];
+ const update=options=>[{kind:'resource:update',patch:{smartTable:{tables:[{views:[{type:'flow',options}]}]}}}];
+ assert.match(incompatibleWrite(old,update({})),/1\.25\.0.*流程图/);
+ assert.equal(incompatibleWrite(flowOnly,update({})),undefined);
+ assert.match(incompatibleWrite(flowOnly,add),/PDF/);
+ assert.equal(incompatibleWrite(pdf,add),undefined);
+ assert.match(incompatibleWrite(pdf,update({flowPositions:[]})),/节点位置/);
+ assert.equal(incompatibleWrite(current,update({flowPositions:[]})),undefined);
+ assert.match(incompatibleWrite(pdf,[{kind:'project:ai-rules'}]),/AI/);
+ assert.match(incompatibleWrite(old,[{kind:'history:apply',changes:{home:{modules:[{block:add[0].block}]}}}]),/PDF/);
+ assert.equal(incompatibleWrite(old,[{kind:'block:update',patch:{content:'smartTable flow, pdf'}}]),undefined);
+ // A proxy returning an unknown or malformed health response is not proof of support.
+ assert.match(incompatibleWrite(serverCapabilities({version:'invalid'}),add),/无法确认/);
+});
+
+test('after server rollback the pending PDF is recoverable and unrelated edits continue normally',async t=>{
+ const {session,local,outcomes}=sharedSession(t);
+ const {createBlock}=await import('../public/core/wiki.js');
+ const notices=[];
+ session.callbacks.onNotice=message=>notices.push(message);
+ const saved=structuredClone(session.authoritative);
+ session.disconnect();
+ session.commit([{kind:'block:add',pageId:'guide',block:createBlock('pdf',{id:'pending_pdf'})}]);
+ session.commit([{kind:'page:update',pageId:'guide',patch:{title:'可继续保存'}}]);
+ const [pdf,ordinary]=session.pending;
+ session.openSocket();session.socket.connect();
+ assert.equal(session.socket.messages[0].requestProjectCapabilities,true);
+ session.socket.receive({type:'snapshot',project:saved,clientId:'c_test',role:'editor',peers:[],recentOpIds:[],
+  projectCapabilities:{version:'1.26.19',features:['flow']}});
+ assert.deepEqual(session.socket.messages.filter(op=>op.type==='op').map(op=>op.opId),[ordinary.opId]);
+ assert.deepEqual(JSON.parse(local.getItem(session.pendingKey)).map(op=>op.opId),[ordinary.opId]);
+ const [copy]=session.priorEdits();
+ assert.deepEqual(copy.pending.map(op=>op.opId),[pdf.opId]);
+ assert.equal(copy.project.pages[0].blocks.some(block=>block.type==='pdf'),true);
+ assert.equal(outcomes.find(result=>result.opId===pdf.opId).status,'rejected');
+ assert.equal(session.project.pages[0].title,'可继续保存');
+ assert.equal(session.project.pages[0].blocks.some(block=>block.type==='pdf'),false);
+ assert.equal(notices.filter(message=>message.includes('PDF')).length,1);
+ assert.throws(()=>session.commit(pdf.ops),/1\.26\.19.*PDF/);
+});
+
+test('a full browser recovery store never discards a queued incompatible write',async t=>{
+ const {session,local}=sharedSession(t);
+ const {createBlock}=await import('../public/core/wiki.js');
+ session.disconnect();
+ session.commit([{kind:'block:add',pageId:'guide',block:createBlock('pdf',{id:'pending_pdf'})}]);
+ const [pending]=session.pending, set=local.setItem;
+ local.setItem=(key,value)=>{if(key.includes('prior-edits:'))throw Error('full');set(key,value);};
+ session.openSocket();session.socket.connect();
+ session.socket.receive({type:'snapshot',project:session.authoritative,clientId:'c_test',role:'editor',peers:[],recentOpIds:[],
+  projectCapabilities:{version:'1.26.19',features:['flow']}});
+ assert.equal(session.socket.messages.some(op=>op.type==='op'),false);
+ assert.equal(session.pending[0].opId,pending.opId);
+ assert.equal(JSON.parse(local.getItem(session.pendingKey))[0].opId,pending.opId);
+ assert.equal(session.project.pages[0].blocks.some(block=>block.type==='pdf'),true);
+});
+
+test('AI-constrained writes retain their marker and full operation across reconnects',t=>{
+ const {session,snapshot}=sharedSession(t);
+ const before=structuredClone(session.authoritative);
+ const ops=[{kind:'block:update',pageId:'guide',id:'intro',patch:{content:'自动整理'}}];
+ session.liveBatch=true;
+ session.commit(ops,{enforceAiRules:true,sharedText:true});
+ const first=session.socket.messages.at(-1);
+ assert.equal(first.enforceAiRules,true);
+ assert.equal(first.liveEdit,undefined);
+ assert.deepEqual(first.ops,ops);
+ session.disconnect();session.openSocket();session.socket.connect();snapshot(session,before);
+ const resent=session.socket.messages.at(-1);
+ assert.equal(resent.opId,first.opId);
+ assert.equal(resent.enforceAiRules,true);
+ assert.deepEqual(resent.ops,ops);
+});

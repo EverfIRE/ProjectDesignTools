@@ -1,3 +1,5 @@
+import {createAiChecks} from './ai-rules.js';
+import {aiRuleViolations,auditsFiles,enforceAiWrite,allowedAiFilename} from '../public/core/ai-audit.js';
 import {createMcpLogin,retainMcpGrants,mcpActor} from './mcp-login.js';
 import {atLeast,permissionFor,visibleProject,assetAllowed,checkPageChanges,savePageVersions,restoreChanges} from './page-permissions.js';
 import {createWpsAdminAccess} from './wps-admin-access.js';
@@ -38,6 +40,7 @@ import { realpath, stat, readFile } from 'node:fs/promises';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import { applyOperations, validateProject, LIMITS } from '../public/core/operations.js';
+import { projectCapabilities } from '../public/core/project-capabilities.js';
 import { compactProject, hydrateResourceBlocks } from '../public/core/resources.js';
 import { createStorage, DEDUPE_LIMIT } from './storage.js';
 import {readExampleProject} from './example-project.js';
@@ -1166,6 +1169,12 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         const {asset} = staged;
         const current = await media.list(id);
         if (!current.some(item=>item.id === asset.id)) throw new RequestError(404,'ASSET_NOT_FOUND','附件已被移除，请重新读取');
+        if((actor.audit||request.url?.startsWith('/api/v1/'))&&previous.project.aiRules&&auditsFiles(previous.project.aiRules)){
+          const file=current.find(item=>item.id===asset.id);
+          for(const problem of aiRuleViolations(previous.project,[file])){
+            if(problem.kind==='file')throw new RequestError(400,'AI_RULE_VIOLATION','替换的文件不符合项目 AI 写入规则，请先核对原件名称与归档目录。');
+          }
+        }
         const used = current.filter(item => item.id !== asset.id).reduce((sum,item)=>sum+item.size,0);
         if (used + asset.size > MEDIA_LIMITS.projectBytes) throw new RequestError(413,'MEDIA_QUOTA_EXCEEDED','工程附件超过容量限制');
         const now = Date.now();
@@ -1327,7 +1336,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   }
 
   /** Both transports compile, validate, persist and broadcast inside this one project queue. */
-  async function mutate(session, input, { socket, request, legacy = false, resume = false, compile, beforeCommit, delegated, compact = false } = {}) {
+  async function mutate(session, input, { socket, request, automation = false, legacy = false, resume = false, compile, beforeCommit, delegated, compact = false } = {}) {
     const authenticate = delegated?.authorize ?? (() => sessionFor(session.token, session.projectId, session.clientId));
     authenticate();
     requireEditor(session);
@@ -1404,6 +1413,21 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       }
       if (delegated) authenticate();
       checkPageChanges(session.wpsScope,previous.project,project,RequestError,ops);
+      const automated=automation||delegated||mcpActor(session,request,delegated);
+      if(ops.some(op=>op.kind==='project:ai-rules')){
+        if(automated||!socket)throw new RequestError(403,'AI_RULES_FORBIDDEN','只能在工作空间中管理项目 AI 写入规则。');
+        requireRuleManager(session);
+      }
+      if(automated&&previous.project.aiRules){
+        const assets=auditsFiles(previous.project.aiRules)
+          ?await media.list(project.id,{ids:new Set([...projectMediaIds(previous.project),...projectMediaIds(project)])}):[];
+        try{enforceAiWrite(previous.project,project,assets);}
+        catch(error){
+          if(error.code!=='AI_RULE_VIOLATION')throw error;
+          const message=scopedProject(session,previous.project)===previous.project?error.message:'不符合项目 AI 写入规则，请联系项目管理者核对。';
+          throw new RequestError(400,error.code,message);
+        }
+      }
       const assertExtensionAvailability = await verifyExtensionChanges(previous.project, project);
       await verifyNoteMedia(previous.project, project);
       if (ops.some(op => op.kind === 'resource:board-edit' || op.resource?.board || op.patch?.board)) {
@@ -1446,6 +1470,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           if (savedAiReceipt) return {aiReceipts:savedAiReceipt.aiReceipts};
         },
       });
+      if(ops.some(op=>op.kind==='project:ai-rules'))delete next.aiRulesReport;
       if(previous.wpsAccess)savePageVersions(previous,next,session.nickname,{separate:ops.some(op=>op.kind==='history:apply')});
       const httpResult = !socket && !delegated && mutationResponse(session,room,input,{project,applied:true,result},compact);
       let contactReminder;
@@ -1525,7 +1550,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         }
         message.ops=[message.boardMove!==undefined?expandBoardMove(base,message.boardMove):expandTextEdit(base,message.textEdit)];
       }
-      const size=socket.liveBatch&&message.liveEdit===true&&typeof message.opId==='string'&&OP_ID.test(message.opId)
+      const size=!socket.session.mcpGrantId&&!message.enforceAiRules&&socket.liveBatch&&message.liveEdit===true&&typeof message.opId==='string'&&OP_ID.test(message.opId)
         &&liveEditSize(room.record.project,message);
       if(size){
         requireEditor(socket.session);
@@ -1534,7 +1559,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         return await submitLive(room,{socket,message,computeDigest:digest},size);
       }
       await mutate(socket.session, { requestId: message.opId, expectedRevision: message.baseRevision, ops: message.ops,
-        contactReminders:message.contactReminders }, { socket, legacy: true });
+        contactReminders:message.contactReminders }, { socket, legacy: true, automation:message.enforceAiRules===true });
     } catch (error) { errorMessage(socket, error, message.opId, rooms.get(socket.session.projectId)); }
   }
 
@@ -1614,6 +1639,25 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   }
 
   const automationAPI = createAutomationAPI({ getRoom, bearerSession, requireDownload, scopedProject, bodyJSON, json, mutate, RequestError, version: VERSION, getRenderer, legacyProject });
+
+  const aiChecks=createAiChecks({rooms,getRoom,media,enqueue,savePrivateRecord,now:notificationTime,closing:()=>closing,RequestError});
+  function requireRuleManager(session){
+    requireEditor(session);
+    if(session.mcpGrantId||session.authProvider==='wps'&&(projectPermission(session)!=='manager'||
+      scopedProject(session,getRoom(session.projectId).record.project,'manager')!==getRoom(session.projectId).record.project)){
+      throw new RequestError(403,'AI_RULES_FORBIDDEN','请使用具有整个项目管理权限的工作空间账号。');
+    }
+  }
+  async function aiCheckRoute(request,response,id){
+    const authorize=()=>requireRuleManager(bearerSession(request,id));
+    authorize();
+    if(request.method==='GET')return json(response,200,{report:aiChecks.current(getRoom(id).record)});
+    if(request.method!=='POST')throw new RequestError(405,'METHOD_NOT_ALLOWED','请使用 GET 或 POST');
+    rate('ai-check:'+id,20);
+    await bodyJSON(request);
+    const report=await aiChecks.run(id,authorize);
+    return json(response,200,{report});
+  }
 
   async function savePrivateRecord(room, previous, next, authorize) {
     const saving=commits.save(room,previous,next,{beforeCommit:authorize && (()=>authorize(previous))});
@@ -3031,6 +3075,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const renderingRoute = renderingPlugins.routes.get(pathname);
       if (renderingRoute) return renderingRoute(request, response, url, allowLargeBody);
       if (await pluginCatalogRoutes(request, response, pathname.replace(/^\/api\/v1\//, '/api/'))) return;
+      const aiCheck=/^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/ai-check$/.exec(pathname);
+      if(aiCheck)return aiCheckRoute(request,response,aiCheck[1]);
       const ruleProject = /^\/api\/(?:v1\/)?projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/plugin-rules$/.exec(pathname);
       if (ruleProject) return pluginRuleRoute(request,response,ruleProject[1]);
       const shaderAsset=shaderToyMediaPath.exec(pathname);
@@ -3402,7 +3448,13 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           const room = getRoom(id);
           const contentId=materialUpload?'a_'+createHash('sha256').update(JSON.stringify(['material',id,mime,materialUpload.sha256])).digest('hex').slice(0,32):uploadId;
           if (room.uploadDrain) throw new RequestError(409,'PROJECT_BUSY','项目正在删除，请稍后核对。');
+          const checkName=()=>{
+            if((url.pathname.startsWith('/api/v1/')||mcpActor(session,request))&&!allowedAiFilename(room.record.project.aiRules,name,mime))
+              throw new RequestError(400,'AI_RULE_VIOLATION','附件名称不符合项目 AI 写入规则，请核对文件名前缀。');
+          };
+          checkName();
           const commit = publish => enqueue(room.uploadDrain || room, () => {
+            checkName();
             requireEditor(sessionFor(session.token, id, session.clientId));
             if (getRoom(id)!==room || room.storageError) throw new RequestError(503, 'STORAGE_ERROR', '项目存储出现错误，请检查后重试');
             return publish();
@@ -3463,9 +3515,12 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       if (!actualFile.startsWith(`${actualRoot}${path.sep}`)) throw new RequestError(403, 'INVALID_PATH', '无法访问此文件路径');
       const info = await stat(actualFile);
       if (!info.isFile()) throw new RequestError(404, 'NOT_FOUND', '找不到此文件');
-      const etag = 'W/"'+[info.ino,info.size,info.mtimeMs,info.ctimeMs].join('-')+'"';
+      // A file replacement can preserve inode and timestamps on an installation
+      // restored from an archive. Never validate a prior release's JS as current.
+      const etag = 'W/"'+[VERSION,info.ino,info.size,info.mtimeMs,info.ctimeMs].join('-')+'"';
       response.setHeader('ETag',etag);
-      response.setHeader('Cache-Control','no-cache');
+      const validator = /^\/core\/(?:operations|smart-document|app-version|project-capabilities)\.js$/.test(decoded);
+      response.setHeader('Cache-Control', validator ? 'no-store' : 'no-cache');
       if(path.basename(actualFile).toLowerCase()==='mcp-login.html'){
         response.setHeader('Cache-Control','no-store');
         response.setHeader('X-Frame-Options','DENY');
@@ -3474,7 +3529,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       if (decoded === '/dwg-attachment-worker.js') {
         response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'");
       }
-      if (request.headers['if-none-match']?.split(/\s*,\s*/).some(tag=>tag==='*'||tag===etag)) {
+      if (!validator && request.headers['if-none-match']?.split(/\s*,\s*/).some(tag=>tag==='*'||tag===etag)) {
         response.writeHead(304); response.end(); return;
       }
       response.writeHead(200, { 'Content-Type': MIME[path.extname(actualFile).toLowerCase()] || 'application/octet-stream', 'Content-Length': info.size });
@@ -3598,7 +3653,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           clearTimeout(authTimer);
           const acknowledgedOps = recentOpIds(room, session.clientId);
           const contactReminderReceipts = recentContactReminderReceipts(room, session, acknowledgedOps);
-          send(socket, { type: 'snapshot', ...(socket.liveBatch?{liveBatch:true}:{}),...(socket.liveDelta?{liveDelta:true}:{}),project: room.record.project, access:sessionAccess(room.record,session), clientId: session.clientId, role: session.role, nickname:session.nickname,
+          send(socket, { type: 'snapshot', ...(message.requestProjectCapabilities === true ? { projectCapabilities } : {}),
+            ...(socket.liveBatch?{liveBatch:true}:{}),...(socket.liveDelta?{liveDelta:true}:{}),project: room.record.project, access:sessionAccess(room.record,session), clientId: session.clientId, role: session.role, nickname:session.nickname,
             ...(message.requestResumeTicket===true?browserSessions.issue(room.record,session):{}),
             ...(session.authProvider==='wps'?{authProvider:'wps',wpsIdentity:{...session.wpsIdentity}}:{}), peers: peers(room), recentOpIds:acknowledgedOps,
             ...(contactReminderReceipts.length ? {contactReminderReceipts} : {}),
@@ -3671,6 +3727,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   heartbeat.unref();
   const notificationTimer = automationTickMs ? setInterval(() => {
     tickSmartNotifications().catch(() => {});
+    aiChecks.tick().catch(error=>console.warn('项目规则调度失败',error.code));
     tickPluginRules().catch(error=>console.warn('插件规则执行失败：',error.message));
     Promise.resolve().then(tickWpsSourceWatches).catch(() => {});
   }, automationTickMs) : null;
@@ -3700,7 +3757,10 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     for(const endpoint of endpoints)if(endpoint.listening){endpoint.close();endpoint.closeAllConnections();}
     clearInterval(heartbeat); clearInterval(notificationTimer); wss.close(); await imports.close(); await storage.close(); throw error;
   }
-  if (notificationTimer) void tickSmartNotifications().catch(() => {});
+  if (notificationTimer) {
+    void tickSmartNotifications().catch(() => {});
+    void aiChecks.tick().catch(error=>console.warn('项目规则调度失败',error.code));
+  }
 
   if(monitorSecret)await duck?.start();
   await recycleAdmin.sweep();

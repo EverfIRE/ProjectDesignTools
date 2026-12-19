@@ -341,3 +341,67 @@ test('automatic launcher hands off a one-use link and WPS writes retain the cons
   assert.equal(row.account,actor.subjectId.slice(4,14));
   assert.equal(row.authProvider,'wps');
 });
+
+test('stdio MCP reads project AI_RULES.json, cannot relax it, and checks actions, native operations and attachment names',
+  {timeout:30000,skip:typeof tls.setDefaultCACertificates!=='function'},async t=>{
+  const {projectRules,saveRulesFromWorkspace}=await import('./helpers/ai-rules-fixture.js');
+  const {makeAttachmentPdf}=await import('./helpers/pdf-fixture.js');
+  const {createPage}=await import('../public/core/wiki.js');
+  const root=await mkdtemp(join(tmpdir(),'luojian-stdio-ai-rules-'));
+  const children=[];
+  const app=await createApp({dataDir:join(root,'data'),host:'127.0.0.1',port:0,tls:{},automationTickMs:0});
+  t.after(async()=>{
+    await Promise.all(children.map(stop=>stop()));
+    await app.close();
+    await rm(root,{recursive:true,force:true});
+  });
+  const url='https://127.0.0.1:'+app.port,ca=await readFile(app.caPath),password='fixture-editor-key';
+  const owner=await post(url+'/api/projects',ca,{name:'MCP 规则项目',nickname:'创建者',password,pages:[]});
+  const projectId=owner.project.id,fileRoot=await mkdtemp(join(root,'exchange-'));
+  assert.equal(await saveRulesFromWorkspace(app,owner),1);
+  const requests=[];
+  app.server.on('request',req=>requests.push({url:req.url,source:req.headers['x-luojian-client']}));
+  const call=await client(root,{url,projectId,caFile:app.caPath,role:'editor',nickname:'张晴',password,fileRoot},children);
+  const joined=await call('join_project',{projectId});
+  assert.equal(joined.revision,1);
+  for(const view of ['overview','layout']){
+    const {editingGuide}=await call('read_project',{projectId,view});
+    assert.equal(editingGuide.rulesFile,'AI_RULES.json');
+    assert.deepEqual(editingGuide.aiRules,projectRules);
+  }
+  const write={projectId,expectedRevision:1};
+  const invalidAction={...write,requestId:'invalid_action',action:'page.create',args:{id:'wrong',title:'随手记录'}};
+  const invalidOp={...write,requestId:'invalid_operation',ops:[{kind:'page:add',page:createPage('错误目录',{id:'wrong'})}]};
+  const bypass={...write,requestId:'disable',ops:[{kind:'project:ai-rules',rules:null,expectedRevision:1}]};
+  for(const tool of ['preview_changes','apply_changes']){
+    assert.equal((await call(tool,invalidAction,true)).code,'AI_RULE_VIOLATION');
+    assert.equal((await call(tool,invalidOp,true)).code,'AI_RULE_VIOLATION');
+    assert.equal((await call(tool,bypass,true)).code,'AI_RULES_FORBIDDEN');
+  }
+  const file='草案.pdf';
+  await writeFile(join(fileRoot,file),makeAttachmentPdf());
+  const upload={projectId,file,mime:'application/pdf',requestId:'attachment_wrong'};
+  assert.equal((await call('upload_asset',upload,true)).code,'AI_RULE_VIOLATION');
+  const unchanged=await call('read_project',{projectId});
+  assert.equal(unchanged.revision,1);
+  assert.deepEqual(unchanged.editingGuide.aiRules,projectRules);
+  const {asset}=await call('upload_asset',{...upload,requestId:'attachment_ok',name:'附件-草案.pdf'});
+  const block={id:'brief',type:'pdf',url:asset.url,assetId:asset.id,alt:asset.name};
+  const elsewhere={...write,requestId:'misplaced_pdf',action:'page.create',args:{id:'other',title:'资料',blocks:[block]}};
+  for(const tool of ['preview_changes','apply_changes']){
+    assert.equal((await call(tool,elsewhere,true)).code,'AI_RULE_VIOLATION');
+  }
+  const approved={...write,requestId:'compliant',action:'project.batch',args:{steps:[
+    {action:'page.create',args:{id:'folder',title:'设计'}},
+    {action:'page.create',args:{id:'draft',parentId:'folder',title:'文档-草案',blocks:[block]}},
+  ]}};
+  const preview=await call('preview_changes',approved);
+  assert.equal(preview.dryRun,true);
+  assert.deepEqual(preview.editingGuide.aiRules,projectRules);
+  assert.equal((await call('apply_changes',approved)).revision,2);
+  const saved=await call('read_project',{projectId,view:'page',id:'draft',pointer:'/page/title'});
+  assert.equal(saved.data,'文档-草案');
+  for(const route of ['actions','operations','assets']){
+    assert.ok(requests.some(req=>req.source==='mcp'&&req.url.startsWith('/api/v1/projects/'+projectId+'/'+route)),route);
+  }
+});

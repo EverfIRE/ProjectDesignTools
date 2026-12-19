@@ -920,3 +920,54 @@ test('editing advice checks hierarchy, section order and references without echo
   pages[1].parentId='p0';
   assert.deepEqual(editingGuide({pages}).checks.slice(0,2).map(c=>c.id),['section','link']);
 });
+
+test('OAuth AI and remote MCP expose the same rules, reject violating previews and writes, and invalidate plans after policy changes',async t=>{
+  const {projectRules,saveRulesFromWorkspace}=await import('./helpers/ai-rules-fixture.js');
+  const directory=await mkdtemp(join(tmpdir(),'luojian-ai-rules-oauth-'));
+  const {app,call}=await start(directory);
+  t.after(async()=>{await app.close();await rm(directory,{recursive:true,force:true});});
+  const owner=(await call('/api/projects',{body:{name:'规范验证',accessMode:'open',nickname:'维护者',pages:[]}})).body;
+  const id=owner.project.id,link=origin+'/?project='+id;
+  assert.equal(await saveRulesFromWorkspace(app,owner),1);
+  const grant=async resource=>(await requestGrant(call,link,'project:read project:edit',{resource:origin+resource})).body.access_token;
+  const oauth=await grant('/api/ai/v1'),remote=await grant('/mcp');
+  const api=async(method,args={})=>{
+    const response=await call('/api/ai/v1',{bearer:oauth,body:{method,arguments:args}});
+    assert.ok([200,400,403,409].includes(response.status),JSON.stringify(response.body));
+    return response.body;
+  };
+  const mcp=async(name,args={})=>{
+    const response=await call('/mcp',{bearer:remote,headers:{Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+      body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}});
+    assert.equal(response.status,200);
+    const {result}=response.body;
+    return result.isError?JSON.parse(result.content[0].text):result.structuredContent;
+  };
+  const page=(id,title,parentId)=>({action:'page.create',args:{id,title,...(parentId?{parentId}:{})}});
+  const misplaced={expectedRevision:1,action:'project.batch',args:{steps:[page('folder','设计'),page('doc','没有前缀','folder')]}};
+  const approved={...misplaced,args:{steps:[page('folder','设计'),page('doc','文档-草图','folder')]}};
+  for(const invoke of [api,mcp]){
+    const {editingGuide}=await invoke('project_context');
+    assert.equal(editingGuide.rulesFile,'AI_RULES.json');
+    assert.deepEqual(editingGuide.aiRules,projectRules);
+    assert.equal((await invoke('preview_changes',misplaced)).code,'AI_RULE_VIOLATION');
+    assert.equal((await invoke('apply_changes',{...misplaced,requestId:'rejected_batch'})).code,'AI_RULE_VIOLATION');
+    const tamper={action:'operations.apply',args:{ops:[{kind:'project:ai-rules',rules:null,expectedRevision:1}]},expectedRevision:1,requestId:'remove_rules'};
+    assert.equal((await invoke('apply_changes',tamper)).code,'AI_ACTION_FORBIDDEN');
+    const context=await invoke('project_context');
+    assert.equal(context.revision,1);
+    assert.equal(context.pages.items.length,0);
+  }
+  const plan=await mcp('preview_changes',approved);
+  assert.ok(plan.planId,JSON.stringify(plan));
+  assert.deepEqual(plan.editingGuide.aiRules,projectRules);
+  const updated={...projectRules,placements:[{kind:'document',path:'设计',prefix:'新版-'}]};
+  assert.equal(await saveRulesFromWorkspace(app,owner,updated),2);
+  assert.equal((await mcp('apply_changes',{requestId:'stale_rules',planId:plan.planId})).code,'STALE_REVISION');
+  assert.equal((await api('apply_changes',{...approved,requestId:'new_rules',expectedRevision:2})).code,'AI_RULE_VIOLATION');
+  const valid=await api('preview_changes',{...approved,expectedRevision:2,args:{steps:[page('folder','设计'),page('doc','新版-草图','folder')]}});
+  assert.deepEqual(valid.editingGuide.aiRules,updated);
+  const saved=await api('apply_changes',{requestId:'approved',planId:valid.planId});
+  assert.equal(saved.revision,3);
+  assert.equal((await mcp('project_context')).pages.items.length,2);
+});

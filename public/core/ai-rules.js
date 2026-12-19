@@ -1,0 +1,68 @@
+// Only named declarative checks are executable. Instructions are project data,
+// never code, permissions, regular expressions or paths on the host machine.
+export const AI_RULES_FILE = 'AI_RULES.json';
+export const aiRulesFileText = value => JSON.stringify(value, null, 2) + '\n';
+export const AI_RULE_KINDS = Object.freeze({
+  page:'所有页面', document:'正文页', smartTable:'智能表格页', spreadsheet:'电子表格页',
+  board:'白板页', graph:'含关系图的页面', resource:'独立资料', file:'所有附件',
+  pdf:'PDF 文件', image:'图片', model:'三维模型', video:'视频',
+});
+export const AI_INTERVALS = Object.freeze({0:'仅手动', 15:'每 15 分钟', 60:'每小时', 1440:'每天', 10080:'每周'});
+
+function requireRule(condition,message) {
+  if (!condition) throw Object.assign(new Error('AI 写入规则有误，'+message),{code:'INVALID_AI_RULES'});
+}
+function keys(value, allowed) {
+  requireRule(value && typeof value === 'object' && !Array.isArray(value),'应为 JSON 对象');
+  for (const key of Object.keys(value)) requireRule(allowed.includes(key),'未知字段 '+key.slice(0,80));
+}
+function text(value,max,field) {
+  requireRule(typeof value==='string' && value.length<=max && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value),field+'格式无效或超过 '+max+' 字符');
+  return value.trim();
+}
+function directory(value) {
+  const parts = text(value,640,'目录').split('/').map(part=>part.trim());
+  requireRule(parts.length<=32 && parts.every(part=>part && part!=='.' && part!=='..' && part.length<=160 && !/[\\\r\n\t]/.test(part)),
+    '请用 / 分隔页面标题，例如 设计/交付，不要包含空层级或相对路径');
+  return parts.join('/');
+}
+function list(value,field,convert) {
+  requireRule(Array.isArray(value) && value.length<=64,field+'最多 64 项');
+  const items = value.map(convert);
+  requireRule(new Set(items.map(item=>JSON.stringify(item))).size===items.length,field+'中有重复项');
+  return items;
+}
+export function normalizeAiRules(value) {
+  keys(value,['version','instructions','rootTitles','requiredPaths','placements','maxDepth','uniqueTitles','requireSummary','intervalMinutes']);
+  requireRule(value.version===1,'仅支持 version 为 1 的规则文件');
+  const {instructions='', rootTitles=[], requiredPaths=[], placements=[], maxDepth=0,
+    uniqueTitles=false, requireSummary=false, intervalMinutes=0} = value;
+  requireRule(Number.isInteger(maxDepth)&&maxDepth>=0&&maxDepth<=32,'层级上限应为 0 至 32 的整数');
+  requireRule(typeof uniqueTitles==='boolean'&&typeof requireSummary==='boolean','同级重名和摘要要求必须是布尔值');
+  requireRule(Number.isInteger(intervalMinutes)&&Object.hasOwn(AI_INTERVALS,intervalMinutes),'检查频率无效');
+  const rules = {
+    version:1, instructions:text(instructions,6000,'写入说明'),
+    rootTitles:list(rootTitles,'顶层页面',entry=>{
+      const title=directory(entry);
+      requireRule(!title.includes('/'),'顶层页面只能有一级');
+      return title;
+    }),
+    requiredPaths:list(requiredPaths,'必备目录',directory),
+    placements:list(placements,'归档要求',entry=>{
+      keys(entry,['kind','path','prefix']);
+      const {kind,path='',prefix=''}=entry;
+      requireRule(typeof kind==='string'&&Object.hasOwn(AI_RULE_KINDS,kind),'归档类型无效');
+      const name=text(prefix,80,'名称前缀');
+      requireRule(!/[\r\n\t]/.test(name)&&(name||path),'每条归档要求至少填写目录或名称前缀');
+      return {kind,path:path===''?'':directory(path),prefix:name};
+    }),
+    maxDepth,uniqueTitles,requireSummary,intervalMinutes,
+  };
+  for (const path of [...rules.requiredPaths,...rules.placements.map(r=>r.path).filter(Boolean)]) {
+    const parts=path.split('/');
+    requireRule(!rules.rootTitles.length||rules.rootTitles.includes(parts[0]),'目录「'+path+'」不在允许的顶层页面内');
+    requireRule(!maxDepth||parts.length<=maxDepth,'目录「'+path+'」超过层级上限');
+  }
+  requireRule(new TextEncoder().encode(aiRulesFileText(rules)).length<=32768,'规则文件超过 32 KiB');
+  return rules;
+}

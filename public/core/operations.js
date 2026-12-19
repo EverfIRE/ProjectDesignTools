@@ -1,3 +1,4 @@
+import {normalizeAiRules} from './ai-rules.js';
 import {normalizeModelNotes,applyModelNote,projectNoteFiles} from './model-notes.js';
 import {NODE_SHAPES,nodeEditPatch,normalizeNameRouter} from './graph.js';
 import {validatePageIcon} from './page-icon.js';
@@ -379,6 +380,7 @@ export function validateProject(value, {compact = false} = {}) {
     id: identifier(value.id, '项目 ID'), name: string(value.name, '项目名称', LIMITS.name, true),
     documents, pages, home: home(value.home === undefined ? createDefaultHome() : value.home, resourceMap), revision: value.revision,
     ...(resources === undefined ? {} : {resources}),
+    ...(value.aiRules === undefined ? {} : {aiRules:normalizeAiRules(value.aiRules)}),
     createdAt: timestamp(value.createdAt, '创建时间'), updatedAt: timestamp(value.updatedAt, '更新时间'),
   };
   for (const item of pages) resolveTypedPage(clean, item);
@@ -862,6 +864,14 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
     requireValue(!exclusive || !operations.length, exclusive);
     for (const operation of operations) {
       record(operation, '操作');
+      if (operation.kind === 'project:ai-rules') {
+        exclusive = '项目 AI 写入规则必须单独保存';
+        requireValue(count === 1, exclusive);
+        if (operation.expectedRevision !== result.revision) conflict('工程已更新，请重新载入后再保存 AI 写入规则');
+        if (operation.rules === null) delete result.aiRules;
+        else result.aiRules = normalizeAiRules(operation.rules);
+        continue;
+      }
       if (operation.kind === 'history:apply' || operation.kind === 'resource:board-edit') {
         exclusive = operation.kind === 'history:apply' ? '撤销必须单独提交' : '白板增量修改必须单独提交';
         requireValue(count === 1, exclusive);

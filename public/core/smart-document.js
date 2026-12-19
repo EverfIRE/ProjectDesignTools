@@ -943,7 +943,8 @@ function normalizeField(input, path) {
   }
   return out;
 }
-const optionKeys = ['flowFieldId', 'flowDirection', 'flowEmbeds', 'hiddenFieldIds', 'fieldOrder', 'fieldGroups', 'columnWidths', 'headerColors', 'freezeThroughFieldId', 'filters', 'filterMode', 'sorts', 'autoSort', 'recordOrder', 'groups', 'rowHeight', 'titleFieldId', 'groupFieldId', 'dateFieldId', 'startFieldId', 'endFieldId', 'coverFieldId', 'showFieldNames', 'conditionalFormats', 'summaries', 'timelineColor', 'shadeWeekends', 'calendarLayout'];
+export const FLOW_POSITION_LIMIT = 2_000_000; // Holds even 5,000 nodes in a single chain.
+const optionKeys = ['flowFieldId', 'flowDirection', 'flowEmbeds', 'flowPositions', 'hiddenFieldIds', 'fieldOrder', 'fieldGroups', 'columnWidths', 'headerColors', 'freezeThroughFieldId', 'filters', 'filterMode', 'sorts', 'autoSort', 'recordOrder', 'groups', 'rowHeight', 'titleFieldId', 'groupFieldId', 'dateFieldId', 'startFieldId', 'endFieldId', 'coverFieldId', 'showFieldNames', 'conditionalFormats', 'summaries', 'timelineColor', 'shadeWeekends', 'calendarLayout'];
 const titleColorPattern = /^#[0-9a-fA-F]{6}$/;
 const isOperandObject = value => value !== null && typeof value === 'object';
 const hasTypedPersonOperand = value => Array.isArray(value) ? value.some(isOperandObject) : isOperandObject(value);
@@ -1143,6 +1144,19 @@ export function normalizeSmartViewOptions(input = {}, fields = [], path = 'view.
   if (input.flowDirection !== undefined) {
     if (!['predecessors', 'successors'].includes(input.flowDirection)) fail('依赖方向无效', path);
     out.flowDirection = input.flowDirection;
+  }
+  if (input.flowPositions !== undefined) {
+    const location = path + '.flowPositions';
+    const points = list(input.flowPositions, SMART_DOCUMENT_LIMITS.records, location).map((item, index) => {
+      const p = location + '[' + index + ']';
+      object(item, ['recordId', 'x', 'y'], p);
+      const recordId = identifier(item.recordId, p + '.recordId');
+      if (recordIds && !recordIds.has(recordId)) fail('流程图位置引用的记录不存在', p);
+      return { recordId, x: integer(item.x, -FLOW_POSITION_LIMIT, FLOW_POSITION_LIMIT, p + '.x'),
+        y: integer(item.y, -FLOW_POSITION_LIMIT, FLOW_POSITION_LIMIT, p + '.y') };
+    });
+    unique(points.map(item => item.recordId), location, '任务位置不能重复');
+    if (points.length) out.flowPositions = points;
   }
   if (input.flowEmbeds !== undefined) {
     const location = path + '.flowEmbeds';
@@ -2792,6 +2806,7 @@ export function applySmartDocumentOperations(input, operations, context = {}) {
           for (const { options } of next.views) {
             if (options.recordOrder) options.recordOrder = options.recordOrder.map(id => ids.get(id));
             for (const item of options.flowEmbeds ?? []) item.recordId = ids.get(item.recordId);
+            for (const item of options.flowPositions ?? []) item.recordId = ids.get(item.recordId);
           }
           for (const field of next.fields) {
             const pair = reciprocalRecordLink(doc, field);
@@ -3074,6 +3089,7 @@ export function applySmartDocumentOperations(input, operations, context = {}) {
           for (const { options } of table.views) {
             if (options.recordOrder) options.recordOrder = options.recordOrder.filter(id => !removed.has(id));
             if (options.flowEmbeds) options.flowEmbeds = options.flowEmbeds.filter(item => !removed.has(item.recordId));
+            if (options.flowPositions) options.flowPositions = options.flowPositions.filter(item => !removed.has(item.recordId));
           }
           for (const item of doc.tables) {
             const linkFields = item.fields.filter(field => field.type === 'recordLink' && localRecordLinkTableId(field, item.id) === table.id);
@@ -3321,8 +3337,13 @@ const SMART_BUTTON_SETTINGS_SCHEMA = createSmartButtonSettingsSchema(
   { ...filterRulesSchema, items: { anyOf: [buttonConditionSchema, buttonTriggerMembershipSchema, optionalNumericRangeConditionSchema] } });
 const sortSchema = { type: 'object', additionalProperties: false, required: ['fieldId'], properties: { fieldId: idSchema, direction: { enum: ['asc', 'desc'] } } };
 const titleColorSchema = { type: 'string', pattern: titleColorPattern.source };
+const flowCoordinateSchema = { type:'integer', minimum:-FLOW_POSITION_LIMIT, maximum:FLOW_POSITION_LIMIT };
 const optionsSchema = { type: 'object', additionalProperties: false, properties: {
   flowFieldId: { anyOf: [idSchema, { const: '' }] }, flowDirection: { enum: ['predecessors', 'successors'] },
+  flowPositions: { type:'array', maxItems:SMART_DOCUMENT_LIMITS.records, uniqueItems:true, items:{
+    type:'object', additionalProperties:false, required:['recordId', 'x', 'y'],
+    properties:{ recordId:idSchema, x:flowCoordinateSchema, y:flowCoordinateSchema },
+  } },
   flowEmbeds: { type: 'array', maxItems: 1000, uniqueItems: true, items: { oneOf:
     [['recordId', 'pageId', 'blockId'], ['recordId', 'homeModuleId', 'blockId'], ['recordId', 'resourceId']].map(required => ({
       type: 'object', additionalProperties: false, required, properties: Object.fromEntries(required.map(key => [key, idSchema])),

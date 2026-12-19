@@ -12,14 +12,14 @@ import { launchChromium, connectCDP } from '../server/render-cdp.js';
 const executable = process.env.WENSHU_TEST_BROWSER_PATH;
 const live = (name, fn) => test(name, { skip: !executable, timeout: 60000 }, fn);
 
-async function browser(t, route = '/') {
+async function browser(t, route = '/', options = {}) {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'wenshu-wiki-bridge-'));
   let app, child, cdp;
   t.after(async () => {
     cdp?.close(); await child?.dispose(); await app?.close();
     await rm(dataDir, { recursive: true, force: true });
   });
-  app = await createApp({ dataDir, host: '127.0.0.1', port: 0 });
+  app = await createApp({ ...options, dataDir, host: '127.0.0.1', port: 0 });
   child = await launchChromium({ executable, noSandbox: process.env.WENSHU_RENDER_NO_SANDBOX === '1' });
   cdp = await connectCDP(child.webSocketUrl, { timeoutMs: 20000 });
   async function tab(route) {
@@ -256,7 +256,7 @@ live('actual wiki undo confirms persistence, keeps failed history, and restores 
   assert.deepEqual(b.errors, []);
 });
 
-function pdfControls(evaluate) {
+function controls(evaluate) {
   const wait = expression => evaluate(`new Promise((resolve,reject)=>{
     const start=Date.now();
     function check(){
@@ -282,7 +282,7 @@ function pdfControls(evaluate) {
 
 live('page PDF uploads, follows a nested outline and keeps the page when enlarged or closed', async t => {
   const { evaluate, call, navigate, send, errors, cdp, dataDir } = await browser(t);
-  const {wait,click,ready,upload}=pdfControls(evaluate);
+  const {wait,click,ready,upload}=controls(evaluate);
   const project = await call('project.get');
   await call('page.create',{title:'设计资料',id:'pdf_test'},{expectedRevision:project.revision});
   await evaluate("location.hash='#/page/pdf_test'");
@@ -338,7 +338,7 @@ live('shared home PDF saves and opens the built-in outline without the native br
   assert.equal(response.status,201);
   const {project}=await response.json();
   const {evaluate,call,errors}=await first.tab('/?project='+project.id);
-  const {wait,click,ready,upload}=pdfControls(evaluate);
+  const {wait,click,ready,upload}=controls(evaluate);
   await evaluate(`{
     const join=document.querySelector('#join-form');
     join.elements.role.value='editor';
@@ -361,5 +361,119 @@ live('shared home PDF saves and opens the built-in outline without the native br
   await wait(ready);
   await wait("document.querySelector('[data-attachment-pdf-bookmarks] li li')");
   assert.equal(await evaluate("document.querySelectorAll('[data-pdf-url] iframe').length"),0);
+  assert.deepEqual(errors,[]);
+});
+
+for(const shared of [false,true]) live((shared?'server':'local')+' workspace AI rules save, block automation and report violations',async t=>{
+  let clock=Date.now();
+  const first=await browser(t,'/',{automationTickMs:80,automationNow:()=>clock});
+  const base='http://127.0.0.1:'+first.app.port;
+  let tab=first,owner;
+  if(shared){
+    const res=await fetch(base+'/api/v1/projects',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:'规则演示',nickname:'验收',password:'test-password'})});
+    assert.equal(res.status,201);
+    owner=await res.json();
+    tab=await first.tab('/?project='+owner.project.id);
+    await tab.evaluate(`{
+      const join=document.querySelector('#join-form');
+      join.elements.role.value='editor';join.elements.role.dispatchEvent(new Event('change',{bubbles:true}));
+      join.elements.password.value='test-password';join.requestSubmit();
+    }`);
+  }
+  const {evaluate,call,send,errors}=tab,{click,wait}=controls(evaluate);
+  if(shared)await wait("WenShu.state().status==='synced'&&!WenShu.state().projectOperationBusy&&!document.querySelector('#wiki-modal[open]')");
+  const enter=async()=>{
+    await click('#sidebar [data-action=workspace]');
+    await click('.workspace-tools summary');
+    await click('[data-manager-ai-rules]');
+    await wait("document.querySelector('[data-ai-form]')");
+  };
+  const initial=await call('project.get');
+  await enter();
+  await click('[data-ai-add]');
+  await evaluate(`{
+    const f=document.querySelector('[data-ai-form]').elements;
+    f.instructions.value='按里程碑整理，先写结论。';
+    f.rootTitles.value='开发\\n设计';
+    f.requiredPaths.value='开发/交付';
+    f.uniqueTitles.checked=true;
+    f.intervalMinutes.value='15';
+    document.querySelector('[aria-label="归入目录"]').value='开发';
+    document.querySelector('[aria-label="名称前缀"]').value='任务-';
+  }`);
+  await click('[data-ai-form] [type=submit]');
+  await wait("document.querySelector('[data-ai-message]')?.textContent.includes('规则已保存')");
+  const project=await call('project.get');
+  assert.equal(project.aiRules.placements[0].prefix,'任务-');
+  assert.deepEqual(project.pages,initial.pages);
+  await click('[data-ai-results]');
+  await wait("document.querySelector('[data-ai-run]:enabled')");
+  await click('[data-ai-run]');
+  await wait("document.querySelector('[data-ai-list]')?.textContent.includes('缺少必备目录')");
+  assert.match(await evaluate("document.querySelector('[data-ai-list]').textContent"),/开发\/交付/);
+  await click('#wiki-modal [data-modal-close]');
+  const invalid=await evaluate(`WenShu.call('page.create',{id:'unfiled',title:'未归档'},{expectedRevision:WenShu.state().revision}).then(()=>null,e=>e.code)`);
+  assert.equal(invalid,'AI_RULE_VIOLATION');
+  assert.equal((await call('project.get')).revision,project.revision);
+  const accepts=await call('page.create',{id:'development',title:'开发'},{expectedRevision:project.revision});
+  assert.equal(accepts.status,'saved');
+  const rejectedDraft=await evaluate(`WenShu.call('ui.drafts.set',{pageId:'development',field:'title',value:'不允许的顶层页面'},{expectedRevision:WenShu.state().revision}).then(()=>null,e=>e.code)`);
+  assert.equal(rejectedDraft,'AI_RULE_VIOLATION');
+  assert.deepEqual(await call('ui.drafts.get'),{});
+  if(shared){
+    const url=base+'/api/projects/'+project.id;
+    const reader=await fetch(url+'/join',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({nickname:'阅读者',role:'reader',password:'test-password'})});
+    assert.equal(reader.status,200);
+    const {token}=await reader.json();
+    for(const method of ['GET','POST']){
+      const denied=await fetch(url+'/ai-check',{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        body:method==='POST'?'{}':undefined});
+      assert.equal(denied.status,403);
+      assert.equal((await denied.json()).report,undefined);
+    }
+    const check=async()=> (await (await fetch(url+'/ai-check',{headers:{Authorization:'Bearer '+owner.token}})).json()).report;
+    assert.equal((await check()).checkedAt,clock);
+    clock+=15*60000;
+    let report;
+    for(let n=0;n<100;n++){report=await check();if(report?.checkedAt===clock)break;await new Promise(r=>setTimeout(r,50));}
+    assert.equal(report.checkedAt,clock);
+    assert.equal(report.revision,accepts.revision);
+    assert.equal(report.total,1);
+    assert.equal((await call('project.get')).revision,accepts.revision);
+  }
+  await enter();
+  assert.equal(await evaluate("document.querySelector('[data-ai-form]').elements.instructions.value"),project.aiRules.instructions);
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  assert.equal(await evaluate("document.querySelector('.ai-rules').scrollWidth<=document.querySelector('.ai-rules').clientWidth+1"),true);
+  await tab.cdp.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:tab.dataDir,eventsEnabled:true});
+  const downloaded=new Promise(resolve=>{
+    const stop=tab.cdp.on('Browser.downloadProgress',({state})=>{
+      if(state==='completed'||state==='canceled'){stop();resolve(state);}
+    });
+  });
+  await click('[data-ai-export]');
+  assert.equal(await downloaded,'completed');
+  const exported=JSON.parse(await readFile(path.join(tab.dataDir,'AI_RULES.json'),'utf8'));
+  assert.deepEqual(exported,project.aiRules);
+  exported.instructions='导入后请按任务记录验收结果。';
+  await evaluate(`{
+    const input=document.querySelector('[data-ai-input]'),files=new DataTransfer();
+    files.items.add(new File([${JSON.stringify(JSON.stringify(exported))}],'AI_RULES.json',{type:'application/json'}));
+    input.files=files.files;
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+  }`);
+  await wait("document.querySelector('[data-ai-message]').textContent.includes('规则已载入')");
+  assert.deepEqual((await call('project.get')).aiRules,project.aiRules);
+  await click('[data-ai-form] [type=submit]');
+  await wait("document.querySelector('[data-ai-message]').textContent.includes('规则已保存')");
+  assert.deepEqual((await call('project.get')).aiRules,exported);
+  await evaluate('window.confirm=()=>true');
+  await click('[data-ai-disable]');
+  await wait("document.querySelector('[data-ai-message]').textContent.includes('已停用规则')");
+  const disabled=await call('project.get');
+  assert.equal(disabled.aiRules,undefined);
+  assert.ok(disabled.pages.some(page=>page.id==='development'));
   assert.deepEqual(errors,[]);
 });

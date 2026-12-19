@@ -1,3 +1,4 @@
+import {startLocalAiChecks} from './project-ai-checks.js';
 import {confirmedWpsIdentity,readWpsStatus,openWpsLogin} from './wps-login.js';
 import {createProjectImportTransport} from './project-import.js';
 import {createLocalProject} from './wiki-demo.js';
@@ -53,6 +54,7 @@ function selectedFolder(files){
 }
 /** The wiki and graph editor use the same project list, lifecycle and migration. */
 export function createProjectManager({session,show,close,getDialog,onExportMarkdown,onImportMarkdown,toast=()=>{},beforeSwitch=()=>{},onOpen=()=>{},onEmpty=()=>{},onImportServer,getRecovery=()=>({}),canRefresh=()=>false}){
+ const checks=startLocalAiChecks(session);
  let busy=false,folderHandle=null,checking=false;const $=selector=>getDialog().querySelector(selector);
  const canDeleteCurrent=()=>!session.isShared||session.room?.access?.mode!=='wps'&&session.room?.access?.canDeleteProject===true;
  const directoryAvailable=()=>globalThis.isSecureContext&&typeof globalThis.showDirectoryPicker==='function';
@@ -218,7 +220,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
       <p class="modal-note" data-discovery-empty hidden>没有匹配的工程。</p>
      </div>
      ${session.project?`<details class="workspace-tools"><summary>当前工程操作<span>${esc(active?displayName('local',active):displayName('server',session.project))}</span></summary>
-      <div class="project-manager-actions">${session.activeLocalProjectId?`<button class="button outline" data-manager-copy ${session.writable?'':'disabled'}>复制到服务器</button>`:''}<button class="button outline" data-manager-migrate ${session.writable&&canDeleteCurrent()?'':'disabled'}>${session.isShared?'迁移到本地':'迁移到服务器'}</button><button class="button outline" data-manager-download>${session.status==='expired'?'导出恢复副本':'下载完整 ZIP'}</button>${onExportMarkdown?'<button class="button outline" data-manager-export-md>导出工程 Markdown</button>':''}${onImportMarkdown&&session.writable?'<button class="button outline" data-manager-import-md>导入 Markdown</button>':''}${session.isShared&&canManageCurrent()?`<button class="button outline" data-manager-access ${session.writable?'':'disabled'}>访问设置</button>`:''}${!session.isShared?'<button class="button quiet" data-manager-folder>'+(session.isDirectoryProject?'从文件夹重新读取':'保存到本地文件夹')+'</button>':''}</div></details>`:''}
+      <div class="project-manager-actions">${canManageCurrent()&&session.writable?'<button class="button outline" data-manager-ai-rules>AI 写入规则</button>':''}${session.activeLocalProjectId?`<button class="button outline" data-manager-copy ${session.writable?'':'disabled'}>复制到服务器</button>`:''}<button class="button outline" data-manager-migrate ${session.writable&&canDeleteCurrent()?'':'disabled'}>${session.isShared?'迁移到本地':'迁移到服务器'}</button><button class="button outline" data-manager-download>${session.status==='expired'?'导出恢复副本':'下载完整 ZIP'}</button>${onExportMarkdown?'<button class="button outline" data-manager-export-md>导出工程 Markdown</button>':''}${onImportMarkdown&&session.writable?'<button class="button outline" data-manager-import-md>导入 Markdown</button>':''}${session.isShared&&canManageCurrent()?`<button class="button outline" data-manager-access ${session.writable?'':'disabled'}>访问设置</button>`:''}${!session.isShared?'<button class="button quiet" data-manager-folder>'+(session.isDirectoryProject?'从文件夹重新读取':'保存到本地文件夹')+'</button>':''}</div></details>`:''}
      <p data-project-error class="form-error" role="alert"></p></div>`);
     const signIn=$('[data-workspace-wps]');
     if(signIn)signIn.onclick=async()=>{
@@ -290,6 +292,16 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
     }
     $('[data-manager-export-md]')?.addEventListener('click',()=>onExportMarkdown());
     $('[data-manager-import-md]')?.addEventListener('click',()=>onImportMarkdown());
+    $('[data-manager-ai-rules]')?.addEventListener('click',async event=>{
+      const button=event.currentTarget,source=captureProjectSource(session);
+      const assertCurrent=()=>assertProjectSource(session,source,{allowRevisionChange:true});
+      try{
+        const {openProjectAiRules}=await import('./project-ai-rules-ui.js');
+        if(!button.isConnected||!getDialog().open)return;
+        assertCurrent();idle();
+        openProjectAiRules({session,show,close,getDialog,assertCurrent,checks});
+      }catch(error){formError(error);}
+    });
     $('[data-manager-migrate]')?.addEventListener('click',()=>manager.migrate());$('[data-manager-download]')?.addEventListener('click',()=>manager.download());$('[data-manager-access]')?.addEventListener('click',()=>manager.access());$('[data-manager-folder]')?.addEventListener('click',()=>session.isDirectoryProject?openFromList(session.activeLocalProjectId):manager.saveFolder());$('[data-manager-copy]')?.addEventListener('click',()=>manager.migrate({copy:true}));
     const folderImportButton=$('[data-manager-open-folder]');folderImportButton.onclick=()=>manager.openFolder(folderImportButton);
     for(const el of getDialog().querySelectorAll('[data-rename-local]'))el.onclick=()=>rename('local',locals.find(p=>p.id===el.dataset.renameLocal));

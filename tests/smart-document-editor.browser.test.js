@@ -10012,3 +10012,114 @@ test('view picker, disclosure and detail filters keep editable fields and drafts
   await click('[data-action=detail-close]');
   assert.equal(await evaluate("!!q('.sd-record-detail')"),false);
 });
+
+test('task flow drags a linked card across the origin at zoom, follows edges, persists, undoes and arranges only linked cards', {skip:!executable,timeout:30000}, async t => {
+  const {evaluate,send,shot} = await setup(t);
+  await evaluate(`(()=>{
+    window.q = s => document.querySelector(s);
+    const table = sample.tables[0];
+    table.fields.push({id:'dep',type:'recordLink',title:'前置任务',recordLinkSettings:{tableId:'t',multiple:true}});
+    table.records[0].values.title='制作模型';
+    table.records[1].values.title='检查材质';
+    table.records[1].values.dep=['a'];
+    table.records.push({id:'c',values:{title:'准备下个任务'}});
+    table.views.push({id:'flow',title:'任务关系',type:'flow'});
+    return reopen(true,{initialViewId:'flow'});
+  })()`);
+  const click = s => evaluate(`q('${s}').click()`);
+  const point = s => evaluate(`(()=>{const r=q('${s}').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+  const motion = (type,p) => send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...p,buttons:type==='mouseReleased'?0:1});
+  const drag = async (s,x,y,during) => {
+    const start = await point(s), end = {x:start.x+x,y:start.y+y};
+    await motion('mousePressed',start);
+    await motion('mouseMoved',end);
+    await during?.();
+    await motion('mouseReleased',end);
+  };
+  const original = await evaluate('editor.getDocument()');
+  const path = () => evaluate("q('.sd-flow-edge path').getAttribute('d')");
+  const positions = () => evaluate('editor.getDocument().tables[0].views[6].options.flowPositions||[]');
+  await click('[data-scale="1"]');
+  const a = await point('[data-task=a]');
+  const b = await point('[data-task=b]');
+  const startPath = await path();
+  await drag('[data-task=a] [data-action=record-detail]',-99,-77,async()=>{
+    assert.notEqual(await path(),startPath);
+    assert.deepEqual(await positions(),[], 'the preview does not write');
+  });
+  const moved = await point('[data-task=a]'), peer = await point('[data-task=b]');
+  assert.ok(Math.abs(moved.x-a.x+99)<1 && Math.abs(moved.y-a.y+77)<1,JSON.stringify({moved,a}));
+  assert.ok(Math.abs(b.x-peer.x)<1 && Math.abs(b.y-peer.y)<1);
+  assert.equal(await evaluate("!!q('.sd-record-detail:not([hidden])')"),false);
+  assert.deepEqual(await positions(),[{recordId:'a',x:-90,y:-70}]);
+  const after = await path();
+  await drag('[data-task=b] [data-flow-move]',-11,88,async()=>{
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',windowsVirtualKeyCode:27});
+  });
+  assert.equal(await path(),after);
+  assert.equal((await positions()).length,1);
+  await click('[data-action=undo]');
+  assert.deepEqual(await evaluate('editor.getDocument()'),original);
+  assert.equal(await path(),startPath);
+  await click('[data-action=redo]');
+  assert.equal(await path(),after);
+  await drag('[data-task=c]',121,22);
+  const manual=await positions();
+  assert.equal(manual.length,2);
+  await evaluate('editor.save()');
+  await evaluate("reopen(true,{initialViewId:'flow'})");
+  assert.deepEqual(await positions(),manual);
+  await shot('task-flow-dragged');
+  await click('[data-flow-arrange]');
+  assert.deepEqual(await positions(),[manual[1]]);
+  assert.equal(await path(),startPath);
+  const arranged = await evaluate('editor.getDocument().tables[0]');
+  assert.deepEqual(arranged.records,original.tables[0].records);
+  assert.deepEqual(arranged.views.slice(0,6),original.tables[0].views.slice(0,6));
+  await shot('task-flow-arranged');
+  await click('[data-action=undo]');
+  assert.deepEqual(await positions(),manual);
+  await click('[data-action=redo]');
+  assert.deepEqual(await positions(),[manual[1]]);
+  await click('[data-flow-arrange]');
+  await click('[data-action=undo]');
+  assert.deepEqual(await positions(),manual,'arranging an already arranged flow must not add an undo step');
+  await drag('[data-task=b]',63,17,async()=>{await evaluate('editor.setEditable(false)');});
+  assert.equal(await evaluate("!!q('[data-flow-move],[data-flow-arrange]')"),false);
+  assert.deepEqual(await positions(),manual);
+});
+
+test('task flow touch and keyboard move the card without opening its controls, and a tap still opens its details', {skip:!executable,timeout:30000},async t=>{
+  const {evaluate,send,shot}=await setup(t);
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:810,deviceScaleFactor:1,mobile:false});
+  await send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await evaluate(`(()=>{
+    window.q=s=>document.querySelector(s);
+    sample.tables[0].views.push({id:'flow',title:'制作流程',type:'flow'});
+    return reopen(true,{initialViewId:'flow'});
+  })()`);
+  const center=selector=>evaluate(`(()=>{const r=q('${selector}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+  const positions=()=>evaluate('editor.getDocument().tables[0].views[6].options.flowPositions||[]');
+  const first=await center('[data-task=a] [data-flow-move]');
+  const touch=(type,p)=>send('Input.dispatchTouchEvent',{type,touchPoints:p?[p]:[]});
+  await touch('touchStart',first);
+  await touch('touchMove',{x:first.x-50,y:first.y+80});
+  await touch('touchEnd');
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  assert.deepEqual(await positions(),[{recordId:'a',x:-50,y:80}]);
+  await evaluate("q('[data-task=a] [data-flow-move]').focus()");
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',windowsVirtualKeyCode:39});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',windowsVirtualKeyCode:39});
+  assert.deepEqual(await positions(),[{recordId:'a',x:-42,y:80}]);
+  assert.equal(await evaluate("document.activeElement.matches('[data-flow-move]')"),true);
+  await shot('task-flow-touch');
+  const title=await center('[data-task=a] [data-action=record-detail]');
+  await touch('touchStart',title);
+  await touch('touchEnd');
+  for(let i=0;i<30;i++){
+    if(await evaluate("!!q('.sd-record-detail:not([hidden])')"))return;
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  assert.fail('tap did not open task details');
+});

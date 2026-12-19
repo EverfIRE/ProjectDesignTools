@@ -1,3 +1,4 @@
+import {checkBrowserAiWrite} from './project-ai-write.js';
 import {clearVideoProgress} from './board/board-video-player.js';
 import {mountMemberAvatars} from './member-avatars.js';
 import { showWpsAccount, confirmedWpsIdentity } from './wps-login.js';
@@ -969,7 +970,7 @@ function openUnusedMediaPrompt(origin,candidates){
   }catch(error){if(isCurrent()){const message=form.querySelector('.form-error');message.hidden=false;message.textContent=error.message;button.disabled=false;}}
  };
 }
-function commit(ops,context=null){try{if(!editable()&&!(session.writable&&ops.every(op=>op.kind==='page:move'&&manages(op.pageId))))throw new Error(session.role==='reader'?'当前是只读访问，无法编辑资料。':'请等待项目连接恢复后继续编辑。');session.commit(ops,context&&{...context,draftWriter});return true;}catch(error){toast(error.message,'error');return false;}}
+function commit(ops,context=null){try{if(!editable()&&!(session.writable&&ops.every(op=>op.kind==='page:move'&&manages(op.pageId))))throw new Error(session.role==='reader'?'当前是只读访问，无法编辑资料。':'请等待项目连接恢复后继续编辑。');session.commit(ops,context&&{...context,draftWriter});return true;}catch(error){if(context?.kind==='automation')throw error;toast(error.message,'error');return false;}}
 function scheduleDraft(key){
  if(session.isShared){
   if(timers.has(key))return;
@@ -1226,7 +1227,7 @@ function moveBetweenTextBlocks(event,id,key){
  if(document.activeElement?.isContentEditable)revealArticleCaret(document.activeElement);
  else document.activeElement?.scrollIntoView({block:'nearest'});
 }
-async function travelEditHistory(redo){
+async function travelEditHistory(redo,automated=false){
  if(!editable())throw new Error('当前会话没有编辑权限');
  const origin=captureResourceSession(session);
  if(state.route==='home'&&state.homeEditing&&state.homeDraft){
@@ -1244,7 +1245,8 @@ async function travelEditHistory(redo){
  const plan=projectEditHistory.plan(project(),redo,editHistoryKey(project()));
  if(!plan)return {status:'unchanged',revision:project().revision};
  try{
-  const result=await commitAutomation({session,ops:plan.ops,
+  if(automated)await checkBrowserAiWrite(session,applyOperations(project(),plan.ops),plan.ops);
+  const result=await commitAutomation({session,ops:plan.ops,enforceAiRules:automated,
    commit:(ops,context)=>commit(ops,{...context,historyTravelId:plan.id,...(plan.sharedText?{sharedText:true}:{})})});
   const backup=state.lastRemoved;
   const restored=backup&&project()?.pages.find(page=>page.id===backup.pageId)?.blocks;
@@ -2546,12 +2548,14 @@ async function automationApplyDrafts({keys}){
  if(!selected.length)return {status:'unchanged',revision:project().revision};
  const entries=selected.map(key=>{const draft=state.drafts[key];requireAutomation(!draft.conflict,'DRAFT_CONFLICT','草稿与远端内容冲突，请先处理冲突');return fieldDraftSubmission(key,draft);});
  const ops=selected.map(key=>draftOperation(state.drafts[key],project()));
- applyOperations(project(),ops);
+ const drafts=state.drafts;
+ await checkBrowserAiWrite(session,applyOperations(project(),ops),ops);
+ requireAutomation(state.drafts===drafts,'DRAFT_CHANGED','草稿已改变，请重新读取');
  const pending={...state.drafts};
  for(const entry of entries){clearTimeout(timers.get(entry.key));timers.delete(entry.key);pending[entry.key]={...pending[entry.key],pending:entry};}
  storeAutomationDraft(fieldDrafts,pending);state.drafts=pending;
  const context={kind:'wiki-fields',projectId:currentProjectId,draftWriter,entries};
- try{return await commitAutomation({session,ops,commit:(operations,ack)=>session.commit(operations,{...ack,...context})});}
+ try{return await commitAutomation({session,ops,enforceAiRules:true,commit:(operations,ack)=>session.commit(operations,{...ack,...context})});}
  catch(error){state.drafts=settleDrafts(state.drafts,{status:'rejected',context,project:project()});persistDrafts();throw error;}
  finally{render({force:true});}
 }
@@ -2560,9 +2564,11 @@ async function automationSaveHome(){
  requireAutomation(!state.homeDraft.pending,'SYNC_PENDING','首页正在保存');
  requireAutomation(!state.homeDraft.conflict,'DRAFT_CONFLICT','首页草稿与远端内容冲突');
  if(!homeDraftDirty(state.homeDraft)){cancelHome();return {status:'unchanged',revision:project().revision};}
- const prepared=prepareHomeCommit(project(),state.homeDraft);
+ const draft=state.homeDraft,prepared=prepareHomeCommit(project(),draft);
+ await checkBrowserAiWrite(session,applyOperations(project(),prepared.operations),prepared.operations);
+ requireAutomation(state.homeDraft===draft,'DRAFT_CHANGED','首页草稿已改变，请重新读取');
  storeAutomationDraft(homeDrafts,prepared.draft);state.homeDraft=prepared.draft;state.homeError='';render({force:true});
- try{return await commitAutomation({session,ops:prepared.operations,commit:(ops,ack)=>session.commit(ops,{...ack,...prepared.context,draftWriter})});}
+ try{return await commitAutomation({session,ops:prepared.operations,enforceAiRules:true,commit:(ops,ack)=>session.commit(ops,{...ack,...prepared.context,draftWriter})});}
  catch(error){state.homeDraft=settleHomeSave(state.homeDraft,{status:'rejected',context:prepared.context,project:project()});state.homeError=error.message;persistHomeDraft();throw error;}
  finally{render({force:true});}
 }
@@ -2588,11 +2594,16 @@ window.WenShu=createWikiAutomation({
   'ui.editor.panel.get':()=>({expanded:getEditorPanelExpanded($('#main-content'))}),
   'ui.editor.panel.set':({expanded})=>{automationPage();requireAutomation(editable(),'READ_ONLY','当前会话不允许编辑');requireAutomation(state.mode==='edit','EDIT_MODE_REQUIRED','请先进入编辑模式');setEditorPanelExpanded($('#main-content'),expanded);},
   'ui.drafts.get':({pageId})=>Object.fromEntries(Object.entries(state.drafts).filter(([,draft])=>!pageId||draft.pageId===pageId)),
-  'ui.drafts.set':({pageId,blockId,field,value})=>{
+  'ui.drafts.set':async({pageId,blockId,field,value})=>{
    const page=automationPage(pageId);if(blockId)requireAutomation(page.blocks.some(b=>b.id===blockId),'ENTITY_NOT_FOUND','内容块不存在');
    const target={pageId,blockId:blockId||null,field},key=draftKey(pageId,blockId,field),captured=captureField(state.drafts,project(),target);
    const next=recordFieldInput(state.drafts,captured,value,project());const draft=next[key];
-   if(draft){requireAutomation(!draft.conflict,'DRAFT_CONFLICT','草稿与远端内容冲突');applyOperations(project(),[draftOperation(draft,project())]);}
+   if(draft){
+    requireAutomation(!draft.conflict,'DRAFT_CONFLICT','草稿与远端内容冲突');
+    const prior=state.drafts,ops=[draftOperation(draft,project())];
+    await checkBrowserAiWrite(session,applyOperations(project(),ops),ops);
+    requireAutomation(state.drafts===prior,'DRAFT_CHANGED','草稿已改变，请重新读取');
+   }
    clearTimeout(timers.get(key));timers.delete(key);storeAutomationDraft(fieldDrafts,next);state.drafts=next;render({force:true});return {key,draft:state.drafts[key]??null};
   },
   'ui.drafts.apply':automationApplyDrafts,
@@ -2610,8 +2621,8 @@ window.WenShu=createWikiAutomation({
   'ui.project.demo':()=>projectManager.openDemo(),
   'ui.workspace.get':()=>structuredClone(session.workspace),
   'ui.workspace.refresh':()=>session.refreshWorkspace(),
-  'ui.history.undo':()=>travelEditHistory(false),
-  'ui.history.redo':()=>travelEditHistory(true),
+  'ui.history.undo':()=>travelEditHistory(false,true),
+  'ui.history.redo':()=>travelEditHistory(true,true),
  },
 });
 

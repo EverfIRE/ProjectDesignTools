@@ -422,3 +422,30 @@ behavior('the directory prompt exits without starting a deployment when there is
   assert.match(stderr,/需要交互式终端/);
   await assert.rejects(readdir(dataDir),{code:'ENOENT'});
 });
+
+behavior('project validation modules bypass old caches and the authenticated socket reports the running capabilities',async t=>{
+  const h=await harness(t),session=await h.create();
+  const {version}=(await h.api('/api/health')).data;
+  await mkdir(path.join(h.publicDir,'core'));
+  for (const name of ['app-version','project-capabilities','operations','smart-document']) {
+    const relative='/core/'+name+'.js',url=h.url+relative;
+    await writeFile(path.join(h.publicDir,relative),'// '+name);
+    const initial=await fetch(url,{method:'HEAD'});
+    assert.equal(initial.status,200);
+    assert.equal(initial.headers.get('cache-control'),'no-store');
+    const tag=initial.headers.get('etag');
+    assert.ok(tag.includes(version));
+    const again=await fetch(url,{headers:{'If-None-Match':tag}});
+    assert.equal(again.status,200);
+    assert.equal(await again.text(),'// '+name);
+  }
+  const other=await fetch(h.url+'/',{method:'HEAD'});
+  assert.equal((await fetch(h.url+'/',{headers:{'If-None-Match':other.headers.get('etag')}})).status,304);
+  const peer=await h.rawPeer();
+  try{
+    peer.send({type:'hello',projectId:session.project.id,token:session.token,clientId:session.clientId,requestProjectCapabilities:true});
+    const {projectCapabilities}=await peer.next('snapshot');
+    assert.equal(projectCapabilities.version,version);
+    for(const name of ['pdf','flow','flowPositions','aiRules'])assert.ok(projectCapabilities.features.includes(name));
+  }finally{await peer.close();}
+});

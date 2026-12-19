@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applySmartDocumentOperations as apply, normalizeSmartDocument } from '../public/core/smart-document.js';
 import { projectSmartTable } from '../public/core/smart-document-query.js';
-import { flowLayout, flowLinkOperations, initialFlowOptions } from '../public/core/smart-document-flow.js';
+import { arrangeFlow, flowCanvas, flowLayout, flowLinkOperations, initialFlowOptions, moveFlowTask } from '../public/core/smart-document-flow.js';
 import { flowSources } from '../public/smart-document-flow.js';
 
 const link = (title, multiple = true) => ({ id: 'dep', title, type: 'recordLink', recordLinkSettings: { tableId:'t', multiple } });
@@ -70,4 +70,55 @@ test('flow component references survive copying, validate scope and disappear wh
     {id:'other',blocks:[{id:'doc',type:'smartTable'},{id:'model',type:'model'}]}],
     resources:[{id:'shader',name:'镜头',type:'webgl',content:'sample'}]});
   assert.deepEqual([...sources.values()].map(s=>s.block.type), ['webgl','model']);
+});
+
+const layoutOf = doc => flowCanvas(flowLayout(context(doc)), context(doc).view.options);
+const place = (doc, change) => apply(doc, [{ type:'view:update', tableId:'t', viewId:'flow',
+  patch:{ options:{ ...context(doc).view.options, ...change } } }]);
+
+test('flow placement is scoped to records and views and survives JSON, duplicate and record deletion', () => {
+  const original = fixture([link('依赖')]);
+  const first = moveFlowTask({}, layoutOf(original).points, 'a', -120, -80);
+  const doc = place(original, first);
+  assert.deepEqual(layoutOf(doc).points.get('a'), {x:-120,y:-80});
+  assert.equal(layoutOf(doc).left, -160);
+  assert.deepEqual(doc.tables[0].records, original.tables[0].records);
+  assert.deepEqual(doc.tables[0].views[0], original.tables[0].views[0]);
+  assert.deepEqual(normalizeSmartDocument(JSON.parse(JSON.stringify(doc))), doc);
+  const copy = apply(doc, [{type:'table:duplicate',tableId:'t'}]).tables[1];
+  assert.deepEqual(copy.views[1].options.flowPositions, [{recordId:copy.records[0].id,x:-120,y:-80}]);
+  const remaining = apply(doc, [{type:'record:remove', tableId:'t',recordId:'a'}]);
+  assert.equal(context(remaining).view.options.flowPositions, undefined);
+  const point = first.flowPositions[0];
+  for (const bad of [[point,point],[{...point,x:1.5}],[{...point,y:Infinity}],[{...point,x:3e8}],
+    [{...point,recordId:'unknown'}],[{...point,key:1}]]) assert.throws(() => fixture([], {flowPositions:bad}));
+});
+
+test('flow layout follows unsorted chains and arranges only linked visible tasks, retaining hidden and unlinked positions', () => {
+  const original = update(update(fixture([link('前置任务')]), 'c', ['b']), 'd', ['a']);
+  const auto = layoutOf(original).points;
+  assert.equal(auto.get('a').y,auto.get('d').y);
+  assert.equal(auto.get('b').y,auto.get('c').y);
+  const manual = ['a','b','c','d'].map((recordId,i) => ({recordId,x:100 + i * 120,y:-i * 230}));
+  const moved = place(original,{flowPositions:manual});
+  const filtered = projectSmartTable(moved,{viewId:'flow',options:{filters:[{fieldId:'title',operator:'ne',value:'b'}]}});
+  const arranged = place(moved,arrangeFlow(filtered));
+  assert.deepEqual(context(arranged).view.options.flowPositions,[manual[1],manual[2]]);
+  assert.deepEqual(arrows(arranged),arrows(original));
+  assert.deepEqual(place(moved,arrangeFlow(context(moved))),original);
+  assert.deepEqual(arrangeFlow(context(fixture([],{flowPositions:manual}))),{flowPositions:[]});
+});
+
+test('overlapping saved positions, new tasks and cyclic links retain a visible non-overlapping card for each record', () => {
+  const doc = update(update(fixture([link('依赖')], { flowPositions: [
+    {recordId:'a',x:0,y:0},{recordId:'c',x:0,y:0},{recordId:'d',x:0,y:158},
+  ] }), 'a', ['b']), 'b', ['a']);
+  const points = layoutOf(doc).points;
+  assert.equal(points.size,4);
+  for (const [id,a] of points) for (const [other,b] of points) if(id!==other)
+    assert.ok(Math.abs(a.x-b.x)>=248 || Math.abs(a.y-b.y)>=134);
+  const reset = place(doc,arrangeFlow(context(doc)));
+  assert.deepEqual(context(reset).view.options.flowPositions.map(point=>point.recordId),['c','d']);
+  assert.equal(flowLayout(context(reset)).cycle.size,2);
+  assert.deepEqual(arrows(reset),arrows(doc));
 });

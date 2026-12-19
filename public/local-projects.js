@@ -8,6 +8,7 @@ import { collectSmartAutomationChanges, collectSmartAutomationDue, hasSmartAutom
 import { markSmartNotificationsRead, mergeNotices, SMART_NOTIFICATION_ID, smartNotificationInbox } from './core/smart-notification-inbox.js';
 import {isVisualAssetMime,projectMediaIds,projectMediaURLs,projectOwnedMediaId} from './core/embedded-media.js';
 import {boardAssetIds} from './core/visual-board.js';
+import {AI_RULES_FILE, aiRulesFileText} from './core/ai-rules.js';
 import {collectFolderImages, pendingFolderImages} from './local-project-images.js';
 import {createBoundedCache} from './core/bounded-cache.js';
 
@@ -755,6 +756,12 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
     const projectBlob = new Blob([JSON.stringify(compactProject(bundle.project)) + '\n'], { type: 'application/json' });
     const projectSha256 = (await digestBlob(projectBlob)).sha256;
     await writeVerified(projectDirectory, 'project.json', projectBlob, projectSha256);
+    // Like project.json, stage the readable copy in this immutable generation
+    // before publication. The project remains the only source of active rules.
+    if (bundle.project.aiRules) {
+      const file = new Blob([aiRulesFileText(bundle.project.aiRules)], {type:'application/json'});
+      await writeVerified(projectDirectory, AI_RULES_FILE, file, (await digestBlob(file)).sha256);
+    }
     for (const asset of bundle.assets) if (asset.blob) await storeFolderBlob(objects, asset);
     const manifest = { format: 'wenshu-local-folder', version: 2, projectId: id, name: bundle.project.name, generation,
       recordVersion: bundle.recordVersion, savedAt: new Date().toISOString(), projectSha256,
@@ -776,6 +783,7 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
     if (stillCurrent) {
       const retired = await manifests.getDirectoryHandle(old.previous.generation).catch(() => null);
       await retired?.removeEntry('project.json').catch(() => {});
+      await retired?.removeEntry(AI_RULES_FILE).catch(() => {});
       await retired?.removeEntry('generation.json').catch(() => {});
       await manifests.removeEntry(old.previous.generation).catch(() => {});
       const keep = new Set([...reusable, ...manifest.assets.map(asset => asset.sha256)]);

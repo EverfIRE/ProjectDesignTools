@@ -869,14 +869,15 @@
   border-radius: 7px; color: var(--sd-muted);
 }
 .sd-flow-controls [aria-pressed=true] { color: var(--sd-green); background: var(--sd-green-soft); }
+.sd-flow-controls [data-flow-arrange] { color: var(--sd-text); margin-right: 4px; }
 .sd-flow-controls [data-flow-motion] { margin-right: 5px; }
 .sd-flow-controls [data-scale="0"] { width: 52px; color: var(--sd-text); font-variant-numeric: tabular-nums; }
 .sd-flow-controls :is([data-scale="-1"], [data-scale="1"]) { font-size: 16px; }
 .sd-flow-controls [data-scale="fit"] { color: var(--sd-text); margin-left: 3px; }
-@container (max-width: 735px) {
+@container (max-width: 830px) {
   .sd-flow-tools > span { display: none; }
 }
-@container (max-width: 530px) {
+@container (max-width: 640px) {
   .sd-flow-tools { flex-wrap: wrap; justify-content: center; gap: 5px; padding: 5px 7px; }
   .sd-flow-tools .sd-flow-fields:has(select) { width: 100%; }
   .sd-flow-fields select { flex: 1; }
@@ -897,6 +898,7 @@
 .sd-flow-plane { position: relative; transform-origin: 0 0; }
 .sd-flow-plane > p { padding: 32px; color: var(--sd-muted); text-align: center; }
 .sd-flow-plane > svg {
+  overflow: visible;
   position: absolute; inset: 0; fill: none; stroke: var(--sd-muted);
   stroke: color-mix(in srgb, var(--sd-muted) 60%, var(--sd-line));
   stroke-width: 2; stroke-linejoin: round; stroke-linecap: round;
@@ -922,6 +924,14 @@
 .sd-flow-card:is(:hover, :focus-within, .is-source, .is-linked) {
   border-color: var(--sd-green); box-shadow: 0 0 0 3px var(--sd-green-soft);
 }
+.sd-flow-card:has([data-flow-move]) { cursor: grab; touch-action: none; }
+.sd-flow .sd-flow-card [data-flow-move] {
+  position: absolute; top: 6px; right: 5px; display: grid; place-items: center;
+  width: 22px; cursor: grab; color: var(--sd-muted);
+}
+.sd-flow-card:has([data-flow-move]) > [data-action] { margin-right: 10px; }
+.sd-flow .sd-flow-card.is-moving { z-index: 1; border-color: var(--sd-green); box-shadow: 0 8px 20px #14384524; }
+.sd-flow .sd-flow-card.is-moving, .sd-flow .sd-flow-card.is-moving button { cursor: grabbing; }
 .sd-flow-card.is-cycle { border-color: var(--sd-danger); }
 .sd-flow-card > div { display: flex; align-items: center; gap: 6px; }
 .sd-flow-card > div:empty { display: none; }
@@ -1036,12 +1046,16 @@
 }
 
 .sd-editor[data-smart-readonly] .sd-top-actions :is([data-action=undo],[data-action=redo],[data-action=save]){display:none}
+.sd-nav-table-label{display:contents}
 @media(max-width:600px){
   .sd-editor .sd-navigation{max-height:94px;align-items:center;padding-block:5px}
   .sd-navigation .sd-nav-items{gap:10px;align-items:flex-start}
+  .sd-navigation .sd-new-table{align-self:flex-start;white-space:nowrap;flex:none;height:25px;min-height:25px;padding-block:0!important}
+  .sd-navigation .sd-nav-table-label{position:sticky;left:0;display:flex;align-items:center;gap:2px}
+
   .sd-nav-items .sd-nav-table{display:flex;flex-wrap:wrap;min-width:max-content;gap:3px;overflow:visible;max-height:none}
   .sd-nav-items .sd-nav-table-heading{flex-basis:100%;height:25px}
-  .sd-nav-items .sd-nav-table-heading strong{flex:none;max-width:190px}
+  .sd-nav-items .sd-nav-table-heading strong{flex:none;max-width:min(190px, 40vw)}
   .sd-nav-items .sd-nav-view{height:34px;min-width:fit-content}
   .sd-nav-items .sd-nav-view>button:first-child{padding:3px 5px;min-height:31px;gap:4px;max-width:180px}
   .sd-nav-items .sd-nav-view:not(.is-active)>button:nth-child(2){display:none}

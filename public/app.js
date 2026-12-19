@@ -1,3 +1,4 @@
+import {checkBrowserAiWrite} from './project-ai-write.js';
 import {mountMemberAvatars} from './member-avatars.js';
 import { showWpsAccount } from './wps-login.js';
 import {mermaidTask} from './mermaid-theme.js';
@@ -1393,7 +1394,8 @@ function commitGraphAutomation(ops,context){
 async function applyAutomationHistory(direction){
  const item=(direction==='undo'?history:redo).at(-1);
  if(!item)return {status:'unchanged',revision:session.project.revision};
- return commitAutomation({session,ops:item[direction],commit:(_ops,context)=>direction==='undo'?undoAction(context):redoAction(context)});
+ await checkBrowserAiWrite(session,applyOperations(session.project,item[direction]),item[direction]);
+ return commitAutomation({session,ops:item[direction],enforceAiRules:true,commit:(_ops,context)=>direction==='undo'?undoAction(context):redoAction(context)});
 }
 
 async function applyAutomationSource({asNew=false}={}){
@@ -1412,7 +1414,8 @@ async function applyAutomationSource({asNew=false}={}){
  ];
  const submission=sourceSubmission(d.id,draft);
  try{
-  const outcome=await commitAutomation({session,ops,commit:(value,context)=>submitSource(value,{...context,...submission})});
+  await checkBrowserAiWrite(session,applyOperations(session.project,ops),ops);
+  const outcome=await commitAutomation({session,ops,enforceAiRules:true,commit:(value,context)=>submitSource(value,{...context,...submission})});
   if(outcome.status==='saved'&&asNew)switchDoc(parsed.id);
   renderCode();return {...outcome,documentId:asNew?parsed.id:d.id};
  }catch(error){renderCode();throw error;}

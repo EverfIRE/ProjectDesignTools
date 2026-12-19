@@ -1,3 +1,4 @@
+import {AI_RULES_FILE, aiRulesFileText} from './core/ai-rules.js';
 import {modelNoteMedia} from './core/model-notes.js';
 import {rewriteFolderImages} from './local-project-images.js';
 import { APP_VERSION } from './core/app-version.js';
@@ -8,7 +9,7 @@ import {bundledAssetPath} from './core/wiki-url.js';
 import {serializeMermaid} from './core/graph.js';
 import {pageToMarkdown} from './wiki-render.js';
 import {markdownDestinations,rewriteMarkdownDestinations} from './core/media-markdown.js';
-import {createPortableZip,openPortableZip} from './core/portable-archive.js';
+import {createPortableZip,openPortableZip,sha256Bytes} from './core/portable-archive.js';
 import {createProjectImportTransport} from './project-import.js';
 import {LARGE_TRANSFER_RESULT_MS} from './core/project-transfer-deadlines.js';
 import {smartTableMediaReferences, portableMediaReference, rewriteSmartTableMedia} from './core/smart-document-media.js';
@@ -20,7 +21,7 @@ import {PROJECT_ASSET_MIME_EXTENSIONS, PROJECT_MEDIA_BYTES, PROJECT_MEDIA_LIMIT_
 const TYPES=PROJECT_ASSET_MIME_EXTENSIONS;
 const ASSET=/^a_[a-f0-9]{32}$/;
 const bad=message=>{throw new Error(message);};
-const backupEntryLimit=path=>path.startsWith('media/')?projectAssetFileLimit(projectAssetMime(path)).bytes:undefined;
+const backupEntryLimit=path=>path===AI_RULES_FILE?32768:path.startsWith('media/')?projectAssetFileLimit(projectAssetMime(path)).bytes:undefined;
 const assetId=()=>{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return 'a_'+[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('');};
 export function* contentBlocks(project){for(const page of project.pages||[])yield* page.blocks||[];for(const module of project.home?.modules||[])if(module.block)yield module.block;}
 function collectProjectMedia(project) {
@@ -80,6 +81,7 @@ export async function prepareLocalBackup(bundle,{fetchImpl=fetch,onProgress=()=>
  // The Markdown mirror's structured source still uses the canonical addresses in project.json.
  for(const page of project.pages)portable.set('#/page/'+page.id,page.id+'.md');
  entries.unshift({path:'project.json',blob:new Blob([JSON.stringify(compactProject(project))+'\n'])},{path:'README.md',blob:new Blob([`# 络简工程备份\n\n${project.name}\n\n在络简的“导入工程 ZIP”中恢复。project.json 与 manifest.json 保留完整页面、图表、表格、公式及媒体；密码不在备份中。\n`])});
+ if(project.aiRules)entries.push({path:AI_RULES_FILE,blob:new Blob([aiRulesFileText(project.aiRules)],{type:'application/json'})});
  for(const page of project.pages)entries.push({path:`pages/${page.id}.md`,blob:new Blob([pageToMarkdown(page,project,
   {archive:true,rewriteLinks:body=>rewriteMarkdownDestinations(body,portable)})])});
  for(const doc of project.documents)entries.push({path:`diagrams/${doc.id}.mmd`,blob:new Blob([doc.mode==='text'?doc.source:serializeMermaid(doc.graph,{metadata:true})])});
@@ -95,6 +97,11 @@ export async function readProjectBackup(blob,{onProgress=()=>{},signal}={}){
  const files=new Map();for(const [path,item] of paths){signal?.throwIfAborted();onProgress('正在校验 '+path);files.set(path,await zip.read(path,item));}
  const project=validateProject(JSON.parse(await files.get('project.json').text()));if(project.id!==manifest.projectId||project.revision!==manifest.revision)bad('备份清单与工程版本不一致');
  const expected=new Set(['project.json','README.md',...project.pages.map(p=>`pages/${p.id}.md`),...project.documents.map(d=>`diagrams/${d.id}.mmd`)]),mapping=new Map(),ids=new Map(),assets=[],used=new Set(),localIds=new Set();let total=0;
+ if(project.aiRules){
+  expected.add(AI_RULES_FILE);
+  const digest=sha256Bytes(new TextEncoder().encode(aiRulesFileText(project.aiRules)));
+  if(paths.get(AI_RULES_FILE)?.sha256!==digest)bad('AI_RULES.json 与工程规则不一致');
+ }
  for(const item of manifest.assets){
   if(!item||!isProjectAssetMime(item.mime)||!['project','bundled'].includes(item.kind)||typeof item.id!=='string'||!(/^(a_|bundle_)[a-f0-9]{32}$/.test(item.id))||used.has(item.id)||item.path!==`media/${item.id}.${TYPES[item.mime]}`||paths.get(item.path)?.size!==item.size)bad('媒体清单无效');used.add(item.id);expected.add(item.path);
   if(item.kind==='project'&&item.sourceUrl!==`/api/projects/${project.id}/assets/${item.id}`||item.kind==='bundled'&&(!/^\/assets\/[\p{L}\p{N}_./-]+$/u.test(item.sourceUrl||'')||item.sourceUrl.split('/').some(p=>p==='.'||p==='..')))bad('媒体来源不属于该工程');
@@ -130,7 +137,7 @@ export async function fetchServerBackup(room,{fetchImpl=fetch,onProgress=()=>{}}
 export async function deleteServerProject(room,project,{fetchImpl=fetch,requestId,expectedAssetIds}={}){
  return jsonRequest(`/api/projects/${encodeURIComponent(room.projectId)}`,{method:'DELETE',token:room.token,fetchImpl,body:{expectedRevision:project.revision,confirmName:project.name,requestId:requestId||'delete_'+assetId().slice(2),...(expectedAssetIds?{expectedAssetIds}:{})}});
 }
-async function verifyLocal(repository,id,source){const saved=await repository.exportBundle(id);if(JSON.stringify(saved.project.pages)!==JSON.stringify(source.project.pages)||JSON.stringify(saved.project.documents)!==JSON.stringify(source.project.documents)||JSON.stringify(saved.project.home)!==JSON.stringify(source.project.home)||JSON.stringify(saved.project.resources||[])!==JSON.stringify(source.project.resources||[])||saved.assets.length!==source.assets.length)bad('目标本地工程校验失败，源工程仍保留');for(const asset of source.assets){const target=saved.assets.find(a=>a.id===asset.id);if(!target||target.size!==asset.size||target.sha256!==asset.sha256)bad('目标媒体校验失败，源工程仍保留');}return saved;}
+async function verifyLocal(repository,id,source){const saved=await repository.exportBundle(id);if(JSON.stringify(saved.project.aiRules)!==JSON.stringify(source.project.aiRules)||JSON.stringify(saved.project.pages)!==JSON.stringify(source.project.pages)||JSON.stringify(saved.project.documents)!==JSON.stringify(source.project.documents)||JSON.stringify(saved.project.home)!==JSON.stringify(source.project.home)||JSON.stringify(saved.project.resources||[])!==JSON.stringify(source.project.resources||[])||saved.assets.length!==source.assets.length)bad('目标本地工程校验失败，源工程仍保留');for(const asset of source.assets){const target=saved.assets.find(a=>a.id===asset.id);if(!target||target.size!==asset.size||target.sha256!==asset.sha256)bad('目标媒体校验失败，源工程仍保留');}return saved;}
 async function bundleContent(bundle){
  const mapping=new Map(),ids=new Map(),assets=[];
  for(const asset of bundle.assets){const hash=asset.sha256,key='sha256:'+hash;mapping.set('local-asset:'+asset.id,key);ids.set(asset.id,key);assets.push([hash,asset.mime,asset.size,asset.name]);}
@@ -139,7 +146,7 @@ async function bundleContent(bundle){
  // The server importer fills this redundant cache from the media URL. Compare
  // the referenced bytes, including for bundled demo media that had no assetId.
  for(const block of contentBlocks(project))if(['image','video','pdf','model'].includes(block.type)&&block.url.startsWith('sha256:'))block.assetId=block.url.split(/[?#]/,1)[0];
- return JSON.stringify({pages:project.pages,documents:project.documents,home:project.home,resources:project.resources||[],assets});
+ return JSON.stringify({pages:project.pages,documents:project.documents,home:project.home,aiRules:project.aiRules,resources:project.resources||[],assets});
 }
 
 export async function migrateServerToLocal({session,name,folderHandle,onProgress=()=>{},fetchImpl=fetch}){
