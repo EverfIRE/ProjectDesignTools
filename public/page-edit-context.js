@@ -12,7 +12,7 @@ function routeFor(hash){
  if(hash.startsWith('#/page/')){try{id=decodeURIComponent(hash.slice(7));}catch{return null;}return id?{route:'page',pageId:id,resourceId:''}:null;}
  if(hash.startsWith('#/resource/')){try{id=decodeURIComponent(hash.slice(11));}catch{return null;}return id?{route:'resource',pageId:'',resourceId:id}:null;}
  const route=hash.replace(/^#\//,'');
- return ['home','search','bookmarks','recent','trash','plots','webgl'].includes(route)?{route,pageId:'',resourceId:''}:null;
+ return ['home','search','bookmarks','recent','archives','trash','plots','webgl'].includes(route)?{route,pageId:'',resourceId:''}:null;
 }
 
 /** Only view state is copied. The existing draft stores remain authoritative,

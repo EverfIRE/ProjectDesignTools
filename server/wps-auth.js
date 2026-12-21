@@ -1,6 +1,6 @@
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {createWpsOAuthClient} from './wps-oauth-client.js';
-import {normalizeWpsAvatarUrl} from '../public/core/wps-identity.js';
+import {createWpsAvatarStore} from './wps-avatar.js';
 import {isWorkspaceDomain,wpsOriginMismatch} from '../public/core/workspace-origin.js';
 
 const DAY=86400000,STATE_TTL=600000,COMPLETE='/wps-auth-complete.html';
@@ -25,6 +25,7 @@ function browserOrigin(request){
 /** Opaque browser login sessions. Provider codes/tokens are never persisted or returned. */
 export function createWpsAuthentication({client,env=process.env,workspaceOrigin=()=>'',isReservedDomain,onAuthResult,onLogout=async()=>{},onCloudRelationsAuthorized,now=Date.now,maxIdentities=10000,cloudFilesEnabled=false,cloudRelationsEnabled=false,wikiEnabled=false}={}){
  if(typeof now!=='function'||!Number.isSafeInteger(maxIdentities)||maxIdentities<1||maxIdentities>10000)throw new Error('WPS 身份会话配置无效');
+ const avatars=createWpsAvatarStore();
  let configured=client,callback,domainClient,createClient,message='WPS 登录未配置。';
  if(client===undefined){
   const appId=env.WENSHU_WPS_APP_ID,appSecret=env.WENSHU_WPS_APP_SECRET,redirectUri=env.WENSHU_WPS_REDIRECT_URI;
@@ -116,6 +117,7 @@ export function createWpsAuthentication({client,env=process.env,workspaceOrigin=
   return value;
  }
  function removeIdentity(id){
+  avatars.remove(identities.get(id)?.identity.avatarUrl);
   identities.delete(id);
   for(const flow of cloudFlows){
    flow.grants.delete(id);
@@ -233,8 +235,7 @@ export function createWpsAuthentication({client,env=process.env,workspaceOrigin=
    if(!validString(credential.accessToken,16384)||!/^[\x21-\x7e]+$/u.test(credential.accessToken))fail(502,'WPS_RESPONSE_INVALID','WPS 授权凭证无效。');
    const user=await provider.fetchUser(credential.accessToken);
    if(!flow)checkLogin();
-   const avatarUrl=normalizeWpsAvatarUrl(user?.avatar);
-   const identity={appId,companyId:user?.companyId,userId:user?.id,name:user?.name,...(avatarUrl?{avatarUrl}:{})};
+   const identity={appId,companyId:user?.companyId,userId:user?.id,name:user?.name};
    if(!validString(identity.companyId)||!validString(identity.userId)||typeof identity.name!=='string'
       ||identity.name.length>256||/[\u0000-\u001f\u007f]/.test(identity.name)){
     fail(502,'WPS_IDENTITY_INVALID','WPS 返回的账号信息不完整。');
@@ -257,6 +258,8 @@ export function createWpsAuthentication({client,env=process.env,workspaceOrigin=
     if(identities.size>=maxIdentities)fail(503,'SERVER_BUSY','WPS 身份会话已满，请稍后重试。');
     finishLogin();
     const id=token();
+    const avatarUrl=avatars.register(user.avatar,id);
+    if(avatarUrl)identity.avatarUrl=avatarUrl;
     identities.set(id,{id,identity,expiresAt,since:now()});
     setCookie(request,response,'lw_wps_identity',id,Math.max(1,Math.floor((expiresAt-now())/1000)));
    }
@@ -280,6 +283,17 @@ export function createWpsAuthentication({client,env=process.env,workspaceOrigin=
    await prune();
    const endpoint=url.pathname.slice('/api/auth/wps/'.length);
    const entry=loginEntry(request),{problem,secureOrigin}=entry;
+   if(endpoint.startsWith('avatar/')&&request.method==='GET'){
+    const viewer=!problem&&current(request,false);
+    const image=viewer&&!url.search&&await avatars.read(url.pathname,get);
+    response.setHeader('Cache-Control','private, no-store');
+    response.setHeader('Cross-Origin-Resource-Policy','same-origin');
+    response.setHeader('X-Content-Type-Options','nosniff');
+    if(!image||!get(viewer.id)){response.writeHead(404);response.end();return true;}
+    response.writeHead(200,{'Content-Type':image.mime,'Content-Length':image.bytes.length});
+    response.end(image.bytes);
+    return true;
+   }
    if(endpoint==='status'&&request.method==='GET'){
     const value=problem?null:current(request,false);
     json(response,200,{available:!problem,authenticated:!!value,...(value?{identity:{...value.identity}}:{}),...(problem?{message:problem}:{}),...(secureOrigin&&{secureLogin:true,secureOrigin})});

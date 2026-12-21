@@ -13,12 +13,12 @@ const adminPattern = /^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/ai-deleg
 const assetPattern = /^\/api\/ai\/v1\/assets\/(a_[a-f0-9]{32})$/;
 const object = value => !!value && typeof value === 'object' && !Array.isArray(value);
 
-export function createAiAPI({ activity, clients, origin, nativeTls, trustedProxy, version, bodyJSON, json, mutate, prepareAction, getRoom, saveState, verifyConsent, verifyWpsGrant,
+export function createAiAPI({ releaseStatus,activity, clients, origin, nativeTls, trustedProxy, version, bodyJSON, json, mutate, prepareAction, getRoom, saveState, verifyConsent, verifyWpsGrant,
   bearerSession, requirePolicyManager, requireCurrentSession, replaceAsset, serveAsset, rate, RequestError, pluginCatalog }) {
   const enabled = !!(clients.size && origin);
   const host = enabled && new URL(origin).host;
   const oauth = enabled && createAiOauth({ clients, origin, getRoom, saveState, verifyConsent, verifyWpsGrant, bodyJSON, json, rate, RequestError });
-  const tools = enabled && createAiTools({ origin, mutate, prepareAction, RequestError, pluginCatalog });
+  const tools = enabled && createAiTools({ releaseStatus,origin, mutate, prepareAction, RequestError, pluginCatalog });
   const fail = (status, code, message) => { throw new RequestError(status, code, message); };
 
   function method(request, response, expected) {
@@ -102,10 +102,14 @@ export function createAiAPI({ activity, clients, origin, nativeTls, trustedProxy
       fail(403, 'AI_PROJECT_FORBIDDEN', '此授权仅可访问当前项目的附件');
     }
     if (request.method === 'GET' || request.method === 'HEAD') {
-      auth.assertDownload();
-      await serveAsset(projectId, assetId, request, response, auth.assertDownload);
+      const verify = () => auth.assertDownload(assetId);
+      verify();
+      await serveAsset(projectId, assetId, request, response, verify);
     } else if (request.method === 'PUT') {
       if (!auth.grant.scope.includes(AI_EDIT)) fail(403, 'AI_SCOPE_REQUIRED', '替换附件需要项目内容编辑授权');
+      const scope = auth.session.wpsScope;
+      if (scope && (scope.base !== 'manager' || Object.values(scope.pages).some(level => level !== 'manager')))
+        fail(403,'MANAGER_REQUIRED','替换项目原件需要管理权限。');
       const {id,actor:nickname,clientId,subjectId} = auth.grant;
       const value = await replaceAsset(projectId,assetId,request,allowLargeBody,
         {id,nickname,audit:{kind:'ai',clientId,name:nickname,...(subjectId && {subjectId})}},auth.assert);

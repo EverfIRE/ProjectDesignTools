@@ -308,6 +308,7 @@ function portableMarkdown(project, mode, title, pages, resources, documents, hom
 export const MARKDOWN_MEDIA_WARNING='> Markdown 仅保留媒体和附件引用，不包含原件或导入工作簿的原文件。完整迁移请使用工程 ZIP。';
 
 export function pageToMarkdown(page,project={},options={}){
+  if(page.vault)return '文档已归档，请在原工程中取消归档后阅读。\n';
   return portableMarkdown(project,'page',page.title||'未命名页面',[{...page,blocks:page.blocks||[]}],[],[],null,options);
 }
 export function resourceToMarkdown(item,project={}){
@@ -315,5 +316,5 @@ export function resourceToMarkdown(item,project={}){
   return portableMarkdown(graph?{...project,documents:[item]}:project,'resource',item.name,[],graph?[]:[item],graph?[item]:[]);
 }
 export function projectToMarkdown(project,{pages=project.pages,resources=project.resources||[],documents=project.documents,home=pages===project.pages && (!project.resources || resources===project.resources) && documents===project.documents ? project.home : undefined}={}){
-  return portableMarkdown(project,'project',project.name,pages,resources,documents,home);
+  return portableMarkdown(project,'project',project.name,pages.filter(page=>!page.vault),resources,documents,home);
 }

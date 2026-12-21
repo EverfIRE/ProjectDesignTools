@@ -1,4 +1,6 @@
 import https from 'node:https';
+import {APP_VERSION} from '../public/core/app-version.js';
+import {runController} from './controller-host.mjs';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
@@ -161,7 +163,7 @@ export async function openRemoteAdmin({tls,domain,store,updater,status,control,b
   return {server,bootstrap};
 }
 
-async function main(){
+async function main({restart,reloaded}){
   if(process.platform!=='win32')throw Error('请在安装工作空间服务的 Windows 服务器上运行');
   const root=fileURLToPath(new URL('../',import.meta.url));
   const store=join(process.env.ProgramFiles,'LuojianWorkspaceService','maintenance');
@@ -183,12 +185,15 @@ async function main(){
       ['-NoProfile','-NonInteractive','-Command',script],{timeout:130000,windowsHide:true});
   }
   const updater=installedUpdates(readStatus,control);
-  const {bootstrap}=await openRemoteAdmin({tls:options,domain:maintenanceDomain(settings.dataDir),store,status:readStatus,control:applySettings,updater});
+  const {bootstrap,server}=await openRemoteAdmin({tls:options,restart,domain:maintenanceDomain(settings.dataDir),store,status:readStatus,control:applySettings,updater});
+  void readStatus({version:APP_VERSION,kind:'remote'}).catch(()=>{});
   const address='https://127.0.0.1:3213/#'+bootstrap;
   console.log('局域网维护已开启。关闭此窗口会结束远程管理，请勿在升级中途关闭。');
+  if(reloaded)console.log('远程管理已切换版本，请重新登录管理页。');
   execFile(join(system,'rundll32.exe'),['url.dll,FileProtocolHandler',address],error=>{
     if(error)console.error('无法打开默认浏览器，请设置后重新启动。');
   });
+  return server;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))
-  main().catch(error=>{console.error(error.message);process.exitCode=1;});
+  runController(import.meta.url,main).catch(error=>{console.error(error.message);process.exitCode=1;});

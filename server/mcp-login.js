@@ -32,6 +32,10 @@ export function normalizeMcpGrants(value,mode,appId){
     if(identity){
       if(identity.appId!==appId||!clean(identity.companyId,256)||!clean(identity.userId,256)||!clean(identity.name,256))invalid();
       grant.identity={appId,companyId:identity.companyId,userId:identity.userId,name:identity.name};
+      if(item.pageScope!==undefined){
+        if(!opaque(item.pageScope))invalid();
+        grant.pageScope=item.pageScope;
+      }
     }
     return grant;
   });
@@ -49,7 +53,10 @@ export function retainMcpGrants(previous,next){
   const before=previous.wpsAccess,after=next.wpsAccess;
   const retainedGroups=(before.groups??[]).every(group=>after.groups?.some(nextGroup=>
     nextGroup.groupId===group.groupId&&nextGroup.companyId===group.companyId&&nextGroup.kind===group.kind&&fits(contentRole(nextGroup.role),contentRole(group.role))));
-  const grants=previous.mcpGrants.filter(({role,identity})=>{
+  const grants=previous.mcpGrants.filter(({role,identity,pageScope})=>{
+    // A page-only consent is bound to the approved policy. Changing that
+    // policy requires fresh consent, without revoking other project grants.
+    if(pageScope)return false;
     const personal=wpsPersonalRole(after,identity);
     if(personal!==undefined)return fits(personal,role);
     return wpsPersonalRole(before,identity)===undefined&&retainedGroups;
@@ -112,12 +119,15 @@ export function createMcpLogin({rooms,getRoom,mcpScope,wps,accessDirectory,bodyJ
       const user=wps.current(request,false);
       if(!user)return;
       await accessDirectory.prepare(record.wpsAccess,user.identity);
-      const actual=accessDirectory.role(record.wpsAccess,user.identity);
+      const scope=accessDirectory.scope(record.wpsAccess,user.identity),actual=scope.role;
       if(!actual)fail(403,'WPS_NOT_MEMBER','此账号无权访问该工程，请联系服务器管理员。');
       if(tx.role==='editor'&&actual!=='editor')fail(403,'READ_ONLY','当前账号只有阅读权限，请以阅读身份发起授权。');
       const {appId,companyId,userId}=user.identity;
       const name=user.identity.name||'WPS 用户';
-      return {binding:user.id,role:tx.role??actual,nickname:nickname(name),identity:{appId,companyId,userId,name}};
+      const role=tx.role??actual;
+      const pageScope=fits(contentRole(scope.base),role)?undefined:digest(JSON.stringify(scope));
+      return {binding:user.id,role,pageScope,avatarUrl:user.identity.avatarUrl,
+        nickname:nickname(name),identity:{appId,companyId,userId,name}};
     }
     // The existing httpOnly media cookie is scoped to this project's assets.
     // The consent page never has to read a bearer or scan another browser tab.
@@ -145,7 +155,8 @@ export function createMcpLogin({rooms,getRoom,mcpScope,wps,accessDirectory,bodyJ
         const candidate=await browserIdentity(tx,request);
         transaction(requestId);
         tx.candidate=candidate&&{...candidate,key:secret()};
-        return candidate?{signedIn:true,nickname:candidate.nickname,role:candidate.role,identityKey:tx.candidate.key}:{signedIn:false};
+        return candidate?{signedIn:true,nickname:candidate.nickname,role:candidate.role,identityKey:tx.candidate.key,
+          ...(candidate.pageScope&&{pageScoped:true}),...(candidate.avatarUrl&&{avatarUrl:candidate.avatarUrl})}:{signedIn:false};
       }
       rate('auth:'+ip,30);
       let approved;
@@ -153,7 +164,7 @@ export function createMcpLogin({rooms,getRoom,mcpScope,wps,accessDirectory,bodyJ
         exact(input,['requestId','decision','identityKey']);
         const current=await browserIdentity(tx,request);
         if(!current||!tx.candidate||tx.candidate.key!==input.identityKey||
-           current.binding!==tx.candidate.binding||current.nickname!==tx.candidate.nickname||current.role!==tx.candidate.role)
+           current.binding!==tx.candidate.binding||current.nickname!==tx.candidate.nickname||current.role!==tx.candidate.role||current.pageScope!==tx.candidate.pageScope)
           fail(409,'MCP_IDENTITY_CHANGED','登录身份或权限已变化，请刷新授权页面。');
         approved=current;
       }else{
@@ -173,7 +184,9 @@ export function createMcpLogin({rooms,getRoom,mcpScope,wps,accessDirectory,bodyJ
     if(!grant||grant.mode!==accessMode(record))expired();
     if(grant.identity){
       wps.assertPolicy(record.wpsAccess);
-      if(!fits(accessDirectory.role(record.wpsAccess,grant.identity),grant.role))expired();
+      const scope=accessDirectory.scope(record.wpsAccess,grant.identity);
+      if(!fits(scope.role,grant.role))expired();
+      if(grant.pageScope&&grant.pageScope!==digest(JSON.stringify(scope)))expired();
     }
   }
   async function exchange(tx,requestId,request){
@@ -187,6 +200,7 @@ export function createMcpLogin({rooms,getRoom,mcpScope,wps,accessDirectory,bodyJ
     const record=tx.room.record;
     const grant={id:'mg_'+randomBytes(16).toString('hex'),hash:hash(record,credential),role,nickname,
       issuedAt:Date.now(),mode:accessMode(record),...(identity&&{identity})};
+    if(tx.approved.pageScope)grant.pageScope=tx.approved.pageScope;
     function guard(current){
       transaction(requestId);
       if(identity&&!wps.get(binding))expired();

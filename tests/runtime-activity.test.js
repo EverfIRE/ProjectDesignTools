@@ -206,3 +206,22 @@ test('restart restores only the latest 100 timestamped MCP writes across project
   assert.equal(result.userCount,0);
   assert.doesNotMatch(JSON.stringify(result),/private-|wps:[a-f0-9]{64}/);
 });
+
+test('the monitor groups WPS devices per project without merging namesakes or changing socket counts',()=>{
+ const id='sample',room={clients:new Map(),record:{project:{id,name:'样例'}}},sessions=new Map();
+ const activity=createRuntimeActivity(new Map([[id,room]]),sessions);
+ const wps={forEachLogin(){},get(){return true;}};
+ for(const [index,userId] of ['first','first','second'].entries()){
+  const session={token:'t'+index,clientId:'c'+index,projectId:id,role:'editor',accessRevision:0,expiresAt:Date.now()+30000,
+    wpsSessionId:'w'+index,authProvider:'wps',wpsIdentity:{appId:'test',companyId:'tenant',userId,name:'同名'}};
+  sessions.set(session.token,session);
+  room.clients.set(session.clientId,{session,activity:activity.visit(session,null,'web'),readyState:1});
+ }
+ const summary=activity.snapshot(wps);
+ assert.equal(summary.userCount,2);
+ assert.equal(summary.users.length,2);
+ assert.ok(summary.users.every(row=>row.connected));
+ assert.equal(room.clients.size,3);
+ room.clients.delete('c0');
+ assert.equal(activity.snapshot(wps).userCount,2);
+});

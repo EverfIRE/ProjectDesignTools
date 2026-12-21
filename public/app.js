@@ -105,7 +105,9 @@ const sourceDrafts=editorDraftStore(session,'source');
 const projectManager=createProjectManager({session,onExportMarkdown:()=>exportFile('project-md'),onImportMarkdown:()=>{closeModal();$('#import-file').click();},show:openModal,close:closeModal,getDialog:()=>$('#modal'),toast,
  canRefresh:()=>!canvas.gesture&&!canvas.editing&&!Object.keys(codeDrafts).length&&!isHomeDraftGraph(activeDocId)&&
   !document.activeElement?.matches('input,textarea,select,[contenteditable="true"]'),
- beforeSwitch:async({localRecovery=false}={})=>{finishTitle(true);canvas.finishEditing(true);if(currentProjectId)persistDrafts();if(!localRecovery)await session.flushLocalWrites?.();if(session.pending.length||session.inflight)throw new Error('请等待工程同步完成');if(Object.keys(codeDrafts).length)throw new Error('请先应用或导出尚未应用的源码草稿');},
+ beforeSwitch:async({localRecovery=false,refresh=false}={})=>{
+  if(refresh&&(canvas.gesture||isHomeDraftGraph(activeDocId)))throw new Error('请先完成画布操作或保存首页草稿。');
+  finishTitle(true);canvas.finishEditing(true);if(currentProjectId)persistDrafts();if(!localRecovery)await session.flushLocalWrites?.();if(session.pending.length||session.inflight)throw new Error('请等待工程同步完成');if(Object.keys(codeDrafts).length)throw new Error('请先应用或导出尚未应用的源码草稿');},
  getRecovery:()=>({sourceDrafts:codeDrafts}),
  onOpen:()=>{projectManager.syncURL();renderProject(session.project);},onEmpty:()=>{location.href='/#/home';}
 });
@@ -1299,7 +1301,7 @@ document.addEventListener('click',event=>{
   if(action==='workspace')return projectManager.list();
   if(action==='new-graph')return actions['new-doc']?.(item);
   if(action==='import-project')return leaveGraph({},{import:'zip'});
-  if(['home','search-page','search','bookmarks','recent','trash','plots','webgl'].includes(action))return leaveGraph({route:action==='search-page'?'search':action});
+  if(['home','search-page','search','bookmarks','recent','archives','trash','plots','webgl'].includes(action))return leaveGraph({route:action==='search-page'?'search':action});
   if(action==='profile'&&session.isShared&&session.room.authProvider==='wps')return showWpsAccount(session,openModal,projectManager,(id,role)=>projectManager.join(id,{role}));
   if(action==='profile')return editNickname(session,openModal,closeModal,renderNavigationFooter);
   if(['new-page','new-spreadsheet-page','new-smart-table-page','new-board-page','new-smartTable','new-plot','new-webgl','import'].includes(action))return leaveGraph({},{action});
@@ -1361,7 +1363,7 @@ resourceAccess=mountResourceAccess({session,
  },
  onError:error=>toast(error.message,'error'),
 });
-contextMenus=mountContextMenu({root:document,allowGraphCanvas:true,resolveContext:resolveGraphContextMenu,onError:error=>toast(error.message,'error')});
+contextMenus=mountContextMenu({root:document,refreshPage:projectManager.refreshPage,allowGraphCanvas:true,resolveContext:resolveGraphContextMenu,onError:error=>toast(error.message,'error')});
 mountPageTreeDrag({
  sidebar:$('#workspace-sidebar'),getProject:()=>session.project,canEdit:()=>session.writable,
  onMove:op=>{

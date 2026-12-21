@@ -7,7 +7,7 @@ import {randomBytes} from 'node:crypto';
 import {createApp} from '../../server/app.js';
 
 /** Local OAuth authority for application tests; no WPS account or network used. */
-export async function hostWpsApplication({configured=true,wpsDepartmentDirectory,wpsEnterpriseContacts=false,wpsPartnerContacts=false,wpsCloudFiles,wpsCloudDbsheet,wpsCloudRelationFiles,wpsCloudWiki=false,wpsMessageProvider,wpsMessageGroups,wpsCardCallback,automationNow,automationTickMs,profileAvatars={}}={}){
+export async function hostWpsApplication({configured=true,wpsDepartmentDirectory,wpsEnterpriseContacts=false,wpsPartnerContacts=false,wpsCloudFiles,wpsCloudDbsheet,wpsCloudRelationFiles,wpsCloudWiki=false,wpsMessageProvider,wpsMessageGroups,wpsCardCallback,automationNow,automationTickMs,profileAvatars={},profileNames={}}={}){
  const dataDir=await mkdtemp(path.join(tmpdir(),'wenshu-wps-browser-'));
  let actor='owner',application;const codes=new Map(),tokens=new Map();
  const authority=http.createServer((request,response)=>{
@@ -24,7 +24,7 @@ export async function hostWpsApplication({configured=true,wpsDepartmentDirectory
  });
  await new Promise(resolve=>authority.listen(0,'127.0.0.1',resolve));
  const authorityUrl=`http://127.0.0.1:${authority.address().port}`;
- const client={appId:'browser_fixture_app',redirectUri:'http://127.0.0.1/api/auth/wps/callback',authorizationUrl(state){return `${authorityUrl}/authorize?state=${state}`;},async exchangeCode(code){const id=codes.get(code);if(!id)throw Error('invalid test authorization');codes.delete(code);const token=randomBytes(24).toString('hex');tokens.set(token,id);return {accessToken:token,expiresIn:3600,tokenType:'bearer'};},async fetchUser(token){const id=tokens.get(token);if(!id)throw Error('invalid test token');tokens.delete(token);return {id,companyId:'company',name:`WPS测试${id}`,...(profileAvatars[id]?{avatar:profileAvatars[id]}:{})};}};
+ const client={appId:'browser_fixture_app',redirectUri:'http://127.0.0.1/api/auth/wps/callback',authorizationUrl(state){return `${authorityUrl}/authorize?state=${state}`;},async exchangeCode(code){const id=codes.get(code);if(!id)throw Error('invalid test authorization');codes.delete(code);const token=randomBytes(24).toString('hex');tokens.set(token,id);return {accessToken:token,expiresIn:3600,tokenType:'bearer'};},async fetchUser(token){const id=tokens.get(token);if(!id)throw Error('invalid test token');tokens.delete(token);return {id,companyId:'company',name:profileNames[id]||`WPS测试${id}`,...(profileAvatars[id]?{avatar:profileAvatars[id]}:{})};}};
  if(wpsCloudFiles)client.cloudFilesAuthorizationUrl=state=>`${authorityUrl}/authorize?state=${state}&flow=cloud-files`;
  if(wpsCloudDbsheet)client.cloudRelationsAuthorizationUrl=state=>`${authorityUrl}/authorize?state=${state}&flow=cloud-relations`;
  if(wpsCloudWiki)client.cloudWikiAuthorizationUrl=state=>`${authorityUrl}/authorize?state=${state}&flow=cloud-wiki`;

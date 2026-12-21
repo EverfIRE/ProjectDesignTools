@@ -17,7 +17,9 @@ import {WpsAdminError,validateWpsSettings,validateDirectoryCheck,readWpsSettings
 
 import {APP_VERSION} from '../public/core/app-version.js';
 import {readAdminAsset} from './admin-assets.mjs';
-import {createUpdater,maxUpload} from './app-update.mjs';
+import {createUpdater,maxUpload,verifyControllerRelease} from './app-update.mjs';
+import {runController} from './controller-host.mjs';
+import {installedVersion} from '../server/release-status.js';
 
 const run=promisify(execFile);
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -52,13 +54,15 @@ async function logTail(){
 }
 const projectRoute=/^\/wps-projects(?:\/[A-Za-z_][A-Za-z0-9_-]{0,63}(\/directory\?[a-zA-Z0-9_=&-]{1,256})?)?$/;
 const noMonitor='无法读取本机管理信息。请用启动服务的 Windows 账号打开管理页，升级后先停止再启动服务。';
-async function localService(settings,route,{diagnostic=false,body}={}) {
+async function localService(settings,route,{diagnostic=false,body,controller}={}) {
   const monitoring=route==='/api/local-runtime';
   const ca=await readFile(path.join(settings.DataDir,'.tls','local-ca.crt'));
   const secret=diagnostic?'':(await readFile(path.join(serviceDir,'monitor.key'),'utf8').catch(()=>'')).trim();
   const headers={'X-Luojian-Local-Monitor':'1'};
   if(/^[a-f0-9]{64}$/.test(secret))headers['X-Luojian-Monitor-Key']=secret;
   else if(!monitoring)throw new WpsAdminError(noMonitor);
+  if(monitoring&&controller&&headers['X-Luojian-Monitor-Key'])
+    headers['X-Luojian-Controller']=JSON.stringify(controller);
   if(body)headers['Content-Type']='application/json';
   return new Promise((resolve,reject)=>{
     const method=!body?'GET':['/api/local-admin/duckdns','/api/local-admin/server-projects/delete','/api/local-admin/recycle/restore','/api/local-admin/mcp-grants/revoke','/api/local-admin/wps/check-directory'].includes(route)?'POST':'PUT';
@@ -113,19 +117,23 @@ async function serviceState(){
   return ({1:'stopped',2:'starting',3:'stopping',4:'running'})[state]||'unknown';
 }
 
-export function readStatus(){return serviceStatus(serviceDir,false);}
+export function readStatus(controller){return serviceStatus(serviceDir,false,controller);}
 
 // A portable diagnostic can inspect the installed instance. The management
 // API still insists on its own installation directory before allowing control.
 export function readDiagnosticStatus(directory=serviceDir){return serviceStatus(directory,true);}
 
-async function serviceStatus(directory,diagnostic){
+async function serviceStatus(directory,diagnostic,controller){
   const service=await readOptional(path.join(directory,'service.json'));
   if(!service) return {state:'missing',logs:[],runtime:null};
   const current=parse(service);
   if(!diagnostic && path.resolve(current.Root).toLowerCase()!==path.resolve(root).toLowerCase()) throw Error('服务使用另一个程序目录，请从安装目录打开管理页面。');
   const lan=await readOptional(path.join(current.Root,'lan.config.json')),name=lan?parse(lan):{};
-  const [runtime,state,logs,addresses]=await Promise.all([localService(current,'/api/local-runtime',{diagnostic}).catch(()=>null),serviceState().catch(()=>'unknown'),diagnostic?[]:logTail(),serviceAdapters()]);
+  if(controller){
+    const info=await updateInfo({dataDir:current.DataDir}).catch(()=>null);
+    controller={...controller,interrupted:info?.interrupted,previous:info?.previous};
+  }
+  const [runtime,state,logs,addresses]=await Promise.all([localService(current,'/api/local-runtime',{diagnostic,controller}).catch(()=>null),serviceState().catch(()=>'unknown'),diagnostic?[]:logTail(),serviceAdapters()]);
   const settings={dataDir:current.DataDir,host:current.Host,port:current.Port,maxClients:current.MaxClients,projectClients:current.ProjectClients,
     domain:name.domain||DEFAULT_LAN_DOMAIN,enabled:!!(current.Lan||(lan&&name.enabled!==false)),standardPorts:name.standardPorts!==false,httpAddress:name.httpAddress||'',
     serviceHash:digest(service),lanHash:lan?digest(lan):''};
@@ -183,6 +191,11 @@ export async function serveConsoleAsset(req,res){
   return true;
 }
 
+async function updateInfo(settings){
+  if(!settings||!await readOptional(path.join(root,'UPDATE_PUBLIC_KEY')))return {unavailable:'请先安装带更新公钥的完整运行包。'};
+  return createUpdater({root,dataDir:settings.dataDir}).info();
+}
+
 // Resolve the current data directory on every operation, including after a migration.
 export function installedUpdates(status,serviceControl){
   async function updater(){
@@ -191,10 +204,7 @@ export function installedUpdates(status,serviceControl){
     return createUpdater({root,dataDir:settings.dataDir,status,control:serviceControl});
   }
   return {
-    async info(current){
-      if(!current.settings||!await readOptional(path.join(root,'UPDATE_PUBLIC_KEY')))return {unavailable:'请先安装带更新公钥的完整运行包。'};
-      return createUpdater({root,dataDir:current.settings.dataDir,status,control:serviceControl}).info();
-    },
+    info:current=>updateInfo(current.settings),
     async install(bytes,options){return (await updater()).install(bytes,options);},
     async rollback(){return (await updater()).rollback();},
   };
@@ -242,7 +252,8 @@ export function createManagementHttpsCheck({verify=verifyListener,now=Date.now}=
 // It never accepts a path to forward, an arbitrary command, or a client-supplied monitor key.
 export function createConsoleApi({status=readStatus,apply=control,diagnose=diagnoseLan,createKit=deploymentKit,checkManagementHttps=createManagementHttpsCheck(),
     readWps=readWpsSettings,saveWps=saveWpsSettings,checkDirectory=diagnoseDirectory,projects=projectAccess,
-    lock={busy:false},updater=installedUpdates(status,apply)}={}){
+    lock={busy:false},updater=installedUpdates(status,apply),restart,installed=installedVersion,
+    verifyController=verifyControllerRelease}={}){
   const adminEvents=[];
   function record(action,status,projectId,code){
     const level=status>=500?'error':status>=400||code==='WPS_DIRECTORY_CHECK_FAILED'?'warn':'info';
@@ -250,14 +261,19 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
       ...(typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,63}$/.test(code)?{code}:{})});
     if(adminEvents.length>48)adminEvents.pop();
   }
+  let operationInProgress=null;
+  const inspect=remote=>status===readStatus
+    ?readStatus({version:APP_VERSION,kind:remote?'remote':'local',operation:operationInProgress})
+    :status();
   async function snapshot(extra,managementPort,completed=false){
-    const current=await status();
-    const [maintenance,managementHttps]=await Promise.all([
+    const current=await inspect(!!extra);
+    const [maintenance,managementHttps,installedTag]=await Promise.all([
       updater.info(current).catch(()=>({unavailable:'无法读取更新记录，请检查服务器安装目录与权限。'})),
-      checkManagementHttps(current,managementPort)
+      checkManagementHttps(current,managementPort),installed()
     ]);
     return {...current,managementHttps,logs:current.logs?.map(redactLog),adminEvents,busy:completed?false:lock.busy,
-      maintenance:{...maintenance,forceUpdate:true,controllerVersion:APP_VERSION,duckdns:true,domainDiagnostics:true},...extra?.(current,maintenance,managementHttps)};
+      maintenance:{...maintenance,forceUpdate:true,controllerVersion:APP_VERSION,installedVersion:installedTag,
+        controllerReload:!!restart&&!maintenance.unavailable,duckdns:true,domainDiagnostics:true},...extra?.(current,maintenance,managementHttps)};
   }
   return async function handle(req,res,{origin,port,extra,valid=()=>true,audit=async()=>{},remote=false}){
     let operation,projectId;
@@ -279,8 +295,8 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
         return json(res,200,await projects(req.url));
       }
       const writeProject=scope&&!scope[1]&&req.url!=='/wps-projects';
-      const upload=req.url==='/update',rollback=req.url==='/rollback';
-      if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!['/duckdns','/control','/lan-kit','/domain-diagnostics','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
+      const upload=req.url==='/update',rollback=req.url==='/rollback',reload=req.url==='/controller/reload';
+      if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!reload&&!['/duckdns','/control','/lan-kit','/domain-diagnostics','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
       if(req.headers.origin!==origin||req.headers['content-type']!==(upload?'application/octet-stream':'application/json'))return json(res,403,{error:'请求来源不匹配。'});
       if(lock.busy)return json(res,409,{error:'已有服务操作正在进行。'});
       const mode=req.headers['x-luojian-update-mode'];
@@ -305,8 +321,36 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
         await audit(label,'begin');
         if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
         res.once('finish',()=>{audit(label,res.statusCode<400?'ok':'failed').catch(()=>{});});
-        if(upload||rollback){
-          const result=upload?await updater.install(data,{force}):await updater.rollback();
+        if(upload||rollback||reload){
+          operationInProgress=reload?'reload':rollback?'rollback':'update';
+          let result;
+          if(reload){
+            if(!restart)return json(res,409,{error:'请在安装目录重新打开管理工具。'});
+            if(Object.keys(data).length!==1||typeof data.expectedVersion!=='string')
+              return json(res,400,{error:'请提供要切换的安装版本。'});
+            const current=await inspect(remote);
+            const maintenance=await updater.info(current);
+            result=await installed();
+            if(!result||result===APP_VERSION||result!==data.expectedVersion||result!==current.runtime?.version||
+              !current.settings||current.state!=='running'||maintenance.interrupted||maintenance.unavailable)
+              return json(res,409,{error:'请先确认服务运行版本与安装版本一致，并完成未结束的更新。'});
+            await verifyController(root,current.settings.dataDir,result);
+            if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
+          }else{
+            if(status===readStatus)await inspect(remote).catch(()=>{});
+            if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
+            result=upload?await updater.install(data,{force}):await updater.rollback();
+          }
+          // Only a completed install, verified rollback or explicit authenticated
+          // switch can replace the controller. Never trigger a swap from a GET.
+          if(restart&&result&&result!==APP_VERSION){
+            lock.reloading=true;
+            const switchController=()=>{res.off('finish',switchController);res.off('close',switchController);restart();};
+            if(res.destroyed)switchController();
+            else {res.once('finish',switchController);res.once('close',switchController);}
+            res.setHeader('Connection','close');
+            return json(res,200,{result,controllerRestart:true});
+          }
           return json(res,200,{result});
         }
         const current=['/control','/wps','/lan-kit','/domain-diagnostics'].includes(req.url)?await status():null;
@@ -387,7 +431,12 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
           await apply(action,parsed);
         }else await apply(action);
         return json(res,200,await snapshot(extra,remote?port:3213,true));
-      }finally{lock.busy=false;}
+      }finally{
+        const reportFinished=operationInProgress&&!lock.reloading&&status===readStatus;
+        operationInProgress=null;
+        if(!lock.reloading)lock.busy=false;
+        if(reportFinished)void inspect(remote).catch(()=>{});
+      }
     } catch(error){
       if(req.url==='/duckdns'||req.url.startsWith('/wps')||req.url.startsWith('/mcp-grants')){
         const failure=error instanceof WpsAdminError;
@@ -395,7 +444,7 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
         if(operation)record(operation,statusCode,projectId,failure?error.code:undefined);
         return json(res,statusCode,{error:failure?error.message:'无法确认操作结果，请检查服务状态、管理员权限和日志后重新读取。'});
       }
-      if(req.url==='/update'||req.url==='/rollback')return json(res,400,{error:error.code||error instanceof TypeError?'操作未完成，请核对安装目录、服务和管理员权限。':error.message});
+      if(req.url==='/update'||req.url==='/rollback'||req.url==='/controller/reload')return json(res,400,{error:error.code||error instanceof TypeError?'操作未完成，请核对安装目录、服务和管理员权限。':error.message});
       const lanError=req.url==='/lan-kit'?'无法通过所选网卡验证 HTTPS 连接，请检查端口、监听范围和证书。':'无法读取服务设置或运行状态。';
       return json(res,400,{error:error.code?lanError:error.message});
     }
@@ -416,7 +465,7 @@ export async function createAdmin({port=3211,key,...options}={}) {
        req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'仅限服务器本机。'});
     try{
       if(await serveConsoleAsset(req,res))return;
-      if (req.method==='GET'&&req.url==='/identity')return json(res,200,{fingerprint:digest(key),protocol:9});
+      if (req.method==='GET'&&req.url==='/identity')return json(res,200,{fingerprint:digest(key),protocol:10,version:APP_VERSION});
       const token=Buffer.from(req.headers.authorization||''), expected=Buffer.from('Bearer '+key);
       if(token.length!==expected.length||!timingSafeEqual(token,expected))return json(res,401,{error:'请使用本机管理密钥登录。'});
       await handle(req,res,{origin:'http://'+host,port:server.address().port});
@@ -426,14 +475,16 @@ export async function createAdmin({port=3211,key,...options}={}) {
   return server;
 }
 
-async function main(){
+async function main({restart}){
   const dir=path.join(process.env.LOCALAPPDATA,'Luojian','Admin');
   await mkdir(dir,{recursive:true,mode:0o700});
   const file=path.join(dir,'access.key');
   try{await writeFile(file,randomBytes(32).toString('hex'),{flag:'wx',mode:0o600});}
   catch(error){if(error.code!=='EEXIST')throw error;}
   const key=(await readFile(file,'utf8')).trim();
-  await createAdmin({key});
+  const server=await createAdmin({key,restart});
+  void readStatus({version:APP_VERSION,kind:'local'}).catch(()=>{});
   console.log('管理页 http://127.0.0.1:3211/  ·  密钥文件 '+file);
+  return server;
 }
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1;});
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))runController(import.meta.url,main).catch(error=>{console.error(error.message);process.exitCode=1;});

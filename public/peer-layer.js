@@ -94,7 +94,7 @@ export function articlePresence({session,currentPage,state,board,previewRange}){
   if(!peers.length)return view?.clear();
   view??=peerLayer(document.body);view.begin();const clip=main.getBoundingClientRect();
   view.layer.style.clipPath=`inset(${clip.top}px ${innerWidth-clip.right}px ${innerHeight-clip.bottom}px ${clip.left}px)`;
-  const sections=new Map([...grid.querySelectorAll(home?':scope > [data-home-module]':':scope > .wiki-block')].map(el=>[home?el.dataset.homeModule:el.dataset.block,el]));
+  const sections=new Map([...grid.querySelectorAll(home?':scope > [data-home-module], :scope > :is(.home-library,.home-activity) > [data-home-module]':':scope > .wiki-block')].map(el=>[home?el.dataset.homeModule:el.dataset.block,el]));
   const locations=new Map();
   for(const item of (home?session.project.home?.modules:page?.blocks)||[]){
     const key=blockSource(item,page);

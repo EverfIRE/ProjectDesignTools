@@ -1,6 +1,6 @@
 {
   "apiVersion": "v1",
-  "version": "1.28.1",
+  "version": "1.28.4",
   "actions": [
     {
       "name": "project.rename",
@@ -128473,9 +128473,53 @@
       }
     },
     {
+      "name": "page.store",
+      "title": "高压缩归档当前页面，子页面上移一级",
+      "description": "高压缩归档当前页面，子页面上移一级",
+      "scope": "project",
+      "mutation": true,
+      "requiresRevision": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "pageId": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "pageId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "page.unstore",
+      "title": "取消文档归档，恢复阅读与编辑",
+      "description": "取消文档归档，恢复阅读与编辑",
+      "scope": "project",
+      "mutation": true,
+      "requiresRevision": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "pageId": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "pageId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "page.archive",
-      "title": "归档页面及子页面",
-      "description": "归档页面及子页面",
+      "title": "移入回收站（含子页面，非长期归档）",
+      "description": "移入回收站（含子页面，非长期归档）",
       "scope": "project",
       "mutation": true,
       "requiresRevision": true,
@@ -128496,8 +128540,8 @@
     },
     {
       "name": "page.restore",
-      "title": "恢复页面及子页面",
-      "description": "恢复页面及子页面",
+      "title": "从回收站恢复页面及子页面",
+      "description": "从回收站恢复页面及子页面",
       "scope": "project",
       "mutation": true,
       "requiresRevision": true,
@@ -369865,8 +369909,52 @@
       }
     },
     {
+      "kind": "page:store",
+      "description": "高压缩归档当前页面并提升子页面",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "page:store"
+          },
+          "pageId": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "kind",
+          "pageId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "kind": "page:unstore",
+      "description": "取消文档归档",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "page:unstore"
+          },
+          "pageId": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "kind",
+          "pageId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "kind": "page:archive",
-      "description": "归档或恢复页面及子页面",
+      "description": "移入回收站或从中恢复（含子页面）",
       "parameters": {
         "type": "object",
         "properties": {

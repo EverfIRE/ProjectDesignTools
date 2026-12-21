@@ -112,14 +112,29 @@ export function createRuntimeActivity(rooms,sessions){
   }
   function snapshot(wps){
     const at=Date.now(),users=[],represented=new Set(),online=new Set();
+    const webMembers=new Map(),accounts=new Set();
+    const accountKey=identity=>identity&&JSON.stringify([identity.appId,identity.companyId,identity.userId]);
     let userCount=0;
     function add(session,source,item,connected){
       if(session.wpsSessionId)represented.add(session.wpsSessionId);
-      if(++userCount>200)return;
-      users.push({source,...displayActor(session,source),projectId:session.projectId,
+      const account=source==='web'&&accountKey(session.wpsIdentity);
+      const key=account&&JSON.stringify([session.projectId,account]);
+      if(account){
+        accounts.add(account);
+        const prior=webMembers.get(key);
+        if(prior){
+          prior.since=Math.min(prior.since,item.since);
+          prior.lastSeen=Math.max(prior.lastSeen,item.lastSeen);
+          if(item.lastWrite)prior.lastWrite=Math.max(prior.lastWrite||0,item.lastWrite);
+          return;
+        }
+      }
+      const row={source,...displayActor(session,source),projectId:session.projectId,
         projectName:label(rooms.get(session.projectId)?.record.project.name),
         connected,since:item.since,lastSeen:item.lastSeen,
-        lastWrite:item.lastWrite,state:connected?'online':'recent'});
+        lastWrite:item.lastWrite,state:connected?'online':'recent'};
+      if(account)webMembers.set(key,row);
+      if(++userCount<=200)users.push(row);
     }
     const valid=session=>session&&session.expiresAt>at&&sessions.get(session.token)===session
       &&session.accessRevision===(rooms.get(session.projectId)?.record.accessRevision??0)
@@ -137,10 +152,14 @@ export function createRuntimeActivity(rooms,sessions){
       if(item.lastSeen<at-300000||(!item.ai&&!valid(session))||!rooms.has(session.projectId)){visits.delete(key);continue;}
       if(online.has(key))continue;
       offline.push([session,item]);
+      if(source==='web'&&session.wpsIdentity)accounts.add(accountKey(session.wpsIdentity));
       if(session.wpsSessionId)represented.add(session.wpsSessionId);
     }
     wps.forEachLogin((id,name,since)=>{
       if(represented.has(id))return;
+      const account=accountKey(wps.get(id)?.identity);
+      if(account&&accounts.has(account))return;
+      if(account)accounts.add(account);
       if(++userCount<=200)users.push({source:'web',...displayActor({nickname:name,authProvider:'wps',wpsIdentity:wps.get(id)?.identity},'web'),
         connected:false,since,lastSeen:since,state:'signed-in'});
     });

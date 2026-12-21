@@ -784,6 +784,7 @@ export function prepareProjectImport(input, currentProject) {
   const value = typeof input === 'string' ? JSON.parse(input) : input;
   const rawSource = value?.project ?? value;
   const source = validateProject(rawSource); // Validate the entire source before planning changes.
+  if(source.pages.some(page=>page.vault))throw new Error('工程包含压缩文档。请用完整工程 ZIP 恢复归档及附件，或先取消归档后再合并 JSON。');
   const hasHome = Object.hasOwn(rawSource, 'home'); // Normalization supplies a default even when old JSON has no layout.
   const warnings=warningList();
   if (!boardAssetIds(source).next().done) warnings.add('项目 JSON 只保留白板媒体的引用。要同时恢复原件和缩略图，请导入完整工程 ZIP。');

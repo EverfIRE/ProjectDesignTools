@@ -1,3 +1,5 @@
+import {createReleaseStatus} from './release-status.js';
+import {archiveDirectory} from '../public/core/document-archive.js';
 import {createAiChecks} from './ai-rules.js';
 import {aiRuleViolations,auditsFiles,enforceAiWrite,allowedAiFilename} from '../public/core/ai-audit.js';
 import {createMcpLogin,retainMcpGrants,mcpActor} from './mcp-login.js';
@@ -373,11 +375,14 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       &&h['x-luojian-local-monitor']==='1'&&typeof key==='string'&&/^[a-f0-9]{64}$/.test(key)
       &&timingSafeEqual(Buffer.from(key),monitorSecret);
   }
+  const releaseStatus=createReleaseStatus({version:VERSION});
   function localRuntime(request,response) {
     const ip=request.socket.remoteAddress;
     if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip) || request.headers['x-forwarded-for'] || request.headers.forwarded ||
         request.headers['x-luojian-local-monitor']!=='1') throw new RequestError(404,'NOT_FOUND','找不到此接口');
+    if(isLocalMonitorAuthorized(request))releaseStatus.observe(request.headers['x-luojian-controller']);
     let inbound=received,outbound=sent,clients=0,queued=0,uploads=0,projects=0,listed=0;
+    const needsDocumentArchive=[...rooms.values()].some(room=>room.record.project.pages.some(p=>p.vault));
     for (const socket of connections) {inbound+=socket.bytesRead;outbound+=socket.bytesWritten;}
     for (const [id,room] of rooms) {
       clients+=room.clients.size;queued+=room.queued;uploads+=room.uploads?.size||0;
@@ -392,7 +397,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     const lanDomainTarget=domainState?.configured?
       {domain:domainState.domain,address:domainState.address,fingerprint:domainState.fingerprint}:
       reservedName?{domain:reservedName}:null;
-    return json(response,200,{...(needsPagePermissions&&{needsPagePermissions:true}),version:VERSION,pid:process.pid,startedAt,at:Date.now(),rss:process.memoryUsage.rss(),
+    return json(response,200,{...(needsDocumentArchive&&{needsDocumentArchive:true}),...(needsPagePermissions&&{needsPagePermissions:true}),version:VERSION,pid:process.pid,startedAt,at:Date.now(),rss:process.memoryUsage.rss(),
       clients,maxClients,maxRoomClients,connections:connections.size,queued,uploads,projects,listed,inbound,outbound,publicUrl:publicOrigin||null,lanPorts,lanHttp,
       ...(lanDomainTarget&&{lanDomainTarget}),
       ...(isLocalMonitorAuthorized(request)&&{duckdns:domainState,activity:activity.snapshot(wps),wps:wpsSummary(wpsEnv,wps,wpsEnterpriseContacts&&wpsDepartmentDirectory)}),
@@ -679,8 +684,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         throw new RequestError(401,'MCP_LOGIN_REQUIRED','本机 MCP 授权已失效。');
       if(grant.identity){
         wps.assertPolicy(record.wpsAccess);
-        const role=accessDirectory.role(record.wpsAccess,session.wpsIdentity);
-        if(!role||role==='reader'&&session.role==='editor'||JSON.stringify(session.wpsScope)!==JSON.stringify(accessDirectory.scope(record.wpsAccess,session.wpsIdentity)))throw new RequestError(401,'MCP_LOGIN_REQUIRED','WPS 项目权限已失效。');
+        const scope=accessDirectory.scope(record.wpsAccess,session.wpsIdentity);
+        if(!scope.role||scope.role==='reader'&&session.role==='editor'||JSON.stringify(session.wpsScope)!==JSON.stringify(scope))throw new RequestError(401,'MCP_LOGIN_REQUIRED','WPS 项目权限已失效。');
       }
     }else if(accessMode(record)==='wps'){
       wps.assertPolicy(record.wpsAccess);const principal=wps.get(session.wpsSessionId);
@@ -754,7 +759,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     if(identity)session.wpsScope=accessDirectory.scope(record.wpsAccess,identity);
     const project=compatibleProject(scopedProject(session,record.project),request);
     activity?.visit(session,request,'mcp');
-    return {project,token:session.token,clientId:session.clientId,role,nickname,access:sessionAccess(record,session),
+    return {project:archiveDirectory(project),token:session.token,clientId:session.clientId,role,nickname,access:sessionAccess(record,session),
       ...(identity&&{authProvider:'wps'})};
   }
   async function disconnectMcp(grantId){
@@ -943,6 +948,32 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     socket.send(encoded ?? JSON.stringify(message));
   }
 
+  // A random label exists only while the account is connected in this room.
+  // Never accept it from presence messages or expose a tenant/user identifier.
+  function onlineMember(room,session) {
+    const identity=session.authProvider==='wps'&&session.wpsIdentity;
+    if(!identity)return {};
+    for(const socket of room.clients.values()){
+      const other=socket.session.wpsIdentity;
+      if(other?.appId===identity.appId&&other.companyId===identity.companyId&&other.userId===identity.userId){
+        return {memberId:socket.peer.memberId,color:socket.peer.color};
+      }
+    }
+    return {memberId:randomBytes(16).toString('hex')};
+  }
+
+  function peerProfile({clientId,nickname,role,color,memberId,avatarUrl}) {
+    return {clientId,nickname,role,color,...(memberId&&{memberId}),...(avatarUrl&&{avatarUrl})};
+  }
+
+  function onlineCount(room) {
+    const members=new Set();
+    for(const socket of room.clients.values()){
+      if(socket.readyState===WebSocket.OPEN)members.add(socket.peer.memberId??socket.peer.clientId);
+    }
+    return members.size;
+  }
+
   function peers(room) {
     return [...room.clients.values()].filter(socket => socket.readyState === WebSocket.OPEN).map(socket => ({ ...socket.peer, selection: [...socket.peer.selection], cursor: socket.peer.cursor ? { ...socket.peer.cursor } : null }));
   }
@@ -1066,7 +1097,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   }
 
   function mutationResponse(session, room, input, { project = room.record.project, applied = false, deduplicated = false, result = {} } = {}, compact = false) {
-    project=scopedProject(session,project);
+    project=archiveDirectory(scopedProject(session,project),input.dryRun?scopedProject(session,room.record.project):null);
     return { projectId: project.id, revision: project.revision, requestId: input.requestId,
       applied, deduplicated, dryRun: Boolean(input.dryRun), result, project:compact ? project : legacyProject(project) };
   }
@@ -1100,7 +1131,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       const page = project.pages?.find(p => p.id === client.peer.pageId && !p.archived);
       const peer=client.peer;
       if(peer.pageId&&!page||peer.surface==='board'&&!project.resources?.some(r=>r.id===peer.resourceId&&r.board)){
-        client.peer={clientId:peer.clientId,nickname:peer.nickname,role:peer.role,color:peer.color,
+        client.peer={...peerProfile(peer),
           docId:peer.docId,pageId:null,blockId:null,surface:'workspace',cursor:null,selection:[]};
         peersChanged=true;
       }else{
@@ -1116,8 +1147,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       if(client.peer.sourceKey){
         const peer=client.peer, next=resourcePresence(peer,project,peer.role);
         if(next&&['surface','sourceKey','sheetId','row','tableId','viewId','recordId','fieldId'].some(k=>peer[k]!==next[k])){
-          const {clientId,nickname,role,color,docId}=peer;
-          client.peer={clientId,nickname,role,color,docId,pageId:null,blockId:null,cursor:null,selection:[],...next};
+          client.peer={...peerProfile(peer),docId:peer.docId,pageId:null,blockId:null,cursor:null,selection:[],...next};
           peersChanged=true;
         }
       }
@@ -1355,7 +1385,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     let prepared, preparationError;
     if (compile && delegated && !delegated.planId && input.expectedRevision === room.record.project.revision &&
         !room.record.aiReceipts?.some(receipt=>receipt.grantId === delegated.grant.id && receipt.requestId === input.requestId)) {
-      try { prepared = await compile(room.record.project); }
+      try { prepared = await compile(scopedProject(session,room.record.project)); }
       catch (error) { preparationError = error; }
       authenticate();
       if (getRoom(session.projectId) !== room) throw new RequestError(404,'PROJECT_NOT_FOUND','工程已不存在');
@@ -1399,7 +1429,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       let ops, result, project;
       try {
         if (preparationError) throw preparationError;
-        ({ ops, result = {} } = prepared ?? (compile ? await compile(previous.project)
+        ({ ops, result = {} } = prepared ?? (compile ? await compile(scopedProject(session,previous.project))
           : input.action !== undefined ? compileAction(scopedProject(session,previous.project), input.action, input.args, {
               actor:session.nickname,...(session.wpsIdentity?{actorContact:{id:smartAutomationContactId(session.wpsIdentity),name:session.wpsIdentity.name||session.nickname}}:{}),
             }) : { ops: input.ops }));
@@ -1412,6 +1442,8 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         throw error;
       }
       if (delegated) authenticate();
+      if ((session.mcpGrantId || delegated) && ops.some(op => ['page:purge','trash:empty','resource:remove','doc:remove','history:apply'].includes(op.kind)))
+        throw new RequestError(403,'MCP_CONTENT_ONLY','永久删除和历史回退需要在工作空间中人工确认。');
       checkPageChanges(session.wpsScope,previous.project,project,RequestError,ops);
       const automated=automation||delegated||mcpActor(session,request,delegated);
       if(ops.some(op=>op.kind==='project:ai-rules')){
@@ -1442,7 +1474,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         }
       }
       if (input.dryRun) return delegated
-        ? aiMutationResponse(project, input, { revision:previous.project.revision, applied:false, result, before:previous.project })
+        ? aiMutationResponse(scopedProject(session,project), input, { revision:previous.project.revision, applied:false, result, before:scopedProject(session,previous.project) })
         : mutationResponse(session,room, input, { project, result },compact || Boolean(socket));
       const remember = contactReminder => {
         receipts.set(key, { digest, result, ...(contactReminder ? {contactReminder} : {}) });
@@ -1631,14 +1663,14 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     if (cursor !== null && (!Number.isFinite(cursor.x) || !Number.isFinite(cursor.y) || Math.abs(cursor.x) > LIMITS.coordinate || Math.abs(cursor.y) > LIMITS.coordinate)) throw new RequestError(400, 'INVALID_PRESENCE', '协作光标坐标不合法');
     const selection = message.selection ?? [];
     if (!Array.isArray(selection) || selection.length > 100 || selection.some(id => typeof id !== 'string' || !ID.test(id))) throw new RequestError(400, 'INVALID_PRESENCE', '协作选择不合法');
-    const {clientId,nickname,role,color}=socket.peer;
+    const {role}=socket.peer;
     const extra=livePresence(message,room.record.project,page,role);
-    socket.peer = { ...(session.wpsIdentity?.avatarUrl ? {avatarUrl:session.wpsIdentity.avatarUrl} : {}), clientId,nickname,role,color,docId,pageId,blockId,...extra,cursor:cursor?{x:cursor.x,y:cursor.y}:null,
+    socket.peer = { ...peerProfile(socket.peer),docId,pageId,blockId,...extra,cursor:cursor?{x:cursor.x,y:cursor.y}:null,
       selection:extra.surface?selectionFor(room.record.project,doc,{...extra,pageId},selection):[...new Set(selection)] };
     publishPeers(room,session.clientId);
   }
 
-  const automationAPI = createAutomationAPI({ getRoom, bearerSession, requireDownload, scopedProject, bodyJSON, json, mutate, RequestError, version: VERSION, getRenderer, legacyProject });
+  const automationAPI = createAutomationAPI({ releaseStatus,getRoom, bearerSession, requireDownload, scopedProject, bodyJSON, json, mutate, RequestError, version: VERSION, getRenderer, legacyProject });
 
   const aiChecks=createAiChecks({rooms,getRoom,media,enqueue,savePrivateRecord,now:notificationTime,closing:()=>closing,RequestError});
   function requireRuleManager(session){
@@ -1700,14 +1732,12 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     const principal = wps.get(sessionId);
     if(!principal)return false;
     const scope=accessDirectory.scope(record.wpsAccess,principal.identity);
-    if(Object.keys(scope.pages).length||role==='editor'&&scope.base!=='manager')return false;
-    const current = accessDirectory.role(record.wpsAccess, principal.identity);
-    if(role==='downloader')return current==='editor'||!!principal&&accessDirectory.permission(record.wpsAccess,principal.identity)==='downloader';
-    return current === 'editor' || (role === 'reader' && current === 'reader');
+    if(!scope.role || (role==='editor' && scope.role!=='editor'))return false;
+    return {wpsScope:scope,wpsIdentity:principal.identity};
   }
 
   let aiAPI;
-  const initAiAPI = () => createAiAPI({ activity,clients:aiClientRegistry, pluginCatalog, origin:publicOrigin, nativeTls:!!serverTls, trustedProxy:aiProxyAllowed, version:VERSION,
+  const initAiAPI = () => createAiAPI({ releaseStatus,activity,clients:aiClientRegistry, pluginCatalog, origin:publicOrigin, nativeTls:!!serverTls, trustedProxy:aiProxyAllowed, version:VERSION,
     bodyJSON, json, mutate, prepareAction:actionPreparation.prepare, getRoom, saveState:savePrivateState, verifyConsent:verifyAiConsent, verifyWpsGrant:verifyAiWpsGrant,
     bearerSession, requirePolicyManager, requireCurrentSession:session => sessionFor(session.token, session.projectId, session.clientId),
     serveAsset:(id, assetId, request, response, authorize) => media.serve(id, assetId, request, response, authorize, { download:true }),
@@ -2524,6 +2554,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   async function pageVersions(request,response,session,pageId){
     const room=getRoom(session.projectId);
     const check=()=>{
+      if(room.record.project.pages.find(page=>page.id===pageId)?.vault)throw new RequestError(409,'PAGE_ARCHIVED','请先取消文档归档');
       if(requireMemberManager(session,pageId)!=='manager')throw new RequestError(403,'MANAGER_REQUIRED','仅页面管理者可查看和回退版本。');
     };
     check();
@@ -3037,7 +3068,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           for(const [id,room] of rooms){
             const {name,revision,updatedAt}=room.record.project;
             if(id.startsWith('demo_')||![id,name].some(s=>s.toLowerCase().includes(query)))continue;
-            projects.push({id,name,revision,updatedAt,mode:accessMode(room.record),listed:room.record.discoverable!==false,online:room.clients.size});
+            projects.push({id,name,revision,updatedAt,mode:accessMode(room.record),listed:room.record.discoverable!==false,online:onlineCount(room)});
           }
           projects.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));
           return json(response,200,{total:projects.length,items:projects.slice(offset,offset+100)});
@@ -3496,7 +3527,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         if (!match[2] && request.method === 'GET') {
           const session=bearerSession(request,id), record=(await openRoom(id)).record;
           sessionFor(session.token,id,session.clientId);
-          return json(response,200,{project:compatibleProject(scopedProject(session,record.project),request),access:sessionAccess(record,session)});
+          return json(response,200,{project:compatibleProject(session.mcpGrantId?archiveDirectory(scopedProject(session,record.project)):scopedProject(session,record.project),request),access:sessionAccess(record,session)});
         }
         throw new RequestError(405, 'METHOD_NOT_ALLOWED', '此请求方法不受支持');
       }
@@ -3642,7 +3673,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           socket.session = session;
           const occupied=new Set([...room.clients.values()].map(client=>client.peer.color));
           if(occupied.has(session.color))session.color=PEER_COLORS.find(c=>!occupied.has(c))||session.color;
-          socket.peer = { ...(session.wpsIdentity?.avatarUrl ? {avatarUrl:session.wpsIdentity.avatarUrl} : {}), clientId: session.clientId, nickname: session.nickname, role: session.role, color: session.color, docId: room.record.project.documents[0].id, pageId: null, blockId: null, cursor: null, selection: [] };
+          socket.peer = { ...(session.wpsIdentity?.avatarUrl ? {avatarUrl:session.wpsIdentity.avatarUrl} : {}), clientId: session.clientId, nickname: session.nickname, role: session.role, color: session.color, ...onlineMember(room,session), docId: room.record.project.documents[0].id, pageId: null, blockId: null, cursor: null, selection: [] };
           socket.activity=activity?.visit(session,null,'web');
           activity?.log('连接项目','web',session);
           room.clients.set(session.clientId, socket);

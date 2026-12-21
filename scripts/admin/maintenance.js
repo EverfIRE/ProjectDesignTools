@@ -6,6 +6,7 @@ function createMaintenance(windowButtons){
   const forceWarning='更新会断开在线连接，尚未同步的修改可能丢失。';
   const waitLimit=5*60*1000;
   const timedOut='等待已超时，请重新确认更新。';
+  const switchButton=byId('reload-controller');
   let pending=null,uploading=false;
   function fileError(file){
     if(!file)return '请选择新版 .lju 签名更新包。';
@@ -95,6 +96,7 @@ function createMaintenance(windowButtons){
   function buttons(){
     const s=snapshot,m=s?.maintenance;
     const locked=busy||!!s?.busy||!s;
+    switchButton.disabled=locked||!!pending||!!m?.interrupted;
     const error=fileError(picker.files[0]);
     const unavailable=!!m?.unavailable||!!m?.interrupted;
     if(pending&&(locked||unavailable||s.state!=='running')){
@@ -165,9 +167,18 @@ function createMaintenance(windowButtons){
   function render(s){
     const m=s.maintenance||{},r=s.runtime;
     set('version',r?.version?'v'+r.version:'未取得运行版本');
-    const mismatch=r?.version&&m.controllerVersion!==r.version;
-    byId('controller-warning').hidden=!mismatch;
-    if(mismatch)set('controller-warning',(m.controllerVersion?'管理工具 v'+m.controllerVersion+' 与服务版本不同。':'管理工具版本未确认。')+reopenConsole);
+    const disk=m.installedVersion,loaded=m.controllerVersion;
+    set('controller-version',loaded?'v'+loaded:'未取得管理版本');
+    set('installed-version',disk?'v'+disk:'未取得安装版本');
+    const mismatch=r?.version&&loaded!==r.version;
+    const serviceMismatch=disk&&r?.version&&disk!==r.version;
+    const canSwitch=mismatch&&!serviceMismatch&&disk&&m.controllerReload&&!m.interrupted;
+    switchButton.hidden=!canSwitch;
+    const message=serviceMismatch?'服务仍在运行其他版本。请确认更新已结束，所有人保存并退出后，在运行概览重启服务。':
+      canSwitch?'管理工具与服务版本不同。可单独切换管理工具，工作空间会保持运行。':
+      mismatch?(loaded?'管理工具 v'+loaded+' 与服务版本不同。':'管理工具版本未确认。')+reopenConsole:'';
+    byId('controller-warning').hidden=!message;
+    set('controller-warning',message);
     byId('recovery').hidden=!m.previous;
     rollback.textContent=(m.interrupted?'恢复到 ':'回退到 ')+(m.previous||'');
     set('admin-name',s.administrator||'本机管理密钥登录');
@@ -196,15 +207,38 @@ function createMaintenance(windowButtons){
       button.hidden=elevated&&!s.owner;
     }
   }
+  // Wait for a fresh listener. A restarted remote controller deliberately
+  // discards all previous bearer tokens and requires a new administrator login.
+  async function afterSwitch(expected,token){
+    notice('正在切换到管理工具 v'+expected+'，请勿关闭维护窗口。');
+    for(let n=0;n<25&&key===token;n++){
+      await new Promise(resolve=>setTimeout(resolve,600));
+      try{
+        const response=await fetch('/status',{headers:{Authorization:'Bearer '+token,'X-Admin-Poll':'1'},
+          cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(2000)});
+        if(key!==token)return;
+        if(response.status===401&&remoteConsole){location.reload();return;}
+        if(response.ok&&(await response.json()).maintenance?.controllerVersion===expected){location.reload();return;}
+      }catch{}
+    }
+    if(key===token)notice('尚未确认管理工具已切换。'+reopenConsole,true);
+  }
+  switchButton.onclick=()=>{
+    const expectedVersion=snapshot?.maintenance?.installedVersion;
+    if(!expectedVersion||switchButton.disabled||switchButton.hidden)return;
+    if(confirm('仅重启管理工具并载入已安装的 v'+expectedVersion+'。工作空间不会断开。'+(remoteConsole?'远程管理员需要重新登录。':'')))
+      void change('controller/reload',{expectedVersion});
+  };
   async function change(action,data,force=false){
     if(!key||busy||snapshot?.busy)return;
     const current=key,upgrading=action==='update'||action==='rollback';
     uploading=action==='update';busy=true;windowButtons();
-    notice(upgrading?'正在校验和处理程序文件，请勿关闭管理工具。':'正在保存账号…');
+    notice(upgrading?'正在校验和处理程序文件，请勿关闭管理工具。':action==='controller/reload'?'正在校验已安装的管理工具。':'正在保存账号…');
     try{
       const result=await post(action,data,current,force);
       if(key!==current)return;
-      if(upgrading)update.reset();else add.reset();
+      if(upgrading)update.reset();else if(action!=='controller/reload')add.reset();
+      if(result.controllerRestart)return await afterSwitch(result.result,current);
       notice(upgrading?'服务运行检查通过，当前版本 '+result.result+'。'+reopenConsole:'维护账号已更新。');
     }catch(error){if(key===current)notice(error.message,true);}
     finally{uploading=false;busy=false;windowButtons();if(key===current)await refresh();}

@@ -289,7 +289,10 @@
 <section id="maintenance" class="view" hidden>
   <div class="card group">
     <div class="line between"><h2>工作空间服务</h2><strong class="badge" id="version"></strong></div>
+    <div class="line between"><span>管理工具</span><strong id="controller-version"></strong></div>
+    <div class="line between"><span>已安装程序</span><strong id="installed-version"></strong></div>
     <p id="controller-warning" class="failure" hidden></p>
+    <button type="button" id="reload-controller" hidden>切换到已安装的管理工具</button>
     <p id="update-state" role="status"></p>
     <form id="update"><label>签名更新包<input type="file" name="file" accept=".lju" required></label>
       <label class="check" id="force-option" hidden><input type="checkbox" name="force" autocomplete="off" aria-describedby="update-state">强制更新，不等在线用户退出</label>

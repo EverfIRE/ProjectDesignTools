@@ -1,3 +1,5 @@
+import {createReleaseStatus} from './release-status.js';
+import {archiveDirectory,listArchives} from '../public/core/document-archive.js';
 import {editingGuide} from '../public/core/editing-guide.js';
 import { MODEL_NOTE_EDIT_SCHEMA } from '../public/core/model-notes.js';
 import { APP_VERSION } from '../public/core/app-version.js';
@@ -53,7 +55,9 @@ operation('doc:update', '修改图表名称、模式或源码', { docId: ID, pat
 operation('page:add', '添加页面', { page: ref('Page') });
 operation('page:update', '更新页面属性', { pageId: ID, patch: ref('PagePatch'), expected: ref('PagePatch') }, ['pageId', 'patch']);
 operation('page:move', '调整页面父级和顺序', { pageId: ID, parentId: nullableId, beforeId: anchor }, ['pageId', 'parentId']);
-operation('page:archive', '归档或恢复页面及子页面', { pageId: ID, archived: bool });
+operation('page:store','高压缩归档当前页面并提升子页面',{pageId:ID});
+operation('page:unstore','取消文档归档',{pageId:ID});
+operation('page:archive', '移入回收站或从中恢复（含子页面）', { pageId: ID, archived: bool });
 operation('page:purge', '永久删除已归档页面及其已归档子页面；保留共享原件与既有页面链接', { pageId: ID, expectedRevision: revision });
 operation('trash:empty', '永久删除所有已归档页面；存在未归档子页面时拒绝执行', { expectedRevision: revision });
 operation('block:add', '添加内容块', { pageId: ID, block: ref('Block'), afterId: anchor, expectedLayout }, ['pageId', 'block']);
@@ -95,7 +99,11 @@ export function getAutomationSchema() {
   entities.Edge = full(entities.Edge, ['id', 'source', 'target', 'label', 'direction', 'style']);
   entities.Group = full(entities.Group, ['id', 'label', 'color', 'nodeIds']);
   entities.Document = object({ id: ID, name: { ...str(120), minLength: 1 }, mode: { enum: ['graph', 'text'] }, source: str(500000), graph: ref('Graph') }, ['id', 'name', 'mode', 'graph']);
-  entities.Page = object({ id: ID, ...entities.PagePatch.properties, kind: { enum: ['document', 'spreadsheet', 'smartTable', 'board', 'graph'] }, resourceId: ID, docId: ID, parentId: nullableId, order: { type: 'number', minimum: -1e9, maximum: 1e9 }, archived: bool, createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' }, updatedBy: str(48), blocks: array(ref('Block'), 250) }, ['id', 'title', 'parentId', 'order', 'archived', 'createdAt', 'updatedAt', 'blocks']);
+  const vault=object({format:{const:'deflate-v1'},at:{type:'string',format:'date-time'},size:revision,bytes:revision,
+    checksum:str(64),data:str(12*1024*1024)},['format','at','size','bytes']);
+  vault.readOnly=true;
+  vault.description='长期归档目录信息，size 为原始字节数，bytes 为压缩字节数。完整备份还包含校验值和压缩数据。';
+  entities.Page = object({ id: ID, vault, ...entities.PagePatch.properties, kind: { enum: ['document', 'spreadsheet', 'smartTable', 'board', 'graph'] }, resourceId: ID, docId: ID, parentId: nullableId, order: { type: 'number', minimum: -1e9, maximum: 1e9 }, archived: bool, createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' }, updatedBy: str(48), blocks: array(ref('Block'), 250) }, ['id', 'title', 'parentId', 'order', 'archived', 'createdAt', 'updatedAt', 'blocks']);
   const historyEntry=name=>object({id:ID,value:{anyOf:[ref(name),{type:'null'}]}});
   entities.HistoryPage={...entities.Page,required:entities.Page.required.filter(key=>key!=='updatedAt')};
   entities.HistoryChanges=object({name:str(120),home:ref('Home'),pages:array(historyEntry('HistoryPage'),LIMITS.pages),
@@ -114,7 +122,7 @@ export function getAutomationSchema() {
   const passwordUnlessOpen = [{ if: { properties: { accessMode: { enum: ['open','wps'] } }, required: ['accessMode'] }, else: { required: ['password'] } }];
   entities.WpsAccount=object({companyId:{...str(256),minLength:1},userId:{...str(256),minLength:1}});
   entities.WpsIdentity=object({appId:{...str(128),minLength:1},...entities.WpsAccount.properties,name:str(256),
-    avatarUrl:{...str(2048),format:'uri',description:'Optional verified HTTPS WPS profile image. Available only in this authenticated session.'}},
+    avatarUrl:{...str(2048),format:'uri-reference',description:'Verified HTTPS profile image or session-bound same-origin WPS avatar path.'}},
     ['appId','companyId','userId','name']);
   entities.WpsAuthStatus=object({available:bool,authenticated:bool,secureLogin:bool,identity:ref('WpsIdentity'),message:str(1024)},['available','authenticated']);
   const personId = { ...str(68), pattern: '^wps:[a-f0-9]{64}$' };
@@ -160,7 +168,7 @@ function plain(response, value, contentType = 'text/plain; charset=utf-8', extra
 }
 
 /** Returns true for a handled route; false delegates compatibility aliases to app.js. */
-export function createAutomationAPI({ getRoom, bearerSession, requireDownload, scopedProject, bodyJSON, json, mutate, RequestError, version, getRenderer, legacyProject }) {
+export function createAutomationAPI({ releaseStatus=createReleaseStatus(),getRoom, bearerSession, requireDownload, scopedProject, bodyJSON, json, mutate, RequestError, version, getRenderer, legacyProject }) {
   const fail = (status, code, message) => { throw new RequestError(status, code, message); };
   const method = (request, expected) => { if (request.method !== expected) fail(405, 'METHOD_NOT_ALLOWED', `请使用 ${expected} 请求`); };
   const found = (items, id, label) => items?.find(item => item.id === id) ?? fail(404, 'RESOURCE_NOT_FOUND', `找不到${label}`);
@@ -192,7 +200,8 @@ export function createAutomationAPI({ getRoom, bearerSession, requireDownload, s
     if (/^\/(?:join|nickname|access|assets|export-ticket|export)(?:\/|$)/.test(suffix)) return false;
     const session = bearerSession(request, projectId), room = getRoom(projectId);
     if (suffix==='/spreadsheets/export'||suffix==='/export.json'||suffix.endsWith('/markdown')||suffix.includes('/screenshot')) requireDownload(session,/^\/pages\/([^/]+)\/markdown$/.exec(suffix)?.[1]);
-    const project = scopedProject(session,room.record.project);
+    const view = scopedProject(session,room.record.project);
+    const project = suffix==='/export.json'&&!session.mcpGrantId ? view : archiveDirectory(view);
     const compact = request.headers['x-wenshu-project-encoding'] === 'compact';
     const projected = () => compact ? project : legacyProject(project);
     const projectScope = ({pages = [],home, ...fields}) => {
@@ -235,7 +244,7 @@ export function createAutomationAPI({ getRoom, bearerSession, requireDownload, s
       try {
         const renderer = await getRenderer();
         bearerSession(request, projectId);
-        const captured = await renderer.capture({ project: structuredClone(project), target: body.target, viewport: body.viewport, fullPage: body.fullPage, format: body.format, sessionToken: session.token, signal: abort.signal });
+        const captured = await renderer.capture({ project: structuredClone(view), target: body.target, viewport: body.viewport, fullPage: body.fullPage, format: body.format, sessionToken: session.token, signal: abort.signal });
         if (response.destroyed) return true;
         bearerSession(request, projectId);
         if (suffix.endsWith('.png')) plain(response, captured.png, 'image/png', { 'X-WenShu-Project-Id': projectId, 'X-WenShu-Revision': String(project.revision) });
@@ -248,6 +257,7 @@ export function createAutomationAPI({ getRoom, bearerSession, requireDownload, s
     if (suffix === '/markdown' || markdownTarget) {
       const [,collection,id] = markdownTarget ?? [];
       const item = collection && found(project[collection] || [],id,'导出对象');
+      if(collection==='pages'&&item.vault)fail(409,'PAGE_ARCHIVED','请先取消文档归档再阅读');
       const markdown = !item ? projectToMarkdown(project) :
         collection==='pages' ? pageToMarkdown(item,project) : resourceToMarkdown(item,project);
       plain(response,markdown,'text/markdown; charset=utf-8',{
@@ -257,6 +267,17 @@ export function createAutomationAPI({ getRoom, bearerSession, requireDownload, s
     }
     let result;
     if (!suffix || suffix === '/') result = { editingGuide:editingGuide(project), project:projected() };
+    else if(suffix==='/version-status')result={release:await releaseStatus.read()};
+    else if(suffix==='/archives'){
+      const args={};
+      for(const [key,value] of url.searchParams){
+        if(!['query','offset','limit'].includes(key)||Object.hasOwn(args,key)||(key!=='query'&&!/^\d{1,16}$/.test(value)))
+          fail(400,'INVALID_INPUT','归档查询参数无效');
+        args[key]=key==='query'?value:Number(value);
+      }
+      try{result=listArchives(project,args);}
+      catch(error){fail(400,'INVALID_INPUT',error.message);}
+    }
     else if (suffix === '/home') result = { home:projectScope({home:project.home}).home };
     else if (suffix === '/pages') {
       const archived = url.searchParams.get('archived') ?? 'false';
@@ -274,13 +295,14 @@ export function createAutomationAPI({ getRoom, bearerSession, requireDownload, s
       const pages = projectScope({pages:results.map(item=>item.page)}).pages;
       result = {query,tag,results:results.map((item,index)=>({...item,page:pages[index]}))};
     } else if (suffix === '/export.json') result = { format: 'linkweave-project', version: 2, project:projected() };
-    else if (suffix === '/layout') result = { editingGuide:editingGuide(project), home: projectScope({home:project.home}).home, pages: project.pages.map(page => ({ id: page.id, title: page.title, kind: page.kind, resourceId: page.resourceId, docId: page.docId, parentId: page.parentId, order: page.order, archived: page.archived, blocks: page.blocks.map(({ id, type, span, height, docId, pageId, resourceId, level }) => ({ id, type, span, height, docId, pageId, resourceId, level })) })), documents: project.documents.map(document => ({ id: document.id, name: document.name, mode: document.mode, graph: document.graph })) };
+    else if (suffix === '/layout') result = { release:await releaseStatus.read(), editingGuide:editingGuide(project), home: projectScope({home:project.home}).home, pages: project.pages.map(page => ({ id: page.id, title: page.title, kind: page.kind, resourceId: page.resourceId, docId: page.docId, parentId: page.parentId, order: page.order, archived: page.archived, ...(page.vault&&{vault:page.vault}), blocks: page.blocks.map(({ id, type, span, height, docId, pageId, resourceId, level }) => ({ id, type, span, height, docId, pageId, resourceId, level })) })), documents: project.documents.map(document => ({ id: document.id, name: document.name, mode: document.mode, graph: document.graph })) };
     else {
       const pageMatch = /^\/pages\/([^/]+)(?:\/(blocks|backlinks)(?:\/([^/]+))?)?$/.exec(suffix);
       const docMatch = /^\/documents\/([^/]+)(?:\/(analyze|mermaid))?$/.exec(suffix);
       if (pageMatch) {
         const [, pageId, part, blockId] = pageMatch;
         const page = found(project.pages,pageId,'页面');
+        if(page.vault)fail(409,'PAGE_ARCHIVED','请先取消文档归档再阅读');
         if (blockId && part !== 'blocks') fail(404, 'NOT_FOUND', '找不到此接口');
         if (part === 'blocks') {
           const blocks = blockId ? [found(page.blocks,blockId,'内容块')] : page.blocks;
@@ -295,6 +317,6 @@ export function createAutomationAPI({ getRoom, bearerSession, requireDownload, s
         result = part === 'analyze' ? { documentId, analysis: analyzeGraph(document.graph) } : { document };
       } else fail(404, 'NOT_FOUND', '找不到此接口');
     }
-    json(response, 200, envelope(result)); return true;
+    guardedJSON(response, 200, envelope(result)); return true;
   };
 }

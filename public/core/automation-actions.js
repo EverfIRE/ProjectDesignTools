@@ -12,7 +12,7 @@ import {EXTENSION_RESOURCE_SCHEMA} from './extension-resource.js';
 import {VISUAL_BOARD_SCHEMA} from './visual-board.js';
 import {BOARD_OPERATIONS_SCHEMA, checkBoardInput, planBoardAction} from './board-automation.js';
 /** High-level automation actions compile to the very same immutable operations as the UI. */
-import { applyOperations, createOperationDraft } from './operations.js';
+import { applyOperations, comparePageOrder, createOperationDraft } from './operations.js';
 import { trashDeletionPages } from './trash.js';
 import { createPage, createBlock } from './wiki.js';
 import { createTypedPageOperations, resolveTypedPage } from './typed-pages.js';
@@ -89,8 +89,10 @@ define('board.edit','批量编辑白板元素及连线',{resourceId:ID,pageId:ID
 definitions.at(-1).parameters.oneOf=[{required:['resourceId']},{required:['pageId']}];
 define('page.update','修改页面属性',{pageId:ID,patch:object(pageProperties)},['pageId','patch']);
 define('page.move','移动页面层级与顺序',{pageId:ID,parentId:nullableID,beforeId:anchor},['pageId','parentId']);
-define('page.archive','归档页面及子页面',{pageId:ID},['pageId']);
-define('page.restore','恢复页面及子页面',{pageId:ID},['pageId']);
+define('page.store','高压缩归档当前页面，子页面上移一级',{pageId:ID},['pageId']);
+define('page.unstore','取消文档归档，恢复阅读与编辑',{pageId:ID},['pageId']);
+define('page.archive','移入回收站（含子页面，非长期归档）',{pageId:ID},['pageId']);
+define('page.restore','从回收站恢复页面及子页面',{pageId:ID},['pageId']);
 define('page.purge','永久删除回收站页面及子页面',{pageId:ID},['pageId'],'仅删除已归档的页面及其已归档子页面，无法恢复；共享图表、资料和媒体原件保留，既有页面链接保留并显示缺失目标。');
 define('trash.empty','清空回收站',{},[],'永久删除所有已归档页面，无法恢复；存在未归档子页面时拒绝执行。共享图表、资料和媒体原件及既有页面链接保留。');
 define('page.duplicate','复制单页',{pageId:ID,id:ID,title:text(160),parentId:nullableID},['pageId'],'复制当前页面与内容块；图表和媒体仍引用同一项目中的原资源，不复制子页面。');
@@ -219,7 +221,7 @@ define('graph.collection.create','将现有节点或 Collection 打包',{documen
 define('graph.collection.remove','解除 Collection 打包',{documentId:ID,collectionId:ID},['documentId','collectionId'],'保留 Collection 内的节点及所有连线。');
 define('plot.example.create','创建内置函数绘图示例资料',{id:ID,example:enumeration('interference'),name:resourceProperties.name},['example']);
 define('webgl.example.create','创建内置 WebGL 示例资料',{id:ID,example:enumeration('galaxy'),name:resourceProperties.name},['example']);
-const batchNames=definitions.map(item=>item.name).filter(name=>!['page.purge','trash.empty','resource.remove'].includes(name)&&!name.startsWith('import.'));
+const batchNames=definitions.map(item=>item.name).filter(name=>!['page.store','page.unstore','page.purge','trash.empty','resource.remove'].includes(name)&&!name.startsWith('import.'));
 define('project.batch','一次创建或编辑页面、资料和图表',{steps:{...array(object({
   action:enumeration(...batchNames),args:{type:'object'},
 },['action','args']),64),minItems:1}},['steps'],
@@ -374,6 +376,16 @@ function planAction(project,action,args,context,batched=false) {
     }
     case 'page.update':ops.push({kind:'page:update',pageId:page().id,patch:a.patch,expected:expected(page(),a.patch)});break;
     case 'page.move':ops.push({kind:'page:move',pageId:page().id,parentId:a.parentId,beforeId:a.beforeId??null});break;
+    case 'page.store':case 'page.unstore':{
+      const target=page(),store=action==='page.store';
+      result.pageId=target.id;
+      result.archived=store;
+      result.parentId=!store&&project.pages.find(item=>item.id===target.parentId)?.archived?null:target.parentId;
+      if(store)result.promotedPageIds=project.pages.filter(item=>item.parentId===target.id)
+        .sort(comparePageOrder).map(item=>item.id);
+      ops.push({kind:store?'page:store':'page:unstore',pageId:target.id});
+      break;
+    }
     case 'page.archive':case 'page.restore':ops.push({kind:'page:archive',pageId:page().id,archived:action==='page.archive'});break;
     case 'page.purge':case 'trash.empty':{
       const empty=action==='trash.empty',pageId=empty?undefined:page().id;
@@ -382,6 +394,7 @@ function planAction(project,action,args,context,batched=false) {
       ops.push({kind:empty?'trash:empty':'page:purge',...(empty?{}:{pageId}),expectedRevision:project.revision});break;
     }
     case 'page.duplicate':{
+      if(page().vault)invalid('请先取消文档归档');
       const original=page(),value=createPage(a.title??`${original.title.slice(0,155)} 副本`,{
         ...original,id:a.id??makeId('page'),parentId:a.parentId===undefined?original.parentId:a.parentId,archived:false,
         createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),updatedBy:'',

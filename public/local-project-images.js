@@ -1,3 +1,4 @@
+import {withArchivedBodies,repackArchives} from './core/document-archive.js';
 import { digestBlob } from './core/portable-archive.js';
 import { validateProject } from './core/operations.js';
 import { embeddedMedia } from './core/embedded-media.js';
@@ -17,6 +18,7 @@ function* blocks(project) {
 }
 
 function* images(project) {
+  project=withArchivedBodies(project);
   for (const block of blocks(project)) {
     for (const file of embeddedMedia(block)) if (file.type === 'image') yield file;
     for (const file of modelNoteMedia(block)) if (file.type === 'image') yield file;
@@ -93,7 +95,7 @@ async function prepareImage(key, files, id, limit, read, signal) {
 
 export function rewriteFolderImages(project, mapping) {
   if (!mapping.size) return project;
-  const draft = structuredClone(project);
+  const draft = structuredClone(withArchivedBodies(project));
   for (const block of blocks(draft)) {
     if (block.type === 'image' && mapping.has(block.url)) {
       block.url = mapping.get(block.url);
@@ -104,7 +106,7 @@ export function rewriteFolderImages(project, mapping) {
     for (const file of modelNoteMedia(block)) if (file.type === 'image' && mapping.has(file.url)) file.url = mapping.get(file.url);
   }
   rewriteSmartTableMedia(draft,mapping,{imagesOnly:true});
-  return validateProject(draft);
+  return validateProject(repackArchives(project,draft));
 }
 
 // Build a new project/asset pair before publishing a generation. All old

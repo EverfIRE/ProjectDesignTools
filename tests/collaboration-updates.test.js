@@ -248,3 +248,20 @@ test('live field and board patches match the regular operation path, including m
   moved.revision=removed.revision+1;
   assert.deepEqual(applyProjectChanges(actual,JSON.parse(liveChanges(actual,moved,()=>true))),moved);
 });
+
+test('online roster deduplicates verified users without losing the per-device patch baseline',()=>{
+  const s=new ProjectSession();
+  s.room={clientId:'self'};
+  const device=(clientId,memberId,pageId)=>({clientId,memberId,nickname:'张同学',pageId,surface:'page'});
+  const a=device('self','A','a'),b=device('tablet','A','b');
+  const c=device('peer1','B','a'),d=device('peer2','B','b');
+  const e=device('guest1',undefined,'b'),f=device('guest2',undefined,'b');
+  s.peers=[b,a,c,d,e,f];
+  assert.deepEqual(s.peers,[a,c,e,f]);
+  s.peers=applyPeerPatches(s.devicePeers,[['peer2',{pageId:'a',editing:true}],['tablet',{cursor:{x:1,y:2}}]]);
+  assert.equal(s.peers[0],a);
+  assert.equal(s.peers[1].clientId,'peer2');
+  assert.equal(s.devicePeers.length,6);
+  s.peers=s.devicePeers.filter(p=>p.clientId!=='peer2');
+  assert.deepEqual(s.peers,[a,c,e,f]);
+});

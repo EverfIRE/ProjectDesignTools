@@ -9,7 +9,7 @@ test('each native command is either exposed to delegated editors or has an expli
   const reserved=[
     'project.rename', // administration
     'page.archive','page.restore','page.purge','trash.empty', // archived pages are out of scope
-    'resource.remove','block.remove','home.module.remove','document.remove','node.remove','edge.remove',
+    'resource.remove','block.remove','document.remove','node.remove','edge.remove',
     'home.replace','graph.replace','graph.template','import.json', // bulk replacement or transfer
   ];
   const native=new Map(getActionCatalog().map(entry=>[entry.name,entry]));

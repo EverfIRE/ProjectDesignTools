@@ -1,3 +1,4 @@
+import {withArchivedBodies,repackArchives} from '../public/core/document-archive.js';
 import {AI_RULES_FILE, aiRulesFileText} from '../public/core/ai-rules.js';
 import {modelNoteMedia} from '../public/core/model-notes.js';
 import { mkdtemp, open, rm } from 'node:fs/promises';
@@ -37,6 +38,7 @@ export function* projectContentBlocks(project) {
 
 /** Collect active Markdown media/link destinations and structured media, never fetch remote URLs. */
 export function collectMediaReferences(project) {
+  project=withArchivedBodies(project);
   const richReferences = new Set(smartTableMediaReferences(project));
   const urls = new Set(richReferences);
   for (const id of archivedRenderingAssetIds(project)) urls.add(`/api/projects/${project.id}/assets/${id}`);
@@ -61,7 +63,7 @@ export function collectMediaReferences(project) {
 }
 
 export function rewriteProjectMedia(project, mapping, assetIds = new Map()) {
-  const result = structuredClone(project);
+  const result = structuredClone(withArchivedBodies(project));
   rewriteExtensionAssetIds(result, assetIds);
   rewriteSmartTableMedia(result, mapping);
   rewriteArchivedRenderingIds(result, assetIds);
@@ -75,7 +77,7 @@ export function rewriteProjectMedia(project, mapping, assetIds = new Map()) {
     const url = OWN_ASSET.exec((block.url || '').split(/[?#]/, 1)[0]);
     if (['image', 'video', 'pdf', 'model'].includes(block.type) && url) block.assetId = url[2];
   }
-  return result;
+  return repackArchives(project,result);
 }
 
 async function checkedMedia(file, mime, size) {

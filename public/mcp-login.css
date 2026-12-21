@@ -4,6 +4,7 @@ h1 { font-size: 26px; }
 #project-id, #privacy, #revoke { margin-top: 4px; font-size: 14px; }
 #warning { border-left: 3px solid var(--w-primary); padding-left: 12px; color: inherit; }
 #scope, #account { color: inherit; font-weight: 600; }
+#account:not([hidden]) { display:flex; align-items:center; gap:8px; }
 #account, #credentials, #wps-row, #change-site { border-top: 1px solid var(--w-border); padding-top: 16px; }
 #credentials label:first-child { margin-top: 0; }
 select {

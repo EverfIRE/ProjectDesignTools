@@ -2,6 +2,73 @@
 
 复制已发布的共享项目链接，在支持预登记 OAuth 客户端的 AI 工具中使用本站的 MCP 地址，或使用独立 JSON HTTP 接口。授权页显示客户端、回调域、项目及许可范围。私有项目使用对应项目密码，WPS 项目使用当前已登录的成员身份。分享链接只用于选定工程，浏览器会话、WPS 凭据和项目密码留在络简。
 
+## 版本和项目内容接口
+
+1.28.4 起，先进入目标工程再读取状态。只读授权可以查询。内容写入仍要经过工程规则和当前用户的页面权限校验。安装、强制更新、回退、切换管理工具、成员授权和永久删除均保留在人工管理界面，AI 无这些维护工具或凭据。
+
+| 用途 | 远程 MCP 和 `/api/ai/v1` | 已授权的工程 HTTP 会话 | 浏览器 `window.WenShu.call` |
+| --- | --- | --- | --- |
+| 读取版本和维护状态 | `version_status`，参数 `{}` | `GET /api/v1/projects/{id}/version-status` | `version.status` |
+| 查询归档目录 | `list_archives` | `GET /api/v1/projects/{id}/archives?query=设计&offset=0&limit=30` | `archive.list` |
+| 首页、页面、归档与表格编辑 | `preview_changes` 后用 `apply_changes` 提交 | `POST /api/v1/projects/{id}/actions`，先用 `dryRun:true` | 按 `window.WenShu.list()` 返回的动作和修订号要求调用 |
+
+远程 OAuth 令牌按授权目标用于 MCP 或 `/api/ai/v1`。工程 HTTP 路由使用相应工程的 Bearer 会话。完整参数可查[OpenAPI](api/openapi.json)与在线 `GET /api/v1/openapi.json`。远程 AI 用 `action_catalog` 查询允许的写操作。
+
+### 读版本
+
+远程 JSON 调用 `{"method":"version_status","arguments":{}}`，读取 `release`。`project_context.release` 和工程 HTTP 的 `layout.release` 提供同一结构。本机插件 1.1.0 进入工程后调用 `read_project`，传入 `{"projectId":"工程编号","view":"layout","pointer":"/release"}`，从 `data` 取结果。示例为服务已升级、管理工具尚未报告的情况。
+
+```json
+{
+  "serviceVersion": "1.28.4",
+  "installedVersion": "1.28.4",
+  "state": "unverified",
+  "previousVersion": null,
+  "interrupted": null,
+  "controllers": [],
+  "readOnly": true
+}
+```
+
+- `serviceVersion` 来自运行中的服务，`installedVersion` 来自安装目录。`controllers` 只含 30 秒内通过本机监控认证的记录，每项含 `kind`（`local` 或 `remote`）、`version`、`at`（毫秒时间戳）和 `operation`（`update`、`rollback`、`reload` 或 `null`）。`previousVersion` 指更新记录中的原版本，实际能否回退还要检查兼容性和使用情况。`interrupted` 为 `null` 时没有核实更新记录。
+- `aligned` 表示已观察到的版本一致，`controller_mismatch` 表示管理工具与服务不一致，`service_mismatch` 表示服务与安装文件不一致。`updating`、`rolling_back`、`reloading` 分别表示安装、回退和管理工具切换中，`interrupted` 表示上次操作未完成。
+- `unverified` 表示近期没有管理报告，可请管理员在「版本更新」刷新状态。`unknown` 表示无法读取安装版本。服务停机期间查询可能暂时不可用，恢复后重新读取。接口只提供本机安装与运行信息，不查询外部发行源。
+- 浏览器返回对象额外包含 `clientVersion`。文件夹工程只返回本地客户端版本和 `state:"local"`，没有服务和管理版本。
+
+### 归档与编辑
+
+`list_archives` 支持可选 `query`（标题包含的文字，最长 160 字符）、`offset`（从 0 开始）和 `limit`（1 到 100，默认 30）。返回 `items`、`total` 和 `nextOffset`，末页为 `null`。按归档时间倒序，每条仅有 `id`、`title`、`parentId`、`kind`、`at`、压缩后字节数 `bytes` 和原始字节数 `size`。权限范围以外的页面不会列出。
+
+例如用 `preview_changes` 预演归档，参数为 `{"expectedRevision":12,"action":"page.store","args":{"pageId":"design"}}`。核对 `result.pageId`、`result.parentId`、`result.archived` 和将上移的 `result.promotedPageIds` 后，再向 `apply_changes` 提交返回的 `planId` 和新的 `requestId`。大批量回执如含 `omitted`，请重新读取项目树核对完整结果。取消归档使用 `page.unstore`，成功后再取正文。写入时以实际修订号替换示例数值。
+
+首页用 `read_home` 读取，再用 `home.title`、`home.module.add`、`home.module.update`、`home.module.move`、`home.module.remove` 和 `home.block.update` 编辑。更新现有模块时保留用户自定义内容和布局。
+
+### 任务流程图
+
+在 `smartTable.edit` 中用 `field:add` 创建同表手动依赖字段 `{"type":"recordLink","id":"deps","title":"前置任务","recordLinkSettings":{"tableId":"tasks","multiple":true}}`，已有字段可直接使用。通过 `record:update` 修改前置记录 ID，表格和流程图共用这些值。以下示例假设表、记录、依赖列和流程图视图已存在，给 `finish` 设置前置任务并调整位置。先用 `read_resource` 读出现有视图，保留其他配置和节点。对只有部分页面权限的连接，按获准范围选择操作对象。
+
+```json
+{
+  "resourceId": "plan",
+  "operations": [
+    {"type":"record:update","tableId":"tasks","recordId":"finish","values":{"deps":["draft"]}},
+    {"type":"view:update","tableId":"tasks","viewId":"flow","patch":{"options":{
+      "flowFieldId":"deps","flowDirection":"predecessors",
+      "flowPositions":[{"recordId":"finish","x":600,"y":100}],
+      "flowEmbeds":[{"recordId":"draft","resourceId":"preview_asset"}]
+    }}}
+  ]
+}
+```
+
+`flowEmbeds` 只能引用当前工程可用的组件。渲染资料使用 `resourceId`，页面或首页上的图片、视频、模型标注和渲染预览使用 `pageId` 或 `homeModuleId` 加 `blockId`。远程 AI 的依赖字段限定在本表手动关联，跨表、外部数据源和自动任务保留原有管理边界。
+
+## WPS 与归档权限
+
+远程 MCP 和本机 MCP 均按 WPS 账号的实际授权操作，个人设置优先，同一账号有多组时按现有规则取最高权限。仅获单页授权时，读取和预演只显示可见内容。可编辑用户能修改授权页正文，归档、调整层级和编辑全工程首页需要相应的管理权限。明确选择只读授权时不会自动获得写权限。权限变更后需要重新授权。
+
+远程 MCP 用 `project_context` 的 `archives` 查看归档目录。本机 MCP 用 `read_project` 的 `layout` 查看带 `vault` 标记的页面。`page.store` 和 `page.unstore` 各自单独预演、提交，参数均为 `{"pageId":"页面编号"}`。归档只作用于当前页面，直接子页面上移一级。取消归档提交成功后重新读取正文。归档不影响共享资料原件。本机旧命令 `page.archive` 和 `page.restore` 仍表示移入回收站和恢复整棵子树。
+
 ## 项目 AI 写入规则
 
 点击左上角的项目名称，进入「工作空间 → 当前工程操作 → AI 写入规则」。本地工程的编辑者、普通服务器工程的编辑者，以及有全工程管理权限的 WPS 项目管理者可维护规则。每个项目各自保存，已有工程默认不启用。
@@ -98,7 +165,7 @@ node server/index.js
 
 | 编辑目标 | 远程接口 |
 | --- | --- |
-| 项目首页 | `home.title`、`home.module.add`、`home.module.update`、`home.module.move`、`home.block.update`。用模块的 `span` 和 `height` 调整布局，按 `moduleId` 修改内容或引用。基础模块始终保留。 |
+| 项目首页 | `home.title`、`home.module.add`、`home.module.update`、`home.module.move`、`home.module.remove`、`home.block.update`。用模块的 `span` 和 `height` 调整布局，按 `moduleId` 修改内容或引用。基础模块始终保留。 |
 | 页面与组件 | 可创建、修改、移动或复制页面和内容块。跨页移动用 `block.move` 的 `targetPageId`。新增页面链接时 `block.add` 的 `pageId` 为所在页、`targetPageId` 为跳转目标，修改链接时用 `block.update` 的 `patch.pageId`。更换图片、视频与模型（`type: model`，FBX 或 OBJ）使用当前工程的 `assetId` 和对应 `url`。 |
 | 图表 | 可创建和复制文档、应用 Mermaid 源码、调整方向和布局、修改节点和连线、移动或复制多个节点、分组、设置跳转对和 Collection。可修改连线端点、线形、颜色、控制点及文字。 |
 | 白板 | 用 `page.create` 配合 `kind: "board"` 新建白板。可用 `resourceId` 绑定已有 `visualBoard` 资料。对指定 `pageId` 或 `resourceId` 执行 `board.edit`，在 `operations` 传入 `element:add` 或 `element:update`，增改分组、便签、笔画、媒体及连线。 |
@@ -106,7 +173,7 @@ node server/index.js
 | 智能表格 | `smartTable.create` 可传普通字段、记录和视图。`smartTable.edit` 支持新增、命名和切换数据表，编辑字段与视图、调整顺序、批量增改记录和设置样式。最多 25 个操作，每个批量记录操作最多 25 行。`query_smart_table` 每次最多返回 30 行。 |
 | 其他资料与导入 | 可新建、改名和复制资料，更新绘图、渲染和已启用扩展的内容。可使用 `import.mindmap`、`import.graphs`，也可用 `import.markdown` 提供单个普通 Markdown 文本 `source`，指定 `targetPageId` 追加到活动普通页面，另传 `replaceTitle: true` 可用导入的标题替换页面名。默认保留旧标题和自定义摘要。 |
 
-请在络简界面管理项目设置、归档与还原、删除内容、整体替换首页或白板、配置智能表格表单及自动任务。启用自动任务或联系人通知的智能表格不接受委托记录编辑。含 `<!-- linkweave:` 结构化快照的 Markdown 及工程 JSON 请在工作空间预览后导入。批次中的每项均执行相同的权限和内容检查。
+请在络简界面管理项目设置、成员授权、永久删除、整体替换首页或白板、配置智能表格表单及自动任务。启用自动任务或联系人通知的智能表格不接受委托记录编辑。含 `<!-- linkweave:` 结构化快照的 Markdown 及工程 JSON 请在工作空间预览后导入。批次中的每项均执行相同的权限和内容检查。
 
 `resolve_link` 返回的页面目标使用 `target.kind: "page"` 表示目标类别，用 `target.pageKind` 表示页面类型。已经定位的块、智能表或视图会附带 `selection`，其中包含可用于后续读取的 ID。通过 `extension_types` 分页读取当前启用的扩展资料类型，提供插件 ID、资料类型与数据版本可读取签名契约，例 `{"pluginId":"sample-counter","resourceType":"review-checklist","dataVersion":1}`。写入扩展资料时把契约对应的数据放在 `extension.data`，可以显式使用返回的 `content.defaultData`。
 

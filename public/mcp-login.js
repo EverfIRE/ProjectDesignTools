@@ -1,3 +1,4 @@
+import {mountAvatar} from './member-avatars.js';
 import {openWpsLogin} from './wps-login.js';
 import {initializeWorkspace, storageKey} from './workspace-context.js';
 import {cleanLoginName,localComputerName} from './computer-name.js';
@@ -12,6 +13,9 @@ const approve = field('approve');
 const storage = 'linkweave:mcp-login:pending';
 const restart = '请从 MCP 重新发起授权申请。';
 const permissions = {reader:'可阅读', editor:'可阅读和编辑'};
+const permissionLabel = (role, limited) => limited
+  ? role === 'editor' ? '按页面授权范围阅读和编辑' : '仅阅读已获授权的页面'
+  : permissions[role];
 let project, endpoint, identity, timer, busy = false, done = false;
 
 function forget() {
@@ -122,7 +126,8 @@ async function check() {
   field('wps-row').hidden = field('credentials').hidden = true;
   field('account').hidden = false;
   field('account').textContent = '当前身份 · ' + data.nickname;
-  field('scope').textContent = '授予 MCP 的权限 · ' + permissions[project.role === 'reader' ? 'reader' : data.role];
+  if (project.accessMode === 'wps') mountAvatar(field('account'), data.avatarUrl);
+  field('scope').textContent = '授予 MCP 的权限 · ' + permissionLabel(project.role === 'reader' ? 'reader' : data.role, data.pageScoped);
   message();
 }
 async function run(action) {
@@ -164,10 +169,11 @@ async function decide(decision) {
   if (done) return;
   if (result.approved === false) return finish('已取消授权，可关闭此页。');
   if (result.approved !== true || decision !== 'approve') throw new Error('无法确认授权结果，请回到 MCP 检查。');
+  const limited = identity?.pageScoped;
   finish('已授权，请返回 MCP 继续操作。');
   field('scope').hidden = field('revoke').hidden = false;
   if (result.nickname && Object.hasOwn(permissions, result.role)) {
-    field('scope').textContent = result.nickname + ' · ' + permissions[result.role];
+    field('scope').textContent = result.nickname + ' · ' + permissionLabel(result.role, limited);
   }
 }
 

@@ -4,7 +4,7 @@ import {RESOURCE_PAYLOAD_FIELDS} from './core/resources.js';
 
 const collections = ['pages','resources','documents'];
 const equal = (left,right) => JSON.stringify(left) === JSON.stringify(right);
-const skip = new Set(['history:apply','page:purge','trash:empty']);
+const skip = new Set(['history:apply','page:store','page:unstore','page:purge','trash:empty']);
 const maxEntries = 30;
 
 function compactBlock(block) {

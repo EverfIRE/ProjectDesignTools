@@ -107,6 +107,11 @@ async function addFlow({evaluate,wait,click}){
 
 live('shared PDF block and seventh flow view survive server validation, linking and moving',async t=>{
  const tab=await shared(t),{read,errors,wait,click,evaluate}=tab;
+ const release=await evaluate("WenShu.call('version.status',{})");
+ assert.equal(release.state,'unverified');
+ assert.equal(release.clientVersion,release.serviceVersion);
+ assert.equal(release.installedVersion,release.serviceVersion);
+ assert.equal((await evaluate("WenShu.call('archive.list',{})")).total,0);
  await click('[data-action=edit-page]');
  await click('[data-component-type=pdf]');
  await wait("q('.media-placeholder [data-media-block]')&&WenShu.state().status==='synced'");

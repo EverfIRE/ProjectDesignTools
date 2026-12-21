@@ -1,3 +1,5 @@
+import {readVersionStatus} from './automation-status.js';
+import {archiveDirectory,listArchives,ARCHIVE_QUERY_SCHEMA} from './core/document-archive.js';
 import {checkBrowserAiWrite} from './project-ai-write.js';
 import {editingGuide} from './core/editing-guide.js';
 import {smartProjectActorContact,smartProjectViewerContactId} from './smart-document-contact-actor.js';
@@ -7,6 +9,7 @@ import { applyOperations, LIMITS } from './core/operations.js';
 import { serializeMermaid, analyzeGraph } from './core/graph.js';
 
 const localActions={
+  'version.status':'检查版本与更新状态','archive.list':'查询归档目录',
   'smartTable.query':'按视图分页查询智能表格','project.get':'读取当前项目快照','graph.get':'读取当前图表','graph.analyze':'分析当前图表','graph.search':'查找节点',
   'operations.apply':'提交原子操作批次','ui.document.open':'切换图表','ui.selection.set':'设置节点/连线选择',
   'ui.router.follow':'跳转到 NameRouter 的另一端','ui.collection.setExpanded':'展开或收起当前图表的 Collection',
@@ -19,6 +22,7 @@ const localActions={
 const idSchema={type:'string',pattern:'^[A-Za-z_][A-Za-z0-9_-]{0,63}$',maxLength:64};
 const objectSchema=(properties={},required=[])=>({type:'object',properties,required,additionalProperties:false});
 const localSchemas={
+  'archive.list':ARCHIVE_QUERY_SCHEMA,
   'smartTable.query':SMART_TABLE_QUERY_SCHEMA,
   'graph.search':objectSchema({query:{type:'string'}},['query']),
   'operations.apply':objectSchema({ops:{type:'array',minItems:1,maxItems:LIMITS.operations,items:{type:'object'},description:'Native operations; see /api/v1/schema.json#/$defs/Operation'}},['ops']),
@@ -80,7 +84,7 @@ export function createGraphAutomation(adapter){
       if(action==='operations.apply')check(built.ops.length>0&&built.ops.length<=LIMITS.operations,'INVALID_ARGUMENT','ops 的数量超出范围');
       const proposed=applyOperations(session.project,built.ops,{actor:session.nickname});
       await checkBrowserAiWrite(session,proposed,built.ops);
-      if(options.dryRun===true)return {dryRun:true,editingGuide:editingGuide(proposed,session.project),revision:session.project.revision,ops:built.ops,result:built.result,project:proposed};
+      if(options.dryRun===true)return {dryRun:true,editingGuide:editingGuide(proposed,session.project),revision:session.project.revision,ops:built.ops,result:built.result,project:archiveDirectory(proposed,session.project)};
       if(!built.ops.length||JSON.stringify(proposed)===JSON.stringify(session.project))return {status:'unchanged',revision:session.project.revision,result:built.result};
       return {...await commitAutomation({session,ops:built.ops,commit:adapter.commit,enforceAiRules:true}),result:built.result};
     }
@@ -97,7 +101,9 @@ export function createGraphAutomation(adapter){
         check(!session.pending.length&&!session.inflight&&session.status!=='local-unsaved','SYNC_PENDING','当前内容还有未保存修改');
         check(await adapter.switchLocalWorkspace(action.endsWith('demo')?'demo':'local')!==false,'SWITCH_BLOCKED','当前工作空间暂时不能切换');break;
       case 'smartTable.query':return querySmartTable(session.project,args,{viewerContactId:smartProjectViewerContactId(session)});
-      case 'project.get':return structuredClone(session.project);
+      case 'version.status':return readVersionStatus(session);
+      case 'archive.list':return listArchives(session.project,args);
+      case 'project.get':return structuredClone(archiveDirectory(session.project));
       case 'graph.get':return structuredClone(document());
       case 'graph.analyze':return analyzeGraph(document().graph);
       case 'graph.search':{check(typeof args.query==='string','INVALID_ARGUMENT','query 必须为文本');const query=args.query.toLowerCase();return structuredClone(document().graph.nodes.filter(n=>`${n.label} ${n.id}`.toLowerCase().includes(query)));}

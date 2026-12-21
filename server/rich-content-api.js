@@ -18,6 +18,7 @@ function model(project,body,key){
  if(key==='workbook'&&body.pageId!==undefined&&body.blockId===undefined){
   if(typeof body.pageId!=='string'||!body.pageId)fail(400,'INVALID_TARGET','请提供有效的电子表格页面 ID');
   const page=project.pages.find(item=>item.id===body.pageId);if(!page)fail(404,'ENTITY_NOT_FOUND','找不到指定页面');
+  if(page.vault)fail(409,'PAGE_ARCHIVED','请先取消文档归档再阅读');
   const typed=resolveTypedPage(project,page);if(typed?.kind!=='spreadsheet')fail(400,'INVALID_TARGET','页面不是电子表格页面');return typed.resource.workbook;
  }
  return resolveResourceBlock(project,selectedBlock(project,body,key==='plot'?'plot':'spreadsheet'))[key];

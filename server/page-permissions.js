@@ -1,11 +1,15 @@
 import {isDeepStrictEqual as equal} from 'node:util';
 import {createDefaultHome} from '../public/core/home.js';
+import {unpackPage} from '../public/core/document-archive.js';
 import {projectMediaIds} from '../public/core/embedded-media.js';
 import {levels} from './wps-policy.js';
 
 export const permissionFor=(scope,id)=>scope?.pages?.[id]??scope?.base??'deny';
 export const atLeast=(level,minimum)=>levels.indexOf(level)>=levels.indexOf(minimum);
-const refs=(page,key)=>new Set([page[key],...page.blocks.map(block=>block[key])].filter(Boolean));
+const refs=(page,key)=>{
+  const blocks=page.vault?unpackPage(page).blocks:page.blocks;
+  return new Set([page[key],...blocks.map(block=>block[key])].filter(Boolean));
+};
 const collections=[['resources','resourceId'],['documents','docId']];
 const blankDocument={id:'d_page_preview',name:'空白画布',mode:'graph',source:'',graph:{direction:'LR',nodes:[],edges:[],groups:[]}};
 
@@ -41,7 +45,7 @@ const structure=['parentId','order','archived','createdAt','kind','docId','resou
 export function checkPageChanges(scope,before,after,RequestError,ops=[]){
   if(!scope||scope.base==='manager'&&!Object.keys(scope.pages).length)return;
   const deny=()=>{throw new RequestError(403,'PAGE_PERMISSION_REQUIRED','可编辑仅允许修改当前页面内容。调整层级、删除或修改其他页面需相应的管理权限。');};
-  const moves=ops.filter(op=>op.kind==='page:move');
+  const moves=ops.filter(op=>['page:move','page:store'].includes(op.kind));
   if(moves.some(op=>permissionFor(scope,op.pageId)!=='manager'))deny();
   const view=visibleProject(before,scope);
   if((scope.base!=='manager'||view!==before)&&(before.name!==after.name||!equal(before.home,after.home)))deny();
@@ -55,7 +59,7 @@ export function checkPageChanges(scope,before,after,RequestError,ops=[]){
   for(const id of changed(before.pages,after.pages)){
     const old=before.pages.find(p=>p.id===id),next=after.pages.find(p=>p.id===id);
     // A permitted move renumbers its siblings, even when those pages are read-only.
-    if(old&&next&&moves.length&&ops.every(op=>op.kind==='page:move')&&
+    if(old&&next&&moves.length&&moves.length===ops.length&&
       !moves.some(op=>op.pageId===id)&&equal({...old,order:next.order,updatedAt:next.updatedAt,updatedBy:next.updatedBy},next))continue;
     if(!old||!next||structure.some(key=>old[key]!==next[key])){
       if(permissionFor(scope,id)!=='manager'||(!old&&scope.base!=='manager'))deny();
@@ -104,7 +108,7 @@ export function savePageVersions(previous,next,actor,{separate=false}={}){
   const changedIds=changed(before.pages,after.pages);
   const originals=collections.map(([collection])=>changed(before[collection],after[collection]));
   for(const page of before.pages){
-    if(!pages.has(page.id))continue;
+    if(!pages.has(page.id)||page.vault||pages.get(page.id).vault)continue;
     const entry={revision:before.revision,at:after.updatedAt,actor,page};
     let modified=changedIds.has(page.id);
     for(const [index,[collection,key]] of collections.entries()){

@@ -79,6 +79,7 @@ live('resource menu supports keyboard creation and confirmed deletion from the o
  };
  const card='[data-resource-open="resource:remove_from_library"]';
  await rightClick(card);
+ assert.equal(await b.evaluate('document.querySelectorAll("#resource-library-dialog [data-context-action=refresh-page]").length'),1);
  assert.equal(await b.evaluate('!!document.querySelector("#resource-library-dialog .wenshu-context-menu [data-context-action=import-resource]")'),true);
  await b.click('[data-context-action="delete-resource"]');
  await b.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
@@ -618,6 +619,17 @@ live('one click on a spreadsheet header margin in a reading page opens its edita
  const initial=await b.evaluate(`WenShuSpreadsheets.getWorkbook()`),sheetId=initial.sheets[0].id;
  assert.equal(await b.evaluate(`document.querySelector('.ws-editor-dialog iframe')?.contentDocument.querySelectorAll('canvas').length>0`),true,'the offline runtime renders an editable grid');
  assert.equal(await b.evaluate(`document.querySelector('.ws-editor-dialog [data-ws-action="save"]').disabled`),false);
+ const grid=await b.evaluate(`(()=>{
+  const frame=document.querySelector('.ws-editor-frame'),rect=frame.getBoundingClientRect();
+  const box=[...frame.contentDocument.querySelectorAll('canvas')].map(el=>el.getBoundingClientRect()).sort((a,b)=>b.width*b.height-a.width*a.height)[0];
+  return {x:rect.left+box.left+205,y:rect.top+box.top+101};
+ })()`);
+ for(const type of ['mousePressed','mouseReleased'])await b.send('Input.dispatchMouseEvent',{type,button:'right',clickCount:1,...grid});
+ await b.evaluate(`new Promise((resolve,reject)=>{const end=Date.now()+4000;function check(){
+  const text=document.querySelector('.ws-editor-frame').contentDocument.body.innerText;
+  if(text.includes('刷新页面')&&text.includes('复制'))resolve();else if(Date.now()>end)reject(Error(text.slice(-500)));else setTimeout(check,20);
+ }check();})`);
+ for(const type of ['keyDown','keyUp'])await b.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape'});
  await b.evaluate(`WenShuSpreadsheets.editWorkbook(workbook=>workbook.getActiveSheet().setName('项目计划'))`);
  await b.evaluate(`WenShuSpreadsheets.save()`);
  await b.evaluate(`new Promise((resolve,reject)=>{const start=Date.now();async function check(){const page=await window.WenShu.call('page.get',{pageId:'sheet_title_page'});if(page.blocks[0].workbook.sheets[0].name==='项目计划')resolve();else if(Date.now()-start>5000)reject(Error('Workbook rename was not saved'));else setTimeout(check,20);}check();})`);
@@ -685,13 +697,13 @@ async function browser(t) {
   });
   await call('ui.navigate', { route: 'page', pageId: 'preview_page' });
   await evaluate(`Promise.all([...document.querySelectorAll('.wiki-block img')].map(img=>img.decode().catch(()=>{})))`);
-  const reload = async () => {
+  const reload = async (trigger = () => send('Page.reload', {})) => {
     let stop, timer;
     const loaded = new Promise((resolve, reject) => {
       stop = cdp.on('Page.loadEventFired', (_, id) => { if (id === sessionId) resolve(); });
       timer = setTimeout(() => reject(Error('Reload did not finish')), 10000);
     });
-    try { await send('Page.reload', {}); await loaded; } finally { stop(); clearTimeout(timer); }
+    try { await trigger(); await loaded; } finally { stop(); clearTimeout(timer); }
   };
   const doubleClick = async selector => {
     const point = await evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});el.scrollIntoView({block:'center',behavior:'instant'});const r=el.getBoundingClientRect();return {x:r.x+Math.min(r.width/2,40),y:r.y+Math.min(r.height/2,16)};})()`);
@@ -2104,4 +2116,75 @@ live('sidebar pages drag between branches, siblings and the root without losing 
   await drag('leaf','[data-tree-section=pages]');
   assert.equal((await b.call('project.get')).pages.find(item=>item.id==='leaf').parentId,null);
   assert.deepEqual(b.errors,[]);
+});
+
+live('refresh-page reloads the same local page, preserves native text menus and blocks an unsaved home draft',async t=>{
+ const b=await browser(t);
+ const menu=selector=>b.evaluate(`(()=>{
+  const node=document.querySelector(${JSON.stringify(selector)});
+  node.dispatchEvent(new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true,clientX:300,clientY:300}));
+  return [...document.querySelectorAll('[data-context-action=refresh-page]')].map(item=>item.textContent);
+ })()`);
+ const refresh=()=>b.evaluate('document.querySelector("[data-context-action=refresh-page]").click()');
+ const url=await b.evaluate('location.href');
+ await b.call('ui.mode.set',{mode:'edit'});
+ await b.saved();
+ assert.deepEqual(await menu('[data-block=preview_heading]'),['刷新页面']);
+ await b.reload(refresh);
+ await b.evaluate(`new Promise((resolve,reject)=>{const end=Date.now()+8000;function check(){
+  if(window.WenShu?.state().pageId==='preview_page' && document.querySelector('[data-block=preview_heading]'))resolve();
+  else if(Date.now()>end)reject(Error(document.body.innerText.slice(-500)));else setTimeout(check,25);
+ }check();})`);
+ assert.equal(await b.evaluate('location.href'),url);
+ assert.equal(await b.evaluate('performance.getEntriesByType("navigation")[0].type'),'reload');
+ await b.call('ui.navigate',{route:'home'});
+ await b.call('ui.home.edit');
+ assert.deepEqual(await menu('.project-home-title h1 input'),[]);
+ await b.evaluate("document.querySelector('.project-home-title h1 input').select()");
+ await b.send('Input.insertText',{text:'保留这份草稿'});
+ await b.evaluate('document.activeElement.blur();getSelection().removeAllRanges()');
+ assert.deepEqual(await menu('#main-content'),['刷新页面']);
+ await refresh();
+ await b.evaluate('new Promise(resolve=>setTimeout(resolve,150))');
+ assert.equal((await b.call('ui.home.get')).draft.value.title,'保留这份草稿');
+ assert.deepEqual(b.errors,[]);
+});
+
+live('home reading layout and single-page compression restore through the archive directory',async t=>{
+ const b=await browser(t);
+ const wait=condition=>b.evaluate(`new Promise((resolve,reject)=>{const start=Date.now();function check(){if(${condition})resolve();else if(Date.now()-start>6000)reject(Error(document.body.innerText.slice(-850)));else setTimeout(check,35)}check()})`);
+ const click=selector=>b.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+ await b.mutate('page.create',{id:'store_doc',title:'开发记录',summary:'原有摘要',tags:['原有标签'],blocks:[{id:'store_text',type:'markdown',content:'需长期保留的内容'.repeat(90)}]});
+ await b.mutate('page.create',{id:'store_child',title:'交付说明',parentId:'store_doc'});
+ await b.call('ui.navigate',{route:'home'});
+ await wait('document.querySelector(".home-standard #home-search")');
+ for(const width of [1440,390]){
+   await b.viewport(width,900);
+   await b.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+   assert.equal(await b.evaluate('document.querySelector(".project-home").scrollWidth<=document.querySelector("#home-root").clientWidth+1'),true);
+ }
+ await b.viewport(1440);
+ await click('[data-page-menu=store_doc]');
+ await click('[data-page-command=store]');
+ await click('#confirm-store');
+ await wait('document.querySelector("[data-unstore-page=store_doc]")');
+ assert.equal(await b.evaluate('document.querySelector("[data-tree-page=store_doc]")'),null);
+ assert.equal((await b.call('page.get',{pageId:'store_child'})).parentId,null);
+ const release=await b.call('version.status');
+ assert.equal(release.state,'local');
+ assert.equal(release.readOnly,true);
+ const {items}=await b.call('archive.list',{query:'开发',limit:1});
+ assert.equal(items[0].id,'store_doc');
+ assert.doesNotMatch(JSON.stringify(items),/原有摘要|需长期保留|vault/);
+ const archived=(await b.call('project.get')).pages.find(page=>page.id==='store_doc');
+ assert.ok(archived.vault.bytes<archived.vault.size);
+ assert.ok(!archived.vault.data);
+ await b.reload();
+ await wait('document.querySelector("[data-unstore-page=store_doc]")');
+ await click('[data-unstore-page=store_doc]');
+ await wait('document.querySelector("[data-block=store_text]")');
+ const page=await b.call('page.get',{pageId:'store_doc'});
+ assert.equal(page.summary,'原有摘要');
+ assert.equal(page.blocks[0].content,'需长期保留的内容'.repeat(90));
+ assert.deepEqual(b.errors,[]);
 });

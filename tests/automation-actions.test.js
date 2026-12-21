@@ -263,3 +263,52 @@ test('Markdown title changes require a target and a single source',()=>{
   assert.equal(project.pages[0].title,'新名称');
   assert.equal(project.pages[0].blocks.at(-1).content,'正文');
 });
+
+test('long-term storage promotes only immediate children, preserves order, originals and the real author',()=>{
+  let p=sample();
+  const original=p.pages[0];
+  original.blocks[0].content='验证压缩与还原。'.repeat(3000);
+  original.summary='人工摘要'; original.tags=['保留'];
+  p.pages.push(createPage('同级',{id:'sibling',order:1}),createPage('后',{id:'second',parentId:'page_a',order:2}),
+    createPage('先',{id:'first',parentId:'page_a',order:1}),createPage('孙页',{id:'third',parentId:'first'}));
+  const saved=run(p,'page.store',{pageId:'page_a'}).project;
+  const entry=saved.pages[0];
+  assert.equal(entry.updatedBy,'原作者');
+  assert.ok(entry.vault.bytes*10<entry.vault.size);
+  assert.doesNotMatch(JSON.stringify(saved),/验证压缩|人工摘要/);
+  assert.deepEqual(saved.pages.filter(x=>!x.archived&&!x.parentId).sort((a,b)=>a.order-b.order).map(x=>x.id),['first','second','sibling']);
+  assert.equal(saved.pages.find(x=>x.id==='third').parentId,'first');
+  for(const action of ['page.restore','page.duplicate','page.purge'])assert.throws(()=>run(saved,action,{pageId:'page_a'}));
+  const cleared=run(saved,'trash.empty',{}).project;
+  const restored=run(JSON.parse(JSON.stringify(cleared)),'page.unstore',{pageId:'page_a'}).project;
+  assert.deepEqual(restored.pages[0],original);
+  assert.equal(restored.pages.find(x=>x.id==='first').parentId,null);
+  for(const patch of [{size:9000000},{checksum:'0'.repeat(64)},{data:'broken'},{format:'other'}]){
+    const bad=structuredClone(saved);Object.assign(bad.pages[0].vault,patch);
+    assert.throws(()=>validateProject(bad),/归档/);
+  }
+});
+
+test('stored pages survive parent purge, retain media and graph references, and remap on transfer',async()=>{
+  const {projectMediaIds}=await import('../public/core/embedded-media.js');
+  const {rewriteProjectMedia,collectMediaReferences}=await import('../server/backup.js');
+  const p=sample(),id='a_'+'1'.repeat(32),other='a_'+'2'.repeat(32);
+  const url='/api/projects/PTEST/assets/'+id,next='/api/projects/PTEST/assets/'+other;
+  p.pages[0].parentId='parent';
+  p.pages.push(createPage('上级',{id:'parent'}));
+  p.pages[0].blocks.push(createBlock('image',{id:'old_image',url,assetId:id}),createBlock('diagram',{docId:'diagram'}));
+  p.documents.push({...p.documents[0],id:'other'});
+  let saved=run(p,'page.store',{pageId:'page_a'}).project;
+  saved=run(saved,'page.archive',{pageId:'parent'}).project;
+  saved=run(saved,'trash.empty',{}).project;
+  assert.equal(saved.pages.length,1);
+  assert.equal(saved.pages[0].parentId,null);
+  assert.ok(projectMediaIds(saved).has(id));
+  assert.ok(collectMediaReferences(saved).local.some(item=>item.original===url));
+  assert.throws(()=>applyOperations(saved,[{kind:'doc:remove',docId:'diagram'}]),/引用/);
+  const moved=rewriteProjectMedia(saved,new Map([[url,next]]),new Map([[id,other]]));
+  assert.ok(moved.pages[0].vault);
+  const restored=run(moved,'page.unstore',{pageId:'page_a'}).project;
+  assert.equal(restored.pages[0].blocks[1].url,next);
+  assert.equal(restored.pages[0].blocks[1].assetId,other);
+});

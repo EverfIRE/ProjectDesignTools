@@ -36,7 +36,7 @@ function dateLabel(value) {
   catch { return ''; }
 }
 
-function selectedPages(item, project) {
+function selectedPages(item, project, exclude) {
   const pages = activePages(project);
   const ids = item.pageIds?.length ? item.pageIds : item.pageId ? [item.pageId] : [];
   if (ids.length) {
@@ -45,7 +45,7 @@ function selectedPages(item, project) {
   }
   const roots = listChildren(project);
   const choices = roots.length ? roots : pages;
-  return choices.slice(0, item.type === 'featured' ? 1 : limitFor(item.limit));
+  return choices.filter(page=>!exclude?.has(page.id)).slice(0, item.type === 'featured' ? 1 : limitFor(item.limit));
 }
 
 function renderPageCard(page, project, featured = false) {
@@ -53,11 +53,11 @@ function renderPageCard(page, project, featured = false) {
   return `<button type="button" class="home-page-card${featured ? ' home-featured-card' : ''}" data-open-page="${esc(page.id)}"><span class="home-page-symbol">${renderPageIcon(page.icon)}</span><span class="home-page-copy"><strong>${esc(page.title)}</strong>${summary ? `<span class="home-page-summary">${esc(summary)}</span>` : ''}<span class="home-page-meta">${dateLabel(page.updatedAt)}<span>·</span>${esc(page.updatedBy || '未记录')}${listChildren(project, page.id).length ? `<span>·</span>${listChildren(project, page.id).length} 个子页面` : ''}</span></span>${icon('arrow', 16)}</button>`;
 }
 
-function renderModuleBody(item, project, editCaption = false) {
+function renderModuleBody(item, project, editCaption = false, exclude) {
   const pages = activePages(project), limit = limitFor(item.limit);
   switch (item.type) {
     case 'featured': case 'pages': {
-      const selected = selectedPages(item, project);
+      const selected = selectedPages(item, project, exclude);
       return selected.length ? `<div class="home-page-grid${item.type === 'featured' ? ' home-featured-grid' : ''}">${selected.map(page => renderPageCard(page, project, item.type === 'featured')).join('')}</div>` : '<p class="home-empty">暂无页面</p>';
     }
     case 'search':
@@ -67,8 +67,10 @@ function renderModuleBody(item, project, editCaption = false) {
       return recent.length ? `<div class="home-recent-list">${recent.map(page => `<button type="button" class="home-recent-row" data-open-page="${esc(page.id)}"><span class="home-recent-symbol">${renderPageIcon(page.icon)}</span><span><strong>${esc(page.title)}</strong><small><time datetime="${esc(page.updatedAt)}">${dateLabel(page.updatedAt)}</time><span>·</span>${esc(page.updatedBy || '未记录')}</small></span>${icon('chevron', 13)}</button>`).join('')}</div>` : '<p class="home-empty">暂无更新</p>';
     }
     case 'tags': {
-      const tags = [...new Set(pages.flatMap(page => page.tags || []))].slice(0, limit);
-      return tags.length ? `<div class="home-tags">${tags.map(tag => `<button type="button" class="tag" data-filter-tag="${esc(tag)}">${esc(tag)}</button>`).join('')}</div>` : '<p class="home-empty">暂无标签</p>';
+      const counts = new Map();
+      for(const page of pages)for(const tag of new Set(page.tags||[]))counts.set(tag,(counts.get(tag)||0)+1);
+      const tags = [...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)).slice(0,limit);
+      return tags.length ? `<div class="home-tags">${tags.map(tag => `<button type="button" class="tag" data-filter-tag="${esc(tag)}">${esc(tag)} <span>${counts.get(tag)}</span></button>`).join('')}</div>` : '<p class="home-empty">暂无标签</p>';
     }
     case 'graphs': {
       const documents = (project.documents || []).slice(0, limit);
@@ -85,6 +87,7 @@ function renderModuleBody(item, project, editCaption = false) {
 
 function moduleHeading(item, { editing, canEdit, saving } = {}) {
   if (item.type === 'content' && !item.title) return '';
+  if (!editing && item.type==='search' && (!item.title || item.title==='搜索')) return '';
   const title = editing && canEdit
     ? `<input class="home-heading-input" data-home-field="title" data-home-mutable aria-label="模块标题" maxlength="160" value="${esc(item.title)}" placeholder="${esc(moduleInfo(item).title || '')}"${disabled(saving)}>`
     : `<span>${esc(moduleName(item))}</span>`;
@@ -96,7 +99,7 @@ function modulePreview(item, project, options) {
   const graph = item.block?.type === 'diagram' && project.documents?.some(doc => doc.id === item.block.docId);
   const editCaption = editing && options.canEdit && !options.saving && !!item.block?.caption && ['image','video','pdf','model','diagram'].includes(item.block.type);
   const inert = editing && !editCaption && !graph && !isInlineTextBlock(item.block, project);
-  return `<div class="home-module-preview component-size-content">${heading}<div class="home-module-body"${inert ? ' inert' : ''}>${renderModuleBody(item, project, editCaption)}</div></div>`;
+  return `<div class="home-module-preview component-size-content">${heading}<div class="home-module-body"${inert ? ' inert' : ''}>${renderModuleBody(item, project, editCaption, item.type==='pages' ? options.exclude : undefined)}</div></div>`;
 }
 
 function field(label, control, className = '') {
@@ -171,12 +174,32 @@ export function renderHomePage(project, options = {}) {
   const home = options.home || project.home || createDefaultHome();
   const editing = !!options.editing, saving = !!options.saving, canEdit = !!options.canEdit;
   const renderOptions = { ...options, home, editing, saving };
+  const pages=activePages(project);
+  const defaults=createDefaultHome().modules;
+  // A reading layout for untouched grids only. Never reorder a saved custom
+  // layout or change the coordinates used by the drag and resize editor.
+  const standard=!editing && home.modules.length===defaults.length && defaults.every((d,i)=>{
+    const m=home.modules[i];
+    return m.id===d.id && m.type===d.type && m.span===d.span && m.height==null;
+  });
+  const modules=()=>{
+    const render=(m,i)=>renderModule(m,i,project,renderOptions);
+    if(!standard)return home.modules.map(render).join('');
+    const [featured,search,entries,recent,tags]=home.modules;
+    const picks=selectedPages(featured,project);
+    if(!entries.pageIds?.length && !entries.pageId)renderOptions.exclude=new Set(picks.map(page=>page.id));
+    const hasEntries=selectedPages(entries,project,renderOptions.exclude).length>0;
+    const primary=(picks.length?render(featured,0):'')+(hasEntries||!pages.length?render(entries,2):'');
+    const secondary=(pages.length?render(recent,3):'')+(pages.some(page=>page.tags?.length)?render(tags,4):'');
+    return render(search,1)+`<div class="home-library">${primary}</div>`+(secondary?`<div class="home-activity">${secondary}</div>`:'');
+  };
+  const stats=editing?'':`<div class="home-overview"><span>${pages.length} 个页面</span>${project.resources?.length?`<span>${project.resources.length} 项资料</span>`:''}${project.pages?.some(p=>p.vault)?`<button type="button" data-action="archives">${icon('archive',13)}${project.pages.filter(p=>p.vault).length} 份归档</button>`:''}</div>`;
   const title = home.title?.trim() || project.name || '项目首页';
   const actions = editing
     ? `<button type="button" class="button outline" data-home-command="cancel"${disabled(saving)}>取消</button><button type="button" class="button primary" data-home-command="save"${disabled(saving || options.conflict)}>${icon('save', 15)}${saving ? '正在保存…' : '保存首页'}</button>`
     : canEdit ? `<button type="button" class="button outline" data-home-command="edit">${icon('edit', 15)}编辑首页</button><button type="button" class="button primary" data-action="new-page">${icon('plus', 15)}新建页面</button>` : '';
   const palette = editing ? `<div class="home-add-bar"><label for="home-add-kind">添加模块</label><select id="home-add-kind" data-home-add-kind data-home-mutable${disabled(saving || home.modules.length >= 40)}><optgroup label="内容">${BLOCK_TYPES.map(item => `<option value="content:${item.type}">${esc(item.name)}</option>`).join('')}</optgroup><optgroup label="入口"><option value="featured">精选页面</option><option value="graphs">图表入口</option></optgroup></select><button type="button" class="button outline" data-home-command="add" data-home-mutable${disabled(saving || home.modules.length >= 40)}>${icon('plus', 15)}添加</button><span class="home-module-count">${home.modules.length} / 40</span></div>` : '';
-  return `<div class="project-home${editing ? ' home-is-editing' : ''}${options.withPalette?' home-with-palette':''}"><header class="project-home-header"><div class="project-home-title">${editing && canEdit ? `<h1><input class="home-title-input" data-home-title data-home-mutable aria-label="首页标题" maxlength="160" value="${esc(home.title)}" placeholder="${esc(project.name || '项目首页')}"${disabled(saving)}></h1>` : `<h1>${esc(title)}</h1>`}</div><div class="project-home-actions">${actions}</div></header><div class="home-status" aria-live="polite">${statusContent({ ...options, saving })}</div>${options.withPalette?'':palette}<div class="home-layout"><div class="home-module-grid">${home.modules.map((item, index) => renderModule(item, index, project, renderOptions)).join('')}</div>${options.withPalette&&editing?renderHomeRail(project,home,renderOptions):''}</div></div>`;
+  return `<div class="project-home${editing ? ' home-is-editing' : ''}${options.withPalette&&editing?' home-with-palette':''}${standard?' home-standard':''}"><header class="project-home-header"><div class="project-home-title">${editing && canEdit ? `<h1><input class="home-title-input" data-home-title data-home-mutable aria-label="首页标题" maxlength="160" value="${esc(home.title)}" placeholder="${esc(project.name || '项目首页')}"${disabled(saving)}></h1>` : `<h1>${esc(title)}</h1>${stats}`}</div><div class="project-home-actions">${actions}</div></header><div class="home-status" aria-live="polite">${statusContent({ ...options, saving })}</div>${options.withPalette?'':palette}<div class="home-layout"><div class="home-module-grid">${modules()}</div>${options.withPalette&&editing?renderHomeRail(project,home,renderOptions):''}</div></div>`;
 }
 
 /**

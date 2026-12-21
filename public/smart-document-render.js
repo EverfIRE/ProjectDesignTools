@@ -1,3 +1,4 @@
+import { normalizeWpsAvatarUrl } from './core/wps-identity.js';
 import { renderTaskFlow } from './smart-document-flow.js';
 import { projectSmartRecords, projectSmartTable, formatSmartValue, smartRecordMetadataValue, formatSmartPerson, hasSmartDisplayFormat, isSmartPersonMetadataField, matchesSmartCondition, matchesSmartViewCondition, smartFormulaIssueLabel, smartKanbanGroupField, smartUnavailableRelationLabel } from './core/smart-document-query.js';
 import { isAutomaticRecordLink, isRetiredSmartField, normalizeSmartPerson, recordLinkTableId, SMART_DOCUMENT_LIMITS, SMART_RATING_MAXIMUM, SMART_PHONE_LENGTH } from './core/smart-document.js';
@@ -168,7 +169,7 @@ export function smartActorMarkup(value, hints) {
   const initial = String.fromCodePoint(label.trim().codePointAt(0) ?? 63);
   let url;
   if (value?.avatarUrl) {
-    try { url = normalizeSmartPerson(value).avatarUrl; }
+    try { url = normalizeWpsAvatarUrl(value.avatarUrl) || normalizeSmartPerson(value).avatarUrl; }
     catch { /* The avatar is optional and the label remains available. */ }
   }
   return `<span class="sd-contact-person" title="${esc(label)}"><span class="sd-contact-avatar" aria-hidden="true" data-contact-initial="${esc(initial)}"${url ? ` data-contact-avatar-url="${esc(url)}"` : ''}></span><span class="sd-contact-name">${esc(label)}</span></span>`;

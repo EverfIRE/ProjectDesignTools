@@ -263,6 +263,10 @@ test('an independent MCP editor creates and modifies a page with a canonical wor
       return response.body.result.structuredContent;
     };
     assert.equal((await invoke('resolve_link',{link})).target.kind,'home');
+    const {release}=await invoke('version_status',{});
+    assert.equal(release.readOnly,true);
+    assert.equal(release.serviceVersion,release.installedVersion);
+    assert.equal((await invoke('list_archives',{limit:5})).total,0);
     const result=await invoke('apply_changes',{expectedRevision:0,requestId:'mcp_write',action:'project.batch',args:{steps:[
       {action:'resource.create',args:{id:'mcp_sheet',type:'spreadsheet',name:'评估数据'}},
       {action:'page.create',args:{id:'mcp_page',title:'评估结果',blocks:[{id:'workbook_block',type:'spreadsheet',resourceId:'mcp_sheet'}]}},
@@ -296,7 +300,9 @@ test('WPS AI consent obeys the verified membership role and current identity ses
       async exchangeCode(code) { return { accessToken:code, expiresIn:3600, tokenType:'bearer' }; },
       async fetchUser(user) { return { id:user, companyId:'company', name:`WPS ${user}` }; } };
     let call;
-    ({ app, call } = await start(directory, { wpsOAuthClient }));
+    ({ app, call } = await start(directory, { wpsOAuthClient, wpsEnterpriseContacts:true, wpsDepartmentDirectory:{
+      async listAccessDirectory({kind}){return {items:kind==='users'?[{id:'guest',name:'单页成员'}]:[]};}
+    }}));
     const login = async user => {
       const started = await call('/api/auth/wps/start');
       const state = new URL(started.headers.location).searchParams.get('state');
@@ -307,16 +313,63 @@ test('WPS AI consent obeys the verified membership role and current identity ses
     const owner = await login('owner');
     const reader = await login('reader');
     const created = await call('/api/projects', { headers:{ Cookie:owner }, body:{ name:'WPS AI', accessMode:'wps',
-      wpsMembers:[{ companyId:'company', userId:'reader', role:'reader' }] } });
+      pages:['shared','private'].map(id=>({id,title:id,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),blocks:[]})),
+      wpsMembers:[{ companyId:'company', userId:'reader', role:'reader' },{companyId:'company',userId:'editor',role:'editor'}] } });
     const projectId = created.body.project.id;
     const link = `${origin}/?project=${projectId}#/home`;
     assert.equal((await requestGrant(call, link, 'project:edit', { identityCookie:reader })).status, 403);
     const { access_token:readerToken } = (await requestGrant(call, link, 'project:read', { identityCookie:reader })).body;
     const { access_token:ownerToken } = (await requestGrant(call, link, 'project:edit', { identityCookie:owner })).body;
     assert.equal((await call('/api/ai/v1', { bearer:readerToken })).status, 200);
+    const invoke=(bearer,method,args={})=>call('/api/ai/v1',{bearer,body:{method,arguments:args}});
+    const {access_token:editor}= (await requestGrant(call,link,'project:edit',{identityCookie:await login('editor')})).body;
+    const write={action:'page.update',args:{pageId:'shared',patch:{title:'正文校订'}},expectedRevision:0};
+    const preview=await invoke(editor,'preview_changes',write);
+    assert.equal(preview.status,200,JSON.stringify(preview.body));
+    assert.equal((await invoke(editor,'apply_changes',{requestId:'edit_authorized',planId:preview.body.planId})).status,200);
+    const store={expectedRevision:1,action:'page.store',args:{pageId:'shared'}};
+    assert.equal((await invoke(editor,'preview_changes',store)).status,403);
+    assert.equal((await invoke(readerToken,'preview_changes',store)).status,403);
+    assert.equal((await invoke(ownerToken,'apply_changes',{...store,requestId:'store_one'})).status,200);
+    const ctx=(await invoke(ownerToken,'project_context')).body;
+    assert.equal(ctx.archives.items[0].id,'shared');
+    assert.ok(!ctx.archives.items[0].data);
+    const status=await invoke(readerToken,'version_status');
+    assert.equal(status.status,200);
+    assert.equal(status.body.release.readOnly,true);
+    assert.equal(status.body.release.state,'unverified');
+    assert.deepEqual(ctx.release,status.body.release);
+    assert.equal((await invoke(ownerToken,'version_status',{install:true})).status,400);
+    for(const method of ['update','rollback','controller/reload']){
+      assert.ok((await invoke(ownerToken,method)).status>=400);
+    }
+    const stored=await invoke(ownerToken,'list_archives',{query:'校订',limit:1});
+    assert.deepEqual(stored.body.items,ctx.archives.items);
+    assert.doesNotMatch(JSON.stringify(stored.body),/checksum|deflate|vault/);
+    assert.equal((await invoke(ownerToken,'list_archives',{limit:101})).status,400);
+    assert.equal((await invoke(ownerToken,'apply_changes',{action:'page.unstore',args:store.args,requestId:'unstore_one',expectedRevision:2})).status,200);
     assert.equal((await call('/api/auth/wps/logout', { headers:{ Cookie:reader }, body:{} })).status, 200);
     assert.equal((await call('/api/ai/v1', { bearer:readerToken })).status, 401);
     assert.equal((await call('/api/ai/v1', { bearer:ownerToken })).status, 200);
+    const base='/api/projects/'+projectId;
+    const share=async members=>{
+      const joined=await call(base+'/join',{headers:{Cookie:owner},body:{}});
+      const bearer=joined.body.token,route=base+'/wps-permissions/pages/shared';
+      const current=await call(route,{bearer});
+      if(members.length)assert.equal((await call(route+'/directory?kind=users',{bearer})).status,200);
+      const updated=await call(route,{bearer,method:'PUT',body:{expectedAccessRevision:current.body.accessRevision,wpsMembers:members,wpsGroups:[]}});
+      assert.equal(updated.status,200,JSON.stringify(updated.body));
+    };
+    await share([{companyId:'company',userId:'guest',role:'editor'}]);
+    const {access_token:guest}=(await requestGrant(call,link,'project:edit',{identityCookie:await login('guest')})).body;
+    const view=await invoke(guest,'project_context');
+    assert.equal(view.status,200,JSON.stringify(view.body));
+    assert.deepEqual(view.body.pages.items.map(page=>page.id),['shared']);
+    const update={...write,expectedRevision:view.body.revision,args:{pageId:'shared',patch:{summary:'单页编辑'}}};
+    assert.notEqual((await invoke(guest,'preview_changes',{...update,args:{...update.args,pageId:'private'}})).status,200);
+    assert.equal((await invoke(guest,'apply_changes',{...update,requestId:'guest_edit'})).status,200);
+    await share([]);
+    assert.equal((await invoke(guest,'project_context')).status,401);
     await app.close();
     ({ app, call } = await start(directory, { wpsOAuthClient }));
     assert.equal((await call('/api/ai/v1', { bearer:ownerToken })).status, 401);
@@ -743,14 +796,22 @@ test('delegated table and Markdown edits validate nested fields before committin
     views:[{type:'grid',id:'grid',title:'事项'}]});
   const tableEdit = operations => step('smartTable.edit',{resourceId:'task',operations});
   const sheetView = {id:'view',type:'table',title:'统计',source:{sheetId:'sheet1',range:'A1:C3'}};
+  const flowOptions={flowFieldId:'dependencies',flowDirection:'predecessors',
+    flowPositions:[{recordId:'two',x:600,y:100}],flowEmbeds:[{recordId:'one',resourceId:'preview_asset'}]};
   const steps = [
     create,
+    step('resource.create',{id:'preview_asset',type:'webgl',name:'预览',language:'javascript',content:'// preview'}),
     tableEdit([
       {type:'table:update',tableId:'items',patch:{title:'待办事项'}},
       {type:'record:addMany',tableId:'items',records:[{id:'one',values:{name:'初稿'}},{id:'two',values:{name:'终稿'}}]},
       {type:'record:updateMany',tableId:'items',records:[{recordId:'one',values:{name:'草稿'}}]},
       {type:'record:style',tableId:'items',recordIds:['one'],styles:[{fieldId:'name',fillColor:'#112233'}]},
       {type:'view:duplicate',tableId:'items',viewId:'grid'},
+      {type:'field:add',tableId:'items',field:{type:'recordLink',id:'dependencies',title:'前置任务',
+        recordLinkSettings:{tableId:'items',multiple:true}}},
+      {type:'record:update',tableId:'items',recordId:'two',values:{dependencies:['one']}},
+      {type:'view:add',tableId:'items',view:{id:'pipeline',title:'流水线',type:'flow'}},
+      {type:'view:update',tableId:'items',viewId:'pipeline',patch:{options:flowOptions}},
       {type:'table:add',table:{id:'other',title:'其他',fields:[{type:'text',id:'note',title:'备注'}]}},
       {type:'record:add',tableId:'other',record:{values:{note:'新表记录'}}},
       {type:'table:activate',tableId:'items'},
@@ -770,7 +831,14 @@ test('delegated table and Markdown edits validate nested fields before committin
   assert.equal(smart.tables[0].title,'待办事项');
   assert.equal(smart.tables[0].records[0].values.name,'草稿');
   assert.equal(smart.tables[0].records[0].cellStyles.name.fillColor,'#112233');
-  assert.equal(smart.tables[0].views.length,2);
+  assert.equal(smart.tables[0].views.length,3);
+  const flow=smart.tables[0].views.find(view=>view.id==='pipeline');
+  for(const [key,value] of Object.entries(flowOptions))assert.deepEqual(flow.options[key],value);
+  assert.deepEqual(smart.tables[0].records[1].values.dependencies,['one']);
+  await api('preview_changes',{expectedRevision:1,...tableEdit([{type:'field:add',tableId:'items',
+    field:{type:'recordLink',id:'invalid',title:'跨表',recordLinkSettings:{tableId:'other',multiple:true}}}])},403);
+  await api('preview_changes',{expectedRevision:1,...tableEdit([{type:'view:update',tableId:'items',viewId:'pipeline',
+    patch:{options:{flowEmbeds:[{recordId:'two',resourceId:'missing'}]}}}])},404);
   assert.equal(smart.tables[1].records[0].values.note,'新表记录');
   assert.equal((await api('read_page',{pageId:'article'})).blocks.items[0].viewId,'view');
   const budget = JSON.parse((await api('read_home',{moduleId:'budget',format:'json'})).json).block;

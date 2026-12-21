@@ -94,7 +94,8 @@ test('ordinary page and home snapshots keep saved dimensions and the current rea
  const original=structuredClone(project),page=renderSnapshotMarkup(prepareSnapshot({project,target:{kind:'page',id:'notes'}}));
  const home=renderSnapshotMarkup(prepareSnapshot({project,target:{kind:'home'}}));
  assert.match(page,/data-component-span="7" data-component-height="321" style="--component-span:7;--component-height:321px;?"/);
- assert.match(home,/class="project-home home-with-palette"/);
+ assert.match(home,/class="project-home"/);
+ assert.doesNotMatch(home,/home-with-palette/);
  assert.match(home,/data-component-size="sized_home" data-component-span="5" data-component-height="240" style="--component-span:5;--component-height:240px;?"/);
  assert.match(home,/class="home-module-preview component-size-content"/);
  assert.match(home,/首页固定高度/);

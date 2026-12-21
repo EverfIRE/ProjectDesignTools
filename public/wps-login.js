@@ -180,7 +180,7 @@ export function wpsIdentityFields() {
 }
 const sessionScope = session => JSON.stringify([session?.workspace?.workspaceId || session?.workspace?.id || '', session?.project?.id || '', session?.activeLocalProjectId || '', session?.room?.projectId || '', session?.room?.token || '', session?.room?.clientId || '']);
 
-function showProfileAvatar(statusNode, identity) {
+export function showProfileAvatar(statusNode, identity) {
   const owner = statusNode.ownerDocument, text = owner.createElement('span');
   text.textContent = statusNode.textContent;
   const avatar = owner.createElement('span');
@@ -318,7 +318,7 @@ export function showWpsAccount(session, show, projectManager, rejoin) {
     <div class="modal-actions"><button type="button" class="button outline" data-wps-logout>退出 WPS 登录</button>
     <button type="button" class="button outline" id="profile-rejoin">查看账号与重新加入</button></div>`);
   const accountName = document.querySelector('[data-wps-logout]')?.closest('dialog')?.querySelector('.project-storage strong');
-  mountAvatar(accountName, identity.avatarUrl, '32px');
+  mountAvatar(accountName, identity.avatarUrl);
   const logout = document.querySelector('[data-wps-logout]');
   const error = document.querySelector('[data-wps-logout-error]');
   const join = document.querySelector('#profile-rejoin');

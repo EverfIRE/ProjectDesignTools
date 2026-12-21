@@ -1,3 +1,4 @@
+import {withArchivedBodies} from './document-archive.js';
 import {modelNoteMedia} from './model-notes.js';
 import {markdownDestinations} from './media-markdown.js';
 import {smartTableMediaReferences} from './smart-document-media.js';
@@ -47,6 +48,7 @@ export function* projectMediaURLs(project) {
 }
 
 export function projectMediaIds(project) {
+  project=withArchivedBodies(project);
   const ids = new Set();
   for (const url of projectMediaURLs(project)) {
     const id = projectOwnedMediaId(url, project.id, {includeAbsolute:true});

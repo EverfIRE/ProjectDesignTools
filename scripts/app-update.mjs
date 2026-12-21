@@ -87,6 +87,19 @@ async function checkedFile(root,name,dataDir) {
   return sha(await readFile(path));
 }
 const wait = ms => new Promise(r=>setTimeout(r,ms));
+// A second, already-open console may be running the former version. Only
+// reload from this installation, after validating the installed inventory.
+export async function verifyControllerRelease(root,dataDir,expected){
+  const {tag,hashes}=await inventory(root);
+  if(tag!==expected)throw Error('安装版本已经变化，请刷新后重试。');
+  for(const name of ['scripts/controller-host.mjs','scripts/server-admin.mjs','public/core/app-version.js']){
+    if(!hashes.has(name))throw Error('此安装版本不支持管理工具自动切换，请重新打开管理工具。');
+  }
+  for(const [name,hash] of hashes){
+    if(await checkedFile(root,name,dataDir)!==hash)throw Error('安装文件校验未通过，请核对 '+name);
+  }
+}
+
 export async function waitHealthy(status, expected, attempts=30) {
   for (let i=0;i<attempts;i++) {
     const state = await status().catch(()=>null);
@@ -113,6 +126,8 @@ export function createUpdater({root, dataDir, control, status, healthy = tag=>wa
   async function checkIdle(force = false,rollbackTarget) {
     const current = await status();
     if (current.state !== 'running' || !current.runtime) throw Error('请先启动服务并确认运行状态');
+    if(rollbackTarget&&current.runtime.needsDocumentArchive&&version(rollbackTarget)<version('1.28.3'))
+      throw Error('回退版本不支持文档归档，请先取消归档并备份工程。');
     if(rollbackTarget&&current.runtime.needsPagePermissions&&version(rollbackTarget)<version('1.26.6'))
       throw Error('旧版不支持当前页面权限或新增角色。请先备份并在新版移除不兼容的权限，再回退。');
     const {clients,queued,uploads}=current.runtime;

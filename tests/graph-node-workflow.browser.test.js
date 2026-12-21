@@ -164,6 +164,7 @@ test('copy and repeat canvas pastes create connected nodes', {skip:!executable,t
       await b.send('Input.dispatchMouseEvent',{type,...point,button:'right',clickCount:1});
     }
     await b.wait('document.querySelector("[data-context-action=node-paste]")');
+    assert.equal(await b.evaluate('document.querySelectorAll("[data-context-action=refresh-page]").length'),1);
     await b.click('[data-context-action=node-paste]');
     const before=new Set(current.nodes.map(node=>node.id));
     current=await b.graph();

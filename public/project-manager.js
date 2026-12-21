@@ -1,5 +1,5 @@
 import {startLocalAiChecks} from './project-ai-checks.js';
-import {confirmedWpsIdentity,readWpsStatus,openWpsLogin} from './wps-login.js';
+import {confirmedWpsIdentity,readWpsStatus,openWpsLogin,showProfileAvatar} from './wps-login.js';
 import {createProjectImportTransport} from './project-import.js';
 import {createLocalProject} from './wiki-demo.js';
 import {activateLocalMedia,clearLocalMedia} from './local-media.js';
@@ -201,6 +201,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
       <button class="button primary" data-manager-create>新建工程</button>
       <button class="button outline" data-manager-join>加入工程</button>
       ${workspace.wpsSignIn&&workspace.secureOrigin?'<a class="button outline" data-secure-wps href="/api/auth/wps/workspace" target="_blank" rel="noopener noreferrer">在 HTTPS 登录 WPS 查看项目</a>':workspace.wpsSignIn?'<button class="button outline" data-workspace-wps>登录 WPS 查看项目</button>':''}
+      <span data-workspace-account hidden></span>
       <details class="workspace-extra"><summary class="button quiet">导入与示例 ⌄</summary>
        <div><button class="button quiet" data-manager-open-folder>导入工程文件夹</button>
        <button class="button quiet" data-manager-import>导入工程 ZIP</button>
@@ -222,6 +223,15 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
      ${session.project?`<details class="workspace-tools"><summary>当前工程操作<span>${esc(active?displayName('local',active):displayName('server',session.project))}</span></summary>
       <div class="project-manager-actions">${canManageCurrent()&&session.writable?'<button class="button outline" data-manager-ai-rules>AI 写入规则</button>':''}${session.activeLocalProjectId?`<button class="button outline" data-manager-copy ${session.writable?'':'disabled'}>复制到服务器</button>`:''}<button class="button outline" data-manager-migrate ${session.writable&&canDeleteCurrent()?'':'disabled'}>${session.isShared?'迁移到本地':'迁移到服务器'}</button><button class="button outline" data-manager-download>${session.status==='expired'?'导出恢复副本':'下载完整 ZIP'}</button>${onExportMarkdown?'<button class="button outline" data-manager-export-md>导出工程 Markdown</button>':''}${onImportMarkdown&&session.writable?'<button class="button outline" data-manager-import-md>导入 Markdown</button>':''}${session.isShared&&canManageCurrent()?`<button class="button outline" data-manager-access ${session.writable?'':'disabled'}>访问设置</button>`:''}${!session.isShared?'<button class="button quiet" data-manager-folder>'+(session.isDirectoryProject?'从文件夹重新读取':'保存到本地文件夹')+'</button>':''}</div></details>`:''}
      <p data-project-error class="form-error" role="alert"></p></div>`);
+    const account=$('[data-workspace-account]');
+    // A workspace login is independent of an ordinary project's editable nickname.
+    if(account&&!workspace.wpsSignIn&&!workspace.wpsSignInError)void readWpsStatus().then(status=>{
+      if(!account.isConnected||!getDialog().open||!status.authenticated)return;
+      account.textContent=status.identity.name||'WPS';
+      account.title='当前 WPS 账号';
+      showProfileAvatar(account,status.identity);
+      account.hidden=false;
+    }).catch(()=>{ /* An optional profile cannot block the local workspace. */ });
     const signIn=$('[data-workspace-wps]');
     if(signIn)signIn.onclick=async()=>{
      const current=()=>signIn.isConnected&&getDialog().open;
@@ -339,6 +349,20 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
   },
   get busy(){return busy;},
   perform:task=>run(task),
+  async refreshPage(){
+   const source=captureProjectSource(session),href=location.href;
+   try{
+    await run(async()=>{
+     await beforeSwitch({refresh:true});
+     await session.flushLocalWrites?.();
+     assertProjectSource(session,source,{allowRevisionChange:true});
+     if(session.pending?.length||session.inflight||['local-unsaved','local-saving'].includes(session.status))
+      throw Error('当前修改尚未保存完成，请保存后再刷新。');
+    },{guarded:false});
+    // Release the project operation lock before the browser runs beforeunload.
+    if(location.href===href)location.reload();
+   }catch(error){toast(errorText(error),'error');}
+  },
   opened,
   fallback,
   async openFirstLocal(){

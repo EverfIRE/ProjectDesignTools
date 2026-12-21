@@ -119,7 +119,7 @@ try {
   const data = await api();
   field('client-name').textContent = data.client;
   field('scope').textContent = data.scope.includes('project:edit')
-    ? '该客户端将获得此项目的内容读取与编辑权限。授权最长有效 24 小时，可在项目访问设置撤销。'
+    ? '该客户端可在你获准的范围内读取和编辑内容，管理者还可归档和取消归档。授权最长有效 24 小时，可在项目访问设置撤销。'
     : '该客户端将获得此项目的内容读取权限。授权最长有效 24 小时，可在项目访问设置撤销。';
   field('callback').textContent = `授权结果将返回 ${data.callbackOrigin}`;
   form.hidden = false;

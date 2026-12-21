@@ -241,3 +241,54 @@ test('WPS MCP rechecks expired memberships and keeps only still-authorized perso
   assert.equal((await f.update(people,[])).status,200);
   denied(await f.resume(direct.grant),401,'MCP_LOGIN_REQUIRED');
 });
+
+test('WPS MCP accepts page-only grants, projects only shared content and rechecks revocation',async t=>{
+  const f=await setup(t);
+  const edit='/api/v1/projects/'+f.projectId,route=f.base+'/wps-permissions/pages/shared';
+  const joinOwner=async()=>(await f.call(f.base+'/join',{cookie:await f.login('owner'),body:{}})).data.token;
+  const token=await joinOwner();
+  const ops=['shared','private'].map(id=>({kind:'page:add',page:{id,title:id,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),blocks:[]}}));
+  assert.equal((await f.call(edit+'/operations',{token,body:{requestId:'seed',expectedRevision:(await f.call(edit,{token})).data.revision,ops}})).status,200);
+  assert.equal((await f.update(people,[])).status,200);
+  const share=async role=>{
+    const token=await joinOwner();
+    const access=await f.call(route,{token});
+    assert.equal(access.status,200);
+    if(role)assert.equal((await f.call(route+'/directory?kind=groups',{token})).status,200);
+    const updated=await f.call(route,{token,method:'PUT',body:{
+      expectedAccessRevision:access.data.accessRevision,wpsMembers:[],wpsGroups:role?[{...group,role}]:[],
+    }});
+    assert.equal(updated.status,200,JSON.stringify(updated.data));
+  };
+  await share('editor');
+  const member=await f.login('member');
+  const deniedAccount=await f.login('excluded');
+  denied(await (await f.start()).decide(deniedAccount,'check'),403,'WPS_NOT_MEMBER');
+  const consent=await f.start();
+  assert.equal((await consent.decide(member,'check')).data.pageScoped,true);
+  const session=await consent.approve(member);
+  assert.equal(session.role,'editor');
+  assert.deepEqual(session.project.pages.map(p=>p.id),['shared']);
+  await f.restart();
+  const resumed=await f.resume(session.grant);
+  assert.equal(resumed.status,200);
+  const auth={token:resumed.data.token};
+  assert.equal((await f.call(edit+'/pages/private',auth)).status,404);
+  assert.equal((await f.call(edit+'/export.json',auth)).status,403);
+  const change=(pageId,dryRun)=>f.call(edit+'/actions',{...auth,body:{
+    requestId:secret(),expectedRevision:session.project.revision,action:'page.update',args:{pageId,patch:{title:'已确认'}},dryRun,
+  }});
+  assert.notEqual((await change('private',true)).status,200);
+  for(const dryRun of [true,false]){
+    const result=await change('shared',dryRun);
+    assert.equal(result.status,200,JSON.stringify(result.data).slice(0,180));
+    assert.doesNotMatch(JSON.stringify(result.data),/private/);
+  }
+  assert.equal((await f.call(edit+'/pages/shared',auth)).data.page.title,'已确认');
+  await share(null);
+  assert.equal((await f.call(edit,auth)).status,401);
+  denied(await f.resume(session.grant),401,'MCP_LOGIN_REQUIRED');
+  await share('reader');
+  denied(await f.resume(session.grant),401,'MCP_LOGIN_REQUIRED');
+  assert.equal((await (await f.start()).approve(await f.login('member'))).role,'reader');
+});

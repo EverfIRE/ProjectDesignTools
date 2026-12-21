@@ -202,6 +202,23 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await tab('maintenance');
   await wait("!byId('maintenance').hidden&&byId('update').querySelector('button').disabled");
   await screenshot('maintenance');
+  assert.deepEqual(await evaluate(`(()=>{
+    const saved=snapshot;
+    try{
+      const check=(loaded,disk,enabled=true)=>{
+        render({...saved,runtime:{...saved.runtime,version:'1.2.4'},maintenance:{...saved.maintenance,
+          controllerVersion:loaded,installedVersion:disk,controllerReload:enabled}});
+        return [byId('version').textContent,byId('controller-version').textContent,byId('installed-version').textContent,
+          byId('controller-warning').hidden,byId('reload-controller').hidden];
+      };
+      return [check('1.2.4','1.2.4'),check('1.2.3','1.2.4'),check('1.2.4','1.2.5'),check('1.2.3',undefined,false)];
+    }finally{render(saved);}
+  })()`),[
+    ['v1.2.4','v1.2.4','v1.2.4',true,true],
+    ['v1.2.4','v1.2.3','v1.2.4',false,false],
+    ['v1.2.4','v1.2.4','v1.2.5',false,true],
+    ['v1.2.4','v1.2.3','未取得安装版本',false,true],
+  ]);
   await tab('activity');
   assert.match(await evaluate('byId("people-list").innerText'),/林晓[\s\S]+MCP[\s\S]+已登录/);
   assert.match(await evaluate('byId("people-list").innerText'),/赵一的 MCP[\s\S]+0123456789[\s\S]+可阅读[\s\S]+f0edcba987/);

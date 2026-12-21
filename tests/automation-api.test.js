@@ -147,9 +147,9 @@ test('v1 exposes public catalog, all native kinds, valid OpenAPI and authenticat
   const h = await harness(t);
   const catalog = await h.request('/api/v1/catalog');
   assert.equal(catalog.status, 200); assert.ok(catalog.data.actions.some(a => a.name === 'page.create'));
-  assert.equal(catalog.data.operations.length, 33);
+  assert.equal(catalog.data.operations.length, 35);
   assert.ok(catalog.data.operations.some(item=>item.kind==='model:annotate'));
-  for (const kind of ['resource:add','resource:update','resource:board-edit','resource:remove','page:purge','trash:empty','history:apply']) assert.ok(catalog.data.operations.some(operation=>operation.kind===kind));
+  for (const kind of ['resource:add','resource:update','resource:board-edit','resource:remove','page:store','page:unstore','page:purge','trash:empty','history:apply']) assert.ok(catalog.data.operations.some(operation=>operation.kind===kind));
   const schema = await h.request('/api/v1/schema.json'); assert.equal(schema.status, 200); assert.equal(schema.data.$defs.Operation.oneOf.length, catalog.data.operations.length);
   const openapi = await h.request('/api/v1/openapi.json'); assert.equal(openapi.status, 200); assert.equal(openapi.data.openapi, '3.1.0'); assert.ok(openapi.data.paths['/api/v1/projects/{projectId}/actions']);
   assert.equal((await h.api('', { token: undefined })).status, 401);
@@ -521,4 +521,70 @@ test('model:annotate validates a reviewed asset, records the editing identity an
   assert.equal(saved[0].author,'真实编辑者');
   const stale={...op,edit:{action:'resolve',id:'note',done:true,version:2}};
   assert.equal((await h.mutate({ops:[stale],expectedRevision:2,requestId:'resolve_note'})).status,409);
+});
+
+test('archive preview reports promoted children in the saved order and supports paging',async t=>{
+  const h=await harness(t,{},[createPage('父页面',{id:'parent'}),
+    createPage('子页面 B',{id:'childB',parentId:'parent',order:1}),
+    createPage('子页面 A',{id:'childA',parentId:'parent',order:0})]);
+  const input={action:'page.store',args:{pageId:'parent'},expectedRevision:0,requestId:'parent_store'};
+  const preview=await h.action({...input,dryRun:true});
+  assert.deepEqual(preview.data.result.promotedPageIds,['childA','childB']);
+  const saved=await h.action(input);
+  assert.deepEqual(saved.data.result,preview.data.result);
+  assert.ok(saved.data.project.pages.every(item=>item.parentId===null));
+  await h.action({...input,args:{pageId:'childA'},expectedRevision:1,requestId:'child_store'});
+  const first=(await h.api('/archives?limit=1')).data;
+  const second=(await h.api('/archives?limit=1&offset='+first.nextOffset)).data;
+  assert.equal(first.total,2);
+  assert.equal(first.nextOffset,1);
+  assert.equal(second.nextOffset,null);
+  assert.notEqual(first.items[0].id,second.items[0].id);
+});
+
+test('archived pages expose only directory metadata and reappear after explicit restore',async t=>{
+  const h=await harness(t);
+  const save=await h.action({action:'page.store',args:{pageId:'p_api'},expectedRevision:0,requestId:'store_api'});
+  assert.equal(save.status,200,JSON.stringify(save.data));
+  assert.equal(save.data.project.pages[0].vault.data,undefined);
+  assert.equal(save.data.result.archived,true);
+  assert.deepEqual(save.data.result.promotedPageIds,[]);
+  for(const route of ['/version-status','/archives']){
+    assert.equal((await h.api(route,{token:null})).status,401);
+    assert.equal((await h.api(route,{body:{}})).status,405);
+  }
+  const status=(await h.api('/version-status')).data.release;
+  assert.equal(status.state,'unverified');
+  assert.equal(status.serviceVersion,status.installedVersion);
+  assert.deepEqual((await h.api('/layout')).data.release,status);
+  const archive=(await h.api('/archives?query=api&limit=1')).data;
+  assert.equal(archive.total,1);
+  assert.equal(archive.items[0].id,'p_api');
+  assert.equal(archive.nextOffset,null);
+  assert.doesNotMatch(JSON.stringify(archive),/自动化编辑说明|checksum|deflate|vault/);
+  assert.equal((await h.api('/archives?offset=1')).data.items.length,0);
+  assert.equal((await h.api('/archives?query=absent')).data.total,0);
+  for(const input of ['limit=0','limit=101','offset=-1','query=a&query=b','extra=1','offset=9999999999999999'])
+    assert.equal((await h.api('/archives?'+input)).status,400,input);
+  for(const path of ['/pages/p_api','/pages/p_api/blocks','/pages/p_api/markdown']){
+    assert.equal((await h.api(path)).data.code,'PAGE_ARCHIVED');
+  }
+  for(const path of ['', '/layout','/pages?archived=all']){
+    const result=await h.api(path);
+    const page=(result.data.project??result.data).pages[0];
+    assert.ok(page.vault.bytes>0);
+    assert.equal(page.vault.data,undefined);
+    assert.doesNotMatch(JSON.stringify(page),/自动化编辑说明/);
+  }
+  const disk=JSON.parse(await readFile(projectRecordPath(h.dataDir,h.session.project.id),'utf8'));
+  assert.ok(disk.project.pages[0].vault.data);
+  assert.doesNotMatch(JSON.stringify(disk.project),/自动化编辑说明/);
+  const preview=await h.action({action:'page.unstore',args:{pageId:'p_api'},expectedRevision:1,requestId:'preview_api',dryRun:true});
+  assert.equal(preview.status,200);
+  assert.doesNotMatch(JSON.stringify(preview.data),/自动化编辑说明/);
+  assert.equal(preview.data.result.archived,false);
+  assert.equal((await h.api('/archives')).data.total,1);
+  const restore=await h.action({action:'page.unstore',args:{pageId:'p_api'},expectedRevision:1,requestId:'restore_api'});
+  assert.equal(restore.status,200,JSON.stringify(restore.data));
+  assert.equal(restore.data.project.pages[0].blocks[0].content,'自动化编辑说明');
 });

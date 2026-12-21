@@ -116,9 +116,9 @@ test('Windows service rotates a restricted monitor key before launch and upgrade
   assert.ok(launcher.startsWith('\uFEFF'));
   assert.match(launcher,/LocalAddress -ne '127\.0\.0\.1'/);
   assert.match(launcher,/\$target\.Handle[\s\S]*GetOwnerSid[\s\S]*\$item\.CommandLine -notmatch[\s\S]*Get-LuojianConsoleKey \$again[\s\S]*Get-LuojianConsoleListener\) -ne \$ownerId[\s\S]*\$target\.Kill\(\)/);
-  assert.match(launcher,/\$identity\.protocol -in @\(2,3,4,5,6,7,8\)/);
-  assert.match(launcher,/\$again\.protocol -in @\(2,3,4,5,6,7,8\)[\s\S]*\$state\.busy -isnot \[bool\] -or \$state\.busy[\s\S]*\$target\.Kill/);
-  assert.match(launcher,/\$identity\.protocol -ne 9/);
+  assert.match(launcher,/\$identity\.protocol -in @\(2,3,4,5,6,7,8,9\)/);
+  assert.match(launcher,/\$again\.protocol -in @\(2,3,4,5,6,7,8,9\)[\s\S]*\$state\.busy -isnot \[bool\] -or \$state\.busy[\s\S]*\$target\.Kill/);
+  assert.match(launcher,/\$identity\.protocol -ne 10/);
   assert.doesNotMatch(launcher,/Stop-Process|taskkill/i);
 });
 

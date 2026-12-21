@@ -93,7 +93,7 @@ test('provider rejection, invalid status and corrupt identity never become an au
 });
 
 test('unusable optional OAuth pictures do not prevent a verified identity from signing in', async () => {
-  for (const avatar of [null, 'javascript:alert(1)', 'https://arbitrary.invalid/avatar.png', 'http://wpscdn.cn/avatar.png']) {
+  for (const avatar of [null, 'javascript:alert(1)', 'https://arbitrary.invalid/avatar.png', 'http://wpscdn.cn:8080/avatar.png']) {
     const client = api.createWpsOAuthClient({ ...config, fetchImpl:async () => json({ code:0,data:{...identity.data,avatar} }) });
     assert.deepEqual(await client.fetchUser('access-secret'), { id:'user_001',companyId:'company_001',name:'真实昵称' });
   }
@@ -157,4 +157,11 @@ test('native fetch against a loopback fixture encodes the form and never follows
   assert.equal(redirectedHits, 0);
   mode = 'large'; await assert.rejects(client.exchangeCode('code-secret'), error => error.code === 'WPS_RESPONSE_TOO_LARGE');
   mode = 'stall'; await assert.rejects(client.exchangeCode('code-secret'), error => error.code === 'WPS_TIMEOUT');
+});
+
+test('provider avatar links are upgraded to HTTPS without changing user or signature', async () => {
+  for (const avatar of ['http://wpscdn.cn/avatar.png','//wps-home.wpscdn.cn/pic?size=128','https://wps.cn/face?sign=private']) {
+    const client = api.createWpsOAuthClient({ ...config, fetchImpl:async () => json({code:0,data:{...identity.data,avatar}}) });
+    assert.equal((await client.fetchUser('access-secret')).avatar, avatar.replace(/^(?:http:)?\/\//,'https://'));
+  }
 });

@@ -1,3 +1,4 @@
+import {pageRefreshAction} from './context-menu.js';
 import {mountSpreadsheetCollaboration} from './spreadsheet-collaboration.js';
 import { createWorkbook } from './core/spreadsheet.js';
 import { stableSpreadsheetJSON } from './core/spreadsheet-native.js';
@@ -105,6 +106,14 @@ export function mountSpreadsheetEditor(container, options = {}) {
               onSelection:collaboration ? value => { if (live(token)) collaboration.publish(value); } : undefined,
               onError(message) { if (live(token)) announce(message, true); },
               onSaveShortcut() { if (live(token)) void save(); },
+              onRefreshPage:pageRefreshAction(child.ownerDocument) && (() => {
+                if (!live(token) || frame !== child) return;
+                if (dirty() || busy() || hasPendingSave() || viewManager?.isBusy?.()) {
+                  announce('请先保存表格并等待同步完成，再刷新页面。',true);
+                  return;
+                }
+                return pageRefreshAction(child.ownerDocument)?.run();
+              }),
               resolveResource(resourceId) { return live(token) ? options.resolveResource?.(resourceId) : null; },
               onOpenViews(viewId) { if (live(token)) void openViews(viewId); },
             });

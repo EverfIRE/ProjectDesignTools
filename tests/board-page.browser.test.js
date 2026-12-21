@@ -79,6 +79,10 @@ test('board page renders tools, adds notes, moves them and persists through reso
   const b = await launch(t);
   const pageId = await createBoardPage(b);
 
+  await b.evaluate("document.querySelector('.board-canvas').dispatchEvent(new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true}))");
+  assert.equal(await b.evaluate("document.querySelector('[data-context-action=refresh-page]')?.textContent"),'刷新页面');
+  await b.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+  await b.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
   const title=documentTitle=>b.evaluate(`(()=>{const title=document.querySelector('.top-breadcrumb [data-resource-title=page]');
     const canvas=document.querySelector('.board-canvas');window.sameBoard=canvas;
     title.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));

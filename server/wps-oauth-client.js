@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import { normalizeWpsAvatarUrl } from '../public/core/wps-identity.js';
+import { wpsImageSource } from '../public/core/wps-identity.js';
 
 const BASE = 'https://openapi.wps.cn';
 const LOGIN_SCOPE = 'kso.user_base.read';
@@ -125,7 +125,7 @@ export function createWpsOAuthClient({ appId, appSecret, redirectUri, fetchImpl 
       const user = data.data;
       if (!object(user) || !text(user.id, 256) || !user.id.trim() || !text(user.company_id, 256) || !user.company_id.trim() || !text(user.user_name, 256, 0)) fail('WPS_IDENTITY_INVALID', 'WPS 返回的用户身份信息不完整');
       const result = { id: user.id, companyId: user.company_id, name: user.user_name };
-      const avatar = normalizeWpsAvatarUrl(user.avatar);
+      const avatar = wpsImageSource(user.avatar);
       if (avatar) result.avatar = avatar;
       return result;
     },

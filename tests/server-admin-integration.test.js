@@ -28,7 +28,7 @@ test('console WPS requests require credentials and explicit origin, serialize ch
   const admin=await createAdmin({port:0,key,readWps:async()=>{reads++;return state;},
     saveWps:async input=>{writes++;await blocked;throw Error(input.appSecret);}});
   const call=api(t,admin,key);
-  assert.equal((await call('/identity')).data.protocol,9);
+  assert.equal((await call('/identity')).data.protocol,10);
   assert.equal((await call('/wps/read',{}, {Authorization:''})).status,401);
   assert.equal((await call('/wps/read',{}, {Origin:''})).status,403);
   assert.equal((await call('/wps/read',{unexpected:1})).status,400);
@@ -92,6 +92,16 @@ test('authenticated console relays only allowed WPS management calls to a separa
   assert.equal(status.status,200);
   assert.equal(status.data.runtime.activity.users[0].nickname,'测试owner');
   assert.equal(status.data.runtime.wps.available,true);
+  const releasePath='/api/v1/projects/'+project.id+'/version-status';
+  const observed=async()=>JSON.parse((await local(releasePath,null,null,{Authorization:'Bearer '+token})).text).release;
+  const release=await observed();
+  assert.equal(release.state,'aligned');
+  assert.equal(release.controllers[0].kind,'local');
+  assert.equal(release.controllers[0].version,status.data.runtime.version);
+  assert.doesNotMatch(JSON.stringify(release),/synthetic-secret|monitor|测试owner/);
+  await local('/api/local-runtime',null,null,{'X-Luojian-Local-Monitor':'1',
+    'X-Luojian-Controller':JSON.stringify({kind:'remote',version:'0.0.1',operation:'update'})});
+  assert.deepEqual(await observed(),release);
   assert.deepEqual((await controller.readDiagnosticStatus(service)).runtime.activity,undefined);
   assert.equal((await call('/wps-projects',undefined,{Authorization:''})).status,401);
   assert.equal((await call('/wps-projects?path=api')).status,404);

@@ -337,3 +337,47 @@ test('domain selection follows live workspace settings without changing the stor
  }
  assert.equal(env.WENSHU_WPS_REDIRECT_URI,saved+path);
 });
+
+test('signed WPS avatars are served only by opaque, login-bound handles',async t=>{
+ const picture='https://wps-home.wpscdn.cn/face?signature=private&expires=321';
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async (url,init)=>{
+  calls.push({url,init});
+  return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jv5sAAAAASUVORK5CYII=','base64'),{headers:{'Content-Type':'image/png'}});
+ });
+ const h=harness({client:{...client,fetchUser:async id=>({id,companyId:'company',name:id,avatar:picture})}});
+ const sign=async id=>(await h.login(id)).headers.get('set-cookie').find(item=>item.startsWith('lw_wps_identity=')).split(';')[0];
+ const cookie=await sign('owner'), viewer=await sign('member');
+ const status=(await h.request('/api/auth/wps/status',cookie)).response.data;
+ const route=status.identity.avatarUrl;
+ assert.match(route,/^\/api\/auth\/wps\/avatar\/[A-Za-z0-9_-]{32}$/);
+ assert.doesNotMatch(JSON.stringify(status),/signature|private|wpscdn/);
+ assert.equal((await h.request(route)).response.status,404);
+ assert.equal((await h.request(route+'?url=https://evil.invalid',cookie)).response.status,404);
+ assert.equal(calls.length,0);
+ const [image,other]=await Promise.all([h.request(route,cookie),h.request(route,viewer)]);
+ assert.equal(image.headers.get('content-type'),'image/png');
+ assert.equal(image.headers.get('cache-control'),'private, no-store');
+ assert.equal(other.response.status,200);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].url,picture);
+ assert.equal(calls[0].init.redirect,'error');
+ assert.equal(calls[0].init.credentials,'omit');
+ assert.deepEqual(Object.keys(calls[0].init.headers),['accept']);
+ await h.request('/api/auth/wps/logout',cookie,'POST',{'x-wps-expected-principal':encodeURIComponent(JSON.stringify(['fixture','company','owner']))});
+ assert.equal((await h.request(route,viewer)).response.status,404);
+});
+
+test('unavailable, oversized and disguised avatar images fail closed without delaying sign-in',async ()=>{
+ const {createWpsAvatarStore}=await import('../server/wps-avatar.js');
+ for(const reply of [()=>new Response('<svg/>',{headers:{'content-type':'image/png'}}),
+    ()=>new Response(new Uint8Array(524289),{headers:{'content-type':'image/jpeg'}}),
+    ()=>new Response('<html/>',{headers:{'content-type':'text/html'}}),()=>{throw Error('upstream timeout');}]){
+  const store=createWpsAvatarStore(reply);
+  assert.equal(store.register('https://127.0.0.1/photo?key=1','owner'),undefined);
+  assert.equal(store.register('https://wps.cn.other.test/photo?key=1','owner'),undefined);
+  const path=store.register('https://wps.cn/face?signature=test','owner');
+  assert.ok(path);
+  assert.equal(await store.read(path,()=>true),undefined);
+ }
+});

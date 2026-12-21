@@ -1,6 +1,6 @@
 import { applyOperations, validateProject } from './core/operations.js';
 import { serverCapabilities, incompatibleWrite, schemaErrorMessage } from './core/project-capabilities.js';
-import { compressTextEdit, compressBoardMove, applyProjectChanges, applyPeerPatches } from './core/collaboration-updates.js';
+import { compressTextEdit, compressBoardMove, applyProjectChanges, applyPeerPatches, onlineMembers } from './core/collaboration-updates.js';
 import {captureBoardEdit,rebaseShared} from './collaboration.js';
 import { migrateLocalProjectName } from './wiki-copy.js';
 import { initializeWorkspace as fetchWorkspace, storageKey as scopedStorageKey } from './workspace-context.js';
@@ -134,6 +134,11 @@ export class ProjectSession {
   }
   get localStorageKey() { return this.storageKey(this.localKind === 'demo' ? 'linkweave:demo:v1' : 'linkweave:local:v1'); }
   get isShared() { return !!this.room; }
+  get peers() { return this.members; }
+  set peers(devices) {
+    this.devicePeers = devices;
+    this.members = onlineMembers(devices, this.room?.clientId);
+  }
   get isDirectoryProject() { return !this.room && !!this.localWriteStates.get(this.activeLocalProjectId)?.directoryOnly; }
   get role() { return this.room?.role || 'editor'; }
   get nickname() {
@@ -176,7 +181,7 @@ export class ProjectSession {
       room.nickname = nickname;
       if (result.resumeTicket) room.resumeTicket=result.resumeTicket;
       write(globalThis.sessionStorage,this.storageKey('linkweave:session'),room);
-      this.peers = this.peers.map(peer=>peer.clientId===room.clientId ? {...peer,nickname} : peer);
+      this.peers = this.devicePeers.map(peer=>peer.clientId===room.clientId ? {...peer,nickname} : peer);
       this.emitPeers();
     }
   }
@@ -1092,7 +1097,7 @@ export class ProjectSession {
           const next=applyProjectChanges(this.authoritative,message.changes);
           message.project=message.changes.live?next:validateProject(next);
         }
-        if(message.type==='peer-patches')this.peers=applyPeerPatches(this.peers,message.patches);
+        if(message.type==='peer-patches')this.peers=applyPeerPatches(this.devicePeers,message.patches);
       } catch (error) {
         if(message?.type==='snapshot'){
           // Retrying the very same unrenderable baseline cannot recover it.
@@ -1176,10 +1181,13 @@ export class ProjectSession {
         this.refreshSmartNotificationListeners();
       } else if (message.type==='peer-patches') {
         const cursorOnly=message.patches.every(([,fields,removed])=>!removed&&Object.keys(fields).every(key=>key==='cursor'));
-        this.emitPeers({cursorOnly,stableMembers:true});
+        const grouped=this.devicePeers.length!==this.peers.length;
+        const stableMembers=!grouped&&message.patches.every(([,fields,removed])=>
+          !['avatarUrl','nickname','role','color','memberId'].some(key=>key in fields||removed?.includes(key)));
+        this.emitPeers({cursorOnly:cursorOnly&&!grouped,stableMembers});
       } else if (message.type==='peer-changes' && Array.isArray(message.peers)) {
         const latest=new Map(message.peers.map(peer=>[peer.clientId,peer]));
-        this.peers=this.peers.map(peer=>latest.get(peer.clientId)??peer);
+        this.peers=this.devicePeers.map(peer=>latest.get(peer.clientId)??peer);
         this.emitPeers();
       } else if (message.type==='peers') {
         this.peers = message.peers || []; this.emitPeers();

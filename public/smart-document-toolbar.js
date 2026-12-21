@@ -1,3 +1,4 @@
+import { pageRefreshAction } from './context-menu.js';
 import { icon } from './icons.js';
 import { button, esc } from './smart-document-render.js';
 import { showFieldPickerPopup } from './smart-document-field-popup.js';
@@ -46,6 +47,8 @@ export function heightChoices(current) {
 // Keep the menu within the editor even when the anchor is the last visible field.
 export function openSmartMenu(editor, anchor, label, choices, choose, { viewport = false, point } = {}) {
   const owner = editor.ownerDocument, win = owner.defaultView, menu = owner.createElement('div');
+  const refresh = point && pageRefreshAction(owner);
+  if (refresh) choices = [...choices, {value:refresh.id, label:refresh.label}];
   menu.className = 'sd-floating-menu';
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', label);
@@ -147,6 +150,7 @@ export function openSmartMenu(editor, anchor, label, choices, choose, { viewport
     }
     if (choice?.keepOpen) return;
     close(true);
+    if (refresh && item.dataset.menuChoice === refresh.id) return refresh.run();
     choose(item.dataset.menuChoice);
   });
   menu.addEventListener('keydown', event => {

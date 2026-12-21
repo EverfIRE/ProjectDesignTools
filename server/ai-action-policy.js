@@ -1,4 +1,5 @@
 import { getActionCatalog } from './automation-actions.js';
+import { flowSources, flowSourceKey } from '../public/core/flow-sources.js';
 import { smartTableTarget } from '../public/core/smart-table-automation.js';
 
 export const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -11,7 +12,7 @@ const fieldTypes = ['text','longText','number','currency','percent','progress','
 const fieldProperties = ['id','title','type','options','required','unique','formula'];
 const fieldPatchKeys = fieldProperties.filter(key => !['id','type'].includes(key));
 const viewTypes = ['grid','kanban','calendar','gantt','flow','gallery'];
-const viewOptions = ['flowFieldId','flowDirection','hiddenFieldIds','fieldOrder','columnWidths','freezeThroughFieldId','rowHeight','titleFieldId','groupFieldId','dateFieldId','startFieldId','endFieldId','coverFieldId','showFieldNames',
+const viewOptions = ['flowFieldId','flowDirection','flowPositions','flowEmbeds','hiddenFieldIds','fieldOrder','columnWidths','freezeThroughFieldId','rowHeight','titleFieldId','groupFieldId','dateFieldId','startFieldId','endFieldId','coverFieldId','showFieldNames',
   'fieldGroups','filters','filterMode','sorts','groups','autoSort','recordOrder','headerColors','timelineColor','shadeWeekends','calendarLayout','conditionalFormats','summaries'];
 const native = new Map(getActionCatalog().map(action => [action.name, action]));
 export const aiActions = new Map();
@@ -45,8 +46,8 @@ permit('home.module.add', { ...homeAdd, properties:{ ...homeAdd.properties, bloc
 // These actions already have closed, content-only schemas in the native planner.
 // Keep the list explicit. New native endpoints must be reviewed before delegation.
 for (const name of [
-  'page.update','page.move','page.duplicate','block.move','block.duplicate',
-  'home.title','home.module.update','home.module.move',
+  'page.store','page.unstore','page.update','page.move','page.duplicate','block.move','block.duplicate',
+  'home.title','home.module.update','home.module.move','home.module.remove',
   'document.create','document.update','document.duplicate','graph.source.apply','graph.direction','graph.layout',
   'node.create','node.update','nodes.move','nodes.duplicate','nodes.connectAll','nodes.group','nodes.ungroup',
   'edge.create','edge.update','edge.reverse','group.create','group.update','group.remove',
@@ -85,7 +86,14 @@ spreadsheet.oneOf = tableTargets;
 permit('spreadsheet.edit', spreadsheet);
 const smartCreate = select(native.get('smartTable.create').parameters, ['id','name','tableId','tableTitle','fields','records','views']);
 const fieldSchema = select(smartCreate.properties.fields.items, fieldProperties);
-fieldSchema.properties.type = { enum:fieldTypes };
+fieldSchema.properties.type = { enum:[...fieldTypes,'recordLink'] };
+fieldSchema.properties.recordLinkSettings = objectSchema({
+  tableId:smartCreate.properties.tableId,multiple:{type:'boolean'},
+},['tableId','multiple']);
+fieldSchema.allOf=[{
+  if:{properties:{type:{const:'recordLink'}},required:['type']},
+  then:{required:['recordLinkSettings']},else:{not:{required:['recordLinkSettings']}},
+}];
 smartCreate.properties.fields = { ...smartCreate.properties.fields, items:fieldSchema };
 smartCreate.properties.records = { ...smartCreate.properties.records, maxItems:25 };
 const smart = native.get('smartTable.edit').parameters;
@@ -196,16 +204,38 @@ function checkCopiedBlock(block) {
   // only links the existing resource; it does not create another automation.
   if (block.type === 'smartTable' && !block.resourceId && block.smartTable) checkAutomation(block.smartTable);
 }
-function checkField(field) {
+// Only manual links within this table can be used as task dependencies.
+function taskLink(field, tableId) {
+  const settings=field?.recordLinkSettings;
+  return field?.type==='recordLink' && (settings?.tableId??tableId)===tableId &&
+    !settings?.sourceResourceId && !settings?.wpsSource && !settings?.sourceDeleted &&
+    !settings?.reciprocalFieldId && settings?.mode!=='automatic';
+}
+function checkField(field, tableId) {
+  if(field?.type==='recordLink'){
+    check(field,[...fieldProperties,'recordLinkSettings']);
+    check(field.recordLinkSettings,['tableId','multiple']);
+    if(!taskLink(field,tableId)||field.recordLinkSettings.tableId!==tableId||typeof field.recordLinkSettings.multiple!=='boolean')
+      forbidden('任务依赖只能手动关联当前表的记录');
+    return;
+  }
   check(field, fieldProperties);
   if (!fieldTypes.includes(field.type)) forbidden('该字段类型须在项目内创建');
 }
-function checkView(view, isNew, previous) {
+function checkView(project, view, isNew, previous) {
   check(view, isNew ? ['id','title','type','options'] : ['title','type','options']);
   if ((view.type !== undefined && !viewTypes.includes(view.type)) || (previous && !viewTypes.includes(previous.type))) {
     forbidden('表单视图须在项目内管理');
   }
   if (view.options !== undefined) check(view.options, viewOptions);
+  const embeds=view.options?.flowEmbeds;
+  if(embeds!==undefined){
+    if(!Array.isArray(embeds)||embeds.length>1000)fail(400,'AI_INVALID_INPUT','流程图组件列表无效');
+    const sources=flowSources(project);
+    for(const ref of embeds){
+      if(!isObject(ref)||!sources.has(flowSourceKey(ref)))fail(404,'AI_TARGET_NOT_FOUND','流程图组件不存在或不可用');
+    }
+  }
 }
 function checkRows(rows) {
   if (!Array.isArray(rows) || !rows.length || rows.length > 25) fail(400,'AI_INVALID_INPUT','请提供 1–25 条记录');
@@ -224,7 +254,7 @@ function checkSmartEdit(project, args) {
       check(edit, ['type','table']);
       check(edit.table, Object.keys(newTable.properties));
       if (!edit.table.id || tables.has(edit.table.id) || !Array.isArray(edit.table.fields)) fail(400,'AI_INVALID_INPUT','请提供新的数据表 ID 和字段列表');
-      edit.table.fields.forEach(checkField);
+      edit.table.fields.forEach(field=>checkField(field,edit.table.id));
       tables.set(edit.table.id,{fields:new Map(edit.table.fields.map(field => [field.id,field])), views:new Map()});
       continue;
     }
@@ -232,7 +262,7 @@ function checkSmartEdit(project, args) {
     const target = tables.get(edit.tableId);
     if (!target) fail(404,'AI_TARGET_NOT_FOUND','找不到指定数据表');
     const editableField = id => {
-      if (!fieldTypes.includes(target.fields.get(id)?.type)) forbidden('该字段类型须在项目内编辑');
+      if (!fieldTypes.includes(target.fields.get(id)?.type) && !taskLink(target.fields.get(id),edit.tableId)) forbidden('该字段类型须在项目内编辑');
     };
     const valuesFor = values => {
       if (!isObject(values)) fail(400, 'AI_INVALID_INPUT', '请使用字段 ID 提供记录值');
@@ -255,7 +285,7 @@ function checkSmartEdit(project, args) {
         for (const style of edit.styles) editableField(style?.fieldId);
         break;
       case 'field:add':
-        checkField(edit.field);
+        checkField(edit.field,edit.tableId);
         if (edit.field.id) target.fields.set(edit.field.id,edit.field);
         break;
       case 'field:update': case 'field:move':
@@ -263,13 +293,13 @@ function checkSmartEdit(project, args) {
         if (edit.type === 'field:update') check(edit.patch,fieldPatchKeys);
         break;
       case 'view:add':
-        checkView(edit.view,true);
+        checkView(project,edit.view,true);
         if (edit.view.id) target.views.set(edit.view.id,{type:edit.view.type ?? 'grid'});
         break;
       case 'view:update': case 'view:move': case 'view:duplicate': {
         const view = target.views.get(edit.viewId);
         if (!view) fail(404,'AI_TARGET_NOT_FOUND','找不到指定视图');
-        checkView(edit.type === 'view:update' ? edit.patch : {},false,view);
+        checkView(project,edit.type === 'view:update' ? edit.patch : {},false,view);
         break;
       }
     }
@@ -288,7 +318,9 @@ export function validateAiAction(project, action, args) {
     }
     return;
   }
-  if (args.pageId !== undefined && action !== 'home.module.add') activePage(project, args.pageId);
+  if (action === 'page.unstore') {
+    if(!find(project.pages,args.pageId).vault)fail(400,'AI_INVALID_INPUT','此页面不在文档归档中');
+  } else if (args.pageId !== undefined && action !== 'home.module.add') activePage(project, args.pageId);
   switch (action) {
     case 'page.create':
       if (args.resourceId !== undefined) matchingResource(project, args.resourceId, args.kind === 'board' ? 'visualBoard' : args.kind);
@@ -368,9 +400,9 @@ export function validateAiAction(project, action, args) {
     case 'smartTable.create':
       if (args.records !== undefined && (!Array.isArray(args.records) || args.records.length > 25)) fail(400, 'AI_INVALID_INPUT', '新建表最多附带 25 条记录');
       if (args.fields !== undefined && !Array.isArray(args.fields)) fail(400, 'AI_INVALID_INPUT', '请提供字段数组');
-      for (const field of args.fields ?? []) checkField(field);
+      for (const field of args.fields ?? []) checkField(field,args.tableId??'table_1');
       if (args.views !== undefined && !Array.isArray(args.views)) fail(400,'AI_INVALID_INPUT','请提供视图数组');
-      for (const view of args.views ?? []) checkView(view,true);
+      for (const view of args.views ?? []) checkView(project,view,true);
       break;
     case 'smartTable.edit': checkSmartEdit(project, args); break;
   }

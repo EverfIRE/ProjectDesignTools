@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {createApp} from '../server/app.js';
 import {createLocalProject} from '../public/wiki-demo.js';
 import {createPage,createBlock} from '../public/core/wiki.js';
-import {validateProject} from '../public/core/operations.js';
+import {validateProject,applyOperations} from '../public/core/operations.js';
 import {createResource,resourceToBlock} from '../public/core/resources.js';
 import * as projectTransfer from '../public/project-transfer.js';
 import {boardAssetIds} from '../public/core/visual-board.js';
@@ -313,4 +313,18 @@ test('AI rules survive both transfer directions and a destination missing the ru
  repo.exportBundle=exportBundle;
  const local=await migrateServerToLocal({session,fetchImpl});
  assert.deepEqual(local.project.aiRules,rules);
+});
+
+test('full ZIP keeps archived text, original assets and shared workbook links restorable',async()=>{
+ const source=await bundle(),original=source.project.pages[0];
+ const pageId=original.id;
+ source.project=applyOperations(source.project,[{kind:'page:store',pageId}]);
+ assert.throws(()=>applyOperations(source.project,[{kind:'resource:remove',resourceId:'r_budget'}]),/引用/);
+ const {blob}=await prepareLocalBackup(source);
+ const restored=await readProjectBackup(blob);
+ assert.equal(restored.project.pages[0].blocks.length,0);
+ assert.ok(restored.project.pages[0].vault);
+ const opened=applyOperations(restored.project,[{kind:'page:unstore',pageId}]);
+ assert.deepEqual(opened.pages[0],original);
+ assert.ok(restored.assets.some(asset=>asset.id===aid));
 });

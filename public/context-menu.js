@@ -1,8 +1,12 @@
 /** Scoped context menus. Resolvers supply plain source IDs and synchronous validity guards. */
+// Library dialogs and smart-table menus share the owning page's save guard.
+const pageRefresh = new WeakMap();
+export const pageRefreshAction = doc => pageRefresh.get(doc);
+
 const NATIVE_CONTEXT = [
   'input', 'textarea', 'select', 'option', '[role="textbox"]',
-  'audio', 'video', 'iframe', 'canvas', 'object', 'embed',
-  '.ws-editor', '[data-native-context-menu]', '[data-context-menu="native"]',
+  'audio', 'video', 'iframe', 'object', 'embed',
+  '[data-native-context-menu]', '[data-context-menu="native"]',
 ].join(',');
 
 function sourceSnapshot(value, seen = new Set()) {
@@ -24,6 +28,8 @@ function elementTarget(event) {
 
 function preservesNativeMenu(target, doc, allowGraphCanvas) {
   if (!target || target.closest(NATIVE_CONTEXT) || (!allowGraphCanvas&&target.closest('.graph-svg')) || target.isContentEditable) return true;
+  if (target.closest('canvas,.ws-editor') && (!pageRefresh.has(doc) ||
+      !target.closest('.ws-editor,.board-canvas,.model-review,[data-material-canvas],[data-attachment-pdf-canvas],[data-resource-board]'))) return true;
   const editable = target.closest('[contenteditable]');
   if (editable && editable.getAttribute('contenteditable') !== 'false') return true;
   const selection = doc.getSelection?.();
@@ -38,12 +44,17 @@ const stop = event => { event.preventDefault(); event.stopImmediatePropagation()
  * 'divider', or {kind:'separator'}. Never put mutable application state in source.
  * Call close() on explicit navigation and destroy() when removing this integration.
  */
-export function mountContextMenu({root = globalThis.document, resolveContext, allowGraphCanvas = false, onError = () => {}} = {}) {
+export function mountContextMenu({root = globalThis.document, resolveContext, refreshPage, allowGraphCanvas = false, onError = () => {}} = {}) {
   const doc = root?.nodeType === 9 ? root : root?.ownerDocument;
   const view = doc?.defaultView;
   if (!root?.addEventListener || !doc?.body || typeof resolveContext !== 'function') throw new TypeError('A context menu requires a DOM root and resolver');
   let active = null, disposed = false, recentActivation = null;
   const cleanup = [];
+  if (refreshPage && root === doc) {
+    const action = {id:'refresh-page', label:'刷新页面', run:refreshPage};
+    pageRefresh.set(doc, action);
+    cleanup.push(() => { if (pageRefresh.get(doc) === action) pageRefresh.delete(doc); });
+  }
   const report = error => { try { onError(error); } catch { /* Reporting must not leave a stranded menu. */ } };
   const listen = (target, name, handler, options) => {
     if (!target?.addEventListener) return;
@@ -147,7 +158,13 @@ export function mountContextMenu({root = globalThis.document, resolveContext, al
     let context, source;
     try {
       context = resolveContext(target, event);
+      const refresh = pageRefreshAction(doc);
+      if (!context && refresh && root === doc && !target.closest('a[href], [role="menu"], dialog form')) {
+        const href = view.location.href;
+        context = { label:'页面操作', isCurrent:() => view.location.href === href, items:[] };
+      }
       if (!context) return;
+      if (refresh) context = {...context, items:[...(context.items || []), 'divider', refresh]};
       if (typeof context.isCurrent !== 'function') throw new TypeError('Context menus require an isCurrent(source) guard');
       source = sourceSnapshot(context.source ?? {});
     } catch (error) { report(error); return; }

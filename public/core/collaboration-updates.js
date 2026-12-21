@@ -2,6 +2,26 @@ import {LIMITS,removeBoardItems} from './operations.js';
 import {editedBoard,normalizeVisualBoard,VISUAL_BOARD_LIMITS} from './visual-board.js';
 import {compactProject} from './resources.js';
 
+// Keep every device in the patch baseline. Display one representative per
+// verified account, preferring this tab, then activity in the current view.
+export function onlineMembers(devices, clientId) {
+  if (!devices.some(peer => peer.memberId)) return devices;
+  const self = devices.find(peer => peer.clientId === clientId);
+  const score = peer => {
+    if (peer === self) return 10;
+    const here = self && peer.surface === self.surface && peer.pageId === self.pageId &&
+      peer.docId === self.docId && peer.sourceKey === self.sourceKey && peer.resourceId === self.resourceId;
+    return (here ? 4 : 0) + (peer.editing || peer.motion ? 2 : 0) + (peer.cursor ? 1 : 0);
+  };
+  const members = new Map();
+  for (const peer of devices) {
+    const key = peer.memberId || peer.clientId;
+    const previous = members.get(key);
+    if (!previous || score(peer) >= score(previous)) members.set(key, peer);
+  }
+  return [...members.values()];
+}
+
 export function applyPeerPatches(peers,patches){
   const latest=new Map(patches.map(([id,fields,removed])=>[id,{fields,removed}]));
   const result=peers.map(peer=>{

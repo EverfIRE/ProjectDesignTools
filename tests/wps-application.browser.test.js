@@ -464,7 +464,7 @@ test('a shared button compares each signed-in WPS editor with the assigned conta
 
 test('the verified WPS account and scoped contact directories show avatars without saving them', {skip:!executable,timeout:90000}, async t=>{
  const images='https://wps-home.wpscdn.cn/images/wenshu-profile-';
- const profileAvatars={owner:`${images}owner.png`,reader:`${images}reader.png`};
+ const profileAvatars={owner:`${images}owner.png?size=96&v=42`,reader:`${images}reader.png`};
  const enterpriseId=smartAutomationContactId({appId:'browser_fixture_app',companyId:'company',userId:'enterprise_member'});
  const fallbackId=smartAutomationContactId({appId:'browser_fixture_app',companyId:'company',userId:'no_avatar'});
  const enterpriseAvatar=`${images}enterprise.png`;
@@ -1916,4 +1916,95 @@ test('workspace shows public WPS projects before login and browser-only creation
  await h.until("document.querySelector('.workspace-projects')?.textContent.includes('浏览器工程')");
  await h.evaluate("document.querySelector('[data-local-open]').click()");
  await h.until("WenShu.state().projectId==="+JSON.stringify(local));
+});
+
+test('one WPS account on two devices edits independently and counts once alongside a namesake',{skip:!executable,timeout:90000},async t=>{
+ const h=await setup(t,{profileNames:{owner:'同名成员',editor:'同名成员'}});
+ const cookie=await h.host.nodeLogin(),pageId='device_test';
+ const created=await h.host.request('/api/projects',{cookie,body:{
+  name:'跨设备协作',accessMode:'wps',wpsMembers:[{companyId:'company',userId:'editor',role:'editor'}],
+  pages:[createPage('设备测试',{id:pageId})],
+ }});
+ assert.equal(created.status,201);
+ const route='/?project='+created.data.project.id+'#/page/'+pageId;
+ const enter=async(page,actor)=>{
+  h.host.setActor(actor);
+  await page.navigate(route);
+  await page.until('document.querySelector("[name=password]")?.disabled===true');
+  await page.signIn();
+  await page.until('WenShu.state().writable && WenShu.state().status==="synced"');
+ };
+ const count=n=>'document.querySelectorAll(".workspace-members .member-dot").length==='+n+' && document.querySelector(".workspace-members").textContent.includes("'+n+' 人在线")';
+ const second=await h.isolatedPage(),other=await h.isolatedPage();
+ await enter(h,'owner');
+ await enter(second,'owner');
+ await second.until(count(1));
+ await enter(other,'editor');
+ for(const page of [h,second,other])await page.until(count(2));
+ const add=async (page,text)=>{
+  await page.evaluate(`WenShu.call("block.add",{pageId:"device_test",type:"markdown",content:${JSON.stringify(text)}},{expectedRevision:WenShu.state().revision})`);
+  for(const peer of [h,second,other])await peer.until(`WenShu.state().status==="synced" && document.body.innerText.includes(${JSON.stringify(text)})`);
+ };
+ await add(h,'来自第一台设备');
+ await add(second,'来自第二台设备');
+ await h.send('Page.navigate',{url:'about:blank'});
+ await h.until('location.href==="about:blank"');
+ await other.until(count(2));
+ await second.until(count(2));
+ await second.send('Page.navigate',{url:'about:blank'});
+ await other.until(count(1));
+});
+
+test('signed avatar stays private in the workspace, member list and smart table while right-click supports refresh',{skip:!executable,timeout:90000},async t=>{
+ const url='https://wps-home.wpscdn.cn/photos/fixture?signature=hidden-signature';
+ const fetchImpl=globalThis.fetch;
+ let requests=0;
+ t.mock.method(globalThis,'fetch',(input,init)=>{
+  if(input!==url)return fetchImpl(input,init);
+  requests++;
+  return readFile(new URL('../public/assets/knowledge-overview.png',import.meta.url)).then(bytes=>new Response(bytes,{headers:{'Content-Type':'image/png'}}));
+ });
+ const h=await setup(t,{profileAvatars:{owner:url}});
+ const cookie=await h.host.nodeLogin(),pageId='signed_profile',resourceId='signed_table';
+ const smartTable=applySmartDocumentOperations(createSmartDocument(),[
+  {type:'field:add',tableId:'table_1',field:{id:'person',title:'成员',type:'contact',multipleContacts:false}},
+  {type:'record:add',tableId:'table_1',record:{id:'one',values:{field_1:'任务'}}},
+ ]);
+ const created=await h.host.request('/api/projects',{cookie,body:{
+  name:'头像和菜单',accessMode:'wps',pages:[createPage('表格',{id:pageId,kind:'smartTable',resourceId})],
+  resources:[{id:resourceId,type:'smartTable',name:'资料',smartTable}],
+ }});
+ assert.equal(created.status,201);
+ const route='/?project='+created.data.project.id+'#/page/'+pageId;
+ await h.navigate(route);
+ await h.until('document.querySelector("[name=password]")?.disabled===true');
+ await h.signIn();
+ await h.until('WenShu.state().status==="synced" && document.querySelector("[data-record-row=one]")');
+ await h.until('document.querySelector("[data-action=profile] img")?.naturalWidth===1200 && document.querySelector(".member-dot img")?.naturalWidth===1200');
+ assert.deepEqual(await h.evaluate('(()=>{const {width,height}=document.querySelector("[data-action=profile] img").getBoundingClientRect();return [width,height]})()'),[24,24]);
+ assert.deepEqual(await h.evaluate('(()=>{const {width,height}=document.querySelector(".member-dot img").getBoundingClientRect();return [width,height]})()'),[24,24]);
+ const source=await h.evaluate('document.querySelector("[data-action=profile] img").getAttribute("src")');
+ assert.match(source,/^\/api\/auth\/wps\/avatar\/[a-zA-Z0-9_-]{32}$/);
+ await h.evaluate('document.querySelector("[data-record-row=one] [data-contact-open]").click()');
+ await h.until('document.querySelector("[data-contact-person] img")?.naturalWidth===1200');
+ assert.equal(await h.evaluate('document.querySelector("[data-contact-person] img").getAttribute("src")'),source);
+ await h.evaluate('document.querySelector("#sidebar [data-action=workspace]").click()');
+ await h.until('document.querySelector("[data-workspace-account] img")?.naturalWidth===1200');
+ assert.deepEqual(await h.evaluate('(()=>{const {width,height}=document.querySelector("[data-workspace-account] img").getBoundingClientRect();return [width,height]})()'),[24,24]);
+ assert.equal(await h.evaluate('document.querySelector("[data-workspace-account] img").getAttribute("src")'),source);
+ await h.evaluate('document.querySelector("#wiki-modal").close()');
+ assert.equal(await h.evaluate('document.body.innerHTML.includes("hidden-signature")'),false);
+ assert.equal(requests,1);
+ const context=async selector=>{
+  await h.evaluate(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true,clientX:250,clientY:240}))`);
+  await h.until('document.querySelector(".sd-floating-menu [data-menu-choice=refresh-page]")');
+  assert.equal(await h.evaluate('document.querySelectorAll("[data-menu-choice=refresh-page], [data-context-action=refresh-page]").length'),1);
+ };
+ await context('thead [data-action=field-menu]');
+ await context('[data-record-row=one]');
+ const done=new Promise(resolve=>{const stop=h.on('Page.loadEventFired',()=>{stop();resolve();});});
+ await h.evaluate('document.querySelector("[data-menu-choice=refresh-page]").click()');
+ await done;
+ await h.until('window.WenShu?.state().status==="synced" && document.querySelector("[data-record-row=one]")');
+ assert.equal(await h.evaluate('location.search+location.hash'),route.slice(1));
 });

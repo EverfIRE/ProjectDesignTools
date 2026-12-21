@@ -53,6 +53,15 @@ function mount(config) {
   };
   try {
     fWorkbook = univerAPI.createWorkbook(snapshot);
+    if (config.onRefreshPage && univerAPI.createMenu) {
+      const refresh = univerAPI.createMenu({
+        id:'luojian.refresh-page', title:'刷新页面', order:1000,
+        action:() => { if (!disposed) config.onRefreshPage(); return true; },
+      });
+      for (const area of ['mainArea','rowHeader','colHeader','footerTabs']) {
+        refresh.appendTo(['contextMenu', 'contextMenu.' + area, 'contextMenu.others']);
+      }
+    }
     if (installTheme) subscriptions.push(installTheme(automaticCellInk));
     if (workbook.activeSheet) fWorkbook.setActiveSheet(workbook.activeSheet);
     const assertLive = () => { if (disposed) throw new Error('表格编辑器已关闭。'); };

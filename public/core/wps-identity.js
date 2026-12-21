@@ -1,13 +1,30 @@
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const avatarDomains = ['wps.cn', 'wps.com', 'wpscdn.cn', 'wpscdn.com', 'qwps.cn', 'kdocs.cn'];
 
-export function normalizeWpsAvatarUrl(value) {
-  if (typeof value !== 'string' || value.length > 2048 || !/^https:\/\//i.test(value) || /[\s\u0000-\u001f\u007f?#\\]/u.test(value)) return undefined;
+// Provider-only source. Never expose its query string to the browser without
+// going through normalizeWpsAvatarUrl or the server's authenticated image route.
+export function wpsImageSource(value) {
+  if (typeof value !== 'string' || value.length > 4096 || !/^(?:https?:)?\/\//i.test(value) || /[\s\u0000-\u001f\u007f#\\]/u.test(value)) return;
   try {
-    const url = new URL(value);
-    if (url.port || url.username || url.password || !avatarDomains.some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) return undefined;
+    const url = new URL(value.replace(/^(?:http:)?\/\//i, 'https://'));
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) return;
+    if (!avatarDomains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain))
+        && !['thirdwx.qlogo.cn','wx.qlogo.cn','q1.qlogo.cn','q2.qlogo.cn'].includes(url.hostname)) return;
     return url.href;
-  } catch { return undefined; }
+  } catch { return; }
+}
+
+export function normalizeWpsAvatarUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) return;
+  if (/^\/api\/auth\/wps\/avatar\/[a-zA-Z0-9_-]{32}$/.test(value)) return value;
+  if (!/^https:\/\//i.test(value)) return;
+  const source = wpsImageSource(value);
+  if (!source) return;
+  const url = new URL(source);
+  if (!avatarDomains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain))) return;
+  if (url.search && !url.search.slice(1).split('&').every(parameter =>
+    /^(?:(?:w|h|s|size|width|height|v|t|version)=[0-9]{1,16}|format=(?:webp|png|jpe?g|avif))$/i.test(parameter))) return;
+  return source;
 }
 
 export function normalizeWpsIdentity(input) {

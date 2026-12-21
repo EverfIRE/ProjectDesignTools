@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { assetAllowed, visibleProject } from './page-permissions.js';
 import { parseProjectLink } from '../public/core/project-link.js';
 import { accessMode, passwordRequired } from './project-access.js';
 import { AI_EDIT, AI_GRANT_LIMIT, AI_READ, AI_SCOPES, aiHash, aiId } from './ai-state.js';
@@ -173,7 +174,9 @@ export function createAiOauth({ clients, origin, getRoom, saveState, verifyConse
   function policyCurrent(record, grant, role, wpsSessionId) {
     if (grant.accessRevision !== (record.accessRevision ?? 0) || grant.authMode !== accessMode(record)) return false;
     if (grant.authMode !== 'wps') return true;
-    return verifyWpsGrant(record, role, wpsSessionId);
+    const auth = verifyWpsGrant(record, role, wpsSessionId);
+    if (!auth || wpsBindings.get(grant.id)?.scope !== JSON.stringify(auth.wpsScope)) return false;
+    return auth;
   }
 
   async function token(request, response) {
@@ -204,7 +207,11 @@ export function createAiOauth({ clients, origin, getRoom, saveState, verifyConse
     const assertCurrent = record => {
       if (expiresAt <= now() || !policyCurrent(record, grant, code.role, code.wpsSessionId)) invalid();
     };
-    if (code.wpsSessionId) wpsBindings.set(grant.id, { id:code.wpsSessionId, expiresAt });
+    if (code.wpsSessionId) {
+      const auth = verifyWpsGrant(getRoom(code.projectId).record,code.role,code.wpsSessionId);
+      if (!auth) invalid();
+      wpsBindings.set(grant.id, { id:code.wpsSessionId, expiresAt, scope:JSON.stringify(auth.wpsScope) });
+    }
     try {
       await saveState(code.projectId, record => {
         assertCurrent(record);
@@ -236,21 +243,26 @@ export function createAiOauth({ clients, origin, getRoom, saveState, verifyConse
     };
     if (!type) return challenge();
     const [, projectId] = type, digest = aiHash(match[1]);
+    const session = {projectId};
     let grant;
     const assert = () => {
       let room;
       try { room = getRoom(projectId); } catch (error) { if (error.code !== 'PROJECT_NOT_FOUND') throw error; return challenge(); }
       const record = room.record;
       const current = record.aiDelegations?.find(item => item.tokenHash === digest);
-      if (!current || (grant && current.id !== grant.id) || current.resource !== origin + path || !isActive(record, current)) return challenge();
+      const authorization = current && isActive(record,current);
+      if (!authorization || (grant && current.id !== grant.id) || current.resource !== origin + path) return challenge();
+      if (current.authMode === 'wps') Object.assign(session,authorization);
       grant = current;
-      return room.uncertainAiReceipts?.length ? {...record,uncertainAiReceipts:room.uncertainAiReceipts} : record;
+      return {...record, project:visibleProject(record.project,session.wpsScope),
+        ...(room.uncertainAiReceipts?.length && {uncertainAiReceipts:room.uncertainAiReceipts})};
     };
     assert();
-    const session = { projectId, clientId:grant.id, role:grant.scope.includes(AI_EDIT) ? 'editor' : 'reader', nickname:grant.actor,...(grant.subjectId&&{subjectId:grant.subjectId}) };
-    function assertDownload(){
+    Object.assign(session,{clientId:grant.id, role:grant.scope.includes(AI_EDIT) ? 'editor' : 'reader',
+      nickname:grant.actor,...(grant.subjectId&&{subjectId:grant.subjectId})});
+    function assertDownload(assetId){
       const record=assert();
-      if(record.wpsAccess&&!verifyWpsGrant(record,'downloader',wpsBindings.get(grant.id)?.id))
+      if(session.wpsScope&&!assetAllowed(getRoom(projectId).record.project,session.wpsScope,assetId,'downloader'))
         throw new RequestError(403,'DOWNLOAD_FORBIDDEN','此账号没有项目附件下载权限。');
       return record;
     }

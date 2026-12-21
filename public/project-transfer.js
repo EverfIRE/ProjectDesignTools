@@ -1,3 +1,4 @@
+import {withArchivedBodies,repackArchives} from './core/document-archive.js';
 import {AI_RULES_FILE, aiRulesFileText} from './core/ai-rules.js';
 import {modelNoteMedia} from './core/model-notes.js';
 import {rewriteFolderImages} from './local-project-images.js';
@@ -25,6 +26,7 @@ const backupEntryLimit=path=>path===AI_RULES_FILE?32768:path.startsWith('media/'
 const assetId=()=>{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return 'a_'+[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('');};
 export function* contentBlocks(project){for(const page of project.pages||[])yield* page.blocks||[];for(const module of project.home?.modules||[])if(module.block)yield module.block;}
 function collectProjectMedia(project) {
+ project=withArchivedBodies(project);
  const rich = new Set(smartTableMediaReferences(project)), urls = new Set(rich);
  for (const block of contentBlocks(project)) {
   if (block.url) urls.add(block.url);
@@ -35,7 +37,7 @@ function collectProjectMedia(project) {
 }
 export function mediaReferences(project){return [...collectProjectMedia(project).urls];}
 export function rewriteProjectMedia(project,mapping,ids=new Map(),{richText=true}={}){
- const next=structuredClone(project);
+ const next=structuredClone(withArchivedBodies(project));
  rewriteExtensionAssetIds(next,ids);
  if (richText) rewriteSmartTableMedia(next,mapping);
  rewriteArchivedRenderingIds(next,ids);
@@ -47,7 +49,7 @@ export function rewriteProjectMedia(project,mapping,ids=new Map(),{richText=true
   if (['markdown','callout'].includes(block.type)) block.content=rewriteMarkdownDestinations(block.content,mapping);
   if (ids.has(block.assetId)) block.assetId=ids.get(block.assetId);
  }
- return next;
+ return repackArchives(project,next);
 }
 function checkAsset(asset){if(!ASSET.test(asset.id)||!isProjectAssetMime(asset.mime)||!(asset.blob instanceof Blob)||!isProjectAssetSize(asset.mime,asset.blob.size)||asset.size!==asset.blob.size)bad('媒体名称、格式或大小无效');if(typeof asset.name!=='string'||!asset.name.trim()||asset.name.length>255||/[/\\\x00-\x1f\x7f]/.test(asset.name))bad('媒体文件名无效');}
 async function checkSignature(blob, mime) {

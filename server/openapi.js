@@ -37,6 +37,12 @@ export function buildOpenAPI(schema, version) {
   }
   const query = (name, schema, description, required = false) => ({ name, in: 'query', required, schema, ...(description ? { description } : {}) });
   add('/api/auth/wps/status','get','Read safe WPS availability and verified browser identity',{security:[{}, {wpsIdentitySession:[]}],responseSchema:ref('WpsAuthStatus')});
+  const avatar=add('/api/auth/wps/avatar/{handle}','get','Load a temporary WPS profile image without exposing provider credentials',{
+    security:[{wpsIdentitySession:[]}], responseType:'image/*',responseSchema:{type:'string',format:'binary'},
+    headers:{'Cache-Control':{schema:{const:'private, no-store'}}},
+  });
+  avatar.parameters[0].schema={type:'string',pattern:'^[A-Za-z0-9_-]{32}$'};
+  avatar.responses[404]={description:'Unavailable image or expired login'};
   const secureLogin=add('/api/auth/wps/workspace','get','Start login on the configured HTTPS workspace without forwarding credentials',{security:[],status:303,headers:{Location:{schema:text}}});
   delete secureLogin.responses[303].content;
   const login=add('/api/auth/wps/start','get','Begin WPS OAuth using browser-bound one-time state',{security:[],status:302,parameters:[query('workspace',{const:'1'},'Open workspace after successful login'),query('returnTo',{const:'/wps-auth-complete.html'},'Controlled same-origin completion page')],headers:{Location:{schema:text}}});delete login.responses[302].content;
@@ -182,7 +188,7 @@ export function buildOpenAPI(schema, version) {
     parameters: [query('scope', { const: 'participants' }, 'When supplied, include only members with a current verified project session.')],
     responseSchema: object({ contacts: { type: 'array', items: object({
       id: { ...text, pattern: '^wps:[a-f0-9]{64}$' }, name: { ...text, minLength: 1, maxLength: 128 },
-      avatarUrl: { ...text, format: 'uri', maxLength: 2048 },
+      avatarUrl: { ...text, format: 'uri-reference', maxLength: 2048 },
     }, ['id', 'name']) } }),
   });
   contactRecipients.description = 'Requires an active WPS editor project session. The complete directory is filtered by the current project access policy. When scope is participants, the directory also checks that each member has a current verified session in this project.';
@@ -357,7 +363,19 @@ export function buildOpenAPI(schema, version) {
   add(`${base}/spreadsheets/export`,'post','Export a workbook as XLSX or CSV',{
     requestContent:{'application/json':{schema:object({pageId:id,blockId:id,resourceId:id,workbook:schemas.Block.properties.workbook,format:{enum:['xlsx','csv']},sheetId:text},['format'])}},responseType:'application/octet-stream',responseSchema:binary
   });
+  const release=object({
+    serviceVersion:text,installedVersion:{type:['string','null']},previousVersion:{type:['string','null']},
+    state:{enum:['unverified','unknown','aligned','controller_mismatch','service_mismatch','updating','rolling_back','reloading','interrupted']},
+    interrupted:{type:['boolean','null']},readOnly:{const:true},
+    controllers:{type:'array',items:object({kind:{enum:['local','remote']},version:text,at:integer,
+      operation:{enum:['update','rollback','reload',null]}})},
+  });
   const reads = [
+    ['/version-status','Read service, installed and recently verified controller versions without management access',{release}],
+    ['/archives','Find stored documents by title without opening their contents',{
+      items:{type:'array',items:object({id,title:text,kind:text,parentId:{anyOf:[id,{type:'null'}]},at:{type:'string',format:'date-time'},bytes:integer,size:integer})},
+      total:integer,nextOffset:{type:['integer','null']},
+    }],
     ['', 'Read project snapshot', { project: ref('Project') }],
     ['/home', 'Read homepage layout', { home: ref('Home') }],
     ['/pages', 'List pages', { pages: { type: 'array', items: ref('Page') } }],
@@ -371,10 +389,12 @@ export function buildOpenAPI(schema, version) {
     ['/documents/{documentId}', 'Read graph document', { document: ref('Document') }],
     ['/documents/{documentId}/analyze', 'Analyze graph relationships', { documentId: id, analysis: { type: 'object' } }],
     ['/search', 'Search active pages', { results: { type: 'array', items: { type: 'object' } } }],
-    ['/layout', 'Read authored layout, block spans, and graph coordinates', { home: ref('Home'), pages: { type: 'array', items: { type: 'object' } }, documents: { type: 'array', items: { type: 'object' } } }],
+    ['/layout', 'Read authored layout, block spans, graph coordinates and release status', { release, home: ref('Home'), pages: { type: 'array', items: { type: 'object' } }, documents: { type: 'array', items: { type: 'object' } } }],
     ['/export.json', 'Export project JSON', { format: { const: 'linkweave-project' }, version: { const: 2 }, project: ref('Project') }],
   ];
   for (const [suffix, summary, properties] of reads) add(`${base}${suffix}`, 'get', summary, { responseSchema: envelope(properties) });
+  paths[`${base}/archives`].get.parameters.push(query('query',{...text,maxLength:160}),query('offset',integer),
+    query('limit',{type:'integer',minimum:1,maximum:100,default:30}));
   paths[`${base}/pages`].get.parameters.push(query('archived', { enum: ['false', 'true', 'all'], default: 'false' }), query('parentId', text, 'Parent ID, or literal null for root pages'));
   paths[`${base}/search`].get.parameters.push(...['q', 'tag'].map(name => query(name, { ...text, maxLength: 1000 })));
   add(`${base}/pages/{pageId}/markdown`, 'get', 'Export page Markdown', { responseType: 'text/markdown', responseSchema: text });

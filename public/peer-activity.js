@@ -75,7 +75,7 @@ export function activityRoster(session,here){
       const row=document.createElement('div'),who=document.createElement('strong'),activity=document.createElement('span');
       row.style.setProperty('--peer',shade);who.textContent=name+(reader?'（只读）':'');
       activity.textContent=[action,where].filter(Boolean).join(' · ');
-      mountAvatar(who,avatarUrl,'20px');
+      mountAvatar(who,avatarUrl);
       row.append(who,activity);panel.append(row);
     }
   };

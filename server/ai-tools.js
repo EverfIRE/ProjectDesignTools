@@ -1,3 +1,5 @@
+import {ARCHIVE_QUERY_SCHEMA,listArchives} from '../public/core/document-archive.js';
+import {createReleaseStatus} from './release-status.js';
 import {editingGuide} from '../public/core/editing-guide.js';
 import { compileAction, querySmartTable, SMART_TABLE_QUERY_SCHEMA } from './automation-actions.js';
 import { aiActions, contentTypes, isObject, objectSchema as object, validateAiAction } from './ai-action-policy.js';
@@ -25,7 +27,9 @@ const readFormat = { enum:['summary','json'] };
 const tableQuery = structuredClone(SMART_TABLE_QUERY_SCHEMA);
 for (const schema of [tableQuery,...(tableQuery.anyOf ?? [])]) schema.properties.limit.maximum = 30;
 const tools = [
-  { name:'project_context', description:'编辑前读取项目层级、共享资料索引与排版建议 editingGuide', inputSchema:object({ offset:revision }) },
+  { name:'version_status',description:'只读检查服务、安装文件、管理工具版本和更新状态。升级与回退需管理员操作',inputSchema:object({}) },
+  { name:'list_archives',description:'按标题搜索和分页读取文档归档目录。用 page.unstore 取消归档后读取正文',inputSchema:ARCHIVE_QUERY_SCHEMA },
+  { name:'project_context', description:'编辑前读取项目层级、归档目录、共享资料索引与排版建议 editingGuide', inputSchema:object({ offset:revision }) },
   { name:'resolve_link', description:'在已授权项目中查找项目链接指向的内容', inputSchema:object({ link:string(4096) }, ['link']) },
   { name:'search_pages', description:'在当前项目搜索活动页面', inputSchema:object({ query:string(200), offset:revision }, ['query']) },
   { name:'read_home', description:'分页读取项目首页模块与布局。format=json 分段读取完整首页或指定 moduleId 的模块', inputSchema:object({ moduleId:identifier, offset:revision, format:readFormat }) },
@@ -57,7 +61,7 @@ function blockInfo(block) {
     ...(caption && { caption:caption.slice(0,256) }), ...(alt && { alt:alt.slice(0,256) }) };
 }
 
-export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
+export function createAiTools({ releaseStatus=createReleaseStatus(),origin, mutate, RequestError, pluginCatalog,
   prepareAction = (project, action, args, context) => compileAction(project, action, args, { ...context, validateAction:validateAiAction }) }) {
   const plans = createBoundedCache({ maxEntries:256, maxWeight:16 * 1024 * 1024 });
   const fail = (status, code, message) => { throw new RequestError(status, code, message); };
@@ -204,7 +208,9 @@ export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
     const compile = async project => {
       if (fromPlan) return plan.prepared;
       const args = input.args;
-      const nativePlan = await prepareAction(project, action, args, { actor:auth.session.nickname, guardAi:true });
+      const {nickname,subjectId,wpsIdentity}=auth.session;
+      const nativePlan = await prepareAction(project, action, args, { actor:nickname, guardAi:true,
+        ...(wpsIdentity&&subjectId&&{actorContact:{id:subjectId,name:wpsIdentity.name||nickname}}) });
       const prepared = { ...nativePlan, result:mutationResult(project, args, nativePlan.result ?? {}) };
       if (Buffer.byteLength(JSON.stringify(prepared.result ?? {})) > AI_RESULT_BYTES) fail(413, 'AI_RESULT_TOO_LARGE', '操作回执超出大小限制');
       if (preview) {
@@ -244,11 +250,23 @@ export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
     }
     let result;
     switch (name) {
+      case 'version_status':
+        check(input,[]);
+        result={release:await releaseStatus.read()};
+        break;
+      case 'list_archives':
+        check(input,Object.keys(ARCHIVE_QUERY_SCHEMA.properties));
+        try{result=listArchives(project,input);}
+        catch(error){fail(400,'AI_INVALID_INPUT',error.message);}
+        break;
       case 'project_context': {
         check(input, ['offset']);
         const start = offset(input.offset);
         result = { editingGuide:editingGuide(project), name:project.name, home:{title:project.home.title,moduleCount:project.home.modules.length},
           pages:paginate(project.pages.filter(page => !page.archived).map(pageInfo), start),
+          ...(auth.session.wpsScope&&{permissions:{project:auth.session.wpsScope.base??'deny',
+            pages:Object.fromEntries(project.pages.filter(p=>auth.session.wpsScope.pages[p.id]).map(p=>[p.id,auth.session.wpsScope.pages[p.id]]))}}),
+          archives:listArchives(project,{offset:start}),release:await releaseStatus.read(),
           documents:paginate(project.documents.map(diagramInfo), start), resources:paginate((project.resources ?? []).map(resourceInfo), start) };
         break;
       }
@@ -341,7 +359,7 @@ export function createAiTools({ origin, mutate, RequestError, pluginCatalog,
       case 'query_smart_table':
         check(input, Object.keys(SMART_TABLE_QUERY_SCHEMA.properties));
         if (input.limit > 30) fail(400, 'AI_INVALID_INPUT', '每次最多读取 30 条记录');
-        result = querySmartTable(project, { limit:30, ...input });
+        result = querySmartTable(project, { limit:30, ...input }, {viewerContactId:auth.session.subjectId});
         break;
       case 'action_catalog':
         check(input, ['action','detail']);

@@ -121,6 +121,15 @@ test('only explicit forced installation may disconnect clients, never bypass tra
   await assert.rejects(updater.install(bytes),/在线/);
 });
 
+test('rollback keeps compressed archives out of an incompatible service',async t=>{
+  const {make,bundle,runtime,calls}=await fixture(t);
+  const installed=make();
+  await installed.install(await bundle('1.28.4'));
+  runtime.needsDocumentArchive=true;
+  await assert.rejects(installed.rollback(),/不支持文档归档/);
+  assert.deepEqual(calls,['Stop','Start']);
+});
+
 test('manual rollback refuses incompatible WPS grants before stopping the current service',async t=>{
   const {make,bundle,runtime,calls}=await fixture(t);
   const installed=make();

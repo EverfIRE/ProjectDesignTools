@@ -1,3 +1,4 @@
+import {packPage,unpackPage,archiveInfo,withArchivedBodies} from './document-archive.js';
 import {normalizeAiRules} from './ai-rules.js';
 import {normalizeModelNotes,applyModelNote,projectNoteFiles} from './model-notes.js';
 import {NODE_SHAPES,nodeEditPatch,normalizeNameRouter} from './graph.js';
@@ -329,6 +330,10 @@ function home(value, resources, keepReferencePayload = false) {
   return clean;
 }
 
+// Retain validation facts only, never the decompressed body. Validated archive
+// envelopes are immutable, so typing elsewhere doesn't repeatedly inflate them.
+const checkedArchives=new WeakMap();
+const jsonSize=value=>new TextEncoder().encode(JSON.stringify(value)).length;
 function page(value, resources) {
   record(value, '页面');
   const clean = entity({ summary: '', icon: '📄', cover: 'sage', tags: [], ...value }, pageFields, '页面');
@@ -338,6 +343,13 @@ function page(value, resources) {
   clean.parentId = parentReference(value.parentId === undefined ? null : value.parentId);
   clean.order = number(value.order === undefined ? 0 : value.order, '页面排序', -LIMITS.pageOrder, LIMITS.pageOrder);
   clean.archived = boolean(value.archived === undefined ? false : value.archived, '页面归档状态');
+  if(value.vault!==undefined){
+    record(value.vault,'文档归档');
+    const {data,checksum}=value.vault;
+    clean.vault=checkedArchives.has(value.vault)?value.vault:Object.freeze({...archiveInfo(value.vault),checksum,data});
+    pageTimestamp(clean.vault.at,'归档时间');
+    requireValue(clean.archived && !clean.summary && !clean.tags.length && !value.blocks?.length,'归档页不能包含可直接阅读的正文');
+  }
   clean.createdAt = pageTimestamp(value.createdAt, '页面创建时间');
   clean.updatedAt = pageTimestamp(value.updatedAt, '页面更新时间');
   clean.updatedBy = string(value.updatedBy === undefined ? '' : value.updatedBy, '最后修改人', LIMITS.nickname);
@@ -375,6 +387,16 @@ export function validateProject(value, {compact = false} = {}) {
   const pages = list(value.pages === undefined ? [] : value.pages, '页面', LIMITS.pages)
     .map(value => normalizeLegacyGraphPage({documents}, page(value, resourceMap)));
   pageHierarchy(pages);
+  // Reserve space to restore every document, and bound decompression across
+  // the entire import before allocating output for even the first entry.
+  let expanded=0;
+  const storedIds=new Set();
+  for(const item of pages)if(item.vault){
+    requireValue(Number.isSafeInteger(item.vault.size)&&item.vault.size>0&&
+      (expanded+=item.vault.size)<=LIMITS.projectBytes,'归档文档解压后超过项目容量');
+    storedIds.add(item.id);
+  }
+  requireValue(!pages.some(item=>storedIds.has(item.parentId)),'归档文档不能包含子页面');
   requireValue(Number.isSafeInteger(value.revision) && value.revision >= 0, '项目修订号必须是非负安全整数');
   const clean = {
     id: identifier(value.id, '项目 ID'), name: string(value.name, '项目名称', LIMITS.name, true),
@@ -384,15 +406,37 @@ export function validateProject(value, {compact = false} = {}) {
     createdAt: timestamp(value.createdAt, '创建时间'), updatedAt: timestamp(value.updatedAt, '更新时间'),
   };
   for (const item of pages) resolveTypedPage(clean, item);
-  for (const file of projectNoteFiles(clean)) {
+  const storedBytes=jsonSize(clean);
+  requireValue(storedBytes<=LIMITS.projectBytes,'项目总大小不能超过 8 MB');
+  let checked=clean,restoreBytes=storedBytes;
+  const pendingChecks=[];
+  if(storedIds.size){
+    const dependencies=JSON.stringify([clean.id,resources?.map(({id,type})=>[id,type])]);
+    checked={...clean,pages:pages.map(item=>{
+      if(!item.vault)return item;
+      const cached=checkedArchives.get(item.vault);
+      if(cached?.dependencies===dependencies&&cached.kind===item.kind){
+        restoreBytes+=cached.extra;
+        return item;
+      }
+      const restored=page(unpackPage(item),resourceMap);
+      resolveTypedPage(clean,restored);
+      const extra=Math.max(0,jsonSize(restored)-jsonSize(item));
+      restoreBytes+=extra;
+      pendingChecks.push([item.vault,{dependencies,kind:item.kind,extra}]);
+      return restored;
+    })};
+    requireValue(restoreBytes<=LIMITS.projectBytes,'请为取消归档保留空间，项目展开后不能超过 8 MB');
+  }
+  for (const file of projectNoteFiles(checked)) {
     if (file.url.startsWith('/api/')) requireValue(file.url.startsWith('/api/projects/'+clean.id+'/assets/'),
       '模型批注引用了其他项目的附件，请使用完整工程 ZIP 迁移。');
   }
-  for (const reference of smartTableMediaReferences(clean)) {
+  for (const reference of smartTableMediaReferences(checked)) {
     const media = splitSmartTableMediaReference(reference);
     requireValue(!media?.projectId || media.projectId === clean.id, '智能表格引用了其他项目的媒体，请使用包含媒体的工程 ZIP 迁移');
   }
-  requireValue(new TextEncoder().encode(JSON.stringify(clean)).byteLength <= LIMITS.projectBytes, '项目总大小不能超过 8 MB');
+  for(const [vault,facts] of pendingChecks)checkedArchives.set(vault,facts);
   return compact ? clean : hydrateResourceBlocks(clean);
 }
 
@@ -528,7 +572,7 @@ function applyResourceOperation(project, operation) {
     checkExpected(current, operation.expected, resourceExpectedFields(current, operation.expected));
     const refersToTarget = entity => [...resourceTargetIds(entity)].includes(id);
     requireValue(![...resourceBlocks({home:project.home})].some(refersToTarget) &&
-      !project.pages.some(refersToTarget) && !project.resources.some(resource => resource.id !== id && refersToTarget(resource)),
+      !withArchivedBodies(project).pages.some(refersToTarget) && !project.resources.some(resource => resource.id !== id && refersToTarget(resource)),
       '资料仍被页面、首页或电子表格悬浮视图引用，请先移除引用或转为独立副本');
     project.resources = project.resources.filter(item => item.id !== id);
     return;
@@ -616,7 +660,7 @@ function checkExpectedLayout(current, operation) {
     (!Object.hasOwn(item, 'height') || item.height === (current.blocks[i].height ?? null))), '页面排布已变化，请重新拖动');
 }
 
-const comparePageOrder = (a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+export const comparePageOrder = (a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const anchorId = value => value === undefined || value === null || value === '' ? null : identifier(value, '排序锚点 ID');
 
 function movePage(project, current, operation) {
@@ -645,10 +689,12 @@ function applyWikiOperation(project, operation, now) {
   if (operation.kind === 'page:purge' || operation.kind === 'trash:empty') {
     if (operation.kind === 'page:purge') identifier(operation.pageId, '页面 ID');
     const removed = new Set(trashDeletionPages(project, {pageId: operation.pageId, empty: operation.kind === 'trash:empty', expectedRevision: operation.expectedRevision}).map(page => page.id));
+    for(const item of project.pages)if(item.vault && removed.has(item.parentId))item.parentId=null;
     project.pages = project.pages.filter(page => !removed.has(page.id));
     return;
   }
   if (operation.kind === 'page:add') {
+    requireValue(operation.page?.vault===undefined,'请用文档归档操作收纳页面');
     const item = normalizeLegacyGraphPage(project, page(operation.page, new Map((project.resources || []).map(item => [item.id, item]))));
     resolveTypedPage(project, item);
     const parent = project.pages.find(existing => existing.id === item.parentId);
@@ -659,6 +705,25 @@ function applyWikiOperation(project, operation, now) {
   }
   const pageId = identifier(operation.pageId, '页面 ID');
   const current = project.pages.find(item => item.id === pageId);
+  if (operation.kind === 'page:store') {
+    requireValue(current&&!current.archived,'只能归档当前可用的页面');
+    const children=project.pages.filter(item=>item.parentId===pageId).sort(comparePageOrder);
+    if(children.length){
+      const siblings=project.pages.filter(item=>item.parentId===current.parentId).sort(comparePageOrder);
+      siblings.splice(siblings.indexOf(current)+1,0,...children);
+      siblings.forEach((item,order)=>{item.order=order;item.parentId=current.parentId;});
+    }
+    packPage(current,now);
+    return;
+  }
+  if (operation.kind === 'page:unstore') {
+    requireValue(current?.vault,'此页面不在文档归档中');
+    const restored=unpackPage(current);
+    if(project.pages.find(item=>item.id===restored.parentId)?.archived)restored.parentId=null;
+    project.pages[project.pages.indexOf(current)]=restored;
+    return;
+  }
+  requireValue(!current?.vault,'请先在文档归档中取消归档');
   if (operation.kind === 'page:update') {
     const values = patch(operation.patch, pageFields);
     checkExpected(current, operation.expected, pageFields, current?.archived);
@@ -692,7 +757,7 @@ function applyWikiOperation(project, operation, now) {
     }
     const queue = [pageId];
     for (let i = 0; i < queue.length; i++) for (const id of children.get(queue[i]) ?? []) { subtree.add(id); queue.push(id); }
-    for (const item of project.pages) if (subtree.has(item.id) && item.archived !== archived) { item.archived = archived; item.updatedAt = now; }
+    for (const item of project.pages) if (subtree.has(item.id) && !item.vault && item.archived !== archived) { item.archived = archived; item.updatedAt = now; }
     return;
   }
   requireValue(!current?.kind || current.kind === 'document', '专用页面不支持内容块操作，请编辑对应资料');
@@ -796,6 +861,7 @@ function applyEditHistory(project, operation) {
   for (const {id,value} of pages) {
     const old = project.pages.find(item=>item.id===id);
     if (!old) conflict('原页面已永久删除，无法撤销');
+    if (old.vault || value?.vault) conflict('请通过文档归档管理此页，不能用历史版本更改归档');
     if (!value) {
       old.archived=true;
       continue;
@@ -847,7 +913,9 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
   if (actor !== undefined) string(actor, '修改人昵称', LIMITS.nickname);
   const now = new Date().toISOString();
   const pageContent = ({ updatedAt, updatedBy, ...content }) => JSON.stringify(content);
-  const previousPages = new Map(result.pages.map(item => [item.id, { content: pageContent(item), updatedAt: item.updatedAt, updatedBy: item.updatedBy }]));
+  const previousPages = new Map(result.pages.map(item => [item.id, {
+    stored:!!item.vault,content:pageContent(item),updatedAt:item.updatedAt,updatedBy:item.updatedBy,
+  }]));
   // Updates replace payload fields. The shallow snapshot retains the original
   // payload for comparison without multiplying it by the number of references.
   const previousResources = new Map((result.resources || []).map(item => [item.id, {...item}]));
@@ -871,6 +939,10 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
         if (operation.rules === null) delete result.aiRules;
         else result.aiRules = normalizeAiRules(operation.rules);
         continue;
+      }
+      if (operation.kind==='page:store'||operation.kind==='page:unstore'){
+        exclusive='文档归档与取消归档必须单独提交';
+        requireValue(count===1,exclusive);
       }
       if (operation.kind === 'history:apply' || operation.kind === 'resource:board-edit') {
         exclusive = operation.kind === 'history:apply' ? '撤销必须单独提交' : '白板增量修改必须单独提交';
@@ -917,7 +989,7 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
       if (operation.kind === 'doc:remove') {
         if (operation.expectedRevision !== undefined && operation.expectedRevision !== result.revision) conflict('工程已更新，请重新确认删除');
         if (doc) {
-          requireValue(!result.pages.some(page => page.blocks.some(block => block.type === 'diagram' && block.docId === docId)) &&
+          requireValue(!withArchivedBodies(result).pages.some(page => page.blocks.some(block => block.type === 'diagram' && block.docId === docId)) &&
             !result.home.modules.some(module => module.block?.type === 'diagram' && module.block.docId === docId), '画布仍被页面引用，请先移除引用');
           requireValue(result.documents.length > 1, '不能删除最后一个画布');
           result.documents = result.documents.filter(item => item.id !== docId);
@@ -1047,6 +1119,9 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
       if (!previous) {
         // An attributed creation is a new edit. Pure import/normalization retains supplied history.
         if (actor !== undefined) { item.updatedAt = now; item.updatedBy = actor; }
+      } else if (item.vault || previous.stored) {
+        // Storage transitions are not edits to the document.
+        item.updatedAt=previous.updatedAt;item.updatedBy=previous.updatedBy;
       } else if (pageContent(item) !== previous.content ||
         (['spreadsheet','smartTable','board'].includes(item.kind) && changedResources.has(item.resourceId)) ||
         item.blocks.some(block => changedPayloads.has(block.resourceId) || (block.type === 'diagram' && changedDocuments.has(block.docId)))) {
