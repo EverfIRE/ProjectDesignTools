@@ -475,5 +475,37 @@ for(const shared of [false,true]) live((shared?'server':'local')+' workspace AI 
   const disabled=await call('project.get');
   assert.equal(disabled.aiRules,undefined);
   assert.ok(disabled.pages.some(page=>page.id==='development'));
+  await click('#wiki-modal [data-modal-close]');
+  await send('Emulation.setDeviceMetricsOverride',{width:1280,height:960,deviceScaleFactor:1,mobile:false});
+  const entry=(id,title)=>({id,title,tags:['验收','美术'],blocks:[{type:'markdown',id:'text_'+id,
+    content:'逐一检查肩膀和手指旋转范围，确认蒙皮变形正常后提交截图给美术负责人。'}]});
+  const firstCopy=await call('page.create',entry('first_copy','角色绑定验收'),{expectedRevision:disabled.revision});
+  const secondCopy=await call('page.create',entry('another_copy','Rigging 验收'),{expectedRevision:firstCopy.revision});
+  await enter();
+  assert.equal(await evaluate("document.querySelector('[name=duplicateCheck]').value"),'block');
+  await click('[data-ai-terms] summary');
+  await evaluate(`document.querySelector('[name=duplicateTerms]').value='角色绑定，骨骼绑定，rigging'`);
+  await click('[data-ai-form] [type=submit]');
+  await wait("document.querySelector('[data-ai-message]').textContent.includes('规则已保存')");
+  const checked=await call('project.get');
+  assert.equal(checked.revision,secondCopy.revision+1);
+  assert.deepEqual(checked.aiRules.duplicateTerms,[['角色绑定','骨骼绑定','rigging']]);
+  await click('[data-ai-results]');
+  await wait("document.querySelector('[data-ai-run]:enabled')");
+  await click('[data-ai-run]');
+  await wait("document.querySelector('[data-duplicate] .ai-issue-links button')");
+  const duplicate=await evaluate("document.querySelector('[data-duplicate]').textContent");
+  assert.match(duplicate,/高度重复.*标题语义 100%.*标签 100%.*正文 100%/);
+  assert.deepEqual((await call('project.get')).pages,checked.pages);
+  await evaluate(`window.opened=[];window.open=url=>opened.push(url);document.querySelectorAll('[data-duplicate] button').forEach(btn=>btn.click())`);
+  assert.deepEqual(await evaluate("opened.map(s=>new URL(s).hash).sort()"),['#/page/another_copy','#/page/first_copy']);
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  assert.equal(await evaluate("document.querySelector('.ai-rules').scrollWidth<=document.querySelector('.ai-rules').clientWidth+1"),true);
+  await click('#wiki-modal [data-modal-close]');
+  for(const dryRun of [true,false]){
+    const duplicateError=await evaluate(`WenShu.call('page.create',${JSON.stringify(entry('third_copy','骨骼绑定验收'))},{expectedRevision:${checked.revision},dryRun:${dryRun}}).then(()=>null,e=>e.code)`);
+    assert.equal(duplicateError,'AI_RULE_VIOLATION');
+  }
+  assert.equal((await call('project.get')).revision,checked.revision);
   assert.deepEqual(errors,[]);
 });

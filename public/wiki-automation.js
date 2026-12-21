@@ -117,7 +117,7 @@ export function createWikiAutomation(adapter){
    const built=action==='operations.apply'?{ops:args.ops,result:{}}:compileAction(session.project,action,args,{actor:session.nickname,actorContact:smartProjectActorContact(session)});
    const proposed=applyOperations(session.project,built.ops,{actor:session.nickname});
    await checkBrowserAiWrite(session,proposed,built.ops);
-   if(options.dryRun===true)return {dryRun:true,editingGuide:editingGuide(proposed),revision:session.project.revision,ops:built.ops,result:built.result,project:proposed};
+   if(options.dryRun===true)return {dryRun:true,editingGuide:editingGuide(proposed,session.project),revision:session.project.revision,ops:built.ops,result:built.result,project:proposed};
    if(!built.ops.length||JSON.stringify(proposed)===JSON.stringify(session.project))return {status:'unchanged',revision:session.project.revision,result:built.result};
    return {...await commitAutomation({session,ops:built.ops,commit:adapter.commit,enforceAiRules:true}),result:built.result};
   }

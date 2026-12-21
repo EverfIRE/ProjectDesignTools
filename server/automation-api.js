@@ -104,7 +104,7 @@ export function getAutomationSchema() {
   const envelope = { requestId: REQUEST_ID, expectedRevision: revision, dryRun: { ...bool, default: false } };
   entities.OperationRequest = object({ ...envelope, ops: { ...array(ref('Operation'), LIMITS.operations), minItems: 1 } }, ['requestId', 'expectedRevision', 'ops']);
   entities.ActionRequest = { oneOf: getActionCatalog().map(item => object({ ...envelope, action: { const: item.name }, args: item.parameters }, ['requestId', 'expectedRevision', 'action', ...(item.parameters.required?.length ? ['args'] : [])])) };
-  entities.MutationResponse = object({ projectId: ID, revision, requestId: REQUEST_ID, applied: bool, deduplicated: bool, dryRun: bool, result: { type: 'object' }, project: { type: 'object' }, editingGuide: {type:'object',description:'预演后的层级、排版与引用检查建议'} },
+  entities.MutationResponse = object({ projectId: ID, revision, requestId: REQUEST_ID, applied: bool, deduplicated: bool, dryRun: bool, result: { type: 'object' }, project: { type: 'object' }, editingGuide: {type:'object',description:'预演后的层级、排版、引用检查建议与相似内容候选 duplicateCheck'} },
     ['projectId','revision','requestId','applied','deduplicated','dryRun','result','project']);
   entities.Error = object({ error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' }, revision }, ['error', 'message', 'code']);
   entities.RenderRequest = object({ target: { oneOf: [object({ kind: { const: 'home' } }), object({ kind: { enum: ['page', 'document'] }, id: ID })] }, viewport: object({ width: { type: 'integer', minimum: 320, maximum: 1920, default: 1280 }, height: { type: 'integer', minimum: 240, maximum: 1440, default: 900 }, deviceScaleFactor: { type: 'integer', minimum: 1, maximum: 2, default: 1 } }, []), fullPage: { ...bool, default: true }, format: { const: 'png' }, expectedRevision: revision }, ['target']);
@@ -216,7 +216,7 @@ export function createAutomationAPI({ getRoom, bearerSession, requireDownload, s
       method(request, 'POST');
       const input = mutationInput(await bodyJSON(request), suffix === '/actions');
       const result = await mutate(session, input, {compact,request,automation:true});
-      if (input.dryRun) result.editingGuide = editingGuide(result.project);
+      if (input.dryRun) result.editingGuide = editingGuide(result.project,project);
       json(response, 200, result); return true;
     }
     if (['/render/layout', '/render/screenshot', '/render/screenshot.png'].includes(suffix)) {

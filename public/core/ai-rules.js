@@ -33,13 +33,26 @@ function list(value,field,convert) {
   return items;
 }
 export function normalizeAiRules(value) {
-  keys(value,['version','instructions','rootTitles','requiredPaths','placements','maxDepth','uniqueTitles','requireSummary','intervalMinutes']);
+  keys(value,['version','instructions','rootTitles','requiredPaths','placements','maxDepth','uniqueTitles','requireSummary','intervalMinutes','duplicateCheck','duplicateTerms']);
   requireRule(value.version===1,'仅支持 version 为 1 的规则文件');
   const {instructions='', rootTitles=[], requiredPaths=[], placements=[], maxDepth=0,
     uniqueTitles=false, requireSummary=false, intervalMinutes=0} = value;
   requireRule(Number.isInteger(maxDepth)&&maxDepth>=0&&maxDepth<=32,'层级上限应为 0 至 32 的整数');
   requireRule(typeof uniqueTitles==='boolean'&&typeof requireSummary==='boolean','同级重名和摘要要求必须是布尔值');
   requireRule(Number.isInteger(intervalMinutes)&&Object.hasOwn(AI_INTERVALS,intervalMinutes),'检查频率无效');
+  const {duplicateCheck,duplicateTerms=[]}=value;
+  requireRule(duplicateCheck===undefined||['off','report','block'].includes(duplicateCheck),'相似内容检查方式无效');
+  const terms=new Set();
+  const groups=list(duplicateTerms,'项目同义词',group=>{
+    requireRule(Array.isArray(group)&&group.length>=2&&group.length<=8,'每行同义词应有 2 至 8 个词');
+    return group.map(word=>{
+      const term=text(word,40,'同义词').normalize('NFKC').toLowerCase();
+      requireRule(term.length>=2&&term.length<=40&&/^[\p{L}\p{N}][\p{L}\p{N} _-]*$/u.test(term)&&!terms.has(term),
+        '同义词不能重复，需至少两个字符，仅支持文字、数字、空格、下划线或短横线');
+      terms.add(term);
+      return term;
+    });
+  });
   const rules = {
     version:1, instructions:text(instructions,6000,'写入说明'),
     rootTitles:list(rootTitles,'顶层页面',entry=>{
@@ -57,6 +70,8 @@ export function normalizeAiRules(value) {
       return {kind,path:path===''?'':directory(path),prefix:name};
     }),
     maxDepth,uniqueTitles,requireSummary,intervalMinutes,
+    ...(duplicateCheck!==undefined&&{duplicateCheck}),
+    ...(groups.length&&{duplicateTerms:groups}),
   };
   for (const path of [...rules.requiredPaths,...rules.placements.map(r=>r.path).filter(Boolean)]) {
     const parts=path.split('/');

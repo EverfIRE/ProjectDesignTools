@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "络简 API",
-    "version": "1.28.0",
+    "version": "1.28.1",
     "description": "HTTP mutations require exact expectedRevision and a requestId scoped to the authenticated project session. Successful retries return the current snapshot and the original action result. Dry runs do not save or reserve IDs. The browser interface and legacy WebSocket protocol remain available."
   },
   "servers": [
@@ -648873,7 +648873,7 @@
           },
           "editingGuide": {
             "type": "object",
-            "description": "预演后的层级、排版与引用检查建议"
+            "description": "预演后的层级、排版、引用检查建议与相似内容候选 duplicateCheck"
           }
         },
         "required": [

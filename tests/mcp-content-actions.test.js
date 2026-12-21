@@ -401,6 +401,26 @@ test('stdio MCP reads project AI_RULES.json, cannot relax it, and checks actions
   assert.equal((await call('apply_changes',approved)).revision,2);
   const saved=await call('read_project',{projectId,view:'page',id:'draft',pointer:'/page/title'});
   assert.equal(saved.data,'文档-草案');
+  // The shipped 1.0.4 client passes the guide through without a plugin upgrade.
+  const content='打开团队工作空间，核对过期的登录凭证并重新校验绑定账号的访问权限。';
+  const entry=(id,title)=>({action:'page.create',args:{id,title,parentId:'folder',tags:['权限','WPS'],
+    blocks:[{id:'text_'+id,type:'markdown',content}]}});
+  const pair={projectId,expectedRevision:2,requestId:'duplicate_batch',action:'project.batch',args:{steps:[
+    entry('original','文档-登录故障修复'),entry('copy','文档-修复登陆报错'),
+  ]}};
+  const previewPair=await call('preview_changes',pair);
+  const match=previewPair.editingGuide.duplicateCheck.matches[0];
+  assert.equal(match.level,'high');
+  assert.equal(match.scores.tags,100);
+  assert.equal(match.matchId,'original');
+  assert.equal((await call('read_project',{projectId})).revision,2);
+  assert.equal(await saveRulesFromWorkspace(app,owner,{...projectRules,duplicateCheck:'block'}),3);
+  for(const tool of ['preview_changes','apply_changes']){
+    const error=await call(tool,{...pair,expectedRevision:3},true);
+    assert.equal(error.code,'AI_RULE_VIOLATION');
+    assert.match(error.message,/original.*高度重复/);
+  }
+  assert.equal((await call('read_project',{projectId})).revision,3);
   for(const route of ['actions','operations','assets']){
     assert.ok(requests.some(req=>req.source==='mcp'&&req.url.startsWith('/api/v1/projects/'+projectId+'/'+route)),route);
   }

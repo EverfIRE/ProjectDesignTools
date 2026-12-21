@@ -3,7 +3,7 @@
 import { APP_VERSION } from './app-version.js';
 
 const labels = Object.freeze({
-  pdf: 'PDF 文档组件', flow: '智能表格流程图', flowPositions: '流程图节点位置', aiRules: '项目 AI 写入规则',
+  pdf: 'PDF 文档组件', flow: '智能表格流程图', flowPositions: '流程图节点位置', aiRules: '项目 AI 写入规则', duplicateCheck: '相似内容检查',
 });
 const features = Object.freeze(Object.keys(labels));
 export const projectCapabilities = Object.freeze({ version: APP_VERSION, features });
@@ -50,6 +50,7 @@ function requiredFeature(ops, supported) {
   };
   for (const op of ops) {
     if (op.kind === 'project:ai-rules' && missing('aiRules')) return 'aiRules';
+    if (op.kind === 'project:ai-rules' && (op.rules?.duplicateCheck || op.rules?.duplicateTerms) && missing('duplicateCheck')) return 'duplicateCheck';
     const feature = component(op.block) || component(op.resource) || component(op.patch) || page(op.page) || home(op.home);
     if (feature) return feature;
     if (op.kind === 'history:apply') {

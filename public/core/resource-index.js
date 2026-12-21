@@ -172,8 +172,37 @@ function extensionData(extension) {
   return {search:[source],summary:source,preview:{type:'extension',source}};
 }
 
+// Only authored content contributes to a similarity check. A shared folder,
+// identical column headings or the same number of records are not evidence.
+function resourceSynopsis(kind,source,terms) {
+  if(kind==='smartTable'){
+    const parts=[];
+    for(const table of list(source.smartTable?.tables)){
+      parts.push(text(table.description));
+      const fields=new Set(list(table.fields).filter(field=>['text','longText','richText','select','multiSelect','number','date'].includes(field.type)).map(f=>f.id));
+      for(const row of list(table.records)){
+        for(const [key,value] of Object.entries(row.values??{})){
+          if(fields.has(key))parts.push(isSmartRichText(value)?plainSmartRichText(value):Array.isArray(value)?value.map(text).join(' '):text(value));
+        }
+      }
+    }
+    return parts.filter(Boolean).join('\n');
+  }
+  if(kind==='spreadsheet'){
+    return list(source.workbook?.sheets).flatMap(sheet=>Object.values(sheet.cells??{})
+      .map(cell=>text(cell?.formula)||text(cell?.value))).filter(Boolean).join('\n');
+  }
+  if(kind==='extension'){
+    const data=source.extension?.data;
+    return [data?.summary,data?.description,data?.text,data?.content].map(text).filter(Boolean).join('\n');
+  }
+  if(kind==='webgl'&&isArchivedRendering(source.language))return '';
+  if(kind==='graph'&&source.mode==='graph')terms=terms.slice(1);
+  return terms.filter(Boolean).join('\n');
+}
+
 /** Stable IDs address saved sources, not card order. Locations retain all active document references. */
-export function collectProjectResources(project, {targetId} = {}) {
+export function collectProjectResources(project, {targetId,includeSynopsis=false} = {}) {
   if (!project || typeof project !== 'object') return [];
   const projectId = text(project.id), records = [], documents = new Map(), documentDates = new Map(), resources = new Map(), resourceDates = new Map(), sourceText = new Map();
   const matches = id => targetId === undefined || targetId === id;
@@ -186,7 +215,8 @@ export function collectProjectResources(project, {targetId} = {}) {
     }
     return path.filter(Boolean).join(' / ');
   };
-  const register = (record, search) => {
+  const register = (record, search, original, terms=search) => {
+    if(includeSynopsis&&original)record.synopsis=resourceSynopsis(record.kind,original,terms);
     records.push(record); sourceText.set(record.id, search); return record;
   };
   const media = new Map();
@@ -216,7 +246,7 @@ export function collectProjectResources(project, {targetId} = {}) {
     const data = graphData(document);
     const resource = register({ id: `doc:${document.id}`, kind: 'graph', title: compact(document.name) || '未命名图表', projectId,
       pageId: '', blockId: '', docId: text(document.id), resourceId: '', homeModuleId: '', location: '图表页面', locations: [],
-      updatedAt: validDate(document.updatedAt), preview: data.preview, summary: data.summary }, data.search);
+      updatedAt: validDate(document.updatedAt), preview: data.preview, summary: data.summary }, data.search,document);
     documents.set(document.id, resource);
     documentDates.set(document.id, resource.updatedAt);
   }
@@ -229,7 +259,7 @@ export function collectProjectResources(project, {targetId} = {}) {
         : webglData(resource.content, resource.language);
     const record = register({id: `resource:${resource.id}`, kind: resource.type, title: compact(resource.name) || labels.get(resource.type), projectId,
       pageId: '', blockId: '', docId: '', resourceId: text(resource.id), homeModuleId: '', location: '独立资料', locations: [],
-      updatedAt: validDate(resource.updatedAt), preview: data.preview, summary: data.summary}, data.search);
+      updatedAt: validDate(resource.updatedAt), preview: data.preview, summary: data.summary}, data.search,resource);
     resources.set(resource.id, record); resourceDates.set(resource.id, record.updatedAt);
   }
   function addBlock(block, location, title = '') {
@@ -255,7 +285,7 @@ export function collectProjectResources(project, {targetId} = {}) {
     register({ id,
       kind, title: compact(name) || labels.get(kind), projectId, pageId: source.pageId, blockId: source.blockId, docId: '', resourceId: '', homeModuleId: source.homeModuleId,
       location: source.label, locations: [source], updatedAt: validDate(block.updatedAt) || source.updatedAt,
-      preview: data.preview, summary: data.summary }, [...data.search, title, source.label, source.caption]);
+      preview: data.preview, summary: data.summary }, [...data.search, title, source.label, source.caption],block,data.search);
   }
   for (const page of pages) {
     if (!page || page.archived || !text(page.id)) continue;
@@ -280,7 +310,13 @@ export function collectProjectResources(project, {targetId} = {}) {
       label: `项目首页${module.title ? ` / ${text(module.title)}` : ''}`, updatedAt: validDate(module.updatedAt) || validDate(project.home?.updatedAt) };
     addBlock(module.block, location, text(module.title));
   }
-  for (const record of records) record.searchText = normalize([record.title, labels.get(record.kind), ...sourceText.get(record.id)].join('\n'));
+  for (const record of records) {
+    if(includeSynopsis&&record.media){
+      const alt=/\.[a-z0-9]{2,6}$/i.test(record.media.alt??'')?'':record.media.alt;
+      record.synopsis=[...new Set([alt,...record.locations.map(item=>item.caption)].filter(Boolean))].join('\n');
+    }
+    record.searchText = normalize([record.title, labels.get(record.kind), ...sourceText.get(record.id)].join('\n'));
+  }
   return targetId === undefined ? records : records.filter(record=>record.id===targetId);
 }
 

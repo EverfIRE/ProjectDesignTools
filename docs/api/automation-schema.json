@@ -627742,7 +627742,7 @@
         },
         "editingGuide": {
           "type": "object",
-          "description": "预演后的层级、排版与引用检查建议"
+          "description": "预演后的层级、排版、引用检查建议与相似内容候选 duplicateCheck"
         }
       },
       "required": [

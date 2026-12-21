@@ -131,7 +131,7 @@ export function aiMutationReceipt(record, input, delegated, RequestError) {
   return { finish };
 }
 
-export function aiMutationResponse(project, input, { revision, applied, result }, deduplicated = false) {
+export function aiMutationResponse(project, input, { revision, applied, result, before }, deduplicated = false) {
   return { projectId:project.id, revision, currentRevision:project.revision, requestId:input.requestId,
-    applied, deduplicated, dryRun:Boolean(input.dryRun), ...(input.dryRun && {editingGuide:editingGuide(project)}), ...(result.link ? { link:result.link } : {}), result };
+    applied, deduplicated, dryRun:Boolean(input.dryRun), ...(input.dryRun && {editingGuide:editingGuide(project,before)}), ...(result.link ? { link:result.link } : {}), result };
 }

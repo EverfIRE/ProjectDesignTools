@@ -16,7 +16,18 @@ export function normalizeAiRulesReport(value) {
     if(!row||!['directory','page','resource','file'].includes(row.kind)||![row.id,row.path,row.reason,row.code].every(short)
       ||(row.pageId!==undefined&&!short(row.pageId)))return;
     const {kind,id,pageId,path,reason,code}=row;
-    issues.push({kind,id,...(pageId?{pageId}:{}),path,reason,code});
+    const issue={kind,id,...(pageId?{pageId}:{}),path,reason,code};
+    if(code==='duplicate.high'||code==='duplicate.review'){
+      if(!['resource','page'].includes(kind)||!short(row.matchId)||!row.scores)return;
+      issue.matchId=row.matchId;
+      issue.scores={};
+      for(const field of ['title','tags','content']){
+        const score=row.scores[field];
+        if(score!==null&&(!nonnegative(score)||score>100))return;
+        issue.scores[field]=score;
+      }
+    }
+    issues.push(issue);
   }
   const {signature,revision,total,checkedAt}=value;
   return {signature,revision,total,checkedAt,issues};

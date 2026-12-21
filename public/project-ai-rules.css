@@ -27,9 +27,13 @@ dialog:has(.ai-rules){width:min(740px,calc(100vw - 24px));max-width:100%}
 .ai-rules [data-ai-list]{overflow:auto;max-height:48dvh}
 .ai-rule-issue{border-top:1px solid var(--rule-line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;overflow-wrap:anywhere;padding:12px 0}
 .ai-rule-issue span{grid-column:1}
-.ai-rule-issue button{grid-column:2;grid-row:1/3}
+.ai-issue-links{grid-column:2;grid-row:1/3;display:flex;gap:6px}
+.ai-rule-issue[data-duplicate] strong{font-weight:550}
+.ai-rule-issue[data-duplicate="duplicate.high"] span{color:var(--rule-accent)}
+.ai-rule-note[open] textarea{width:100%}
 @media(max-width:600px){
  .ai-rule-pair{grid-template-columns:minmax(0,1fr)}
+ .ai-rule-issue .ai-issue-links{grid-column:1/-1;grid-row:auto}
  .ai-rule-row{grid-template-columns:1fr 1fr}
  .ai-rule-bar{gap:12px}
  .ai-rule-options{align-items:start;flex-direction:column}

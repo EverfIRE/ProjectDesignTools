@@ -101,7 +101,7 @@ async function validateGpuToolchains() {
 
 async function validateRelease() {
   const required = [
-    'public/core/project-capabilities.js','public/core/ai-rules.js','public/core/ai-audit.js','server/ai-rules.js',
+    'public/core/project-capabilities.js','public/core/ai-rules.js','public/core/ai-audit.js','public/core/project-duplicates.js','server/ai-rules.js',
     'public/project-ai-checks.js','public/project-ai-rules-ui.js','public/project-ai-rules.css','public/project-ai-write.js',
     'server/browser-sessions.js','scripts/admin-assets.mjs','server/duckdns.js','server/duckdns-provider.js','server/acme.cjs',
     'public/computer-name.js','server/local-profile.js','server/device-profile.js','public/core/board-automation.js',

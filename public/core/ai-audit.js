@@ -1,3 +1,4 @@
+import {duplicateMatches} from './project-duplicates.js';
 import {AI_RULE_KINDS} from './ai-rules.js';
 import {projectMediaIds} from './embedded-media.js';
 import {isModelMime} from './project-asset-types.js';
@@ -115,6 +116,13 @@ export function auditAiRules(project,assets=[],checkedAt=Date.now(),limit=300) {
     total++;
     if(issues.length<limit)issues.push({...row,path:row.path.slice(0,700),reason:row.reason.slice(0,700)});
   }
+  if(project.aiRules){
+    for(const match of duplicateMatches(project)){
+      total++;
+      if(issues.length<limit)issues.push({kind:match.kind,id:match.id,matchId:match.matchId,
+        code:'duplicate.'+match.level,path:match.title+' ↔ '+match.matchTitle,reason:match.reason,scores:match.scores});
+    }
+  }
   return {checkedAt,revision:project.revision,total,issues};
 }
 
@@ -152,6 +160,11 @@ export function enforceAiWrite(before,after,assets=[]) {
   const deny=message=>{throw Object.assign(Error(message),{code:'AI_RULE_VIOLATION'});};
   if(JSON.stringify(before.aiRules)!==JSON.stringify(after.aiRules))deny('自动化不能更改项目的 AI 写入规则。');
   if(!before.aiRules)return;
+  if(before.aiRules.duplicateCheck==='block'){
+    const [match]=duplicateMatches(after,{before,blocking:true});
+    if(match)deny('本次写入与已有'+(match.kind==='page'?'页面':'资料')+'（'+match.matchId+'）相似。'+
+      match.reason+'。请先读取原件，选择续写或引用。');
+  }
   const identity=issue=>keyFor([issue.kind,issue.id,issue.code,issue.path]);
   const old=new Set(Array.from(aiRuleViolations(before,assets),identity));
   const changed=changedTargets(before,after);

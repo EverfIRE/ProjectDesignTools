@@ -969,5 +969,21 @@ test('OAuth AI and remote MCP expose the same rules, reject violating previews a
   assert.deepEqual(valid.editingGuide.aiRules,updated);
   const saved=await api('apply_changes',{requestId:'approved',planId:valid.planId});
   assert.equal(saved.revision,3);
+  const draft=(id,title)=>({action:'page.create',args:{id,title,parentId:'folder',tags:['角色','美术'],
+    blocks:[{type:'markdown',id:'text_'+id,content:'骨骼绑定需要校验手指旋转范围、关节蒙皮和肩膀变形，最后提交验收截图。'}]}});
+  const twins={expectedRevision:3,action:'project.batch',args:{steps:[
+    draft('art1','新版-角色绑定验收'),draft('art2','新版-角色绑定交付验收')]}};
+  for(const invoke of [mcp,api]){
+    const result=await invoke('preview_changes',twins);
+    const entry=result.editingGuide.duplicateCheck.matches[0];
+    assert.equal(entry.matchId,'art1');
+    assert.equal(entry.level,'high');
+  }
+  assert.equal(await saveRulesFromWorkspace(app,owner,{...updated,duplicateCheck:'block'}),4);
+  for(const invoke of [mcp,api]){
+    assert.equal((await invoke('preview_changes',{...twins,expectedRevision:4})).code,'AI_RULE_VIOLATION');
+    assert.equal((await invoke('apply_changes',{...twins,expectedRevision:4,requestId:'stop_duplicates'})).code,'AI_RULE_VIOLATION');
+    assert.equal((await invoke('project_context')).revision,4);
+  }
   assert.equal((await mcp('project_context')).pages.items.length,2);
 });

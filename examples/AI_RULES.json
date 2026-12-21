@@ -5,6 +5,8 @@
   "requiredPaths": ["项目总览", "设计/方案", "开发/任务", "交付/验收"],
   "maxDepth": 5,
   "uniqueTitles": true,
+  "duplicateCheck": "block",
+  "duplicateTerms": [["角色绑定", "骨骼绑定", "rigging"]],
   "requireSummary": false,
   "placements": [
     {"kind": "smartTable", "path": "开发/任务", "prefix": ""},

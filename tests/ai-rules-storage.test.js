@@ -14,7 +14,7 @@ import {prepareLocalBackup,readProjectBackup} from '../public/project-transfer.j
 import {createPortableZip,openPortableZip} from '../public/core/portable-archive.js';
 import {fixtureLink} from './helpers/filesystem.js';
 
-const rules=normalizeAiRules({version:1,instructions:'按模块组织，先写结论。',requiredPaths:['设计/交付'],intervalMinutes:1440});
+const rules=normalizeAiRules({version:1,instructions:'按模块组织，先写结论。',requiredPaths:['设计/交付'],intervalMinutes:1440,duplicateCheck:'block',duplicateTerms:[['角色绑定','骨骼绑定']]});
 const makeProject=()=>validateProject({...createLocalProject(),id:'P_RULES',aiRules:rules});
 async function directory(t){
   const root=await mkdtemp(path.join(await realpath(tmpdir()),'luojian-rules-data-'));
@@ -87,8 +87,11 @@ test('server restarts retain cached audits separately from project data and disc
   const {auditAiRules}=await import('../public/core/ai-audit.js');
   const root=await directory(t);
   const project=makeProject();
+  const {createPage,createBlock}=await import('../public/core/wiki.js');
+  project.pages=['p1','p2'].map(id=>createPage('角色绑定验收',{id,blocks:[createBlock('markdown',{content:'验收前逐个检查手指骨骼的旋转范围以及肩膀蒙皮变形。'})]}));
   const report={...auditAiRules(project,[],1000),signature:createHash('sha256').update(JSON.stringify(project.aiRules)).digest('hex')};
-  assert.equal(report.total,1);
+  assert.equal(report.total,2);
+  assert.equal(report.issues[1].matchId,'p1');
   const record={version:1,project,aiRulesReport:report,accessMode:'open',accessRevision:0,password:null,readerPassword:null,appliedOperations:[],dedupeFloorRevision:0};
   let storage=await createStorage(root);
   t.after(()=>storage.close());

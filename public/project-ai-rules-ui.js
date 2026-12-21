@@ -47,6 +47,17 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
         <label><input type="checkbox" name="uniqueTitles"> 同级标题不重复</label>
         <label><input type="checkbox" name="requireSummary"> 内容页需摘要</label>
       </div>
+      <div class="ai-rule-bar"><label>相似内容检查
+        <select name="duplicateCheck">
+          <option value="block">拦截 AI 写入高度重复的内容</option>
+          <option value="report">仅报告</option>
+          <option value="off">关闭</option>
+        </select></label>
+        <span class="ai-rule-note">人工编辑不受限，不自动删除或合并</span></div>
+      <details data-ai-terms class="ai-rule-note"><summary>比较依据与项目同义词</summary>
+        <p>跨目录比较标题用词与语序、标签重合度和正文。项目同义词会参与标题和正文匹配。同类资料比较内容梗概，多次引用同一原件只算一份。缺少正文、仅有媒体说明或版本不同的候选只供复核。</p>
+        <label class="ai-rule-field">项目同义词（每行一组，用逗号分隔）<textarea rows="2" name="duplicateTerms" placeholder="角色绑定，骨骼绑定，rigging"></textarea></label>
+      </details>
       <div class="ai-rule-bar"><label>自动检查 <select name="intervalMinutes">${intervals}</select></label>
         <span class="ai-rule-note">${session.isShared?'由服务器定期检查':'仅在本机打开工程时检查'}，不会自动修改内容</span></div>
       <details class="ai-rule-note"><summary>${AI_RULES_FILE} 生效范围</summary>
@@ -81,6 +92,10 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     fields.instructions.value=rules.instructions;
     fields.maxDepth.value=rules.maxDepth||'';
     fields.intervalMinutes.value=rules.intervalMinutes;
+    fields.duplicateCheck.value=rules.duplicateCheck??'report';
+    fields.duplicateTerms.value=(rules.duplicateTerms??[]).map(group=>group.join('，')).join('\n');
+    fields.duplicateCheck.onchange=()=>{$('[data-ai-terms]').hidden=fields.duplicateCheck.value==='off';};
+    fields.duplicateCheck.onchange();
     fields.requireSummary.checked=rules.requireSummary;
     fields.uniqueTitles.checked=rules.uniqueTitles;
     rows.replaceChildren();
@@ -95,9 +110,11 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     });
     return normalizeAiRules({version:1,instructions:fields.instructions.value,rootTitles:lines('rootTitles'),
       requiredPaths:lines('requiredPaths'),placements,maxDepth:Number(fields.maxDepth.value),uniqueTitles:fields.uniqueTitles.checked,
-      requireSummary:fields.requireSummary.checked,intervalMinutes:Number(fields.intervalMinutes.value)});
+      requireSummary:fields.requireSummary.checked,intervalMinutes:Number(fields.intervalMinutes.value),
+      duplicateCheck:fields.duplicateCheck.value==='report'&&saved&&!saved.duplicateCheck?undefined:fields.duplicateCheck.value,
+      duplicateTerms:lines('duplicateTerms').map(line=>line.split(/[,，]/))});
   }
-  populate(saved??normalizeAiRules({version:1,intervalMinutes:1440}));
+  populate(saved??normalizeAiRules({version:1,intervalMinutes:1440,duplicateCheck:'block'}));
   $('[data-ai-add]').onclick=()=>{addPlacement(rows);rows.lastChild.querySelector('select').focus();};
   $('[data-ai-cancel]').onclick=close;
   $('[data-ai-export]').onclick=()=>{try{download(AI_RULES_FILE,collect());}catch(error){notify(error.message,true);}};
@@ -146,7 +163,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     output.hidden=!result;
     list.replaceChildren();
     if(!result){time.textContent=saved?'暂无检查记录':'请先保存规则';return;}
-    time.textContent=new Date(result.checkedAt).toLocaleString('zh-CN')+' · '+result.total+' 项问题'+
+    time.textContent=new Date(result.checkedAt).toLocaleString('zh-CN')+' · '+result.total+' 项待核对'+
       (result.revision!==session.authoritative.revision?' · 内容已更新':'');
     if(saved?.intervalMinutes){
       const next=document.createElement('small');
@@ -167,19 +184,28 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
         const title=document.createElement('strong'),reason=document.createElement('span');
         title.textContent=item.path;reason.textContent=item.reason;
         row.append(title,reason);
-        if(item.pageId&&session.authoritative.pages.some(p=>p.id===item.pageId&&!p.archived)){
-          const go=document.createElement('button');go.className='button outline small';go.textContent='打开页面';
+        const pair=item.matchId&&['duplicate.high','duplicate.review'].includes(item.code);
+        const kind=pair&&item.kind==='resource'?'resource':'page';
+        const links=document.createElement('div');links.className='ai-issue-links';
+        if(pair)row.dataset.duplicate=item.code;
+        const label=kind==='resource'?'资料':'页面';
+        for(const [index,id] of (pair?[item.id,item.matchId]:[item.pageId]).entries()){
+          if(!id||kind==='page'&&!session.authoritative.pages.some(p=>p.id===id&&!p.archived))continue;
+          const go=document.createElement('button');go.className='button outline small';
+          go.textContent=pair?label+(index+1):'打开页面';
+          go.title=id;
           go.onclick=()=>{
             try{
               guard();
               const url=new URL('/',location.origin);
               url.searchParams.set(session.isShared?'project':'local',session.isShared?source.id:session.activeLocalProjectId);
-              url.hash='/page/'+encodeURIComponent(item.pageId);
+              url.hash='/'+kind+'/'+encodeURIComponent(id);
               window.open(url.href,'_blank','noopener');
             }catch(error){notify(error.message,true);}
           };
-          row.append(go);
+          links.append(go);
         }
+        if(links.childElementCount)row.append(links);
         list.append(row);shown++;
       }
       if(shown<result.issues.length)list.append(more);

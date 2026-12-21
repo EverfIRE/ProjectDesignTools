@@ -1442,7 +1442,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         }
       }
       if (input.dryRun) return delegated
-        ? aiMutationResponse(project, input, { revision:previous.project.revision, applied:false, result })
+        ? aiMutationResponse(project, input, { revision:previous.project.revision, applied:false, result, before:previous.project })
         : mutationResponse(session,room, input, { project, result },compact || Boolean(socket));
       const remember = contactReminder => {
         receipts.set(key, { digest, result, ...(contactReminder ? {contactReminder} : {}) });
