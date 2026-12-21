@@ -7,7 +7,7 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
-import {withLanDomain} from '../server/lan-domain.js';
+import {withLanSettings} from '../server/lan-domain.js';
 import {listenOn,redirectToLan,startLanAliases} from '../server/lan-listeners.js';
 import {connectionPlan} from '../scripts/lan-access.mjs';
 import {createApp} from '../server/app.js';
@@ -21,18 +21,18 @@ async function temporary(t){
 
 test('existing LAN configuration enables standard ports without replacing the configured port',async t=>{
   const file=path.join(await temporary(t),'lan.config.json');
-  const args={port:3210,service:true,tls:{}};
+  const args={host:'0.0.0.0',port:3210,service:true,tls:{}};
   await writeFile(file,JSON.stringify({enabled:true,domain}));
-  const config=await withLanDomain(args,{},file);
+  const config=await withLanSettings(args,file);
   assert.equal(config.port,3210);
   assert.equal(config.standardPorts,true);
-  assert.equal(config.publicUrl,origin);
-  assert.equal((await withLanDomain({...args,publicUrl:origin},{},file)).standardPorts,false);
+  assert.equal(config.publicUrl,undefined);
+  assert.equal((await withLanSettings({...args,publicUrl:origin},file)).standardPorts,false);
   await writeFile(file,JSON.stringify({enabled:true,domain,standardPorts:false}));
-  assert.equal((await withLanDomain(args,{},file)).standardPorts,false);
-  assert.equal((await withLanDomain({...args,lan:false},{},file)).lan, false);
+  assert.equal((await withLanSettings(args,file)).standardPorts,false);
+  assert.equal((await withLanSettings({...args,lan:false},file)).lan, false);
   await writeFile(file,JSON.stringify({domain,standardPorts:'true'}));
-  await assert.rejects(withLanDomain(args,{},file),/配置/);
+  await assert.rejects(withLanSettings(args,file),/配置/);
 });
 
 test('only a working HTTPS listener becomes the shared URL, even if HTTP fails',async()=>{
@@ -46,10 +46,10 @@ test('only a working HTTPS listener becomes the shared URL, even if HTTP fails',
     assert.equal(publicUrl,expected);
     assert.equal(report.https,conflict!==443);
     assert.equal(report.redirect,conflict===0);
-    const plan=connectionPlan({state:'running',settings:{...settings,port},runtime:{publicUrl,lanPorts:report}},network);
-    assert.equal(plan.url,expected);
+    const plan=connectionPlan({state:'running',settings:{...settings,port},runtime:{publicUrl,lanPorts:report,mcpCaFingerprint:'a'.repeat(64)}},network);
+    assert.equal(plan.url,undefined);
     assert.equal(plan.options[0].url,expected.replace(domain,'192.168.4.10'));
-    assert.equal(!!plan.warning,!!conflict);
+    assert.equal(!!plan.warning,conflict===443);
   }
 });
 
@@ -100,51 +100,14 @@ test('real TLS and WebSockets share one workspace on the primary and standard po
     }
   });
 
-test('HTTP stops redirecting a duplicate local alias while DuckDNS verification is pending',async t=>{
-  const name='workspace-test.duckdns.org',destination='https://'+name;
-  let verified='',reserved=true;
-  const verifiedOrigin=()=>verified,isReserved=host=>reserved&&host===name;
-  const {servers}=await startLanAliases({server:{address:()=>({port:443})},host,origin:destination,
-    verifiedOrigin,isReserved,bind:(server,address)=>listenOn(server,address,0)});
-  const alias=servers[0];
-  const both=http.createServer(redirectToLan(destination,verifiedOrigin,403,isReserved));
-  const other=http.createServer(redirectToLan(url,verifiedOrigin,403,isReserved));
-  t.after(()=>Promise.all([alias,both,other].map(server=>new Promise(done=>server.close(done)))));
-  await listenOn(both,host,0);
-  await listenOn(other,host,0);
-  async function check(server,authority=name){
-    const req=http.get({host,port:server.address().port,headers:{host:authority},agent:false});
-    const [res]=await once(req,'response');
-    res.resume();
-    return [res.statusCode,res.headers.location];
+test('IP-only alias keeps the original service port and opens no HTTP redirect',async()=>{
+  for(const blocked of [true,false]){
+    const ports=[];
+    const result=await startLanAliases({server:{address:()=>({port:3210})},host,origin:'',tlsOptions:{},attach(){},
+      async bind(server,host,port){ports.push(port);if(blocked)throw Object.assign(Error(),{code:'EADDRINUSE'});}});
+    assert.deepEqual(ports,[443]);
+    assert.equal(result.report.https,!blocked);
+    assert.equal(result.publicUrl,'');
+    assert.equal(result.report.redirect,false);
   }
-  assert.deepEqual(await check(alias),[400,undefined]);
-  assert.deepEqual(await check(both),[403,undefined]);
-  assert.deepEqual(await check(other,domain),[307,url+'/']);
-  verified=destination;
-  for(const redirect of [alias,both])assert.deepEqual(await check(redirect),[307,destination+'/']);
-  verified='';
-  assert.deepEqual(await check(alias),[400,undefined]);
-  reserved=false;
-  assert.deepEqual(await check(alias),[307,destination+'/']);
-});
-
-test('an existing port 80 follows the verified DuckDNS name without requiring a local CA alias',()=>{
-  const destination='https://workspace-test.duckdns.org';
-  let current='';
-  const redirect=redirectToLan(null,()=>current,403);
-  function check(host,method='GET'){
-    let result;
-    redirect({headers:{host},method,url:'/path?p=1'},{writeHead:(code,headers)=>{result=[code,headers.Location];},end(){}});
-    return result;
-  }
-  const name=new URL(destination).hostname;
-  assert.deepEqual(check(name),[403,undefined]);
-  current=destination;
-  assert.deepEqual(check(name),[307,destination+'/path?p=1']);
-  assert.deepEqual(check(name.toUpperCase()+':80','HEAD'),[307,destination+'/path?p=1']);
-  assert.deepEqual(check(name,'POST'),[400,undefined]);
-  assert.deepEqual(check('other.'+name),[403,undefined]);
-  current='';
-  assert.deepEqual(check(name),[403,undefined]);
 });

@@ -1,4 +1,4 @@
-// Browser enrollment must work before the name resolves or Windows trusts
+// Browser enrollment must work before Windows trusts
 // this deployment. Only this individual connection uses the supplied CA.
 using System;
 using System.IO;
@@ -16,7 +16,7 @@ public static class LanCertificateProbe {
         public string Source;
     }
     // Windows chain validation can report only the untrusted issuer before
-    // enrollment. Require the exact dNSName in the built-in certificate too.
+    // enrollment. Require the exact IP or DNS SAN in the server certificate.
     private static int ReadLength(byte[] data, ref int offset) {
         if (offset >= data.Length) return -1;
         int length = data[offset++];
@@ -27,10 +27,12 @@ public static class LanCertificateProbe {
         while (count-- > 0) length = length * 256 + data[offset++];
         return length;
     }
-    private static bool HasDomain(X509Certificate2 leaf, string domain) {
+    private static bool HasAddress(X509Certificate2 leaf, string address) {
         var names = leaf.Extensions["2.5.29.17"];
+        IPAddress ip;
         if (names == null) return false;
-        byte[] data = names.RawData;
+        bool numeric = IPAddress.TryParse(address,out ip);
+        byte[] data = names.RawData, expected = numeric ? ip.GetAddressBytes() : Encoding.ASCII.GetBytes(address.ToLowerInvariant());
         int offset = 1;
         if (data.Length < 2 || data[0] != 0x30 || ReadLength(data,ref offset) != data.Length-offset) return false;
         bool found = false;
@@ -38,8 +40,11 @@ public static class LanCertificateProbe {
             byte kind = data[offset++];
             int size = ReadLength(data,ref offset);
             if (size < 0 || size > data.Length-offset) return false;
-            if (kind == 0x82 && String.Equals(Encoding.ASCII.GetString(data,offset,size),domain,StringComparison.OrdinalIgnoreCase))
-                found = true;
+            if (kind == (numeric ? 0x87 : 0x82) && size == expected.Length) {
+                bool same = true;
+                for (int i=0;i<size;i++) if (data[offset+i]!=expected[i]) same=false;
+                if (same) found=true;
+            }
             offset += size;
         }
         return found;
@@ -83,7 +88,7 @@ public static class LanCertificateProbe {
                 if (remote == null) return false;
                 using (var leaf = new X509Certificate2(remote))
                 using (var verified = new X509Chain()) {
-                    if (!HasDomain(leaf,domain) || (errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0) {
+                    if (!HasAddress(leaf,domain) || (errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0) {
                         result.Code = "TLS_NAME"; return false;
                     }
                     if ((errors & ~SslPolicyErrors.RemoteCertificateChainErrors) != 0) return false;

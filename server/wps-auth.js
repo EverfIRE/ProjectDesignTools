@@ -23,7 +23,7 @@ function browserOrigin(request){
 }
 
 /** Opaque browser login sessions. Provider codes/tokens are never persisted or returned. */
-export function createWpsAuthentication({client,env=process.env,workspaceOrigin=()=>'',isReservedDomain,onAuthResult,onLogout=async()=>{},onCloudRelationsAuthorized,now=Date.now,maxIdentities=10000,cloudFilesEnabled=false,cloudRelationsEnabled=false,wikiEnabled=false}={}){
+export function createWpsAuthentication({client,env=process.env,workspaceOrigin=()=>'',canonicalOrigin,entryMode,isReservedDomain,onAuthResult,onLogout=async()=>{},onCloudRelationsAuthorized,now=Date.now,maxIdentities=10000,cloudFilesEnabled=false,cloudRelationsEnabled=false,wikiEnabled=false}={}){
  if(typeof now!=='function'||!Number.isSafeInteger(maxIdentities)||maxIdentities<1||maxIdentities>10000)throw new Error('WPS 身份会话配置无效');
  const avatars=createWpsAvatarStore();
  let configured=client,callback,domainClient,createClient,message='WPS 登录未配置。';
@@ -41,9 +41,13 @@ export function createWpsAuthentication({client,env=process.env,workspaceOrigin=
  let available=false;
  try{const url=new URL(configured?.redirectUri);available=!!configured&&validString(configured.appId,128)&&/^[A-Za-z0-9_-]+$/.test(configured.appId)&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.hash&&['authorizationUrl','exchangeCode','fetchUser'].every(method=>typeof configured[method]==='function');}catch{}
  const states=new Map(),identities=new Map(),loginAttempts=new Map();
- // The trusted URL comes from server configuration or the verified DuckDNS
- // listener. Host is only compared against it and never copied into OAuth.
+ // Only explicit server configuration can nominate an external OAuth origin.
+ function effectiveRedirectUri(){
+  const origin=canonicalOrigin?.();
+  return available&&origin?origin+'/api/auth/wps/callback':'';
+ }
  function domainRedirectUri(request){
+  if(canonicalOrigin)return '';
   if(!available||!callback||callback.search)return '';
   const site=URL.parse(workspaceOrigin(request));
   if(site?.protocol!=='https:'||!isWorkspaceDomain(site)||site.origin===callback.origin)return '';
@@ -51,8 +55,17 @@ export function createWpsAuthentication({client,env=process.env,workspaceOrigin=
  }
  function loginEntry(request){
   if(!available)return {problem:message};
+  if(canonicalOrigin){
+   const loginOrigin=canonicalOrigin();
+   if(!loginOrigin)return {problem:'服务访问地址不可用，请管理员检查网卡和端口。'};
+   if(browserOrigin(request)?.origin===loginOrigin&&request.socket.encrypted)return {loginOrigin};
+   return {problem:'访问地址已切换，请从 '+loginOrigin+' 重新登录 WPS。',loginOrigin,secureOrigin:loginOrigin,entryMode};
+  }
   if(!callback)return {loginOrigin:new URL(configured.redirectUri).origin};
   const current=browserOrigin(request);
+  if(!workspaceOrigin(request)&&current&&!isWorkspaceDomain(current)&&isWorkspaceDomain(callback)){
+   return {problem:'WPS 回调仍使用旧站点（'+callback.origin+'）。请管理员在「WPS 配置」和 WPS 开放平台登记相同的 HTTPS 内网 IP 回调地址。'};
+  }
   // Keep a deliberately registered HTTPS domain working while a second
   // trusted entry is being rolled out. Never prefer a legacy IP this way.
   if(current?.origin===callback.origin&&callback.protocol==='https:'&&isWorkspaceDomain(callback)&&!isReservedDomain?.(callback.hostname)){
@@ -64,7 +77,7 @@ export function createWpsAuthentication({client,env=process.env,workspaceOrigin=
   // A saved callback alone cannot establish that the reserved hostname has
   // passed its TLS checks. The exact verified connection is also accepted.
   if(isReservedDomain?.(destination.hostname)&&workspaceOrigin(request)!==loginOrigin){
-   return {problem:'WPS 回调域名尚未通过 HTTPS 验证，请管理员在「局域网接入」检查域名和证书。'};
+   return {problem:'WPS 回调地址尚未通过 HTTPS 验证，请管理员核对工作空间地址和证书。'};
   }
   if(current?.origin===loginOrigin)return {loginOrigin};
   if(!current||isWorkspaceDomain(current)&&(!isWorkspaceDomain(destination)||destination.protocol!=='https:')){
@@ -74,7 +87,7 @@ export function createWpsAuthentication({client,env=process.env,workspaceOrigin=
   return destination.protocol==='https:'?{problem,loginOrigin,secureOrigin:loginOrigin}:{problem};
  }
  function providerFor(entry){
-  if(!callback||entry.loginOrigin===callback.origin)return configured;
+  if(!callback||entry.loginOrigin+'/api/auth/wps/callback'===callback.href||!canonicalOrigin&&entry.loginOrigin===callback.origin)return configured;
   const uri=entry.loginOrigin+'/api/auth/wps/callback';
   if(domainClient?.redirectUri!==uri)domainClient=createClient(uri);
   return domainClient;
@@ -272,7 +285,7 @@ export function createWpsAuthentication({client,env=process.env,workspaceOrigin=
   }
  }
 
- return {available,loginEntry,domainRedirectUri,configurationError:available?'':message,appId,get,current,prune,
+ return {available,loginEntry,domainRedirectUri,effectiveRedirectUri,configurationError:available?'':message,appId,get,current,prune,
   forEachLogin(visit){for(const [id,entry] of identities)if(get(id))visit(id,entry.identity.name,entry.since);},
   cloudFilesAvailable:cloudFiles.available,cloudFileGrant:id=>cloudGrant(cloudFiles,id),clearCloudFileGrant:(id,grant)=>clearCloudGrant(cloudFiles,id,grant),
   cloudRelationsAvailable:cloudRelations.available,cloudRelationGrant:id=>cloudGrant(cloudRelations,id),clearCloudRelationGrant:(id,grant)=>clearCloudGrant(cloudRelations,id,grant),
@@ -296,12 +309,12 @@ export function createWpsAuthentication({client,env=process.env,workspaceOrigin=
    }
    if(endpoint==='status'&&request.method==='GET'){
     const value=problem?null:current(request,false);
-    json(response,200,{available:!problem,authenticated:!!value,...(value?{identity:{...value.identity}}:{}),...(problem?{message:problem}:{}),...(secureOrigin&&{secureLogin:true,secureOrigin})});
+    json(response,200,{available:!problem,authenticated:!!value,...(value?{identity:{...value.identity}}:{}),...(problem?{message:problem}:{}),...(secureOrigin&&{secureLogin:true,secureOrigin,entryMode})});
     return true;
    }
    // A secure session cookie must never be relayed back to an HTTP alias.
    // Start at the registered origin so both state and identity bind there.
-   if(request.method==='GET'&&secureOrigin&&(endpoint==='workspace'||
+   if(request.method==='GET'&&secureOrigin&&(endpoint==='workspace'||canonicalOrigin&&endpoint==='start'||
       endpoint==='start'&&request.headers['sec-fetch-mode']==='navigate'&&!url.searchParams.has('workspace'))){
     redirect(response,secureOrigin+'/api/auth/wps/start?workspace=1');return true;
    }

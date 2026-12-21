@@ -1,5 +1,6 @@
 {
-  "enabled": true,
-  "domain": "luojian.Project.home",
+  "accessMode": "ip",
+  "accessIp": "",
+  "domain": "",
   "standardPorts": true
 }

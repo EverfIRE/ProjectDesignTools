@@ -27,9 +27,14 @@ if (Test-Path -LiteralPath $lan) {
 $serviceSettings=$prev | ConvertFrom-Json
 if ($serviceSettings.Root -ine $root) {throw 'The installed service uses another program directory.'}
 if ((Get-FileHash -LiteralPath $path).Hash -ine $settingsObject.serviceHash -or ($null -ne $old -and (Get-FileHash -LiteralPath $lan).Hash -ine $settingsObject.lanHash) -or ($null -eq $old -and $settingsObject.lanHash)) {throw 'The settings changed. Refresh before retrying.'}
-if ($settingsObject.host -notin @('127.0.0.1','0.0.0.0') -or $settingsObject.enabled -isnot [bool] -or
-    ($null -ne $settingsObject.standardPorts -and $settingsObject.standardPorts -isnot [bool]) -or
-    $settingsObject.domain.Length -gt 253 -or $settingsObject.domain -notmatch '\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}\z') {throw 'Invalid host or domain.'}
+if ($settingsObject.host -notin @('127.0.0.1','0.0.0.0') -or
+    ($null -ne $settingsObject.standardPorts -and $settingsObject.standardPorts -isnot [bool])) {throw 'Invalid service settings.'}
+$accessMode=if ($settingsObject.accessMode) {[string]$settingsObject.accessMode} else {'ip'}
+$accessIp=[string]$settingsObject.accessIp
+$domain=[string]$settingsObject.domain
+if ($accessMode -cnotin @('ip','domain') -or ($accessMode -eq 'domain' -and (!$domain -or $settingsObject.host -ne '0.0.0.0'))) {throw 'Invalid HTTPS access mode.'}
+if ($domain -and ($domain.Length -gt 253 -or $domain.EndsWith(".localhost") -or $domain -cnotmatch '\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]*[a-z][a-z0-9-]*\z')) {throw 'Invalid HTTPS hostname.'}
+if ($accessIp -and ([Net.IPAddress]::Parse($accessIp).ToString() -cne $accessIp -or $accessIp -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' -or !(Get-NetIPAddress -AddressFamily IPv4 -IPAddress $accessIp))) {throw 'Invalid HTTPS adapter.'}
 $port=[int]$settingsObject.port
 $limit=[int]$settingsObject.maxClients
 $perProject=[int]$settingsObject.projectClients
@@ -57,7 +62,9 @@ try {
     if ($moving) {
         $serviceSettings.DataDir=Copy-LuojianServiceData $serviceSettings.DataDir $target $root
     }
-    $nextLan=@{domain=$settingsObject.domain;enabled=$settingsObject.enabled;standardPorts=($settingsObject.standardPorts -ne $false)}
+    $entry=@{accessMode=$accessMode;accessIp=$accessIp;domain=$domain}
+    $serviceSettings | Add-Member -MemberType NoteProperty -Name WorkspaceEntry -Value $entry -Force
+    $nextLan=@{enabled=$false;standardPorts=($settingsObject.standardPorts -ne $false)}
     if ($httpAddress) {$nextLan.httpAddress=$httpAddress}
     [IO.File]::WriteAllText($lan,($nextLan|ConvertTo-Json),$utf8)
     [IO.File]::WriteAllText($path,($serviceSettings|ConvertTo-Json),$utf8)

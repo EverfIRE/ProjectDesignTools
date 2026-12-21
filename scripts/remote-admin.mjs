@@ -1,22 +1,23 @@
 import https from 'node:https';
 import {APP_VERSION} from '../public/core/app-version.js';
 import {runController} from './controller-host.mjs';
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import {credentials,readAccounts,changeAccount,directory,derivePassword} from './maintenance-accounts.mjs';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readFile, writeFile, rename, appendFile } from 'node:fs/promises';
+import { readFile, appendFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { networkInterfaces } from 'node:os';
+import { loadServerTls } from '../server/local-tls.js';
+import {createSecureContext} from 'node:tls';
 import {maintenanceDomain} from '../server/duckdns.js';
 import {isolateDomainTls} from '../server/duckdns-https.js';
-import { loadServerTls } from '../server/local-tls.js';
-import { isLanIPv4 } from '../server/lan-domain.js';
+import { managedEntry,readConfiguration,resolveAccess,isLanIPv4 } from '../server/lan-domain.js';
 import { readStatus, createConsoleApi, serveConsoleAsset, installedUpdates, control as applySettings } from './server-admin.mjs';
 
 const random = () => randomBytes(32).toString('hex');
 const digest = value=>createHash('sha256').update(value).digest('hex');
-const derive = (password,salt)=>promisify(scrypt)(password,salt,32,{N:32768,r:8,p:3,maxmem:64*1024*1024});
 const fail = (status,message)=>{throw Object.assign(Error(message),{status});};
 const local = '127.0.0.1';
 const numeric = ip=>ip.split('.').reduce((a,b)=>(a<<8)+Number(b),0);
@@ -40,32 +41,25 @@ async function body(req,max=4096) {
   const data=Buffer.concat(chunks);
   try{return JSON.parse(data.toString('utf8'));}catch{fail(400,'参数不正确');}
 }
-function credentials(data,setup=false){
-  if(typeof data?.name!=='string'||!/^[\p{L}\p{N}_.-]{1,40}$/u.test(data.name)||
-      typeof data.password!=='string'||data.password.length>256||setup&&data.password.trim().length<15)
-    fail(400,'账号限 1–40 个字母、汉字、数字、点、下划线或短横线，密码至少 15 个字符');
-  return data;
-}
-
-export async function openRemoteAdmin({tls,domain,store,updater,status,control,bootstrap=random(),host='0.0.0.0',port=3213,now=Date.now,...options}) {
-  const file=join(store,'administrators.json');
-  let accounts=await readFile(file,'utf8').then(JSON.parse).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
+export async function openRemoteAdmin({tls,domain,currentEntry,store,updater,status,control,bootstrap=random(),host='0.0.0.0',port=3213,now=Date.now,...options}) {
+  await readAccounts(store);
   const failures=new Map(),sessions=new Map(),setupExpiry=now()+5*60000;
   const lock={busy:false};
   const handle=createConsoleApi({status,updater,apply:control,...options,lock});
   let checking=0;
   const audit=(name,ip,action,result)=>appendFile(join(store,'maintenance.log'),
     JSON.stringify({at:new Date().toISOString(),name,ip,action,result})+'\n',{mode:0o600});
-  function session(name,ip,owner=false) {
+  function session(name,ip,owner=false,salt) {
     for (const [id,item] of sessions) if(item.until<=now()||item.expires<=now())sessions.delete(id);
     if(sessions.size>=128)fail(429,'会话已满，请稍后重试');
     const token=random();
-    sessions.set(digest(token),{name,ip,owner,until:now()+15*60000,expires:now()+3600000});
+    sessions.set(digest(token),{name,ip,owner,salt,until:now()+15*60000,expires:now()+3600000});
     return {token,name,owner};
   }
-  const server=https.createServer({...tls,...(domain&&{SNICallback:domain.sni}),minVersion:'TLSv1.2',requestTimeout:180000,headersTimeout:10000},async(req,res)=>{
+  const server=https.createServer({...tls,minVersion:'TLSv1.2',requestTimeout:180000,headersTimeout:10000},async(req,res)=>{
     const ip=req.socket.remoteAddress,addr=req.socket.localAddress;
-    const authority=domain?.accepts(req.socket)?req.socket.servername:addr;
+    const sni=req.socket.servername;
+    const authority=domain?.accepts(req.socket)?sni:addr;
     const origin='https://'+authority+':'+server.address().port;
     const reply=(code,data)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
     res.setHeader('Cache-Control','no-store');
@@ -77,6 +71,16 @@ export async function openRemoteAdmin({tls,domain,store,updater,status,control,b
         req.headers.origin && req.headers.origin!==origin||
         !(req.method==='GET'&&req.url==='/')&&req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))fail(403,'仅允许本机及同子网 HTTPS 访问');
       const route=req.url;
+      if(currentEntry&&addr!==local){
+        const selected=await currentEntry();
+        if(!selected||selected.address!==addr||selected.hostname!==authority){
+          if(selected&&isLanIPv4(selected.address)&&route==='/'&&req.method==='GET'){
+            res.writeHead(302,{Location:'https://'+selected.hostname+':'+server.address().port+'/#'});
+            return res.end();
+          }
+          return reply(409,{error:'管理地址已切换，请从当前入口重新登录。',code:'ENTRY_CHANGED'});
+        }
+      }
       if(await serveConsoleAsset(req,res))return;
       const post=req.method==='POST';
       if(!post&&req.method!=='GET')fail(404,'操作不存在');
@@ -94,33 +98,44 @@ export async function openRemoteAdmin({tls,domain,store,updater,status,control,b
         const limit=failures.get(ip)??{count:0,until:now()+300000};
         if(limit.count>=6||checking>=3||failures.size>=2048)fail(429,'尝试次数过多，请稍后再试');
         failures.set(ip,limit);limit.count++;checking++;
-        const user=accounts.find(a=>a.name===name);
+        let user;
         let verified=false;
         try{
-          const hash=await derive(password,user?.salt??random());
-          verified=user && accounts.includes(user) && timingSafeEqual(hash,Buffer.from(user.hash,'hex'));
+          user=(await readAccounts(store)).find(a=>a.name===name);
+          const hash=await derivePassword(password,user?.salt??random());
+          verified=user && timingSafeEqual(hash,Buffer.from(user.hash,'hex'));
         }finally{checking--;}
         await audit(name,ip,'login',verified?'ok':'denied');
-        if(!verified||!accounts.includes(user))fail(401,'账号或密码不正确');
+        if(!verified||!(await readAccounts(store)).some(a=>a.name===name&&a.salt===user.salt))fail(401,'账号或密码不正确');
         failures.delete(ip);
-        return reply(200,session(name,ip));
+        return reply(200,session(name,ip,false,user.salt));
       }
       const auth=req.headers.authorization||'';
       const id=digest(auth.startsWith('Bearer ')?auth.slice(7):''),actor=sessions.get(id);
       if(!actor||actor.ip!==ip||actor.until<=now()||actor.expires<=now())fail(401,'请使用维护管理员账号重新登录');
-      const valid=()=>sessions.get(id)===actor&&actor.until>now()&&actor.expires>now();
+      // A local Windows administrator can also revoke/reset accounts while
+      // 3213 stays open. A new salt invalidates earlier sessions on next use.
+      const accounts=await readAccounts(store);
+      const matches=rows=>actor.owner||rows.some(a=>a.name===actor.name&&a.salt===actor.salt);
+      if(!matches(accounts)){
+        sessions.delete(id);fail(401,'账号已变更，请重新登录。');
+      }
+      // Recheck after slow uploads and before committing account changes.
+      const valid=async()=>(actor.owner||matches(await readAccounts(store)))&&
+        sessions.get(id)===actor&&actor.until>now()&&actor.expires>now();
       if(route!=='/status'||req.headers['x-admin-poll']!=='1')actor.until=now()+900000;
       if(post&&route==='/logout'){sessions.delete(id);return reply(200,{});}
       const accountAdmin=actor.owner||accounts.some(a=>a.name===actor.name&&a.manageAccounts===true);
-      const extra=({runtime},maintenance,managementHttps)=>({
+      const extra=({runtime},maintenance,verified)=>({
         // Flat counters keep the previous maintenance client working during a transition.
         clients:runtime?.clients,uploads:runtime?.uploads,queued:runtime?.queued,version:runtime?.version,
         previous:maintenance.previous,interrupted:maintenance.interrupted,
         administrator:actor.name,
-        ...(accountAdmin&&{owner:actor.owner,accounts:accounts.map(a=>a.name),
-          managers:accounts.filter(a=>a.manageAccounts).map(a=>a.name),addresses:[
-            ...(domain&&managementHttps?.verified?[managementHttps.url]:[]),
-            ...Object.values(networkInterfaces()).flat().filter(i=>isLanIPv4(i.address)).map(i=>'https://'+i.address+':'+server.address().port+'/')]}),
+        ...(accountAdmin&&{owner:actor.owner,...directory(accounts),addresses:runtime?.access?
+            runtime.access.ready&&isLanIPv4(runtime.access.address)?
+              runtime.access.publicCertificate?(verified?.verified?[verified.url]:[]):
+              ['https://'+new URL(runtime.access.origin).hostname+':'+server.address().port+'/']:[]
+            :Object.values(networkInterfaces()).flat().filter(i=>isLanIPv4(i.address)).map(i=>'https://'+i.address+':'+server.address().port+'/')}),
       });
       if(!post||!['/account','/remove'].includes(route)){
         return await handle(req,res,{origin,port:server.address().port,valid,extra,remote:true,
@@ -131,20 +146,9 @@ export async function openRemoteAdmin({tls,domain,store,updater,status,control,b
       const action=lock.busy=route.slice(1);
       try{
         const input=await body(req);
-        if(!valid())fail(401,'登录已过期');
+        if(!await valid())fail(401,'登录已过期');
         await audit(actor.name,ip,action,'begin');
-        if(typeof input?.name!=='string')fail(400,'请填写账号名称。');
-        if(!actor.owner&&(input.manageAccounts||accounts.some(a=>a.name===input.name&&a.manageAccounts)))
-          fail(403,'只有服务器本机管理员可授予或变更账号管理权限。');
-        const next=accounts.filter(a=>a.name!==input.name);
-        if(route==='/account'){
-          const {name,password}=credentials(input,true),salt=random();
-          if(next.length>=64)fail(400,'管理员数量已达上限');
-          next.push({name,salt,manageAccounts:actor.owner&&input.manageAccounts===true,hash:(await derive(password,salt)).toString('hex')});
-        }else if(next.length===accounts.length)fail(400,'账号不存在');
-        if(!valid())fail(401,'登录已过期');
-        await writeFile(file+'.tmp',JSON.stringify(next),{mode:0o600});
-        await rename(file+'.tmp',file);accounts=next;
+        await changeAccount(store,action,input,actor,valid);
         for(const [key,item] of sessions)if(!item.owner&&item.name===input.name)sessions.delete(key);
         await audit(actor.name,ip,action,input.name);
         return reply(200,{result:input.name});
@@ -185,7 +189,23 @@ async function main({restart,reloaded}){
       ['-NoProfile','-NonInteractive','-Command',script],{timeout:130000,windowsHide:true});
   }
   const updater=installedUpdates(readStatus,control);
-  const {bootstrap,server}=await openRemoteAdmin({tls:options,restart,domain:maintenanceDomain(settings.dataDir),store,status:readStatus,control:applySettings,updater});
+  const currentEntry=async()=>resolveAccess(await managedEntry()||await readConfiguration()||{},'0.0.0.0');
+  const domain=maintenanceDomain(settings.dataDir);
+  const acceptsPublic=domain.accepts;
+  let localName,localContext;
+  options.SNICallback=async(name,done)=>{
+    try{
+      const selected=await currentEntry();
+      if(!selected||selected.alias!==name||name.endsWith('.duckdns.org'))return done(null,null);
+      if(localName!==name){
+        const identity=await loadServerTls(settings.dataDir,'0.0.0.0',{existingOnly:true,names:name});
+        localContext=createSecureContext(identity.options);localName=name;
+      }
+      done(null,localContext);
+    }catch(error){done(error);}
+  };
+  domain.accepts=socket=>acceptsPublic(socket)||!!localName&&socket.servername===localName;
+  const {bootstrap,server}=await openRemoteAdmin({tls:options,domain,currentEntry,restart,store,status:readStatus,control:applySettings,updater});
   void readStatus({version:APP_VERSION,kind:'remote'}).catch(()=>{});
   const address='https://127.0.0.1:3213/#'+bootstrap;
   console.log('局域网维护已开启。关闭此窗口会结束远程管理，请勿在升级中途关闭。');

@@ -8,7 +8,7 @@ import http from 'node:http';
 import https from 'node:https';
 import WebSocket from 'ws';
 import {createApp} from '../server/app.js';
-import {isLanIPv4,lanAddresses,withLanDomain} from '../server/lan-domain.js';
+import {isLanIPv4,lanAddresses,withLanSettings} from '../server/lan-domain.js';
 import * as listeners from '../server/lan-listeners.js';
 import {validateSettings} from '../scripts/server-admin.mjs';
 
@@ -21,18 +21,18 @@ test('IP access is opt-in and independent of custom DNS and HTTPS configuration'
   const file=path.join(await temp(t),'lan.config.json');
   const options={port:3210,host:'0.0.0.0',tls:{},service:true};
   const addr='192.168.24.12';
-  const settings={...options,enabled:false,domain:'sdc.project.docment',maxClients:100,projectClients:10,
+  const settings={...options,maxClients:100,projectClients:10,
     dataDir:'D:\\LuojianData',serviceHash:'7'.repeat(64),lanHash:''};
   await writeFile(file,JSON.stringify({enabled:false,httpAddress:addr}));
-  const result=await withLanDomain(options,{},file);
+  const result=await withLanSettings(options,file);
   assert.equal(result.httpAddress,addr);
   assert.equal(result.publicUrl,undefined);
-  assert.equal((await withLanDomain({...options,lan:false},{},file)).httpAddress,undefined);
+  assert.equal((await withLanSettings({...options,lan:false},file)).httpAddress,undefined);
   assert.equal(validateSettings({...settings,httpAddress:addr},3211).httpAddress,addr);
   assert.throws(()=>validateSettings({...settings,httpAddress:addr,host:'127.0.0.1'},3211));
   for(const httpAddress of ['0.0.0.0','127.0.0.1','8.8.8.8','lan.local','192.168.24.12:80',true]){
     await writeFile(file,JSON.stringify({enabled:true,httpAddress}));
-    await assert.rejects(withLanDomain(options,{},file));
+    await assert.rejects(withLanSettings(options,file));
     assert.throws(()=>validateSettings({...settings,httpAddress},3211));
   }
 });

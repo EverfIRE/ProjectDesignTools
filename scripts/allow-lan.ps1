@@ -31,8 +31,6 @@ if ($HttpEntry) {
     $listener=$matchesForService[0]
     $Port=$listener.LocalPort
 } else {
-    # The normal HTTPS service can bind all IPv4 interfaces. A standalone
-    # DuckDNS listener binds only the selected interface on 443.
     $listeners=@(Get-NetTCPConnection -State Listen -LocalPort $Port |
         Where-Object { $_.LocalAddress -in @('0.0.0.0',$Address) })
     if ($listeners.Count -ne 1) {throw 'No unique HTTPS listener for this adapter and port.'}

@@ -66,7 +66,7 @@ export async function readWpsStatus({ fetchImpl, signal, origin = globalThis.loc
   if (typeof body?.available !== 'boolean' || typeof body?.authenticated !== 'boolean' || body.authenticated && !body.available) throw failure('WPS_INVALID_RESPONSE', '服务返回了无效的 WPS 登录响应。');
   // Older services only advertised the login destination on the workspace.
   if (body.secureLogin === true && origin && isWorkspaceDomain(new URL(origin))
-    && !workspaceHttpsOrigin(body.secureOrigin ?? secureOrigin, origin)) {
+    && !workspaceHttpsOrigin(body.secureOrigin ?? secureOrigin, origin,body.entryMode)) {
     return { available:false, authenticated:false, message:wpsOriginMismatch };
   }
   return { available: body.available, authenticated: body.authenticated, ...(body.secureLogin===true&&{secureLogin:true}), ...(body.authenticated ? { identity: normalizeWpsIdentity(body.identity) } : {}), ...(typeof body.message === 'string' ? { message: body.message.slice(0, 1000) } : {}) };

@@ -22,7 +22,7 @@ async function sandbox(t){
   t.after(()=>app.close());
   return {app,dir};
 }
-async function diagnose(dir,app,port,extra=[],host=domain,ca=app.caPath){
+async function diagnose(dir,app,port,extra=[],host=ip,ca=app.caPath){
   const out=await mkdtemp(path.join(dir,'reports '));
   const result=await run('powershell.exe',['-NoProfile','-NonInteractive','-File','scripts/diagnose-lan.ps1',
     '-Url','https://'+host+':'+port,'-Address',ip,'-ServicePort',String(app.port),
@@ -34,7 +34,7 @@ async function diagnose(dir,app,port,extra=[],host=domain,ca=app.caPath){
   assert.doesNotMatch(text,/BEGIN CERTIFICATE|PRIVATE KEY|service\.json|Bearer |https?:\/\/[^ ]+@/i);
   return {file:files[0],text};
 }
-test('a refused client connection still checks the retained HTTPS service, DNS, proxy and trust',windows,async t=>{
+test('a refused client connection still checks the retained HTTPS service, proxy and trust',windows,async t=>{
   const {app,dir}=await sandbox(t);
   const inactive=net.createServer();
   inactive.listen(0,ip);await once(inactive,'listening');
@@ -42,7 +42,7 @@ test('a refused client connection still checks the retained HTTPS service, DNS, 
   await new Promise(done=>inactive.close(done));
   const {file,text}=await diagnose(dir,app,port);
   assert.match(file,/client.*\.txt$/);
-  for(const code of ['TCP_REFUSED','SERVICE_PORT_OK','DNS_','PROXY_','ROOT_'])assert.ok(text.includes(code),code+' missing in '+text);
+  for(const code of ['TCP_REFUSED','SERVICE_PORT_OK','PROXY_','ROOT_'])assert.ok(text.includes(code),code+' missing in '+text);
   assert.ok(text.includes(ip));
   assert.ok(text.includes(app.caFingerprint));
 });
@@ -59,11 +59,10 @@ test('healthy server report distinguishes an untrusted CA from a network failure
 test('wrong certificate name and foreign root are distinguished from a blocked port',windows,async t=>{
   const {app,dir}=await sandbox(t);
   const other=await loadServerTls(path.join(dir,'different'),'127.0.0.1',{names:domain});
-  const wrongName=await diagnose(dir,app,app.port,[],'wrong-name.invalid');
-  const wrongSite=await diagnose(dir,app,app.port,[],domain,other.caPath);
-  assert.match(wrongName.text,/TLS_NAME/);
+  await assert.rejects(diagnose(dir,app,app.port,[],'wrong-name.invalid'));
+  const wrongSite=await diagnose(dir,app,app.port,[],ip,other.caPath);
   assert.match(wrongSite.text,/TLS_CA/);
-  for(const r of [wrongName,wrongSite])assert.doesNotMatch(r.text,/IP_OK|TCP_TIMEOUT|TCP_REFUSED/);
+  for(const r of [wrongSite])assert.doesNotMatch(r.text,/IP_OK|TCP_TIMEOUT|TCP_REFUSED/);
 });
 test('portable diagnosis reads the installed service settings without allowing a management directory mismatch',windows,async t=>{
   const {app,dir}=await sandbox(t);
@@ -74,7 +73,7 @@ test('portable diagnosis reads the installed service settings without allowing a
   const admin=await import('../scripts/server-admin.mjs');
   assert.equal(typeof admin.readDiagnosticStatus,'function');
   const report=await admin.readDiagnosticStatus(service);
-  assert.equal(report.settings.domain,domain);
+  assert.equal(report.settings.domain,undefined);
   assert.equal(report.settings.port,app.port);
   assert.ok(!report.logs?.length);
 });

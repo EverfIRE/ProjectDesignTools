@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>络简 · API 参考</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/api-docs.css"><link rel="stylesheet" href="/theme.css"><script type="module" src="/theme-runtime.js"></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>络简 · API 参考</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/api-docs.css"><link rel="stylesheet" href="/theme.css"><script type="module" src="/theme-runtime.js"></script><script type="module" src="/access-entry.js"></script></head>
 <body><header><a href="/">络简</a><span>API 参考</span><nav><a href="/api/v1/openapi.json" target="_blank" rel="noreferrer">OpenAPI</a><a href="/api/v1/schema.json" target="_blank" rel="noreferrer">JSON Schema</a><a href="/api/v1/catalog" target="_blank" rel="noreferrer">操作目录</a></nav></header>
 <main><h1>文档生成与排版接口</h1><p>使用项目编辑密码取得会话，读取当前修订，再提交操作。阅读者可以获取内容、布局和截图。</p>
 <section><h2>连接与修改</h2><pre><code>POST /api/v1/projects/{projectId}/join

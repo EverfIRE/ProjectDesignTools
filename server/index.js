@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline/promises';
 import { createApp, DEFAULT_DATA_DIR } from './app.js';
 import { desktopNickname } from './local-profile.js';
 import { environmentTls } from './local-tls.js';
-import { withLanDomain, checkLanDomain } from './lan-domain.js';
+import { withLanSettings } from './lan-domain.js';
 import { localHttpsOrigins, openWindowsHttps, setupWindowsLocalHttps } from './windows-local-https.js';
 
 export { createApp };
@@ -41,6 +41,9 @@ function argumentsFor(argv) {
   }
   if (!/^\d+$/.test(String(options.port))) throw new Error('端口必须是整数');
   options.port = Number(options.port);
+  // The managed service advertises only its listening interfaces. A standalone
+  // reverse proxy can still declare its own public origin.
+  if (options.service) delete options.publicUrl;
   return options;
 }
 
@@ -61,8 +64,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // Keep the application secret out of renderer, plugin and utility subprocesses.
     const wpsEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('WENSHU_WPS_')));
     delete process.env.WENSHU_WPS_APP_SECRET;
-    const options = args && await withLanDomain(args);
-    if (!options) console.log('--lan 启用局域网域名，管理员可设置 lan.config.json 或 WENSHU_LAN_DOMAIN。--no-lan 临时停用。');
+    const options = args && await withLanSettings(args);
     if (!options) console.log('用法：node server/index.js [--port 3210] [--host 0.0.0.0] [--data-dir 路径] [--choose-data-dir] [--http] [--trust-local-https] [--local-https-setup|--no-local-https-setup] [--no-material-plugin]\n--choose-data-dir 在启动前输入服务器的数据目录，回车保留启动配置中的目录。\n默认 HTTPS。环境变量：PORT、HOST、DATA_DIR、WENSHU_HTTP、WENSHU_TLS_CERT、WENSHU_TLS_KEY、WENSHU_TLS_NAMES、WENSHU_PUBLIC_URL、WENSHU_MATERIAL_PLUGIN（off 停用材质插件）');
     else {
       const interactive = process.stdin.isTTY && process.stdout.isTTY;
@@ -109,19 +111,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const localOrigins = app.protocol === 'https' ? localHttpsOrigins(options.host, app.port, options.lan ? '' : publicUrl) : [];
       const displayUrl = publicUrl || localOrigins[0] || `${app.protocol}://${displayHost.includes(':') ? `[${displayHost}]` : displayHost}:${app.port}`;
       console.log(`络简 已启动：${displayUrl}`);
-      if (options.lan) {
-        console.log(`局域网分享地址：${publicUrl}。本机原地址：${localOrigins.join('、')}。`);
-        if(app.lanPorts?.httpsError)console.warn(`HTTPS 443 不可用（${app.lanPorts.httpsError}），保留原端口。请检查端口占用或配置反向代理。`);
-        if(app.lanPorts?.redirectError)console.warn(`HTTP 80 不可用（${app.lanPorts.redirectError}），请直接使用 ${publicUrl}。`);
-        const { matches, messages } = await checkLanDomain({...options,port:app.lanPorts?.https?443:app.port});
-        for (const message of messages) console.log(message);
-        if(!matches&&options.service)console.log('可在服务器运行 repair-lan.cmd 检查域名并生成客户端接入包。');
-        if (matches && !localOrigins.includes(publicUrl)) localOrigins.unshift(publicUrl);
-      } else if (localOrigins.length > 1) console.log(`本机也可访问：${localOrigins[1]}。请沿用原来的地址以打开已有本地工程。`);
+      if (app.lanPorts?.httpsError) console.warn(`HTTPS 443 不可用（${app.lanPorts.httpsError}），保留原端口。`);
+      if (localOrigins.length > 1) console.log(`本机也可访问：${localOrigins[1]}。请沿用原来的地址以打开已有本地工程。`);
       if (!publicUrl && (options.host === '0.0.0.0' || options.host === '::')) {
         try {
           for (const addresses of Object.values(networkInterfaces())) for (const address of addresses || []) {
-            if (address.family === 'IPv4' && !address.internal) console.log(`局域网地址：${app.protocol}://${address.address}:${app.port}`);
+            if (address.family === 'IPv4' && !address.internal) console.log(`局域网地址：${app.protocol}://${address.address}${app.lanPorts?.https||app.port===443?'':':'+app.port}`);
           }
         } catch {
           console.warn('系统不允许枚举网卡地址；服务已启动，请使用服务器的实际局域网 IP 访问。');

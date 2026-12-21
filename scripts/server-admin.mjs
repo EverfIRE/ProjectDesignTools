@@ -8,12 +8,12 @@ import {fileURLToPath} from 'node:url';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {DEFAULT_LAN_DOMAIN,validateLanDomain,isLanIPv4} from '../server/lan-domain.js';
-import {tlsReason,verifyListener} from '../server/duckdns-tls.js';
 import {duckName} from '../server/duckdns-provider.js';
+import {verifyListener,tlsReason} from '../server/duckdns-tls.js';
+import {accessSettings,isLanIPv4} from '../server/lan-domain.js';
 import {diagnoseLan,deploymentKit,serviceAdapters} from './lan-access.mjs';
-import {buildDomainDiagnosticKit} from './export-lan-client.mjs';
-import {WpsAdminError,validateWpsSettings,validateDirectoryCheck,readWpsSettings,saveWpsSettings} from './wps-admin.mjs';
+import {checkAccountInput} from './maintenance-accounts.mjs';
+import {invokePowerShell,WpsAdminError,validateWpsSettings,validateDirectoryCheck,readWpsSettings,saveWpsSettings} from './wps-admin.mjs';
 
 import {APP_VERSION} from '../public/core/app-version.js';
 import {readAdminAsset} from './admin-assets.mjs';
@@ -65,7 +65,7 @@ async function localService(settings,route,{diagnostic=false,body,controller}={}
     headers['X-Luojian-Controller']=JSON.stringify(controller);
   if(body)headers['Content-Type']='application/json';
   return new Promise((resolve,reject)=>{
-    const method=!body?'GET':['/api/local-admin/duckdns','/api/local-admin/server-projects/delete','/api/local-admin/recycle/restore','/api/local-admin/mcp-grants/revoke','/api/local-admin/wps/check-directory'].includes(route)?'POST':'PUT';
+    const method=!body?'GET':['/api/local-admin/server-projects/delete','/api/local-admin/recycle/restore','/api/local-admin/mcp-grants/revoke','/api/local-admin/wps/check-directory'].includes(route)?'POST':'PUT';
     const req=https.request({hostname:'127.0.0.1',port:settings.Port,path:route,method,
       ca,agent:false,headers,signal:AbortSignal.timeout(monitoring?2400:25000)
     },res=>{
@@ -135,17 +135,17 @@ async function serviceStatus(directory,diagnostic,controller){
   }
   const [runtime,state,logs,addresses]=await Promise.all([localService(current,'/api/local-runtime',{diagnostic,controller}).catch(()=>null),serviceState().catch(()=>'unknown'),diagnostic?[]:logTail(),serviceAdapters()]);
   const settings={dataDir:current.DataDir,host:current.Host,port:current.Port,maxClients:current.MaxClients,projectClients:current.ProjectClients,
-    domain:name.domain||DEFAULT_LAN_DOMAIN,enabled:!!(current.Lan||(lan&&name.enabled!==false)),standardPorts:name.standardPorts!==false,httpAddress:name.httpAddress||'',
+    ...accessSettings(current.WorkspaceEntry||name),standardPorts:name.standardPorts!==false,httpAddress:name.httpAddress||'',
     serviceHash:digest(service),lanHash:lan?digest(lan):''};
   return {runtime,state:runtime?'running':state,settings,dataDir:current.DataDir,logs,...addresses};
 }
 export function validateSettings(input,adminPort,previous) {
-  if(!input || typeof input.enabled!=='boolean'||!['127.0.0.1','0.0.0.0'].includes(input.host))throw Error('请选择有效的监听范围。');
-  const {port,host,enabled,maxClients,projectClients,serviceHash,lanHash}=input;
-  const domain=validateLanDomain(String(input.domain??''));
-  if(enabled&&domain.toLowerCase().endsWith('.duckdns.org')&&
-    !(previous?.enabled&&previous.domain?.toLowerCase().replace(/\.$/,'')===domain.toLowerCase()))
-    throw Error('DuckDNS 请在「局域网接入」配置可信 HTTPS，不能在本地证书中新增该域名。');
+  if(!input || !['127.0.0.1','0.0.0.0'].includes(input.host))throw Error('请选择有效的监听范围。');
+  const {port,host,maxClients,projectClients,serviceHash,lanHash}=input;
+  if(input.enabled||!input.accessMode&&input.domain)throw Error('请刷新管理页面，选择内网 IP 或域名模式。');
+  if(previous?.accessMode&&!input.accessMode)throw Error('管理页面版本过旧，请重新加载后再保存访问方式。');
+  const access=input.accessMode?accessSettings(input):{};
+  if(access.accessMode==='domain'&&host==='127.0.0.1')throw Error('使用域名时请允许局域网访问。');
   if(!Number.isInteger(port)||port<1||port>65535||[adminPort,3211,3213].includes(port))throw Error('端口须在 1–65535 内，不能与管理页重复。');
   if(!Number.isInteger(maxClients)||maxClients>10000||!Number.isInteger(projectClients)||projectClients<1||maxClients<projectClients)throw Error('单工程连接上限须在 1 到全站上限之间，全站最多 10000。');
   if(!/^[a-f0-9]{64}$/.test(serviceHash)||!(lanHash===''||/^[a-f0-9]{64}$/.test(lanHash)))throw Error('设置版本无效，请刷新。');
@@ -155,7 +155,7 @@ export function validateSettings(input,adminPort,previous) {
   if(input.standardPorts!==undefined&&typeof input.standardPorts!=='boolean')throw Error('无端口访问设置无效。');
   const {httpAddress,standardPorts}=input;
   if(httpAddress!==undefined&&httpAddress!==''&&(!isLanIPv4(httpAddress)||host!=='0.0.0.0'))throw Error('请允许局域网访问，并选择服务器内网 IPv4。');
-  return {dataDir,host,port,enabled,domain,maxClients,projectClients,serviceHash,lanHash,
+  return {dataDir,host,port,maxClients,projectClients,serviceHash,lanHash,...access,
     ...(standardPorts!==undefined?{standardPorts}:{}),...(httpAddress!==undefined?{httpAddress}:{})};
 }
 async function checkDestination(source,target) {
@@ -210,13 +210,24 @@ export function installedUpdates(status,serviceControl){
   };
 }
 
-// Port 3213 lives in a separate Windows process. A running workspace and
-// a successful 443 handshake tell us nothing about its current TLS identity.
-// The destination is derived exclusively from local service state.
+// Only the two authenticated transports below and in remote-admin.mjs may call this router.
+// It never accepts a path to forward, an arbitrary command, or a client-supplied monitor key.
+export async function manageLocalAccounts(operation,input,invoke=invokePowerShell){
+  checkAccountInput(operation,input);
+  const answer=await invoke({action:'maintenance-accounts',operation,input}).catch(()=>null);
+  if(answer?.error==='admin')throw Error('未获得 Windows 管理员授权，请在服务器确认后重试。');
+  if(answer?.error==='account'&&typeof answer.message==='string')throw Error(answer.message);
+  if(!Array.isArray(answer?.accounts)||!Array.isArray(answer?.managers))
+    throw Error('未能确认维护账号，请在 Windows 服务安装目录运行新版管理工具并核对管理员权限。');
+  return {accounts:answer.accounts,managers:answer.managers,...(operation!=='read'&&{result:input.name})};
+}
+
 export function createManagementHttpsCheck({verify=verifyListener,now=Date.now}={}){
   let cached;
   return async function check({runtime,adapters},port){
-    const state=runtime?.duckdns;
+    const access=runtime?.access;
+    const state=access?.publicCertificate?{...access,configured:true,domain:URL.parse(access.origin)?.hostname,
+      url:access.ready?access.origin:''}:null;
     if(!state?.configured){cached=undefined;return;}
     const {domain,address,fingerprint,expires}=state;
     const result={domain,port,verified:false};
@@ -226,7 +237,7 @@ export function createManagementHttpsCheck({verify=verifyListener,now=Date.now}=
     }
     let validName=false;
     try{validName=duckName(domain)===domain;}catch{}
-    if(!validName||state.url!=='https://'+domain||!(expires>now())||!/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(fingerprint)){
+    if(!validName||!state.url||!(expires>now())||!/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(fingerprint)){
       cached=undefined;
       return {...result,message:'尚未取得工作空间已核验的域名和证书指纹，请先核对工作空间版本与 443 检测结果。'};
     }
@@ -237,7 +248,7 @@ export function createManagementHttpsCheck({verify=verifyListener,now=Date.now}=
       try{
         await verify({domain,address,fingerprint},port,undefined,2000);
         entry.until=Math.min(now()+30000,expires);
-        return {...result,verified:true,url:state.url+':'+port+'/',message:'管理端口与工作空间的公开证书一致。'};
+        return {...result,verified:true,url:'https://'+domain+':'+port+'/',message:'管理端口与工作空间的公开证书一致。'};
       }catch(e){
         const message=e.code==='ECONNREFUSED'?'未连接到远程管理端口。仅使用本机管理时无需开启远程管理。':
           '管理端口未通过证书核验，'+tlsReason(e)+'。';
@@ -248,12 +259,10 @@ export function createManagementHttpsCheck({verify=verifyListener,now=Date.now}=
   };
 }
 
-// Only the two authenticated transports below and in remote-admin.mjs may call this router.
-// It never accepts a path to forward, an arbitrary command, or a client-supplied monitor key.
-export function createConsoleApi({status=readStatus,apply=control,diagnose=diagnoseLan,createKit=deploymentKit,checkManagementHttps=createManagementHttpsCheck(),
+export function createConsoleApi({status=readStatus,checkManagementHttps=createManagementHttpsCheck(),apply=control,diagnose=diagnoseLan,createKit=deploymentKit,
     readWps=readWpsSettings,saveWps=saveWpsSettings,checkDirectory=diagnoseDirectory,projects=projectAccess,
     lock={busy:false},updater=installedUpdates(status,apply),restart,installed=installedVersion,
-    verifyController=verifyControllerRelease}={}){
+    localAccounts,verifyController=verifyControllerRelease}={}){
   const adminEvents=[];
   function record(action,status,projectId,code){
     const level=status>=500?'error':status>=400||code==='WPS_DIRECTORY_CHECK_FAILED'?'warn':'info';
@@ -267,13 +276,14 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
     :status();
   async function snapshot(extra,managementPort,completed=false){
     const current=await inspect(!!extra);
-    const [maintenance,managementHttps,installedTag]=await Promise.all([
+    const [maintenance,installedTag]=await Promise.all([
       updater.info(current).catch(()=>({unavailable:'无法读取更新记录，请检查服务器安装目录与权限。'})),
-      checkManagementHttps(current,managementPort),installed()
+      installed()
     ]);
-    return {...current,managementHttps,logs:current.logs?.map(redactLog),adminEvents,busy:completed?false:lock.busy,
+    const managementHttps=extra&&await checkManagementHttps(current,managementPort);
+    return {...current,...(managementHttps&&{managementHttps}),...(!extra&&localAccounts&&{localAccountManagement:true}),logs:current.logs?.map(redactLog),adminEvents,busy:completed?false:lock.busy,
       maintenance:{...maintenance,forceUpdate:true,controllerVersion:APP_VERSION,installedVersion:installedTag,
-        controllerReload:!!restart&&!maintenance.unavailable,duckdns:true,domainDiagnostics:true},...extra?.(current,maintenance,managementHttps)};
+        controllerReload:!!restart&&!maintenance.unavailable},...extra?.(current,maintenance,managementHttps)};
   }
   return async function handle(req,res,{origin,port,extra,valid=()=>true,audit=async()=>{},remote=false}){
     let operation,projectId;
@@ -295,8 +305,9 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
         return json(res,200,await projects(req.url));
       }
       const writeProject=scope&&!scope[1]&&req.url!=='/wps-projects';
+      const account=!remote&&localAccounts&&['/accounts/read','/account','/remove'].includes(req.url);
       const upload=req.url==='/update',rollback=req.url==='/rollback',reload=req.url==='/controller/reload';
-      if(req.method!=='POST'||!writeProject&&!upload&&!rollback&&!reload&&!['/duckdns','/control','/lan-kit','/domain-diagnostics','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
+      if(req.method!=='POST'||!account&&!writeProject&&!upload&&!rollback&&!reload&&!['/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
       if(req.headers.origin!==origin||req.headers['content-type']!==(upload?'application/octet-stream':'application/json'))return json(res,403,{error:'请求来源不匹配。'});
       if(lock.busy)return json(res,409,{error:'已有服务操作正在进行。'});
       const mode=req.headers['x-luojian-update-mode'];
@@ -311,15 +322,19 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
         const chunks=[];
         let size=0;
         for await(const part of req){if((size+=part.length)>limit)return json(res,413,{error:'参数过长。'});chunks.push(part);}
-        if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
+        if(!await valid())return json(res,401,{error:'登录已过期，请重新登录。'});
         let data;
         try{data=upload?Buffer.concat(chunks):JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{}
         if(!data||typeof data!=='object'||Array.isArray(data))return json(res,400,{error:'请求参数格式错误。'});
+        if(account){
+          const mode=req.url==='/accounts/read'?'read':req.url.slice(1);
+          return json(res,200,await localAccounts(mode,data));
+        }
         const {action,settings,address,url,fingerprint}=data;
         if(req.url==='/control'&&!['Start','Stop','Restart','configure'].includes(action))return json(res,400,{error:'未知操作。'});
         const label=force?'force-update':req.url==='/control'?action:event;
         await audit(label,'begin');
-        if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
+        if(!await valid())return json(res,401,{error:'登录已过期，请重新登录。'});
         res.once('finish',()=>{audit(label,res.statusCode<400?'ok':'failed').catch(()=>{});});
         if(upload||rollback||reload){
           operationInProgress=reload?'reload':rollback?'rollback':'update';
@@ -335,10 +350,10 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
               !current.settings||current.state!=='running'||maintenance.interrupted||maintenance.unavailable)
               return json(res,409,{error:'请先确认服务运行版本与安装版本一致，并完成未结束的更新。'});
             await verifyController(root,current.settings.dataDir,result);
-            if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
+            if(!await valid())return json(res,401,{error:'登录已过期，请重新登录。'});
           }else{
             if(status===readStatus)await inspect(remote).catch(()=>{});
-            if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
+            if(!await valid())return json(res,401,{error:'登录已过期，请重新登录。'});
             result=upload?await updater.install(data,{force}):await updater.rollback();
           }
           // Only a completed install, verified rollback or explicit authenticated
@@ -353,16 +368,12 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
           }
           return json(res,200,{result});
         }
-        const current=['/control','/wps','/lan-kit','/domain-diagnostics'].includes(req.url)?await status():null;
+        const current=['/control','/wps','/wps/read','/lan-kit'].includes(req.url)?await status():null;
         if(['/control','/wps'].includes(req.url)){
           if((await updater.info(current)).interrupted)return json(res,409,{error:'请先在版本更新中恢复未完成的更新。'});
           if(remote&&req.url==='/control'&&['Stop','Restart'].includes(action)&&
             (!current.runtime||current.runtime.clients||current.runtime.uploads||current.runtime.queued))
             return json(res,409,{error:'运行状态未确认或仍有在线用户及未完成操作。'});
-        }
-        if(req.url==='/duckdns'){
-          operation=data.action==='status'?'检测 DuckDNS 接口':'更新 DuckDNS 域名';
-          return json(res,200,await projects('/duckdns',data));
         }
         if(req.url==='/wps/check-directory'){
           operation='检测 WPS 通讯录与用户组';
@@ -403,20 +414,16 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
           const reading=req.url==='/wps/read';
           operation=writeProject?'保存 WPS 项目权限':reading?'读取 WPS 配置':action==='remove'?'移除 WPS 配置':'保存 WPS 配置';
           if(reading&&Object.keys(data).length)throw new WpsAdminError('读取配置不接受额外参数。');
+          const active=current?.runtime?.access;
+          const callback=active?.origin&&active.origin+'/api/auth/wps/callback';
+          if(req.url==='/wps'&&data.action==='save'&&active&&data.redirectUri!==callback)
+            throw new WpsAdminError('服务入口已改变，请重新读取当前回调并在 WPS 开放平台核对。');
           const result=writeProject?await projects(req.url,data):reading?await readWps():await saveWps(validateWpsSettings(data));
+          if(callback&&!writeProject&&!result.unreadable)result.redirectUri=callback;
           record(operation,200,projectId);
           return json(res,200,result);
         }
         if(current.state==='missing')throw Error('请先在程序目录运行 start.bat 安装服务。');
-        if(req.url==='/domain-diagnostics'){
-          const target=current.runtime?.duckdns;
-          if(Object.keys(data).length!==2||!target?.configured||target.domain!==data.domain||target.address!==address)
-            return json(res,409,{error:'域名或网卡已改变，请刷新后再下载。'});
-          const bytes=await buildDomainDiagnosticKit({domain:target.domain,address:target.address,fingerprint:target.fingerprint});
-          if(!valid())return json(res,401,{error:'登录已过期，请重新登录。'});
-          res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="Luojian-Domain-Check.zip"'});
-          return res.end(bytes);
-        }
         if(req.url==='/lan-kit'){
           const kit=await createKit(current,address,url);
           if(kit.fingerprint!==fingerprint)throw Error('服务器根证书发生变化，请重新检测。');
@@ -425,6 +432,15 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
         }
         if(action==='configure'){
           const parsed=validateSettings(settings,port,current.settings);
+          if(parsed.accessIp&&!current.adapters?.some(o=>o.address===parsed.accessIp))throw Error('所选 HTTPS 网卡已改变，请重新读取。');
+          if(parsed.accessMode==='domain'&&parsed.domain.endsWith('.duckdns.org')){
+            const {savedPublicEndpoint}=await import('../server/duckdns.js');
+            const stored=current.runtime?.savedDomain?
+              {domain:current.runtime.savedDomain,address:current.runtime.savedAddress}:await savedPublicEndpoint(current.settings.dataDir);
+            if(!stored||stored.domain!==parsed.domain||parsed.accessIp&&stored.address!==parsed.accessIp)
+              throw Error('没有匹配此域名和网卡的 DuckDNS 证书配置，请核对原数据目录。');
+            parsed.accessIp=stored.address;
+          }
           if(parsed.httpAddress&&!current.adapters?.some(o=>o.address===parsed.httpAddress))throw Error('所选网卡已改变，请重新读取。');
           if(parsed.lanHash!==current.settings.lanHash||parsed.serviceHash!==current.settings.serviceHash)throw Error('其他管理员已修改设置，请重新读取。');
           await checkDestination(current.settings.dataDir,parsed.dataDir);
@@ -438,7 +454,7 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
         if(reportFinished)void inspect(remote).catch(()=>{});
       }
     } catch(error){
-      if(req.url==='/duckdns'||req.url.startsWith('/wps')||req.url.startsWith('/mcp-grants')){
+      if(req.url.startsWith('/wps')||req.url.startsWith('/mcp-grants')){
         const failure=error instanceof WpsAdminError;
         const statusCode=failure?error.status||400:503;
         if(operation)record(operation,statusCode,projectId,failure?error.code:undefined);
@@ -453,7 +469,7 @@ export function createConsoleApi({status=readStatus,apply=control,diagnose=diagn
 
 export async function createAdmin({port=3211,key,...options}={}) {
   if(!/^[a-f0-9]{64}$/.test(key))throw Error('请提供本机管理密钥。');
-  const handle=createConsoleApi(options);
+  const handle=createConsoleApi({localAccounts:process.platform==='win32'?manageLocalAccounts:undefined,...options});
   const server=http.createServer({requestTimeout:180000,headersTimeout:10000},async(req,res)=>{
     const host='127.0.0.1:'+server.address().port;
     res.setHeader('Cache-Control','no-store');

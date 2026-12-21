@@ -144,57 +144,38 @@ function buttons(){
   byId('apply').disabled=locked||!!snapshot?.maintenance?.interrupted||!base||!dirty;
   byId('reset').disabled=busy;byId('refresh').disabled=busy||loading;
   byId('logout').disabled=busy;
-  for(const el of config.elements)if(el.name)el.disabled=busy||!base||(['domain','standardPorts'].includes(el.name)&&!field('enabled').checked)||
+  for(const el of config.elements)if(el.name)el.disabled=busy||!base||
     (el.name==='httpAddress'&&(field('host').value!=='0.0.0.0'||(!snapshot?.adapters?.length&&!base?.httpAddress)));
-  networkSettings();
-}
-const dnsName=value=>value?.trim().toLowerCase().replace(/\.$/,'')||'';
-function networkSettings(){
-  if(!base)return;
-  const duck=accessDuck(snapshot?.runtime);
-  const domain=dnsName(field('domain').value),enabled=field('enabled').checked;
-  const same=domain===dnsName(base.domain);
-  const legacy=enabled&&same&&base.enabled;
-  const reserved=/(?:^|\.)duckdns\.org$/.test(domain.replace(/^https?:\/\//,'').split(/[/:?#]/)[0].replace(/\.$/,''));
-  const conflict=reserved&&(enabled||!same);
-  const invalid=conflict&&!legacy;
-  set('domain-state',duck?.url?'工作空间使用 '+duck.url+'。无需重复设置本地域名。':
-    duck?.configured?duck.domain+' 尚未通过服务器验证，请在「局域网接入」查看原因。':
-    !duck?'启动服务后可在「局域网接入」核对域名和证书。':'在「局域网接入」配置一次即可，服务将使用 443 端口并自动续签。');
-  set('local-state',enabled?field('domain').value.trim()||'待填写':'关闭');
+  const local=field('host').value==='127.0.0.1';
+  const domain=!local&&field('accessMode').value==='domain';
+  byId('access-domain').hidden=!domain;
+  field('domain').required=domain;
+  byId('ip-config').hidden=domain;
+  for(const name of ['accessMode','accessIp','domain'])field(name).disabled=busy||!base||local||name==='domain'&&!domain;
+  const name=local?'127.0.0.1':domain?field('domain').value.trim().replace(/^https:\/\//i,'').replace(/\/$/,''):field('accessIp').value||snapshot?.runtime?.access?.address||snapshot?.adapters?.[0]?.address;
+  const port=!local&&field('standardPorts').checked&&!(base?.standardPorts&&snapshot?.runtime?.lanPorts?.httpsError)?443:field('port').value;
+  const valid=name&&/^[a-z0-9.-]+$/i.test(name)&&port;
+  set('access-callback',valid?'https://'+name+(Number(port)===443?'':':'+port)+'/api/auth/wps/callback':'请选择网卡或填写域名');
+  set('access-note',local?'当前仅允许服务器本机访问。':domain?
+    (name.endsWith('.duckdns.org')?'使用此数据目录已有的 DuckDNS 公开证书。请确认解析指向所选网卡。':'请将域名解析到所选网卡。使用本地证书时，客户端需信任服务器的根证书。'):
+    '工作空间、WPS、MCP 和远程管理统一使用内网 IP。');
   set('ip-state',field('host').value==='0.0.0.0'&&field('httpAddress').value||'关闭');
-  byId('domain-conflict').hidden=!conflict;
-  byId('domain-disable').hidden=!conflict||!legacy;
-  byId('domain-restore').hidden=!invalid;
-  byId('domain-disable').disabled=byId('domain-restore').disabled=busy;
-  const problem='DuckDNS 域名请在「局域网接入」配置。请还原本地域名设置，或改填内网 DNS 名称。';
-  const migration=duck?.url&&dnsName(duck.domain)===domain?
-    '已在 DuckDNS 和本地证书中重复配置 '+domain+'。请先从同事电脑验证域名能打开，再停用本地域名并保存。':
-    '旧本地证书配置使用了 '+domain+'。请先在「局域网接入」配置该域名并从同事电脑验证，再停用本地域名并保存。';
-  set('domain-warning',!conflict?'':invalid?problem:migration);
-  field('domain').setCustomValidity(invalid?problem:'');
-  if(invalid)byId('apply').disabled=true;
 }
-byId('domain-disable').onclick=()=>{
-  field('enabled').checked=false;
-  dirty=true;buttons();
-  notice('已在表单中停用本地域名，保留原域名和 DuckDNS 配置。请核对后保存，尚未生效。');
-};
-byId('domain-restore').onclick=()=>{
-  field('enabled').checked=base.enabled;
-  field('domain').value=base.domain;
-  dirty=true;buttons();
-  notice('已还原本地域名和启用选项，其他设置未变。');
-};
 function populate(settings){
   dirty=false;base=settings||null;
   const ip=field('httpAddress'),choices=snapshot?.adapters||[];
+  const adapter=field('accessIp');
+  adapter.replaceChildren(new Option('自动选择',''),...choices.map(a=>new Option(a.label+' · '+a.address,a.address)));
+  if(settings?.accessIp&&!choices.some(o=>o.address===settings.accessIp))
+    adapter.add(new Option(settings.accessIp+' · 网卡当前不可用',settings.accessIp));
   ip.replaceChildren(new Option('关闭',''),...choices.map(a=>new Option(a.label+' · '+a.address,a.address)));
   if(settings?.httpAddress&&!choices.some(o=>o.address===settings.httpAddress))
     ip.add(new Option(settings.httpAddress+' · 网卡当前不可用',settings.httpAddress));
   if(settings)for(const el of config.elements)if(el.name){
     if(el.type==='checkbox')el.checked=settings[el.name]??el.defaultChecked;else el.value=settings[el.name]??'';
   }
+  field('accessMode').value=settings?.accessMode||'ip';
+  field('domain').value=settings?.domain||snapshot?.runtime?.savedDomain||'';
   buttons();
 }
 // The monitor itself connects via loopback. Only share an actual service
@@ -202,67 +183,34 @@ function populate(settings){
 function serviceEndpoints({settings,runtime,adapters=[],httpsAdapters=adapters}){
   const host=(runtime?.listenHost??settings?.host??'').replace(/^::ffff:/i,'');
   const port=runtime?.listenPort??settings?.port;
-  const localOnly=host==='::1'||host==='localhost'||host.startsWith('127.');
+  const localOnly=host==='::1'||host==='localhost'||host.startsWith('127.')||runtime?.access?.address==='127.0.0.1';
   const candidates=httpsAdapters.filter(o=>['0.0.0.0','::',o.address].includes(host));
   if(runtime?.listenHost&&!localOnly&&!candidates.length&&/^\d+\.\d+\.\d+\.\d+$/.test(host)&&
     !/^(0\.|169\.254\.)/.test(host))candidates.push({address:host,label:'服务监听地址'});
   const parse=value=>{try{return new URL(value);}catch{return null;}};
   const direct=parse(runtime?.lanHttp?.url);
-  const configured=parse(runtime?.publicUrl||(!runtime&&settings?.enabled&&settings.domain?'https://'+settings.domain+':'+port:null));
-  const origin=configured?.protocol==='https:'&&!['localhost','[::1]','0.0.0.0','[::]'].includes(configured.hostname)&&
-      !configured.hostname.startsWith('127.')?configured.origin:null;
   const https=(address,p=runtime?.lanPorts?.https?443:port)=>new URL('https://'+address+':'+p).origin;
-  const named=origin&&!/^(?:\d+\.\d+\.\d+\.\d+|\[)/.test(configured.hostname);
-  const domain=localOnly?'':runtime?.duckdns?.url||(named?origin:'');
-  return {localOnly,candidates,port,https,origin,direct,domain};
-}
-// Limited monitoring reports the configured target without a verification
-// result. Its fingerprint alone cannot qualify an address for sharing.
-function accessDuck(runtime){
-  const state=runtime?.duckdns,target=runtime?.lanDomainTarget;
-  if(state?.configured||state?.url||!target?.domain)return state;
-  return {configured:true,domain:target.domain,address:target.address};
-}
-function pendingDuck(data){
-  const duck=accessDuck(data.runtime);
-  return duck?.configured&&!duck.url;
+  return {localOnly,candidates,port,https,direct};
 }
 function wpsOrigins(data){
-  if(!data.settings&&!data.runtime)return [];
-  if(pendingDuck(data))return [];
-  const {localOnly,candidates,port,https,origin,domain}=serviceEndpoints(data);
+  if(!data?.runtime)return [];
+  if(data.runtime.access)return data.runtime.access.origin?[data.runtime.access.origin]:[];
+  const {localOnly,candidates,port,https}=serviceEndpoints(data);
   if(localOnly)return [https('localhost',port)];
-  // IP aliases use a different TLS identity and cookie scope. Only suggest
-  // them when the service has no domain; manual callbacks remain editable.
-  if(domain)return [domain];
-  const urls=candidates.map(o=>https(o.address,port));
-  if(data.runtime?.lanPorts?.https)urls.push(...candidates.map(o=>https(o.address)));
-  if(origin)urls.push(origin);
-  return [...new Set(urls)];
-}
-function localDuckName(runtime){
-  if(!runtime?.publicUrl)return '';
-  try{
-    const name=dnsName(new URL(runtime.publicUrl).hostname);
-    return /^[a-z0-9-]+\.duckdns\.org$/.test(name)?name:'';
-  }catch{return '';}
+  const selected=byId('address-choice').value;
+  const ips=candidates.map(o=>https(o.address));
+  if(ips.includes(selected))ips.unshift(selected);
+  if(data.runtime.lanPorts?.https)ips.push(...candidates.map(o=>https(o.address,port)));
+  return [...new Set(ips)];
 }
 function showAddresses(data){
   const {settings,runtime,adapters=[]}=data;
-  const picker=byId('address-choice'), urls=new Map(),other=new Set();
-  const {localOnly,candidates,https,origin,direct,domain}=serviceEndpoints(data);
-  const duck=accessDuck(runtime);
-  const pending=pendingDuck(data)&&duck.domain?'https://'+duck.domain:'';
-  if(runtime&&settings&&!localOnly){
-    // Keep the public name first while checking it. A previous local alias
-    // for the same hostname (even on another port) is not a second entry.
-    const local=localDuckName(runtime);
-    const alias=duck?.configured&&local===duck.domain;
-    if(pending)urls.set(pending,'待核验 HTTPS');
-    else if(duck?.url)urls.set(duck.url,'可信 HTTPS');
-    if(origin&&!alias)urls.set(origin,local?'本地证书':'服务地址');
-    if(direct?.protocol==='http:'&&adapters.some(a=>a.address===direct.hostname)&&candidates.some(a=>a.address===direct.hostname))
-      urls.set(direct.origin,'同子网 HTTP（未加密）');
+  const picker=byId('address-choice'),urls=new Map(),other=new Set();
+  const {localOnly,candidates,https}=serviceEndpoints(data);
+  const entry=runtime?.access;
+  if(entry){
+    if(!localOnly&&entry.ready)urls.set(entry.origin,entry.mode==='domain'?'域名':'内网 IP');
+  }else if(runtime&&settings&&!localOnly){
     for(const {address,label} of candidates){
       const url=https(address);
       if(!adapters.some(a=>a.address===address))other.add(url);
@@ -274,184 +222,42 @@ function showAddresses(data){
     const previous=picker.dataset.selected;
     picker.dataset.options=signature;
     picker.replaceChildren(...[...urls].map(([url,label])=>new Option(label+' · '+url,url)));
-    const preferred=pending?'pending:'+pending:duck?.url?'verified:'+duck.url:domain;
-    if(urls.has(previous)&&picker.dataset.domain===preferred)picker.value=previous;else delete picker.dataset.selected;
-    picker.dataset.domain=preferred;
+    if(urls.has(previous))picker.value=previous;else delete picker.dataset.selected;
   }
   picker.hidden=urls.size<2;
-  const url=picker.value,blocked=!!url&&url===pending;
-  const checkHint=runtime?.duckdns?'待核验 HTTPS，请在局域网接入中查看检测结果':'待核验 HTTPS，请先恢复详细监控';
-  set('address-kind',blocked?checkHint:urls.get(url)==='本地证书'?'此域名仍使用本地证书，未信任的设备会报警':url?.startsWith('http://')?'同子网访问地址（未加密）':other.has(url)?'HTTPS 候选地址（请验证可达性）':'局域网访问地址');
-  set('url',url||(!runtime?'服务运行状态未确认':localOnly?'仅允许本机访问':'未找到可用的局域网网卡'));
-  byId('copy').disabled=blocked||!url;
+  const url=picker.value;
+  set('address-kind',entry?.mode==='domain'?'工作空间域名':other.has(url)?'HTTPS 候选地址（请验证可达性）':'局域网 HTTPS 地址');
+  set('url',url||entry?.message||(!runtime?'服务运行状态未确认':localOnly?'仅允许本机访问':'未找到可用的局域网网卡'));
+  byId('copy').disabled=!url;
   const visit=byId('visit');
-  visit.hidden=blocked||!runtime||!settings||(remoteConsole&&location.hostname!=='127.0.0.1'&&(!url||localOnly));
-  if(visit.hidden)visit.removeAttribute('href');else visit.href=url||https('127.0.0.1');
+  visit.hidden=!runtime||!settings||!!entry&&!entry.ready||(remoteConsole&&location.hostname!=='127.0.0.1'&&(!url||localOnly));
+  if(visit.hidden)visit.removeAttribute('href');else visit.href=url||entry?.origin||https('127.0.0.1');
 }
 byId('address-choice').onchange=function(){this.dataset.selected=this.value;showAddresses(snapshot);};
-let duckConfig=null,duckSending=false,duckProbe=null,diagnosticRequest=null;
-function diagnosticTarget(data){
-  const state=data?.runtime?.duckdns;
-  return state?.configured&&state.domain&&state.address?JSON.stringify({domain:state.domain,address:state.address}):'';
-}
-function renderDiagnostics(data){
-  const target=diagnosticTarget(data),panel=byId('domain-diagnostics');
-  const supported=data?.maintenance?.domainDiagnostics===true;
-  if(panel.dataset.target!==target||panel.dataset.supported!==String(supported)){
-    diagnosticRequest?.abort();diagnosticRequest=null;
-    panel.dataset.target=target;
-    panel.dataset.supported=String(supported);
-    set('domain-download-status','');
-  }
-  panel.hidden=!target;
-  byId('domain-download').disabled=!supported||!!diagnosticRequest||!!data?.busy||busy;
-  if(target&&!supported)set('domain-download-status','请重新打开新版管理工具以下载诊断包。');
-  set('duck-test',target?'在同事电脑上运行 nslookup '+data.runtime.duckdns.domain+'，核对 IPv4 地址是否为 '+data.runtime.duckdns.address+'。'+
-    '若 Clash 返回 198.18 或 198.19 开头的虚拟地址，请核对 DIRECT 记录和诊断包的 DOMAIN_OK 结果。':
-    '请先核对 DuckDNS 域名和服务器内网 IPv4 地址。');
-}
 function downloadArchive(blob,name){
   const link=document.createElement('a');link.href=URL.createObjectURL(blob);
   link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
-byId('domain-download').onclick=async()=>{
-  const body=diagnosticTarget(snapshot);
-  if(!key||!body||byId('domain-download').disabled||diagnosticRequest)return;
-  const job=diagnosticRequest=new AbortController();
-  renderDiagnostics(snapshot);
-  const label=byId('domain-download-status');
-  label.textContent='正在生成诊断包…';
-  try{
-    const res=await fetch('/domain-diagnostics',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-      body,redirect:'error',signal:AbortSignal.any([job.signal,AbortSignal.timeout(20000)])});
-    if(job!==diagnosticRequest)return;
-    if(res.status===401)return logout('登录已过期，请重新登录。');
-    if(!res.ok)throw Error((await res.json()).error||'未能生成诊断包。');
-    if(!/^application\/zip\b/i.test(res.headers.get('Content-Type')||''))throw Error('管理工具没有返回 ZIP，请检查版本并重新打开。');
-    const blob=await res.blob();
-    if(job!==diagnosticRequest||body!==diagnosticTarget(snapshot))return;
-    downloadArchive(blob,'Luojian-Domain-Check.zip');
-    label.textContent='已请求浏览器下载。请将诊断包交给无法访问的同事。';
-  }catch(error){
-    if(job===diagnosticRequest)label.textContent=error.name==='TimeoutError'?'生成超时，请重试。':error.message;
-  }finally{
-    if(job===diagnosticRequest){diagnosticRequest=null;renderDiagnostics(snapshot);}
-  }
-};
 const reopenRemote='确认没有正在进行或等待中的更新后，在 Windows 服务器关闭旧的远程维护窗口，重新双击安装目录中的 remote-admin.cmd。无需重启工作空间。';
 const reopenConsole=remoteConsole?
   reopenRemote:
   '请关闭服务器上的本机管理标签页，等待 10 秒，再从安装目录运行 manage-server.ps1。';
-const missingDuckRoute='当前管理进程没有 DuckDNS 接口。'+reopenConsole;
-function duckSupported(data){
-  return data?.maintenance?.duckdns===true||duckProbe?.supported===true;
-}
-// An old console can read new HTML and runtime status after an in-place
-// upgrade. Verify the forwarding route before even enabling the secret field.
-async function probeDuck(){
-  if(!key||!snapshot?.runtime?.duckdns||snapshot.maintenance?.duckdns||duckProbe?.pending)return;
-  const current=key,probe=duckProbe={pending:true};
-  renderDuck(snapshot);
-  try{
-    const response=await fetch('/duckdns',{method:'POST',headers:{Authorization:'Bearer '+current,'Content-Type':'application/json'},
-      redirect:'error',body:JSON.stringify({action:'status'}),signal:AbortSignal.timeout(12000)});
-    if(current!==key||probe!==duckProbe)return;
-    if(response.status===401)return logout('登录已过期，请重新登录。');
-    if(response.status===404){probe.error=missingDuckRoute;return;}
-    if(response.status===409){probe.error='管理工具正在执行其他操作，请稍后重试。';return;}
-    if(!response.ok||(await response.json()).supported!==true)throw Error();
-    probe.supported=true;
-  }catch{probe.error='未能确认 DuckDNS 接口，请检查服务状态后重试。';}
-  finally{
-    probe.pending=false;
-    if(current===key&&probe===duckProbe)renderDuck(snapshot);
-  }
-}
-function renderDuck(data){
-  const state=data.runtime?.duckdns,edit=byId('duck-edit'),name=byId('duck-name'),token=byId('duck-token');
-  const ready=!!state?.url,configured=!!state?.configured;
-  renderDiagnostics(data);
-  byId('duck-duplicate').hidden=!ready||!data.settings?.enabled||dnsName(data.settings.domain)!==dnsName(state.domain);
-  const supported=duckSupported(data);
-  const locked=!state||!supported||duckSending||state.busy||data.maintenance?.interrupted;
-  byId('duck-retry').hidden=!state||supported||!duckProbe?.error;
-  token.disabled=!!locked;
-  byId('duck-agree').disabled=!!locked;
-  if(!supported)token.value='';
-  const addresses=data.adapters?.filter(o=>['0.0.0.0','::',o.address].includes(data.runtime?.listenHost??data.settings?.host))||[];
-  const selector=byId('duck-address');
-  const localName=localDuckName(data.runtime);
-  const signature=JSON.stringify([addresses,state?.domain,state?.address,localName]);
-  if(duckConfig!==signature){
-    duckConfig=signature;
-    selector.replaceChildren(...addresses.map(o=>new Option(o.label+' · '+o.address,o.address)));
-    if(state?.address&&!addresses.some(o=>o.address===state.address))selector.add(new Option(state.address+' · 网卡不可用',state.address));
-    if(state?.address)selector.value=state.address;
-    else if(addresses.length!==1)selector.add(new Option(addresses.length?'请选择服务器网卡':'请先允许局域网访问','',true,true),0);
-    name.value=state?.domain||localName;
-    token.value='';byId('duck-agree').checked=false;
-    edit.open=!configured;
-  }
-  name.readOnly=configured;
-  selector.disabled=locked||configured;
-  token.required=!configured;
-  token.placeholder=configured?'已保存，留空沿用':'从 DuckDNS 账户复制';
-  for(const id of ['duck-check','duck-disable']){
-    byId(id).hidden=!configured;
-    byId(id).disabled=locked;
-  }
-  byId('duck-apply').disabled=locked||!addresses.length;
-  byId('duck-check').textContent=state?.pendingCertificate?'重新验证证书':configured&&!state.expires?'重试申请证书':'重新检测';
-  byId('duck-apply').textContent=configured?'重新应用并检查证书':'更新解析并申请证书';
-  const date=ms=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
-  const fallback=!state?'请启动新版工作空间服务并重开管理工具。':configured?
-    (ready?'服务器已核验解析与 443 证书，请在其他设备上试开链接。':'等待检测。'):localName?
-    '该域名当前使用本地证书。请在下方申请公开证书，通过 443 验证后再分享给同事。':'填写已注册的域名并申请公开证书，同事无需安装本地证书。';
-  set('duck-status',(configured?state.domain+' → '+state.address+' · ':'')+(state?.stage||state?.message||fallback)+
-    (state?.message&&state.nextCheck?' 下次检查 '+date(state.nextCheck):''));
-  if(state&&!supported)set('duck-status',duckProbe?.error||'正在检查管理工具的 DuckDNS 接口…');
-  byId('duck-status').classList.toggle('failure',!!state?.message||!!duckProbe?.error&&!supported);
-  byId('duck-entry').hidden=byId('duck-wps').hidden=!ready;
-  byId('duck-cert').hidden=!state?.expires;
-  if(state?.expires)set('duck-cert',(state.issuer?'签发者 '+state.issuer+' · ':'')+'证书到期 '+date(state.expires)+' · 自动续签起始 '+date(state.renewAt)+'（北京时间）');
-  set('duck-url',state?.url||'');
-  byId('duck-copy').disabled=!ready;
-  if(ready)byId('duck-url').href=state.url;else byId('duck-url').removeAttribute('href');
-  set('duck-callback',ready?state.url+'/api/auth/wps/callback':'');
-  if(lanPlan)selectAddress();
-}
-async function changeDuck(action){
-  if(duckSending||!key||!duckSupported(snapshot)||!snapshot?.runtime?.duckdns||byId('duck-token').disabled)return;
-  const current=key,token=byId('duck-token');
-  const input=action==='apply'?{action,domain:byId('duck-name').value,address:byId('duck-address').value,
-    token:token.value.trim(),agree:byId('duck-agree').checked}:{action};
-  if(action==='disable'&&!confirm('将停止域名证书服务，清除本机保存的 Token 和私钥。DuckDNS 记录不会删除。请确保能通过原地址进入管理页。'))return;
-  set('duck-error','');duckSending=true;token.value='';renderDuck(snapshot);
-  try{
-    const res=await fetch('/duckdns',{method:'POST',headers:{Authorization:'Bearer '+current,'Content-Type':'application/json'},
-      body:JSON.stringify(input),redirect:'error',signal:AbortSignal.timeout(30000)});
-    const state=await res.json();
-    if(current!==key)return;
-    if(res.status===401)return logout(state.error);
-    if(res.status===404)throw Error(missingDuckRoute);
-    if(!res.ok)throw Error(state.error||'请重新打开新版管理工具。');
-    byId('duck-agree').checked=false;
-    if(snapshot.runtime){
-      snapshot.runtime.duckdns=state;
-      snapshot.managementHttps=undefined;
-      showAddresses(snapshot);
-      maintenance.showEntry();
-    }
-  }catch(e){if(current===key)set('duck-error',e.message);}
-  finally{if(current===key){duckSending=false;renderDuck(snapshot);void refresh();}}
-}
-byId('duck-retry').onclick=probeDuck;
-byId('duck-copy').onclick=()=>copyAddress('duck-url');
-byId('duck-form').onsubmit=e=>{e.preventDefault();void changeDuck('apply');};
-byId('duck-check').onclick=()=>changeDuck('check');
-byId('duck-disable').onclick=()=>changeDuck('disable');
 function render(data){
+  const entry=data.runtime?.access;
+  if(remoteConsole&&location.hostname!=='127.0.0.1'&&entry?.ready&&entry.address!=='127.0.0.1'&&
+      new URL(entry.origin).hostname!==location.hostname){
+    key='';
+    location.replace('https://'+new URL(entry.origin).hostname+':'+location.port+'/');
+    return;
+  }
+  const changed=snapshot?.runtime?.access?.origin!==data.runtime?.access?.origin;
   snapshot=data;
+  if(changed){
+    lanRevision++;lanPlan=lanTarget=null;
+    byId('lan-endpoints').hidden=byId('lan-enroll').hidden=true;
+    byId('lan-address').replaceChildren();
+    if(!byId('lan').hidden)void refreshLan();
+  }
   byId('shell').hidden=false;byId('login').hidden=true;
   const {state,settings:s,runtime:r}=data;
   set('updated','更新于 '+time(Date.now()));set('state',labels[state]||labels.unknown);
@@ -465,7 +271,8 @@ function render(data){
   set('memory',size(r?.rss));set('pid',r?'进程 ID '+r.pid:'');
   set('host',s?(r?.listenHost??s.host)+':'+(r?.listenPort??s.port):null);set('room-cap',r?.maxRoomClients??s?.projectClients);
   set('directory',data.dataDir);set('storage-path',data.dataDir);
-  const direct=r?.lanHttp?.url;
+  const direct=r?.access?.mode==='domain'?null:r?.lanHttp?.url;
+  byId('lan-http').hidden=r?.access?.mode==='domain';
   showAddresses(data);
   byId('lan-ip-row').hidden=!direct;
   set('lan-http-state',direct?'已启用 · 未加密':s?.httpAddress?'待检查':'关闭');
@@ -473,21 +280,15 @@ function render(data){
   const hint=!s?.httpAddress?'已关闭。可在服务配置中选择网卡，允许同一子网的设备直接访问。':
     !r?'等待服务启动后确认地址。':!direct?'尚未监听。请检查服务版本、所选网卡和端口占用。':
     (r.lanHttp.standardError?'80 端口不可用，请保留链接中的备用端口。':'')+
-    (pendingDuck(data)?'此直连地址未加密。请先核对上方的域名检测结果。':
-      serviceEndpoints(data).domain?'此直连地址未加密，请优先使用运行概览中的 HTTPS 域名。':'请分享完整的 http:// 链接。无需安装客户端，传输未加密。');
+    '此地址未加密。请优先使用 HTTPS 地址登录和编辑。';
   set('lan-ip-status',hint);
   byId('monitor-warning').hidden=!r||!!r.activity;
-  if(!r?.duckdns||snapshot.maintenance?.duckdns)duckProbe=null;
-  renderDuck(data);
-  if(!byId('lan').hidden&&!duckProbe)void probeDuck();
   maintenance.render(data);
   if(!dirty)populate(s);
   buttons();sample(r);showLogs();management.render();
 }
 function logout(message=''){
   management.reset();maintenance.reset();
-  renderDiagnostics(null);
-  byId('duck-form').reset();duckConfig=null;duckSending=false;duckProbe=null;set('duck-error','');
   lanPlan=lanTarget=null;lanRevision++;byId('lan-address').replaceChildren();
   key='';if(!remoteConsole)sessionStorage.removeItem('admin-key');byId('shell').hidden=true;byId('login').hidden=false;
   snapshot=null;base=null;dirty=false;samples=[];last=null;set('login-error',message);notice('');
@@ -504,6 +305,7 @@ async function request(payload,poll=false){
   const res=await fetch(payload?'/control':'/status',{headers,method:payload?'POST':'GET',
     body:payload?JSON.stringify(payload):undefined,signal:payload?undefined:AbortSignal.timeout(9000)});
   const data=await res.json();
+  if(data.code==='ENTRY_CHANGED'&&remoteConsole){key='';location.replace('/');throw Error(data.error);}
   if(current!==key)throw Error('管理会话已结束。');
   if(res.status===401)logout(data.error);
   if(!res.ok)throw Error(data.error||'无法读取服务状态。');
@@ -559,58 +361,32 @@ for(const b of document.querySelectorAll('[data-tab],[data-go]'))b.onclick=()=>{
   }
   window.scrollTo(0,0);draw();
   if(b.id==='edit-ip'){byId('ip-config').open=true;byId('ip-config').scrollIntoView({block:'center'});}
-  if(id==='lan'){void refreshLan();if(!duckSupported(snapshot))void probeDuck();}
-  maintenance.showEntry();
+  if(id==='lan')void refreshLan();
   management.show(id);
 };
 let lanPlan=null,lanRevision=0,lanTarget=null;
 function selectAddress(){
   if(!lanPlan)return;
   const choose=byId('lan-address');
-  const duck=accessDuck(snapshot?.runtime);
-  if(!choose.value&&duck?.configured&&lanPlan.options.some(option=>option.address===duck.address))choose.value=duck.address;
   const item=lanPlan.options.find(i=>i.address===choose.value);
-  const publicUrl=item&&duck?.url&&duck.address===item.address?duck.url:'';
-  const blocked=!!(duck?.configured&&!publicUrl&&(item?.address===duck.address||dnsName(lanPlan.domain)===duck.domain));
-  const url=blocked?'':publicUrl||item?.url||'';
-  if(lanTarget?.item===item&&lanTarget?.url===url&&lanTarget?.blocked===blocked&&lanTarget?.revision===lanRevision)return;
-  lanTarget={item,url,revision:lanRevision,publicUrl,blocked};
-  for(const element of document.querySelectorAll('[data-domain-only]'))element.hidden=blocked||!!publicUrl||!lanPlan.domain;
-  byId('lan-selected').hidden=blocked||!item;
-  byId('lan-enroll').hidden=blocked;
-  set('lan-direct-label',publicUrl?'工作空间域名':'局域网直连地址');
-  set('lan-direct',url);
-  if(url)byId('lan-direct').href=url;else byId('lan-direct').removeAttribute('href');
-  set('lan-mcp-url',blocked?'':publicUrl||(item?item.url+'/#sha256='+lanPlan.fingerprint:''));
-  set('lan-mcp-hint',publicUrl?'浏览器和 MCP 使用同一域名，由系统验证公开证书，无需安装服务器的本地根证书。':
-    '此地址使用服务器的本地证书。首次连接时，MCP 会用链接中的指纹核对服务器根证书。');
-  byId('lan-download').disabled=blocked||!item||choose.disabled;
+  lanTarget=item?{item,revision:lanRevision}:null;
+  byId('lan-selected').hidden=byId('lan-enroll').hidden=!item;
+  set('lan-direct',item?.url||'');
+  if(item)byId('lan-direct').href=item.url;else byId('lan-direct').removeAttribute('href');
+  set('lan-mcp-url',item?item.url+(lanPlan.publicCertificate?'':'/#sha256='+lanPlan.fingerprint):'');
+  set('lan-mcp-hint',lanPlan.publicCertificate?'MCP 使用系统受信任的公开证书。':'MCP 使用此地址核对服务器证书。请勿将带指纹的地址用作 WPS 回调。');
+  byId('lan-download').disabled=!item||choose.disabled;
   set('lan-message','');
-  if(blocked){
-    set('lan-result','该网卡或域名已配置 DuckDNS。请检查上方域名和网卡状态，验证通过后选择对应网卡下载接入包。');
-    byId('lan-result').classList.add('warn');
-    return;
-  }
-  if(publicUrl){
-    set('lan-result','服务器已验证所选网卡的域名与证书。请在同事电脑上试开完整链接。');
-    byId('lan-result').classList.remove('warn');
-    return;
-  }
-  const records=lanPlan.dnsAddresses;
-  const dnsOk=!!records?.length&&records.every(ip=>item?ip===item.address:lanPlan.options.some(o=>o.address===ip));
-  const local=lanPlan.matches?'本机解析到 '+lanPlan.addresses.join('、')+'。':'本机解析异常。';
-  const dns=records==null?'未能核实内网 DNS。':!records.length?'DNS 未返回 A 记录，本机 hosts 只在本机生效。':
-    'DNS 返回 '+records.join('、')+'。'+(dnsOk?'':'请核实是否指向所选网卡。');
-  set('lan-result',(lanPlan.domain?local+dns:'使用内网 IP 接入 MCP。')+(lanPlan.warning||''));
-  byId('lan-result').classList.toggle('warn',!!lanPlan.domain&&(!lanPlan.matches||!dnsOk)||!!lanPlan.warning);
-  set('lan-record',item&&lanPlan.domain?lanPlan.domain+'  →  '+item.address:'');
+  set('lan-result',lanPlan.warning||(!item?'请选择同事可以访问的网卡。':'当前服务监听的 HTTPS 地址如下。请在同事电脑上验证连接。'));
+  byId('lan-result').classList.toggle('warn',!!lanPlan.warning);
 }
+byId('copy-workspace').onclick=()=>copyAddress('lan-direct');
 async function refreshLan(){
   const revision=++lanRevision;
-  const choose=byId('lan-address'),previous=choose.value;
+  const choose=byId('lan-address'),previous=choose.value||byId('address-choice').value.split('/')[2]?.split(':')[0];
   lanPlan=null;byId('lan-refresh').disabled=true;
   byId('lan-endpoints').hidden=true;byId('lan-enroll').hidden=true;
-  set('lan-result','正在检测已生效的配置与本机域名解析…');
+  set('lan-result','正在检测服务器网卡和 HTTPS 端口…');
   try{
     const res=await fetch('/lan',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(10000)});
     const plan=await res.json();
@@ -618,7 +394,10 @@ async function refreshLan(){
     if(res.status===401)return logout(plan.error);
     if(!res.ok)throw Error(res.status===404?'管理进程需要更新。可先运行 repair-lan.cmd，或注销并重新打开管理页。':plan.error);
     lanPlan=plan;
-    set('lan-url',plan.url);set('lan-pin',plan.fingerprint);
+    byId('pin-row').hidden=byId('lan-trust').hidden=!!plan.publicCertificate;
+    set('lan-pin',plan.fingerprint);
+    choose.hidden=!!plan.managed;
+    document.querySelector('label[for="lan-address"]').hidden=!!plan.managed;
     choose.replaceChildren(...plan.options.map(o=>new Option(o.label+' · '+o.address,o.address)));
     if(plan.options.length>1){
       choose.prepend(new Option('请选择其他电脑可访问的网卡',''));
@@ -632,9 +411,9 @@ async function refreshLan(){
 byId('lan-address').onchange=selectAddress;
 byId('lan-refresh').onclick=refreshLan;
 byId('lan-download').onclick=async()=>{
-  if(!lanPlan||!lanTarget?.item||lanTarget.blocked)return;
-  const target=lanTarget,{item:{address},publicUrl,revision}=target;
-  const url=publicUrl||lanPlan.url,fingerprint=publicUrl?'':lanPlan.fingerprint;
+  if(!lanPlan||!lanTarget?.item)return;
+  const target=lanTarget,{item:{address,url},revision}=target;
+  const fingerprint=lanPlan.fingerprint;
   byId('lan-download').disabled=byId('lan-address').disabled=true;
   set('lan-message','正在通过所选网卡核实 HTTPS 地址和证书…');
   try{
@@ -647,10 +426,10 @@ byId('lan-download').onclick=async()=>{
     const blob=await res.blob();
     if(revision!==lanRevision)return;
     if(target!==lanTarget)throw Error('访问地址已变化，请核对后重新下载。');
-    downloadArchive(blob,'Luojian-LAN-'+(publicUrl?new URL(publicUrl).hostname:address)+'.zip');
+    downloadArchive(blob,'Luojian-LAN-'+new URL(url).hostname+'.zip');
     set('lan-message','验证通过。已请求浏览器下载接入包。');
   }catch(e){if(revision===lanRevision)set('lan-message',e.message);}
-  finally{byId('lan-address').disabled=false;byId('lan-download').disabled=!!lanTarget?.blocked||!byId('lan-address').value;}
+  finally{byId('lan-address').disabled=false;byId('lan-download').disabled=!byId('lan-address').value;}
 };
 async function operate(action,settings){
   if(busy||snapshot?.busy)return;
@@ -662,11 +441,10 @@ async function operate(action,settings){
   const impact=running?(snapshot.runtime?`当前有 ${snapshot.runtime.clients} 条在线协作连接。`:'当前连接数未知。')+
     (action==='Stop'?'停止后，用户将暂时无法访问工程。':'服务重启会断开现有连接。'):'';
   set('impact',impact+(move?`将复制数据到 ${settings.dataDir}，逐个校验后切换，保留原目录。切换期间请勿修改文件。新目录对应独立工作空间，浏览器可能需要重新加入，原有本地记录仍保留在原工作空间。`:'')+(remoteConsole?'':'继续后请确认 Windows 管理员提示。'));
+  if(isConfig&&(settings.accessMode!==base.accessMode||settings.accessIp!==base.accessIp||settings.domain!==base.domain))
+    byId('impact').textContent+=' 工作空间、WPS 回调、MCP 和管理地址将一起切换。请保存旧站点草稿，更新 WPS 平台回调并重新连接 MCP。';
   if(isConfig&&settings.httpAddress&&base.httpAddress!==settings.httpAddress){
     byId('impact').textContent+=' 将在 '+settings.httpAddress+' 启用未加密的 HTTP，密码和内容可能被截取。仅限可信的专用或域网络，允许本地子网访问本程序的 TCP 80，若被占用则使用 3212。';
-  }
-  if(isConfig&&base.enabled&&!settings.enabled){
-    byId('impact').textContent+=' 将停用本地证书的域名入口 '+base.domain+'，保留 DuckDNS 配置。请确认原入口的使用者已切换到可用地址。';
   }
   dialog.returnValue='';dialog.showModal();
   await new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
@@ -688,10 +466,18 @@ config.onsubmit=e=>{
   const values={...base};
   for(const el of config.elements)if(el.name)values[el.name]=el.type==='checkbox'?el.checked:el.type==='number'?el.valueAsNumber:el.value.trim();
   values.dataDir=values.dataDir.replaceAll('/','\\').replace(/\\+$/,'');
-  if(values.host==='127.0.0.1')values.httpAddress='';
+  if(values.host==='127.0.0.1'){values.httpAddress='';values.accessMode='ip';values.accessIp='';}
+  if(values.accessMode==='domain'){
+    if(/^https:\/\//i.test(values.domain))values.domain=values.domain.slice(8).replace(/\/$/,'');
+    values.domain=values.domain.toLowerCase();
+    if(values.domain===snapshot.runtime?.savedDomain&&!values.accessIp)values.accessIp=snapshot.runtime.savedAddress||'';
+  }else values.domain=base.domain||'';
   if(values.httpAddress&&values.httpAddress!==base.httpAddress&&snapshot.state!=='running')return notice('请先启动服务，再启用 IP 直连。',true);
   if(values.projectClients>values.maxClients)return notice('单工程连接上限不能超过全站上限。',true);
   if(JSON.stringify(base)===JSON.stringify(values)){populate(base);notice('配置没有变化。');return;}
+  if(!base.accessMode&&values.accessMode==='ip'&&!values.accessIp&&!values.domain){
+    delete values.accessMode;delete values.accessIp;delete values.domain;
+  }
   operate('configure',values);
 };
 const management=typeof createManagement==='function'?createManagement():null;

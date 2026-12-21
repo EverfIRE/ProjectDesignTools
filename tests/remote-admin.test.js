@@ -4,6 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import https from 'node:https';
+import { createAdmin,manageLocalAccounts } from '../scripts/server-admin.mjs';
+import { localAccountAction } from '../scripts/maintenance-accounts.mjs';
 import { openRemoteAdmin, permittedPeer } from '../scripts/remote-admin.mjs';
 import { loadServerTls } from '../server/local-tls.js';
 import { launchChromium, connectCDP } from '../server/render-cdp.js';
@@ -37,6 +39,59 @@ test('remote console restricts access to the directly attached private IPv4 subn
   for(const peer of ['192.168.7.3','127.0.0.1','10.0.0.5','203.0.113.10'])assert.equal(permittedPeer('192.168.8.5',peer,interfaces),false);
   assert.equal(permittedPeer('127.0.0.1','192.168.8.23',interfaces),false);
 });
+test('local and HTTPS consoles share six-character accounts, delegation and immediate revocations', async t=>{
+  const {request,bootstrap,store}=await fixture(t);
+  const key='c'.repeat(64),calls=[];
+  const server=await createAdmin({key,port:0,status:async()=>({state:'missing'}),localAccounts:(operation,input)=>
+    manageLocalAccounts(operation,input,async frame=>{
+      assert.equal(frame.action,'maintenance-accounts');
+      calls.push(frame.operation);
+      return localAccountAction(store,frame.operation,frame.input);
+    })});
+  t.after(()=>server.close());
+  const base='http://127.0.0.1:'+server.address().port;
+  const local=async(path,data,headers={})=>{
+    const response=await fetch(base+path,{method:data?'POST':'GET',body:JSON.stringify(data),
+      headers:{Origin:base,'Content-Type':'application/json',Authorization:'Bearer '+key,...headers}});
+    return {status:response.status,...await response.json()};
+  };
+  const owner=(await request('/setup',{key:bootstrap})).token;
+  const user={name:'主管甲',password:'aB3!甲乙',manageAccounts:true,createOnly:true};
+  assert.equal((await local('/status')).localAccountManagement,true);
+  assert.equal((await local('/account',user,{Authorization:''})).status,401);
+  assert.equal((await local('/account',user,{Origin:''})).status,403);
+  for(const password of ['12345',' 12345 ','甲乙丙丁😀']){
+    assert.equal((await local('/account',{...user,password})).status,400);
+    assert.equal((await request('/account',{...user,password},owner)).code,400);
+  }
+  assert.deepEqual(calls,[]);
+  assert.equal((await local('/account',user)).status,200);
+  assert.deepEqual((await local('/accounts/read',{})).managers,[user.name]);
+  assert.equal((await request('/account',user,owner)).code,409);
+  const delegate=(await request('/login',user)).token;
+  assert.ok(delegate);
+  const worker={name:'普通管理员',password:'123456'};
+  assert.equal((await request('/account',worker,delegate)).code,200);
+  const login=(await request('/login',worker)).token;
+  assert.ok(login);
+  assert.equal((await request('/accounts/read',{},login)).code,404);
+  assert.equal((await request('/account',user,login)).code,403);
+  assert.equal((await local('/account',{...worker,password:'abcdef',resetOnly:true})).status,200);
+  assert.equal((await request('/status',null,login)).code,401);
+  assert.equal((await request('/login',worker)).code,401);
+  assert.equal((await request('/login',{...worker,password:'abcdef'})).code,200);
+  assert.equal((await local('/remove',{name:user.name})).status,200);
+  assert.equal((await request('/status',null,delegate)).code,401);
+  const directory=await local('/accounts/read',{});
+  assert.deepEqual(directory.accounts,[worker.name]);
+  assert.doesNotMatch(JSON.stringify(directory),/password|salt|hash/);
+  for(const file of ['maintenance.log','administrators.json']){
+    const text=await readFile(join(store,file),'utf8');
+    assert.ok(!text.includes(user.password));
+  }
+  await assert.rejects(manageLocalAccounts('read',{},async()=>({error:'admin'})),/管理员授权/);
+});
+
 test('HTTPS administrator provisioning, authorization, audit, expiry, throttling and revocation',async t=>{
   const {request,bootstrap:key,store,actions,advance}=await fixture(t);
   const user={name:'维护组',password:'test-only-password-4321'};

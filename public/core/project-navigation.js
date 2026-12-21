@@ -19,7 +19,7 @@ export function projectURL(session, {graph=false, docId='', pageId='', resourceI
 
 /** Shared invitations use the configured HTTPS entry even when an author is on a LAN alias. */
 export function projectShareOrigin(session,origin=location.origin) {
-  return session.isShared ? workspaceHttpsOrigin(session.workspace?.publicUrl, origin) || origin : origin;
+  return session.isShared ? workspaceHttpsOrigin(session.workspace?.publicUrl, origin,session.workspace?.entryMode) || origin : origin;
 }
 
 export function projectShareURL(session,options={},origin=location.origin) {

@@ -7,7 +7,7 @@
 使用可以实际开通用户授权的 WPS 开放平台应用，取得 APPID、APPKEY，并申请最小权限 `kso.user_base.read`。在开发者后台的安全配置中登记络简授权回调地址，例如：
 
 ```
-https://luojian.example.com/api/auth/wps/callback
+https://192.168.1.20/api/auth/wps/callback
 ```
 
 应使用实际部署、用户可以访问的地址，并按控制台要求完成应用发布/可用范围配置。WPS 对个人应用的公开说明存在差异，本版不保证任意个人账号都能自行申请；以你的开发者后台可开通的应用类型和权限为准。
@@ -16,18 +16,13 @@ https://luojian.example.com/api/auth/wps/callback
 
 ## 2. 服务器配置
 
-### 域名登录与旧 IP 回调
+### 统一登录入口
 
-从 1.26.16 起，工作空间使用已验证的 DuckDNS 地址或管理员配置的 HTTPS 域名生成 WPS 登录、云文件、云关联及知识库回调。旧版保存的 IP 回调仍能在管理页查看。服务运行时优先使用域名，不自动覆盖保存的配置。若从另一个已显式登记的 HTTPS 域名登录，继续使用该域名。
+服务器依据「服务配置 → 统一访问地址」和实际 HTTPS 端口生成回调。示例入口 `https://192.168.1.20/` 对应 `https://192.168.1.20/api/auth/wps/callback`。切换到 `https://team.example.org:3210/` 后，回调为 `https://team.example.org:3210/api/auth/wps/callback`。
 
-从 1.26.19 起，未通过核验的 DuckDNS 域名不会因同名的旧本地证书配置或已保存的回调再次成为登录目标。若只有服务器自身的 DNS 检查失败，通过该域名的 443 端口和当前已验证证书建立的连接仍可在原域名登录。请先核对浏览器证书，再继续授权。
-
-1. 在升级或切换域名前，从客户端核对可以正常打开的工作空间地址。例如入口为 `https://team.duckdns.org` 时，回调为 `https://team.duckdns.org/api/auth/wps/callback`。HTTPS 默认的 443 端口可以省略。自定义端口须保留，不要使用管理端口 3211 或 3213。
-2. 在 WPS 开发者后台「安全配置 → 用户授权回调配置」登记完整的域名回调。只有 IP 回调时，WPS 可能拒绝新的授权请求。详见[用户授权流程](https://open.wps.cn/documents/app-integration-dev/wps365/server/certification-authorization/user-authorization/flow)。
-3. 升级后重开管理工具。在「WPS 配置」读取设置，若提示地址不一致，可用「复制域名回调」核对，点「填入域名回调」并保存。确认服务重启后从域名重新发起登录。以前打开的授权窗口请关闭再试。
-4. 若出现域名不匹配提示，检查工作空间域名和端口、DuckDNS 验证结果或反向代理对外地址。访问者提供的 Host 不会被直接用作回调。自建反向代理应配置 `WENSHU_PUBLIC_URL` 或将 WPS 回调明确配置到该 HTTPS 域名。
-
-使用 IP 登录过的浏览器需在域名下重新登录。工作空间的服务器工程仍在原数据目录，浏览器本地工程、文件夹授权和草稿按来源隔离。切换前请在原站点备份本地内容。
+1. 在 WPS 开发者后台「安全配置 → 用户授权回调配置」登记完整地址。若应用允许多个回调，建议同时登记两个入口。详见 [WPS 用户授权流程](https://open.wps.cn/documents/app-integration-dev/wps365/server/certification-authorization/user-authorization/flow)。
+2. 保存服务配置并等待重启。在「WPS 配置」核对生效地址及端口。运行中的统一入口会自动用于登录、换取令牌、云文件、云关联与知识库授权，无需重填密钥或手改旧回调。不要将维护端口或 MCP 指纹填入 WPS。
+3. 确认浏览器信任新站点后重新登录。切换过程中未完成的登录请关闭再试，旧站点的授权码和会话不会转发。保留原应用 ID，避免已有 WPS 工程失去对应的身份。
 
 ### Windows 服务管理页
 
@@ -35,11 +30,11 @@ https://luojian.example.com/api/auth/wps/callback
 
 1. 新装时，从部署目录运行 `start.bat`。覆盖升级时，先停止原服务、备份数据，再更新程序并运行 `start.bat`。用执行安装或启动的 Windows 账号在该目录运行 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\manage-server.ps1`。详见[Windows 服务管理](WINDOWS_SERVICE.md)。
 2. 在“WPS 配置”点击“读取配置”，按提示确认 Windows 管理员授权。核对应用 ID 和回调地址。这里读取的是本机受保护的配置，密钥不会回显。首次配置及更换应用时必须输入密钥，同一应用修改回调等设置时可留空保留原密钥。
-3. 填写 APPID、APPKEY 和与开放平台登记一致的完整回调地址。使用现有工程时请保留原 APPID。可在“从本机访问地址生成回调地址”下选择入口，再点击“复制”并在开放平台登记。需要分配成员时，勾选“启用企业通讯录与用户组”，按下方步骤[检测通讯录与用户组](#检测通讯录与用户组)。只有已获邮箱权限时才启用邮箱查询。单独配置登录不会自动开通通讯录、用户组或云文件。
+3. 填写 APPID、APPKEY 和与开放平台登记一致的完整回调地址。使用现有工程时请保留原 APPID。请复制当前回调地址并在开放平台登记。需要分配成员时，勾选“启用企业通讯录与用户组”，按下方步骤[检测通讯录与用户组](#检测通讯录与用户组)。只有已获邮箱权限时才启用邮箱查询。单独配置登录不会自动开通通讯录、用户组或云文件。
 4. 提醒在线用户先保存，再点击“保存配置”。原来运行中的服务会自动重启，已停止的服务仍需启动。若提示配置已变化，请重新读取并核对。若提示重启未确认，先核对服务状态与“运行日志”，再读回设置。不要反复提交密钥。
 5. 服务加载配置后，在“WPS 配置”中点击“复制 WPS 登录入口”。在客户端从该地址进行下方登录自查。绑定工程后，由服务器管理员在“项目权限”授权。管理页地址 `http://127.0.0.1:3211/` 仅用于本机管理，不可填作 WPS 回调。
 
-**换机时的回调**　新旧机器使用同一域名且端口不变时，先核对域名是否已指向新机。只有未启用域名的部署才使用已登记的 IP 回调。浏览器须能到达回调地址，服务器须能访问 WPS。不要把密钥写入聊天、截图、项目或客户端配置。
+**换机时的回调**　IP 或端口改变时，先同步更新 WPS 平台和服务器配置，再分发新入口和接入包。浏览器须能到达回调地址，服务器须能访问 WPS。不要把密钥写入聊天、截图、项目或客户端配置。
 
 ### 检测通讯录与用户组
 
@@ -73,12 +68,12 @@ https://luojian.example.com/api/auth/wps/callback
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\configure-wps.ps1
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\windows-service.ps1 -Action Restart
-node .\scripts\wps-preflight.mjs https://luojian.example.com
+node .\scripts\wps-preflight.mjs https://192.168.1.20
 ```
 
 1. 第一条命令依次询问 APPID、完整回调 URL 和 APPKEY。请使用不含查询参数的回调地址。密钥在隐藏提示中输入，勿粘进命令行。重新配置时需再次输入密钥，同一应用默认沿用原目录设置。
 2. 需要启用第 6 节的企业目录与联系人时，在第一条命令末尾加 `-Directory`，按提示提供企业 ID、根部门 ID，只有取得企业邮箱授权时才选 `y`。加 `-DisableDirectory` 可关闭目录。重启会中断在线编辑，请提前通知用户。
-3. 第三条命令将域名替换为用户实际访问的协议、主机和端口。若使用内置证书且 Node 未信任其签发机构，可在已信任该证书的浏览器访问下一节的状态地址。无参数预检读取当前终端，无法检查 Windows 服务的专用配置。
+3. 第三条命令将示例地址替换为用户实际访问的协议、主机和端口。若使用内置证书且 Node 未信任其签发机构，可在已信任该证书的浏览器访问下一节的状态地址。无参数预检读取当前终端，无法检查 Windows 服务的专用配置。
 
 服务专用配置存放在 `%ProgramFiles%\LuojianWorkspaceService\wps-login.dpapi`，覆盖同名的服务环境变量。使用 Windows [DPAPI 本机保护](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope?view=netframework-4.8.1)，文件只允许管理员、SYSTEM 和[络简服务 SID](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_sid_info) 读取。请勿分享、复制该文件，或把密钥写入 `service.json`。迁移到新机器时重新配置。卸载服务会保留设置，停用前可在管理页选择“移除配置”，或运行第一条命令并加 `-Remove`，确认后重启服务，原有服务环境变量仍会生效。
 
@@ -88,13 +83,13 @@ node .\scripts\wps-preflight.mjs https://luojian.example.com
 
 ```sh
 node scripts/wps-preflight.mjs
-node scripts/wps-preflight.mjs https://luojian.example.com
+node scripts/wps-preflight.mjs https://192.168.1.20
 ```
 
 Windows 服务与交互式终端可能使用不同的环境变量，重点核对运行中服务的结果。两份 Compose 配置已支持传入第 2、6、7 节的登录与目录设置。修改环境变量后需要重新创建容器。可在容器里运行 `docker compose exec linkweave node scripts/wps-preflight.mjs` 检查实际环境。使用独立 HTTPS 配置时需加上 `-f compose.https.yaml`。不要将含密钥的 .env 或完整 Compose 配置输出分享给他人。
 
 1. 确认已保存配置并启动服务。环境变量方式需重启使用这些变量的服务。密钥首尾不要带空格。回调路径必须是 `/api/auth/wps/callback`，不能预填 `state`、`code` 或 `error`。
-2. 从用户将要使用的浏览器打开 `https://luojian.example.com/api/auth/wps/status`，先把域名换成实际地址。未登录时应看到 `available: true` 和 `authenticated: false`。若 `available: false`，根据 `message` 检查应用配置，或改用与回调完全相同的协议、主机和端口。这个检查只验证本地配置和访问来源，无法验证密钥是否正确、外网是否可达或租户是否已允许授权。
+2. 从用户将要使用的浏览器打开 `https://192.168.1.20/api/auth/wps/status`，先把示例 IP 和端口换成实际地址。未登录时应看到 `available: true` 和 `authenticated: false`。若 `available: false`，根据 `message` 检查应用配置，或改用与回调完全相同的协议、主机和端口。这个检查只验证本地配置和访问来源，无法验证密钥是否正确、外网是否可达或租户是否已允许授权。
 3. 在同一浏览器打开服务地址下的 `/api/auth/wps/start`，使用测试账号授权。独立窗口会向服务器核验当前登录状态，成功后显示账号姓名和“进入工作空间”。也可以在同一窗口检查状态接口中的 `authenticated: true` 及 `identity` 中的应用、企业和用户 ID。网络失败或超时先检查服务器到 WPS 的网络。若授权失败，核对密钥、已登记回调、应用发布范围、权限和服务器时钟。取消或超时后点击“重新登录 WPS”，不要重复使用带授权码的回调链接。
 
 ## 3. 先创建工程，再分配权限

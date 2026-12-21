@@ -34,13 +34,10 @@ test('the opt-in rule stays local to the verified service, selected IPv4, TCP po
   assert.doesNotMatch(allow, /(?:Set|Remove)-NetFirewallRule|-Profile (?:Public|Any)|-RemoteAddress Any/i);
 });
 
-test('DuckDNS diagnostics distinguish system TLS trust from the built-in CA without bypassing certificate checks', () => {
-  assert.match(diagnostic, /\$duckDomain=\$Server -and \$uri.Port -eq 443 -and \$domain -like '\*\.duckdns\.org'/);
-  assert.match(diagnostic, /\$duckDomain -and \$main.Code -eq 'TLS_CA'/);
-  assert.match(diagnostic, /\$duckDomain -and \$main.Code -eq 'IP_OK'[\s\S]+?'TLS_LOCAL_CA'/);
-  assert.match(diagnostic, /ConnectAsync\(\$BindAddress,443\)[\s\S]+?SslStream\]::new\(\$client.GetStream\(\),\$false\)[\s\S]+?AuthenticateAsClientAsync\(\$Name\)/);
-  assert.match(diagnostic, /'TLS_SYSTEM_OK'/);
-  assert.doesNotMatch(diagnostic, /ValidationCallback|CertificatePolicy|TrustAll|Import-Certificate/i);
+test('IP diagnostics never query DNS and the TLS probe matches the IP SAN',async()=>{
+  assert.doesNotMatch(diagnostic,/Resolve-DnsName|DuckDNS|GetHostAddresses/);
+  assert.match(await load('LanCertificateProbe.cs'),/kind == \(numeric \? 0x87 : 0x82\)/);
+  assert.doesNotMatch(await load('connect-browser.ps1'),/set-lan-host|GetHostAddresses/);
 });
 
 test('mock Windows networking verifies both 443 bindings and suppresses misleading firewall actions', {skip:process.platform !== 'win32'&&!process.env.LUOJIAN_TEST_PWSH}, async t => {
@@ -51,7 +48,7 @@ test('mock Windows networking verifies both 443 bindings and suppresses misleadi
   await writeFile(path.join(dir,'scripts','allow-lan.ps1'), allow);
   await writeFile(path.join(dir,'scripts','diagnose-lan.ps1'), diagnostic);
   // Do not load a live configuration, invoke a real network probe or edit firewall policy.
-  await writeFile(path.join(dir,'scripts','lan-target.ps1'), "$uri=[Uri]'https://intranet.example:3210'\n$root=Split-Path -Parent $PSScriptRoot\n");
+  await writeFile(path.join(dir,'scripts','lan-target.ps1'), "$uri=[Uri]'https://192.168.1.12:3210'\n$root=Split-Path -Parent $PSScriptRoot\n");
   await writeFile(path.join(dir,'LuojianWorkspaceService','service.json'), JSON.stringify({
     Host:'0.0.0.0', Root:dir, Node:path.join(dir,'LuojianWorkspaceService','node.exe'), Port:3210,
   }));
@@ -93,7 +90,7 @@ test('mock Windows networking verifies both 443 bindings and suppresses misleadi
       $parentId=if ($case -eq 'foreign') {19} else {9}
       $networkType=if ($case -eq 'public') {'Public'} else {'Private'}
       $reports=Join-Path $PWD.Path "report-$counter"
-      & .\scripts\diagnose-lan.ps1 -Server -NoDomain -Address $addr -ReportDirectory $reports
+      & .\scripts\diagnose-lan.ps1 -Server -Address $addr -ReportDirectory $reports
       $report=Get-ChildItem $reports -Filter '*.txt'
       $body=Get-Content -LiteralPath $report.FullName -Raw -Encoding UTF8
       $expected=$case -in @('exact','all')

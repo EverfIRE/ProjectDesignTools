@@ -18,12 +18,13 @@ function validateWorkspace(value) {
     ids.add(project.id);
     return { id: project.id, name: project.name, updatedAt: project.updatedAt, access:normalizeProjectAccess(project.access) };
   });
-  const secureOrigin = workspaceHttpsOrigin(value.secureOrigin);
-  const publicUrl = workspaceHttpsOrigin(value.publicUrl);
+  const entryMode=['domain','ip'].includes(value.entryMode)?value.entryMode:undefined;
+  const publicUrl = workspaceHttpsOrigin(value.publicUrl,undefined,entryMode);
+  const secureOrigin = entryMode ? value.secureOrigin===publicUrl&&publicUrl : workspaceHttpsOrigin(value.secureOrigin);
   const wpsSignInError = typeof value.wpsSignInError === 'string' && value.wpsSignInError.trim()
     ? value.wpsSignInError.slice(0, 1000)
     : value.wpsSignIn && value.secureOrigin && !secureOrigin ? wpsOriginMismatch : '';
-  return {workspaceId:value.workspaceId, projects, ...(secureOrigin && {secureOrigin}), ...(publicUrl && {publicUrl}),
+  return {workspaceId:value.workspaceId, projects, ...(secureOrigin && {secureOrigin}), ...(publicUrl && {publicUrl,...(entryMode&&{entryMode})}),
     ...(wpsSignInError ? {wpsSignInError} : value.wpsSignIn === true && {wpsSignIn:true}),
     ...(value.demoOnServer === true && {demoOnServer:true})};
 }

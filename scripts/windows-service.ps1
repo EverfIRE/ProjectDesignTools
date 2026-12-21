@@ -143,6 +143,7 @@ try {
     }
     $source=if ($NodePath -ieq $runtime -and $previousNode) { $previousNode } else { $NodePath }
     $settings = [ordered]@{ Node=$runtime; NodeSource=$source; HostSourceHash=$hostHash; Root=$root; DataDir=$dataPath; Host=$BindAddress; Port=$Port; Lan=($Lan.IsPresent -or $existing.Lan -eq $true); MaxClients=$MaxClients; ProjectClients=$ProjectClients }
+    if ($existing.WorkspaceEntry) { $settings['WorkspaceEntry']=$existing.WorkspaceEntry }
     $json=$settings | ConvertTo-Json
     if (!$existing -or [IO.File]::ReadAllText($config) -cne $json) {
         $pending=$config+'.'+[guid]::NewGuid().ToString('N')+'.tmp'

@@ -119,7 +119,7 @@ test('service startup loads the protected monitor file and sends details over lo
   const env={...process.env};
   for(const name of Object.keys(env))if(/^(WENSHU_|PROGRAMFILES$)/i.test(name))delete env[name];
   const child=spawn(process.execPath,[fileURLToPath(new URL('../server/index.js',import.meta.url)),
-    '--service','--host=127.0.0.1','--port=0','--data-dir',dataDir,'--no-lan','--no-material-plugin'],{env:{...env,ProgramFiles:root}});
+    '--service','--host=127.0.0.1','--port=0','--data-dir',dataDir,'--no-lan','--no-material-plugin'],{env:{...env,ProgramFiles:root,WENSHU_PUBLIC_URL:'https://legacy.example.com'}});
   const exited=once(child,'exit');
   t.after(async()=>{
     if(child.exitCode===null){child.stdin.end();await exited;}
@@ -143,7 +143,10 @@ test('service startup loads the protected monitor file and sends details over lo
       response.on('end',()=>resolve(JSON.parse(text)));
     }).on('error',reject);
   });
-  assert.equal((await read(monitor)).activity.userCount,0);
+  const runtime=await read(monitor);
+  assert.equal(runtime.activity.userCount,0);
+  assert.equal(runtime.publicUrl,null);
+  assert.ok(!logs.includes('legacy.example.com'));
   assert.equal((await read({'X-Luojian-Local-Monitor':'1'})).activity,undefined);
   assert.ok(!logs.includes(monitorKey));
 });

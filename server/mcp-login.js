@@ -110,7 +110,7 @@ export function createMcpLogin({rooms,getRoom,mcpScope,wps,accessDirectory,bodyJ
     const loginOrigin=entry?.loginOrigin?.startsWith('https://')?entry.loginOrigin:undefined;
     const loginError=!loginOrigin&&entry?.problem;
     return {projectId:tx.projectId,projectName:record.discoverable===false?'':record.project.name,
-      accessMode:mode,role:tx.role??'auto',expiresAt:tx.expiresAt,loginOrigin,...(loginError&&{loginError})};
+      accessMode:mode,role:tx.role??'auto',expiresAt:tx.expiresAt,loginOrigin,...(entry?.entryMode&&{entryMode:entry.entryMode}),...(loginError&&{loginError})};
   }
   async function browserIdentity(tx,request){
     const record=tx.room.record;

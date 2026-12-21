@@ -218,7 +218,7 @@ void run(async () => {
     if (!['https:','http:'].includes(target.protocol) || target.username || target.password ||
         target.href !== target.origin + '/') throw new Error('WPS 登录地址无效，请联系管理员。');
     if (target.origin !== location.origin) {
-      if (!workspaceHttpsOrigin(target.origin)) {
+      if (!workspaceHttpsOrigin(target.origin,location.origin,project.entryMode)) {
         approve.hidden = true;
         return message(wpsOriginMismatch, true);
       }

@@ -1,6 +1,10 @@
-# 络简 1.28.4（原页绎 / 页成集 / 文枢 / LinkWeave）
+# 络简 1.28.9（原页绎 / 页成集 / 文枢 / LinkWeave）
 
 络简是局域网项目工作空间，支持项目首页、分层页面、Markdown 内容块、图片、GIF、视频、PDF、三维模型、可编辑图表、电子表格和公式绘图。新建本地工程存入访问者选择的电脑文件夹。服务器工程和示例工程存入运行服务的电脑。
+
+**1.28.9**　在「服务配置 → 统一访问地址」切换内网 IP 和域名。工作空间、分享链接、WPS 授权、MCP 接入包、远程管理使用同一个主机。升级默认使用内网 IP，旧 WPS 回调不再改变入口。切换前请登记 [WPS 回调](docs/WPS_LOGIN.md#统一登录入口)，保存旧站点草稿。[切换步骤和限制](docs/LAN_DOMAIN.md)
+
+**1.28.5**　本机「管理员」页可以直接新增维护账号，获得授权的远程管理员可维护普通账号。维护密码最短 6 个字符。[开通账号和设置权限](docs/REMOTE_UPDATES.md#开通维护账号)
 
 **1.28.4**　「版本更新」分别显示工作空间、管理工具和已安装程序版本。新版管理工具在管理员确认的升级或回退成功后自动重新加载。首次从 1.28.3 或更早版本升级，需要[重新打开旧管理工具](docs/REMOTE_UPDATES.md#管理工具与工作空间版本不同)。AI 可按权限查询版本和更新状态、搜索归档、编辑首页与任务流程图。安装、回退和权限管理仍由管理员操作。[接口与调用示例](docs/PROJECT_AI.md#版本和项目内容接口)
 
@@ -166,66 +170,16 @@ chmod +x start.sh
 
 ### 局域网访问
 
-工作空间 443 与远程管理 3213 分开验证。升级后若仅管理页出现证书告警，请在维护操作结束后从服务器安装目录重新打开 `remote-admin.cmd`。详见[远程管理](docs/REMOTE_UPDATES.md#duckdns-可信-https)。
-
-使用 DuckDNS 时，保留「允许局域网访问」。无需在「自定义内网域名 · 本地证书」重复填写，也无需开启 HTTP 直连。点击「局域网接入 → 下载域名诊断包」，可以在同事电脑上核对域名解析、VPN 路由、443 端口、证书和服务状态。详见[同事打不开域名时](docs/LAN_DOMAIN.md#同事打不开域名时)。
-
-Windows 服务可在「局域网接入 → DuckDNS · 可信 HTTPS」选择服务器内网 IPv4，保存 DuckDNS 域名和 Token。服务通过 DNS 验证申请和续签公开可信证书。切换域名或从旧 IP 部署升级前，先在 WPS 开放平台登记[工作空间域名回调](docs/WPS_LOGIN.md#域名登录与旧-ip-回调)。管理页可复制并填入对应地址。新生成的该网卡接入包也使用域名。详见[部署与故障排查](docs/LAN_DOMAIN.md)。
-
-服务器管理面板的“运行概览”和“局域网接入”会列出当前服务可用的局域网地址。多网卡时请选择与同事网络对应的地址后复制。仅监听本机或无法确认有可分享地址时，会显示原因并禁用复制。访问条件见 [Windows 后台服务](docs/WINDOWS_SERVICE.md)。
-
-只控制服务器且希望同事直接打开链接时，在可信的专用或域网络运行 `enable-lan-ip.cmd`，也可在“服务配置”选择同子网 IP 直连。将“局域网接入”显示的完整 `http://` 地址发给同事。此入口默认关闭，保留原有 HTTPS，明文 HTTP 仅适合允许未加密传输的网络。其他电脑无需使用接入包。需要诊断时请在服务器运行 `diagnose-lan.cmd`。
-
-Windows 可双击 `start-lan.bat` 启用局域网域名。服务默认尝试使用 `https://luojian.Project.home` 并保留原端口。管理员可在“服务配置”自定义域名，在“局域网接入”检查生效地址并生成接入包。也可以运行 `repair-lan.cmd`。内网 DNS 或各设备的 hosts 需要将域名指向服务器。浏览器用户可运行接入包内的 `setup-browser.cmd`，安装 MCP 可运行 `setup-lan-client.bat`。详见[域名、首次接入与迁移](docs/LAN_DOMAIN.md)。
-
-保留的原始入口默认监听 `0.0.0.0:3210`。启动日志会列出本机可用的 IPv4 地址；也可使用 Windows 的 `ipconfig`、Linux 的 `hostname -I` 或 macOS 的系统网络设置查询。假设服务器地址为 `192.168.1.20`，同伴打开：
-
-```text
-https://192.168.1.20:3210
-```
-
-`localhost` 指访问者自己的设备。分享时应把它换成服务器的局域网 IP，并保持相同端口。主机防火墙、访客 Wi-Fi 和无线客户端隔离都可能影响设备互访；局域网设备只需能访问服务器对应的 TCP 端口。
+1. 在「服务配置」允许局域网访问，选择「内网 IP」或「域名」和服务器网卡。域名需能从客户端解析到这台服务器。使用已有 DuckDNS 公开证书时，保留原数据目录、域名和网卡。其他内网域名使用本地证书。
+2. 在 WPS 开放平台登记所选入口的完整回调。保存服务配置并等待重启，在「WPS 配置」核对实际回调和端口。详见 [WPS 登录](docs/WPS_LOGIN.md#统一登录入口)。
+3. 到「局域网接入」复制实际工作空间地址和 MCP 连接地址，或验证并下载新接入包。入口变更后重新登录和授权。详见[局域网接入与迁移](docs/LAN_DOMAIN.md)。
+4. [远程管理](docs/REMOTE_UPDATES.md#内网管理入口) 使用相同主机的 HTTPS 3213，仅在服务器开启维护工具时可用。
 
 ### HTTPS 证书与旧版工程
 
-Windows 服务将根证书路径和指纹写入服务日志。浏览器信任由客户端接入工具单独征得确认。只分发 `local-ca.crt`，保留签发私钥在服务端。使用 MCP 连接地址时会自动下载并验证公开证书，无需修改 Windows 证书库。
+使用内置本地证书时，Windows 服务将根证书路径和指纹写入服务日志。浏览器信任由客户端接入工具单独征得确认。只分发 `local-ca.crt`，保留签发私钥在服务端。使用 MCP 连接地址时会自动下载并验证公开证书，无需修改 Windows 证书库。
 
-使用发布包升级已有实例时，先停止原服务，继续使用原数据目录和原访问地址。这样可以延续证书、服务端工程和该浏览器地址下的本地工程。即使是同一台电脑，`https://localhost:3210` 和 `https://127.0.0.1:3210` 也有各自的浏览器存储。
-
-面向无需预先配置的访问设备时，使用访问域名和浏览器默认信任的证书。可以用现有反向代理终止 HTTPS，或配置 `WENSHU_TLS_CERT`、`WENSHU_TLS_KEY` 直接提供证书链。将 `WENSHU_PUBLIC_URL` 设为读者实际访问的 HTTPS 地址，启动提示、页面分享和图表分享都会使用它。直接配置证书时，服务会核对域名与证书及有效期。使用反向代理时，由代理负责证书验证与续签。
-
-#### 用 Caddy 提供正式访问地址
-
-将下面的示例域名替换为你控制的域名。域名须已解析到承担 HTTPS 的入口。默认 ACME 自动签发需要公网能访问 Caddy 的 80 和 443 端口。仅限内网且无法开放入口时，可在具备 DNS 验证能力的代理上配置 DNS-01，或将通过 DNS 验证取得的证书配置到络简。 [Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)
-
-用 Docker Compose 部署时，在发布包的 `LuojianWorkspace` 目录执行以下命令。填写裸域名，域名中不含协议、端口或路径。
-
-```powershell
-$env:WENSHU_DOMAIN = 'workspace.example.com'
-docker compose -f compose.https.yaml up -d --build
-docker compose -f compose.https.yaml logs caddy
-```
-
-这个配置只向外发布 Caddy 的 80 和 443 端口，工程链接使用同一个域名。Caddy 把 HTTP 转到 HTTPS，签发和续期所需的状态保存在 Docker 卷中。已有 Compose 工程时，沿用原 Compose 项目名可以继续使用原工程数据卷。
-
-已有独立 Caddy 服务时，也可分别启动络简和 Caddy。
-
-在第一处终端运行络简，后端仅监听本机：
-
-```powershell
-$env:WENSHU_PUBLIC_URL = 'https://workspace.example.com'
-node server/index.js --http --host 127.0.0.1 --port 3210
-```
-
-在第二处终端运行已安装的 Caddy：
-
-```powershell
-$env:WENSHU_DOMAIN = 'workspace.example.com'
-caddy validate --config examples/Caddyfile --adapter caddyfile
-caddy run --config examples/Caddyfile --adapter caddyfile
-```
-
-从其他设备打开正式域名。Caddy 负责 HTTPS 和 WebSocket 转发。浏览器中的工程邀请仍由络简的访问权限控制。 [Caddy 反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)
+使用完整发布包升级已有实例时，先停止服务并备份数据。继续使用原数据目录可保留服务器工程和本地签发机构。独立反向代理部署仍可显式配置 `WENSHU_PUBLIC_URL`，Windows 托管服务忽略此变量。
 
 本地工程、浏览器草稿与浏览器设置按协议、地址和端口隔离。服务器工程升级后可沿用原数据目录，通过 HTTPS 重新加入。使用同一浏览器和原访问地址时，新版工作空间会自动列出之前绑定文件夹的本地工程。若改用了 HTTPS 或新地址，打开「工作空间 → 导入工程文件夹」并选择原目录。仅保存在旧 HTTP 地址里的工程，可临时用 `node server/index.js --http` 启动服务，在原地址导出完整 ZIP，再切回 HTTPS 导入。
 
@@ -672,9 +626,8 @@ node scripts/restore-backup.mjs --source /path/to/extracted-backup --data-dir /p
 | `HOST` | `0.0.0.0` | 局域网可访问；仅本机使用可设为 `127.0.0.1` |
 | `DATA_DIR` | 当前项目的 `data/` | 持久化目录，建议自定义时使用绝对路径 |
 | `WENSHU_TLS_NAMES` | 空 | 本机证书的附加 DNS 名称或 IP 地址，多个值用逗号分隔 |
-| `WENSHU_LAN_DOMAIN` | 空 | 设置后启用局域网域名，覆盖 `lan.config.json` 的名称。使用 HTTPS 和当前监听端口 |
 | `WENSHU_TLS_CERT`、`WENSHU_TLS_KEY` | 自动签发 | 已有的 PEM 证书链与私钥路径，成对配置 |
-| `WENSHU_PUBLIC_URL` | 空 | 启动时给出的正式 HTTPS 站点地址。使用内置 TLS 时须匹配证书中的域名 |
+| `WENSHU_PUBLIC_URL` | 空 | 独立部署时显式指定 HTTPS 入口。使用内置 TLS 时须匹配证书，Windows 托管服务忽略此项 |
 | `WENSHU_HTTP` | 空 | 设为 `1` 显式使用 HTTP，等效于 `--http` |
 
 macOS / Linux：
@@ -717,7 +670,7 @@ docker compose up --build -d
 docker compose logs -f
 ```
 
-用 `docker compose cp linkweave:/app/data/.tls/local-ca.crt ./local-ca.crt` 取出证书并在访问设备信任，随后打开 [https://localhost:3210](https://localhost:3210)。从其他设备访问时，在 Compose 启动环境中设置 `WENSHU_TLS_NAMES` 为宿主机的局域网 IP 或 DNS 名称。
+用 `docker compose cp linkweave:/app/data/.tls/local-ca.crt ./local-ca.crt` 取出证书并在访问设备信任，随后打开 [https://localhost:3210](https://localhost:3210)。从其他设备访问时，在 Compose 启动环境中设置 `WENSHU_TLS_NAMES` 为宿主机的局域网 IP。
 
 默认使用名为 `linkweave-data` 的数据卷。两套 Compose 配置都支持在启动环境中将 `WENSHU_DATA_DIR` 设为宿主机的绝对路径，以挂载独立数据目录。请为容器运行账号授予该目录的写入权限。
 

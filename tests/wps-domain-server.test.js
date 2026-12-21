@@ -38,10 +38,10 @@ async function fixture(t, configuredOrigin, {reservedDomain,unreadable=false,red
   const ca = await readFile(app.caPath);
   // Dial only loopback. The browser-facing Host and SNI retain the domain,
   // including the external port in Host. Never follow an OAuth redirect.
-  return (path, origin = publicUrl, headers = {}, body) => new Promise((resolve, reject) => {
+  const get=(path, origin = app.publicUrl||publicUrl, headers = {}, body) => new Promise((resolve, reject) => {
     const { host, hostname } = new URL(origin);
     const req = https.request({
-      hostname:'127.0.0.1', port:app.port, path, servername:hostname, ca, agent:false,
+      hostname:'127.0.0.1', port:app.port, path, servername:hostname==='127.0.0.1'?'':hostname, ca, agent:false,
       method:body?'POST':'GET', headers:{ Host:host, ...(body&&{'Content-Type':'application/json'}), ...headers },
     }, res => {
       const parts = [];
@@ -58,51 +58,32 @@ async function fixture(t, configuredOrigin, {reservedDomain,unreadable=false,red
     req.on('error', reject);
     req.end(body&&JSON.stringify(body));
   });
+  return Object.assign(get,{origin:app.publicUrl});
 }
 
-test('a pending DuckDNS name cannot be promoted by a duplicate local alias or a saved WPS callback',async t=>{
-  const reservedDomain='workspace-test.duckdns.org',origin='https://'+reservedDomain,legacy=origin+':3210';
-  const alias='https://other.example';
-  for(const redirectUri of [oldCallback,origin+callback]){
-    const get=await fixture(t,legacy,{reservedDomain,redirectUri});
-    const runtime=await get('/api/local-runtime','https://localhost',{
+test('retired DNS settings cannot redirect an IP login or change the configured IP callback',async t=>{
+  const reservedDomain='retired.duckdns.org';
+  for(const unreadable of [false,true]){
+    const get=await fixture(t,undefined,{reservedDomain,unreadable,redirectUri:'https://'+reservedDomain+callback});
+    const monitor=await get('/api/local-runtime','https://localhost',{
       'X-Luojian-Local-Monitor':'1','X-Luojian-Monitor-Key':monitorKey,
     });
-    assert.equal(runtime.data.publicUrl,legacy);
-    assert.equal(runtime.data.duckdns.configured,true);
-    assert.equal(runtime.data.duckdns.url,'');
-    assert.ok(!runtime.data.wps.domainRedirectUri);
-    const workspace=await get('/api/v1/workspace',alias);
-    assert.equal(workspace.status,200);
-    assert.equal(workspace.data.publicUrl,undefined);
-    assert.equal(workspace.data.secureOrigin,undefined);
-    const status=await get('/api/auth/wps/status',alias);
+    assert.equal(monitor.data.duckdns,undefined);
+    assert.equal(monitor.data.lanDomainTarget,undefined);
+    const status=await get('/api/auth/wps/status','https://127.0.0.1');
     assert.equal(status.data.available,false);
     assert.equal(status.data.secureOrigin,undefined);
-    const auth=await get('/api/auth/wps/workspace',alias);
+    assert.match(status.data.message,/内网 IP/);
+    const auth=await get('/api/auth/wps/workspace','https://127.0.0.1');
     assert.equal(auth.status,400);
     assert.equal(auth.headers.location,undefined);
   }
-  const other=await fixture(t,publicUrl,{reservedDomain});
-  assert.equal((await other('/api/v1/workspace')).data.publicUrl,publicUrl);
-  assert.equal((await other('/api/auth/wps/status')).data.available,true);
-});
-
-test('an unreadable DuckDNS configuration still reserves its duplicate LAN name without inventing an address',async t=>{
-  const reservedDomain='unavailable.duckdns.org',origin='https://'+reservedDomain;
-  const get=await fixture(t,origin,{reservedDomain,unreadable:true,redirectUri:origin+callback});
-  const monitor=await get('/api/local-runtime','https://localhost',{
-    'X-Luojian-Local-Monitor':'1','X-Luojian-Monitor-Key':monitorKey
-  });
-  assert.equal(monitor.data.duckdns.configured,false);
-  assert.match(monitor.data.duckdns.message,/无法读取/);
-  assert.deepEqual(monitor.data.lanDomainTarget,{domain:reservedDomain});
-  const workspace=await get('/api/v1/workspace','https://other.example');
-  assert.equal(workspace.data.publicUrl,undefined);
-  assert.equal(workspace.data.secureOrigin,undefined);
-  const auth=await get('/api/auth/wps/status','https://other.example');
-  assert.equal(auth.data.available,false);
-  assert.match(auth.data.message,/HTTPS 验证/);
+  const target='https://127.0.0.1';
+  const get=await fixture(t,undefined,{reservedDomain,redirectUri:target+callback});
+  const status=await get('/api/auth/wps/status',target);
+  assert.equal(status.data.available,true);
+  const start=await get('/api/auth/wps/start?workspace=1',target);
+  assert.equal(new URL(start.headers.location).searchParams.get('redirect_uri'),target+callback);
 });
 
 test('WPS workspace and login use the configured HTTPS domain and external port with a saved IP callback', async t => {
@@ -164,7 +145,7 @@ test('a TLS alias alone cannot nominate a WPS callback domain or move a browser 
   }
 });
 
-test('login, token exchange and all delegated WPS grants stay on the domain without forwarding codes between aliases', async t => {
+for(const mode of ['ip','domain','proxy'])test(mode+' entry keeps WPS login, token exchange, cloud grants and MCP on the selected origin', async t => {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input);
@@ -174,7 +155,31 @@ test('login, token exchange and all delegated WPS grants stay on the domain with
     }
     return Response.json({code:0, data:{id:'person', user_name:'测试成员', company_id:'company'}});
   });
-  const get = await fixture(t, publicUrl, {wpsCloudFiles:{listWiki(){}, resolveWikiFile(){}}, wpsCloudDbsheet:{}, wpsCloudWiki:true});
+  const access=mode==='proxy'?undefined:{mode,address:'127.0.0.1',hostname:mode==='domain'?'workspace.example':'127.0.0.1',alias:'workspace.example'};
+  const get = await fixture(t, mode==='proxy'?'https://workspace.example:8443':undefined, {
+    access,redirectUri:mode==='ip'?'https://workspace.example'+callback:oldCallback,wpsCloudFiles:{listWiki(){}, resolveWikiFile(){}}, wpsCloudDbsheet:{}, wpsCloudWiki:true});
+  const publicUrl=get.origin;
+  if(access){
+    const alias=mode==='ip'?'https://workspace.example':'https://127.0.0.1';
+    const headers={'X-Luojian-Local-Monitor':'1','X-Luojian-Monitor-Key':monitorKey};
+    const runtime=(await get('/api/local-runtime','https://localhost',headers)).data;
+    assert.equal(runtime.access.origin,publicUrl);
+    assert.equal(runtime.wps.redirectUri,publicUrl+callback);
+    assert.equal(runtime.wps.domainRedirectUri,undefined);
+    for(const path of ['/','/graph.html?project=P1&doc=D1','/index.html?project=P1','/mcp-login.html','/smart-form.html','/theme.html','/plugins.html','/api-docs.html']){
+      const moved=await get(path,alias);
+      assert.equal(moved.status,302,path);
+      assert.equal(moved.headers.location,publicUrl+path);
+      assert.equal(moved.headers['cache-control'],'no-store');
+    }
+    assert.equal((await get('/?token=hidden',alias)).headers.location,undefined);
+    assert.equal((await get('/api/auth/wps/start?workspace=1',alias)).headers.location,publicUrl+'/api/auth/wps/start?workspace=1');
+    const workspace=await get('/api/v1/workspace',alias);
+    assert.equal(workspace.data.publicUrl,publicUrl);
+    assert.equal(workspace.data.entryMode,mode);
+    assert.equal(workspace.data.secureOrigin,publicUrl);
+    assert.equal((await get('/api/access-origin',alias)).data.origin,publicUrl);
+  }
   let identity;
   for (const flow of ['', 'cloud-files/', 'cloud-relations/', 'cloud-wiki/']) {
     const start = await get('/api/auth/wps/' + flow + 'start' + (!flow?'?workspace=1':''), publicUrl, identity?{Cookie:identity}:{});

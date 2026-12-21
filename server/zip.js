@@ -36,7 +36,7 @@ export function createZipWriter(handle, { maxBytes = ZIP32_LIMIT - 1, maxFiles =
     await handle.writeFile(bytes); offset += bytes.length;
   }
   return {
-    async add(name, source, expectedSize) {
+    async add(name, source, expectedSize, {executable=false}={}) {
       safeRelativePath(name);
       if (finished || names.has(name) || entries.length >= maxFiles) throw new BackupError(413, 'BACKUP_TOO_LARGE', '备份文件数量超过限制或文件名重复');
       const filename = Buffer.from(name, 'utf8');
@@ -76,7 +76,7 @@ export function createZipWriter(handle, { maxBytes = ZIP32_LIMIT - 1, maxFiles =
         descriptor.writeUInt32LE(size, 8); descriptor.writeUInt32LE(size, 12);
       }
       await write(descriptor);
-      entries.push({ filename, offset: start, crc, size, wideSizes });
+      entries.push({ filename, offset: start, crc, size, wideSizes, executable });
       return { path: name, size, sha256: hash.digest('hex') };
     },
     async finish() {
@@ -93,6 +93,10 @@ export function createZipWriter(handle, { maxBytes = ZIP32_LIMIT - 1, maxFiles =
         const central = Buffer.alloc(46);
         central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(version, 4); central.writeUInt16LE(version, 6); central.writeUInt16LE(0x0808, 8);
         const size = entry.wideSizes ? ZIP32_LIMIT : entry.size;
+        if(entry.executable){
+          central[5]=3; // Unix file mode for the opt-in macOS launcher.
+          central.writeUInt16LE(0o100755,40);
+        }
         central.writeUInt16LE(33, 14); central.writeUInt32LE(entry.crc, 16); central.writeUInt32LE(size, 20); central.writeUInt32LE(size, 24);
         central.writeUInt16LE(entry.filename.length, 28); central.writeUInt16LE(extra?.length ?? 0, 30);
         central.writeUInt32LE(wideOffset ? ZIP32_LIMIT : entry.offset, 42);

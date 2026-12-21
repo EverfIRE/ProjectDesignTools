@@ -17,7 +17,7 @@ const {metafile}=await build({absWorkingDir:root,entryPoints:['scripts/repair-la
 const modules=Object.keys(metafile.inputs);
 if(modules.some(f=>!/^(?:server|public\/core|scripts)\/[a-zA-Z0-9-]+\.m?js$/.test(f)))throw Error('诊断依赖中出现未审核路径。');
 const files=[...modules,'diagnose-lan.cmd','scripts/diagnose-lan.ps1','scripts/lan-target.ps1',
-  'scripts/connect-browser.ps1','scripts/LanCertificateProbe.cs','scripts/set-lan-host.ps1',
+  'scripts/connect-browser.ps1','scripts/LanCertificateProbe.cs',
   'setup-browser.cmd','setup-lan-client.bat','docs/AI-INSTALL.md','docs/LAN_DOMAIN.md','docs/WINDOWS_SERVICE.md',
   'LICENSE','THIRD_PARTY_NOTICES.md'];
 const chunks=[];
@@ -30,8 +30,8 @@ await add('使用说明.txt','\uFEFF'+[
   '络简局域网诊断 '+APP_VERSION,'',
   '在安装络简 Windows 服务的电脑解压到独立目录，双击 diagnose-lan.cmd，选择同事能访问的网卡。',
   '无需覆盖程序或重启服务。报告保存在当前用户的“下载”目录，文件名为 Luojian-LAN-server-*.txt。',
-  '报告含所选内网 IP、域名和公开证书指纹，反馈前请确认可以分享。工具不上传报告。',
-  '当 HTTPS 域名可验证时还可生成可选的接入包，包中 diagnose-lan.cmd 可在其他 Windows 电脑排查。',
+  '报告含所选内网 IP和公开证书指纹，反馈前请确认可以分享。工具不上传报告。',
+  '当 HTTPS 地址可验证时还可生成可选的接入包，包中 diagnose-lan.cmd 可在其他 Windows 电脑排查。',
   'IP 直连用户不用安装任何程序。启用 IP 直连需要在服务器升级到 1.24.3 并使用 enable-lan-ip.cmd。'
 ].join('\r\n'));
 await writer.finish();

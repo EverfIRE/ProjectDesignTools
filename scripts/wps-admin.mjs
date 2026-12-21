@@ -65,7 +65,7 @@ export function validateWpsSettings(input) {
   return fields;
 }
 
-function invokePowerShell(input) {
+export function invokePowerShell(input) {
   check(process.platform === 'win32' && process.env.SystemRoot,'仅支持在 Windows 服务器本机管理受保护的 WPS 设置。');
   const exe = path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
   return new Promise((resolve,reject)=>{

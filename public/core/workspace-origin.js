@@ -5,11 +5,13 @@ export function isWorkspaceDomain(url) {
 }
 
 /** Do not replace a DNS entry with an IP or loopback alias from stale settings. */
-export function workspaceHttpsOrigin(value, current = globalThis.location?.origin) {
+export function workspaceHttpsOrigin(value, current = globalThis.location?.origin, entryMode) {
   if (typeof value !== 'string') return '';
   try {
     const target = new URL(value);
     if (target.protocol !== 'https:' || target.origin !== value) return '';
+    if (entryMode==='ip') return /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|127\.)/.test(target.hostname)&&!isWorkspaceDomain(target)?target.origin:'';
+    if (entryMode==='domain') return isWorkspaceDomain(target)?target.origin:'';
     if (current && isWorkspaceDomain(new URL(current)) && !isWorkspaceDomain(target)) return '';
     return target.origin;
   } catch { return ''; }

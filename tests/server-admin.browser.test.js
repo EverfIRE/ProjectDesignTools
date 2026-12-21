@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {openRemoteAdmin} from '../scripts/remote-admin.mjs';
 import {loadServerTls} from '../server/local-tls.js';
+import {localAccountAction} from '../scripts/maintenance-accounts.mjs';
 import {createAdmin} from '../scripts/server-admin.mjs';
 import {WpsAdminError} from '../scripts/wps-admin.mjs';
 import {launchChromium,connectCDP} from '../server/render-cdp.js';
@@ -12,7 +13,7 @@ import {launchChromium,connectCDP} from '../server/render-cdp.js';
 const executable=process.env.WENSHU_TEST_BROWSER_PATH;
 for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management console authenticates, keeps edits during refresh and confirms directory changes',{skip:!executable,timeout:48000},async t=>{
   const key='a'.repeat(64),dataDir='D:\\Luojian\\Data';
-  let settings={host:'0.0.0.0',port:3210,enabled:true,domain:'sdc.project.docment',maxClients:1024,projectClients:256,lanHash:'',serviceHash:key,dataDir};
+  let settings={host:'0.0.0.0',port:3210,standardPorts:true,maxClients:1024,projectClients:256,lanHash:'',serviceHash:key,dataDir};
   const calls=[];
   const startedAt=Date.now()-13716000;
   const activity={users:[
@@ -36,13 +37,8 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   let holdCheck,failCheck=false,partial=false;
   const restored=[],trashId='r_'+'a'.repeat(32);
   const deleted=[];
-  let duckdns={configured:false},duckForm,managementResult,activeWps={available:false},storedWps={version:'',configured:false};
+  let activeWps={available:false},storedWps={version:'',configured:false};
   const projectRoute=async(route,body)=>{
-    if(route==='/duckdns'){
-      duckForm=body;
-      duckdns={domain:'projectdoc.duckdns.org',address:body.address,configured:true,url:'https://projectdoc.duckdns.org'};
-      return duckdns;
-    }
     if(route.startsWith('/server-projects?'))return deleted.length?{items:[],total:0}:{total:1,items:[{
       name:'权限项目',id:'P_DEMO',revision:3,listed:false,mode:'wps',online:1,updatedAt:new Date().toISOString()}]};
     if(route==='/server-projects/delete'){deleted.push(body);return {ok:true,projectId:body.projectId};}
@@ -89,13 +85,13 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
       const {appId,companyId,rootDepartmentId,directory,redirectUri}=input;
       return {configured:true,appId,companyId,rootDepartmentId,directory,redirectUri,version:'c'.repeat(64),restarted:true};
     }};
-  const options={port:0,...wpsControls,checkManagementHttps:()=>managementResult,status:async()=>({state:'running',settings,dataDir:settings.dataDir,
+  const options={port:0,...wpsControls,status:async()=>({state:'running',settings,dataDir:settings.dataDir,
       adapters:[{address:'192.168.10.14',label:'以太网'}],
-      runtime:{duckdns,activity,wps:activeWps,version:'1.24.2',publicUrl:'https://sdc.project.docment',lanPorts:{https:true,redirect:false},clients:38,projects:15,listed:7,uploads:3,connections:51,queued:1,maxClients:1024,rss:117440512,pid:1234,startedAt,
+      runtime:{activity,wps:activeWps,version:'1.24.2',publicUrl:null,lanPorts:{https:true,redirect:false},clients:38,projects:15,listed:7,uploads:3,connections:51,queued:1,maxClients:1024,rss:117440512,pid:1234,startedAt,
         lanHttp:settings.httpAddress?{url:'http://192.168.10.14'}:undefined,
         at:Date.now(),inbound:Date.now()-startedAt,outbound:(Date.now()-startedAt)*3},
-      logs:['2026-12-14T13:35:17 Server listening, child PID 1234','2026-12-14T13:35:16 局域网地址 https://sdc.project.docment','2026-12-14T13:35:16 服务器已启动']}),
-    diagnose:async()=>({domain:'sdc.project.docment',url:'https://sdc.project.docment',matches:true,addresses:['192.168.10.14'],dnsAddresses:[],fingerprint:'2b9e'.repeat(16),
+      logs:['2026-12-14T13:35:17 Server listening, child PID 1234','2026-12-14T13:35:16 局域网地址 https://192.168.10.14','2026-12-14T13:35:16 服务器已启动']}),
+    diagnose:async()=>({fingerprint:'2b9e'.repeat(16),
       options:[{label:'以太网',address:'192.168.10.14',url:'https://192.168.10.14'},{label:'虚拟网卡',address:'172.24.10.1',url:'https://172.24.10.1'}]}),
     apply:async(action,s)=>{calls.push(action);settings=s;}};
   let server,entry;
@@ -107,7 +103,9 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
     server=opened.server;
     entry='https://127.0.0.1:'+server.address().port+'/#'+opened.bootstrap;
   }else{
-    server=await createAdmin({...options,key});
+    const store=await mkdtemp(join(tmpdir(),'luojian-local-accounts-'));
+    t.after(()=>rm(store,{recursive:true,force:true}));
+    server=await createAdmin({...options,key,localAccounts:(action,data)=>localAccountAction(store,action,data)});
     entry='http://127.0.0.1:'+server.address().port+'/#'+key;
   }
   t.after(()=>server.close());
@@ -132,14 +130,15 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await send('Network.setBlockedURLs',{urls:['*/wps-access-picker.js','*/wps-access-picker.css']});
   await send('Page.navigate',{url:entry});
   await wait("document.querySelector('#clients')?.textContent==='38'&&location.hash===''");
-  assert.equal(await evaluate("document.querySelector('#url').textContent"),'https://sdc.project.docment');
+  assert.equal(await evaluate("document.querySelector('#url').textContent"),'https://192.168.10.14');
   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-tab]')].map(b=>b.dataset.tab)"),
     ['overview','activity','settings','lan','wps','permissions','server-projects','recycle','logs','maintenance','administrators']);
   await screenshot('admin');
-  if(remote){
-    await evaluate(`byId('add').elements.username.value='维护测试';byId('add').elements.password.value='temporary-demo-password';byId('add').requestSubmit()`);
-    await wait("byId('accounts').textContent.includes('维护测试')");
-  }
+  assert.equal(await evaluate("!byId('local').hidden&&byId('add').closest('details').open&&byId('add').elements.password.minLength===6"),true);
+  assert.equal(await evaluate("byId('read-accounts').hidden"),remote);
+  await evaluate(`byId('add').elements.username.value='维护测试';byId('add').elements.password.value='temp12';byId('add').requestSubmit()`);
+  await wait("byId('accounts').textContent.includes('维护测试')");
+  assert.equal(await evaluate("byId('add').elements.password.value"),'');
   const palette=()=>evaluate(`[byId('theme').value,localStorage.getItem('admin-theme'),
     getComputedStyle(document.documentElement).colorScheme,getComputedStyle(document.querySelector('.card')).backgroundColor,
     getComputedStyle(document.querySelector('.legend span'),'::before').backgroundColor,
@@ -161,16 +160,16 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
     assert.equal(await evaluate("byId('local-login').hidden&&byId('key').disabled&&!byId('admin-login-submit').hidden"),true);
     assert.doesNotMatch(await evaluate("byId('login').innerText"),/密钥|https:\/\//);
     assert.match(await evaluate("byId('remote-login').innerText"),/证书不受信任/);
-    await evaluate(`byId('login-form').elements.username.value='维护测试';byId('login-form').elements.password.value='temporary-demo-password';byId('login-form').requestSubmit()`);
+    await evaluate(`byId('login-form').elements.username.value='维护测试';byId('login-form').elements.password.value='temp12';byId('login-form').requestSubmit()`);
     await wait("byId('admin-name').textContent==='维护测试'&&byId('local').hidden");
   }
   await wait("document.querySelector('#clients')?.textContent==='38'&&byId('theme').value==='dark'");
   assert.deepEqual(await palette(),['dark','dark',...dark]);
   await chooseTheme('system');
   assert.deepEqual(await palette(),['system',null,...light]);
-  assert.deepEqual(await evaluate('wpsOrigins(snapshot)'),['https://sdc.project.docment']);
-  assert.deepEqual(await evaluate('wpsOrigins({...snapshot,runtime:{...snapshot.runtime,publicUrl:null}})'),['https://192.168.10.14:3210','https://192.168.10.14']);
-  assert.deepEqual(await evaluate('wpsOrigins({...snapshot,runtime:{...snapshot.runtime,publicUrl:"https://work.example:9443"}})'),['https://work.example:9443']);
+  assert.deepEqual(await evaluate('wpsOrigins(snapshot)'),['https://192.168.10.14','https://192.168.10.14:3210']);
+  assert.deepEqual(await evaluate('wpsOrigins({...snapshot,runtime:{...snapshot.runtime,publicUrl:null}})'),['https://192.168.10.14','https://192.168.10.14:3210']);
+  assert.deepEqual(await evaluate('wpsOrigins({...snapshot,runtime:{...snapshot.runtime,publicUrl:"https://work.example:9443"}})'),['https://192.168.10.14','https://192.168.10.14:3210']);
   const tab=id=>evaluate(`document.querySelector('[data-tab=${id}]').click()`);
   const click=selector=>evaluate(`document.querySelector('${selector}').click()`);
   await tab('server-projects');
@@ -262,7 +261,7 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   assert.equal(loaded,0);
   await click('#wps-read');
   await wait('!byId("wps-config").hidden&&!busy');
-  assert.equal(await evaluate('byId("wps-config").elements.redirectUri.value'),'https://sdc.project.docment/api/auth/wps/callback');
+  assert.equal(await evaluate('byId("wps-config").elements.redirectUri.value'),'https://192.168.10.14/api/auth/wps/callback');
   await evaluate(`{const f=byId('wps-config').elements;f.appId.value='demo-app';f.appSecret.value='mock-value';f.directory.click();}`);
   const directoryIds=()=>evaluate('[byId("wps-config").elements.companyId.value,byId("wps-config").elements.rootDepartmentId.value]');
   const checkDone=()=>wait('!byId("wps-check-directory").disabled && byId("wps-directory-checks").children.length===3');
@@ -440,295 +439,58 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   }
   await evaluate("document.querySelector('[data-tab=lan]').click()");
   await wait("!document.querySelector('#lan-endpoints').hidden");
-  assert.equal(await evaluate("document.querySelector('#lan-download').disabled"),true);
+  assert.equal(await evaluate("document.querySelector('#lan-download').disabled"),false);
   await evaluate("{const select=document.querySelector('#lan-address');select.value='192.168.10.14';select.dispatchEvent(new Event('change'))}");
   assert.equal(await evaluate("document.querySelector('#lan-direct').href"),'https://192.168.10.14/');
   assert.equal(await evaluate("document.querySelector('#lan-mcp-url').textContent"),'https://192.168.10.14/#sha256='+'2b9e'.repeat(16));
   await evaluate("{const select=document.querySelector('#lan-address');select.value='172.24.10.1';select.dispatchEvent(new Event('change'))}");
   assert.equal(await evaluate("document.querySelector('#lan-mcp-url').textContent"),'https://172.24.10.1/#sha256='+'2b9e'.repeat(16));
   await evaluate("{const select=document.querySelector('#lan-address');select.value='192.168.10.14';select.dispatchEvent(new Event('change'))}");
-  assert.match(await evaluate("document.querySelector('#lan-result').textContent"),/DNS/);
-  assert.equal(await evaluate("document.querySelector('#lan-result').classList.contains('warn')"),true);
-  assert.equal(await evaluate("document.querySelector('#visit').href"),'https://sdc.project.docment/');
-  assert.equal(await evaluate(`(()=>{const before=lanPlan.matches;
-    try{lanPlan.matches=false;showAddresses(snapshot);return byId('visit').href;}
-    finally{lanPlan.matches=before;showAddresses(snapshot);}})()`),'https://sdc.project.docment/');
-  assert.equal(await evaluate("document.querySelector('#lan-download').disabled"),false);
+  assert.match(await evaluate("byId('lan-result').textContent"),/HTTPS/);
+  assert.equal(await evaluate("byId('visit').href"),'https://192.168.10.14/');
+  assert.equal(await evaluate("!!document.querySelector('#duck-form,#domain-direct,[name=enabled]')"),false);
+  assert.equal(await evaluate("byId('lan-download').disabled"),false);
   await screenshot('lan');
-  const localOnlyDuck=await evaluate(`(()=>{
-    const saved=snapshot;
-    try{
-      const publicUrl='https://projectdoc.duckdns.org';
-      render({...saved,runtime:{...saved.runtime,publicUrl}});
-      const local=[byId('duck-name').value,byId('duck-status').textContent,byId('address-kind').textContent];
-      const pending={domain:'projectdoc.duckdns.org',address:'192.168.10.14',configured:true};
-      render({...saved,runtime:{...saved.runtime,publicUrl,duckdns:{...pending,pendingCertificate:true}}});
-      const check=byId('duck-check').textContent;
-      render({...saved,runtime:{...saved.runtime,publicUrl,duckdns:{...pending,expires:Date.now()+86400000,renewAt:Date.now(),
-        message:'公开证书已安装，443 自检失败（ECONNREFUSED）'}}});
-      const waiting=[check,byId('duck-status').textContent,byId('duck-entry').hidden,byId('address-kind').textContent];
-      render({...saved,runtime:{...saved.runtime,publicUrl,duckdns:{domain:'projectdoc.duckdns.org',configured:true,
-        url:publicUrl,expires:Date.now()+86400000,renewAt:Date.now(),issuer:'Test Issuer'}}});
-      return [...local,byId('duck-cert').textContent,byId('address-choice').selectedOptions[0].textContent,...waiting];
-    }finally{render(saved);}
-  })()`);
-  assert.equal(localOnlyDuck[0],'projectdoc.duckdns.org');
-  assert.match(localOnlyDuck[1],/本地证书/);
-  assert.match(localOnlyDuck[2],/本地证书/);
-  assert.match(localOnlyDuck[3],/Test Issuer/);
-  assert.match(localOnlyDuck[4],/可信 HTTPS/);
-  assert.equal(localOnlyDuck[5],'重新验证证书');
-  assert.match(localOnlyDuck[6],/ECONNREFUSED/);
-  assert.equal(localOnlyDuck[7],true);
-  assert.match(localOnlyDuck[8],/待核验 HTTPS/);
-  // A legacy alias, including one on a nonstandard port, cannot stand
-  // in for a DuckDNS identity that is still being checked.
-  const domainStates=await evaluate(`(()=>{
-    const saved=snapshot,domain='projectdoc.duckdns.org',url='https://'+domain;
-    const picker=byId('address-choice'),address='192.168.10.14',http='http://'+address;
-    function show(publicUrl,fields){
-      const duckdns={domain,address,configured:true,...fields};
-      render({...saved,runtime:{...saved.runtime,lanHttp:{url:http},publicUrl,duckdns}});
-    }
-    function observe(){
-      return [byId('url').textContent,byId('copy').disabled,byId('visit').hidden,byId('visit').getAttribute('href'),
-        byId('duck-copy').disabled,byId('duck-url').getAttribute('href'),byId('address-kind').textContent.includes('待核验')];
-    }
-    try{
-      return [url,url+':3210',null].map(origin=>{
-        show(origin,{pendingCertificate:true});
-        const pending=observe();
-        picker.value=http;picker.onchange();
-        render(snapshot);
-        const manual=observe();
-        show(origin,{url,expires:Date.now()+86400000});
-        const ready=observe(),options=[...picker.options].map(o=>o.value);
-        show(origin,{expires:Date.now()+86400000,message:'443 自检失败'});
-        return {pending,manual,ready,options,failed:observe()};
-      });
-    }finally{render(saved);}
-  })()`);
-  const publicEntry='https://projectdoc.duckdns.org',insecureEntry='http://192.168.10.14';
-  const unverified=[publicEntry,true,true,null,true,null,true];
-  for(const state of domainStates)assert.deepEqual(state,{
-    pending:unverified,failed:unverified,
-    manual:[insecureEntry,false,false,insecureEntry,true,null,false],
-    ready:[publicEntry,false,false,publicEntry,false,publicEntry,false],
-    options:[publicEntry,insecureEntry,'https://192.168.10.14']
-  });
-  assert.deepEqual(await evaluate(`(()=>{
-    const saved=snapshot,domain='projectdoc.duckdns.org',address='192.168.10.14';
-    try{
-      const runtime={...saved.runtime,activity:undefined,wps:undefined,duckdns:undefined,
-        publicUrl:'https://'+domain+':3210',lanDomainTarget:{domain,address,fingerprint:'AA:'.repeat(31)+'AA'}};
-      render({...saved,runtime});
-      return [byId('url').textContent,byId('copy').disabled,byId('visit').getAttribute('href'),
-        wpsOrigins(snapshot),byId('wps-domain-actions').hidden,byId('lan-direct').getAttribute('href'),
-        byId('lan-download').disabled,byId('domain-diagnostics').hidden,byId('address-kind').textContent.includes('恢复详细监控')];
-    }finally{render(saved);}
-  })()`),[publicEntry,true,null,[],true,null,true,true,true]);
-  assert.deepEqual(await evaluate(`(()=>{
-    const saved=snapshot,domain='projectdoc.duckdns.org';
-    try{
-      render({...saved,runtime:{...saved.runtime,publicUrl:'https://'+domain,
-        duckdns:{configured:false,message:'无法读取 DuckDNS 配置，请核对证书目录。'},lanDomainTarget:{domain}}});
-      return [byId('copy').disabled,byId('visit').getAttribute('href'),wpsOrigins(snapshot),
-        byId('duck-status').textContent.includes('无法读取'),byId('domain-diagnostics').hidden];
-    }finally{render(saved);}
-  })()`),[true,null,[],true,true]);
-  // Old controllers can serve new files from disk. Match only the authenticated
-  // read-only probe and verify no user credentials go to an unsupported route.
-  const legacy=await evaluate(`(async()=>{
-    const original=window.fetch, saved=snapshot, sent=[];
-    try{
-      window.fetch=async(url,options)=>{
-        if(url!=='/duckdns')return original(url,options);
-        sent.push(JSON.parse(options.body));
-        return sent.length===1?Response.json({error:'找不到此操作。'},{status:404}):Response.json({supported:true});
-      };
-      snapshot={...saved,maintenance:{forceUpdate:true}};
-      await probeDuck();
-      const message=byId('duck-status').textContent;
-      const disabled=byId('duck-token').disabled&&byId('duck-apply').disabled;
-      await changeDuck('apply');
-      await probeDuck();
-      return {message,disabled,sent,ready:!byId('duck-apply').disabled};
-    }finally{window.fetch=original;render(saved);}
-  })()`);
-  assert.ok(legacy.message.includes(remote?'remote-admin.cmd':'manage-server.ps1'));
-  assert.ok(legacy.disabled&&legacy.ready);
-  assert.deepEqual(legacy.sent,[{action:'status'},{action:'status'}]);
-  await evaluate(`{byId('duck-name').value='https://projectdoc.duckdns.org';
-    byId('duck-token').value='test-token-123456789';byId('duck-agree').click();byId('duck-apply').click()}`);
-  await wait("!byId('duck-entry').hidden");
-  assert.deepEqual(duckForm,{action:'apply',domain:'https://projectdoc.duckdns.org',address:'192.168.10.14',
-    token:'test-token-123456789',agree:true});
-  assert.equal(await evaluate("byId('duck-token').value"),'');
-  assert.equal(await evaluate("byId('duck-callback').textContent"),'https://projectdoc.duckdns.org/api/auth/wps/callback');
-  assert.equal(await evaluate("wpsOrigins(snapshot)[0]"),'https://projectdoc.duckdns.org');
-  const trustedUrl='https://projectdoc.duckdns.org';
-  await wait('!loading&&byId("lan-mcp-url").textContent==='+JSON.stringify(trustedUrl));
-  const managementUrl=trustedUrl+':3213/';
-  assert.equal(await evaluate('byId("management-access").hidden'),false);
-  assert.match(await evaluate('byId("management-ports").innerText'),/工作空间 HTTPS 443.*远程管理 HTTPS 3213/);
-  assert.match(await evaluate('byId("management-repair").innerText'),/没有正在进行或等待中的更新.*remote-admin\.cmd.*无需重启工作空间.*不要跳过警告或输入账号密码/);
-  assert.deepEqual(await evaluate(`(()=>{
-    const saved=snapshot;
-    try{
-      render({...saved,busy:true,addresses:[${JSON.stringify(managementUrl)},'https://192.168.10.14:3213/']});
-      return [byId('open-https').getAttribute('href'),byId('management-entry').hidden,
-        [...document.querySelectorAll('#links span')].map(e=>e.textContent),byId('management-repair').innerText];
-    }finally{render(saved);}
-  })()`),[null,true,['https://192.168.10.14:3213/'],'管理操作尚未结束，请勿关闭维护窗口。如有证书警告，请停止访问，不要跳过警告或输入账号密码。']);
-  managementResult={domain:duckdns.domain,port:3213,verified:false,message:'测试证书未通过核验',url:managementUrl};
-  await click('#refresh');
-  await wait('!loading&&byId("management-status").textContent==="测试证书未通过核验"');
-  assert.equal(await evaluate("byId('open-https').hasAttribute('href')"),false);
-  managementResult={...managementResult,verified:true,message:'管理端口与工作空间的公开证书一致。'};
-  await click('#refresh');
-  await wait('!loading&&!byId("management-entry").hidden');
   assert.deepEqual(await evaluate(`(async()=>{
-    let copied;
-    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{copied=value;}}});
+    const original=window.fetch;
+    let body;
     try{
-      await byId('management-copy').onclick();
-      return [byId('open-https').href,copied,byId('visit').href];
-    }finally{delete navigator.clipboard;}
-  })()`),[managementUrl,managementUrl,trustedUrl+'/']);
-  await screenshot('management-domain');
-  managementResult={...managementResult,url:managementUrl+'#secret'};
-  await click('#refresh');
-  await wait('!loading&&byId("management-entry").hidden');
-  assert.equal(await evaluate("byId('open-https').hasAttribute('href')"),false);
-  assert.match(await evaluate('byId("management-status").textContent'),/无法核实/);
-  managementResult=undefined;
-  assert.match(await evaluate("byId('duck-scope').textContent"),/内网地址/);
-  assert.match(await evaluate("byId('duck-test').textContent"),/nslookup projectdoc\.duckdns\.org.*192\.168\.10\.14/);
-  assert.match(await evaluate("byId('duck-test').textContent"),/Clash.*198\.18.*198\.19.*虚拟地址.*DIRECT.*DOMAIN_OK/);
-  assert.deepEqual(await evaluate(`(async()=>{
-    const original=window.fetch,download=downloadArchive,saved=snapshot,output={requests:[],files:[]};
-    const data={...saved,maintenance:{...saved.maintenance,domainDiagnostics:true},
-      runtime:{...saved.runtime,duckdns:{...saved.runtime.duckdns,url:'',message:'域名自检未通过'}}};
-    try{
-      render({...data,maintenance:{...saved.maintenance,domainDiagnostics:false}});
-      output.old=byId('domain-download').disabled;
-      render(data);
-      output.enabled=!byId('domain-diagnostics').hidden&&!byId('domain-download').disabled;
-      downloadArchive=(blob,name)=>output.files.push([name,blob.type,blob.size>1024]);
-      window.fetch=async(url,options)=>{
-        if(url!=='/domain-diagnostics')return original(url,options);
-        output.requests.push([url,options.method,JSON.parse(options.body)]);
-        if(output.requests.length===1)return original(url,options);
-        render({...data,runtime:{...data.runtime,duckdns:{configured:false}}});
-        return new Response('stale',{headers:{'Content-Type':'application/zip'}});
-      };
-      await byId('domain-download').onclick();
-      await byId('domain-download').onclick();
-      output.hidden=byId('domain-diagnostics').hidden;
-      return output;
-    }finally{window.fetch=original;downloadArchive=download;render(saved);}
-  })()`),{old:true,enabled:true,hidden:true,files:[['Luojian-Domain-Check.zip','application/zip',true]],
-    requests:Array(2).fill(['/domain-diagnostics','POST',{domain:'projectdoc.duckdns.org',address:'192.168.10.14'}])});
-  assert.equal(await evaluate('byId("lan-direct").href'),trustedUrl+'/');
-  assert.doesNotMatch(await evaluate('byId("lan-endpoints").innerText+byId("lan-enroll").innerText'),/sha256|setup-browser|192\.168\.10\.14\/|sdc\.project\.docment/i);
-  const previewKit=()=>evaluate(`(async()=>{
-    const original=window.fetch,output={};
-    try{
-      window.fetch=async(url,options)=>{
-        if(url!=='/lan-kit')return original(url,options);
-        output.request=JSON.parse(options.body);
+      window.fetch=async(url,init)=>{
+        if(url!=='/lan-kit')return original(url,init);
+        body=JSON.parse(init.body);
         return Response.json({error:'test-fixture'},{status:409});
       };
-      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{output.clipboard=value;}}});
-      byId('copy-mcp').click();
       await byId('lan-download').onclick();
-      return output;
-    }finally{window.fetch=original;delete navigator.clipboard;}
-  })()`);
-  assert.deepEqual(await previewKit(),{clipboard:trustedUrl,request:{address:'192.168.10.14',url:trustedUrl,fingerprint:''}});
-  await screenshot('lan-domain');
-  await evaluate("{const select=byId('lan-address');select.value='172.24.10.1';select.dispatchEvent(new Event('change'))}");
-  await click('#lan-refresh');
-  await wait('!byId("lan-endpoints").hidden');
-  assert.deepEqual(await previewKit(),{clipboard:'https://172.24.10.1/#sha256='+'2b9e'.repeat(16),
-    request:{address:'172.24.10.1',url:'https://sdc.project.docment',fingerprint:'2b9e'.repeat(16)}});
-  await evaluate("byId('lan-address').value=''");
-  await click('#lan-refresh');
-  await wait('!byId("lan-endpoints").hidden');
-  assert.equal(await evaluate('byId("lan-address").value'),'192.168.10.14');
-  assert.equal(await evaluate('byId("lan-mcp-url").textContent'),trustedUrl);
-  assert.deepEqual(await evaluate(`(()=>{const current=snapshot;
-    try{render({...current,runtime:{...current.runtime,duckdns:{...current.runtime.duckdns,url:''}}});
-      return [byId("lan-mcp-url").textContent,byId("lan-download").disabled,byId("lan-enroll").hidden];
-    }finally{render(current);}
-  })()`),['',true,true]);
-  const oldCallback='https://192.168.10.14:3210/api/auth/wps/callback';
-  const domainCallback='https://projectdoc.duckdns.org/api/auth/wps/callback';
-  storedWps={configured:true,version:'b'.repeat(64),appId:'demo-app',redirectUri:oldCallback,directory:true,
-    companyId:'enterprise',rootDepartmentId:'@wps:org'};
-  activeWps={available:true,appId:'demo-app',redirectUri:oldCallback,domainRedirectUri:domainCallback};
+      return body;
+    }finally{window.fetch=original;}
+  })()`),{address:'192.168.10.14',url:'https://192.168.10.14',fingerprint:'2b9e'.repeat(16)});
   await tab('wps');
-  await click('#refresh');
-  await wait('!loading&&byId("wps-entry").textContent==="https://projectdoc.duckdns.org"');
-  assert.match(await evaluate("byId('wps-domain-note').textContent"),/WPS 开放平台/);
-  assert.equal(await evaluate("byId('wps-domain-uri').textContent"),domainCallback);
-  assert.equal(await evaluate("byId('visit').href"),'https://projectdoc.duckdns.org/');
-  await click('#wps-read');
-  await evaluate('if(byId("confirm").open)byId("continue").click()');
-  await wait('!busy&&byId("wps-config").elements.redirectUri.value==='+JSON.stringify(oldCallback));
-  const previousSubmission=submitted;
-  assert.equal(await evaluate("byId('wps-use-domain').hidden"),false);
-  assert.deepEqual(await evaluate(`(async()=>{
-    const copied=[];
-    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>copied.push(value)}});
-    try{byId('wps-copy-domain').click();byId('wps-copy-entry').click();return copied;}
-    finally{delete navigator.clipboard;}
-  })()`),[domainCallback,'https://projectdoc.duckdns.org']);
-  await screenshot('wps-domain');
-  await click('#wps-use-domain');
-  await click('#refresh');
-  await wait('!loading');
-  assert.equal(await evaluate("byId('wps-config').elements.redirectUri.value"),domainCallback);
-  assert.equal(await evaluate("byId('wps-origin').value"),domainCallback);
-  assert.equal(submitted,previousSubmission);
-  await click('#wps-save');
-  await wait('byId("confirm").open');
-  await click('#continue');
-  await wait('!busy&&!loading&&byId("wps-result").textContent.includes("已保存配置")');
-  assert.equal(submitted.redirectUri,domainCallback);
-  assert.equal(submitted.appSecret,'');
   assert.deepEqual(await evaluate(`(()=>{
     const saved=snapshot;
     try{
-      const wps={available:true,appId:'demo-app',redirectUri:${JSON.stringify(oldCallback)}};
-      render({...saved,runtime:{...saved.runtime,wps,duckdns:{configured:true,domain:'projectdoc.duckdns.org'}}});
-      const pending=[byId('wps-domain-note').textContent.includes('443'),byId('wps-domain-actions').hidden,byId('wps-entry').textContent];
-      render({...saved,runtime:{...saved.runtime,wps}});
-      const legacy=[byId('wps-domain').hidden,byId('wps-entry').textContent];
-      render({...saved,runtime:{...saved.runtime,wps,publicUrl:null,duckdns:{configured:false}}});
-      return [...pending,...legacy,byId('wps-entry').textContent,byId('wps-config').elements.redirectUri.value];
+      render({...saved,runtime:{...saved.runtime,duckdns:{configured:true,url:'https://old.invalid'},publicUrl:'https://old.invalid',
+        wps:{available:true,redirectUri:'https://old.invalid/api/auth/wps/callback'}}});
+      return [byId('wps-domain-uri').textContent,byId('wps-login-entry').hidden,byId('visit').href];
     }finally{render(saved);}
-  })()`),[true,true,'',false,'','https://192.168.10.14:3210',domainCallback]);
-  duckdns={configured:false};
+  })()`),['https://192.168.10.14/api/auth/wps/callback',true,'https://192.168.10.14/']);
+  assert.deepEqual(await evaluate(`(()=>{
+    const previous=snapshot;
+    try{
+      return ['domain','ip'].map(mode=>{
+        const origin=mode==='domain'?'https://work.example':'https://192.168.10.14';
+        const access={mode,address:'192.168.10.14',origin,ready:true};
+        render({...previous,settings:{...previous.settings,accessMode:mode,accessIp:access.address,domain:'work.example'},
+          runtime:{...previous.runtime,access,publicUrl:origin,wps:{available:true,redirectUri:origin+'/api/auth/wps/callback'}}});
+        return [byId('url').textContent,byId('visit').href,wpsOrigins(snapshot),byId('wps-entry').textContent,
+          byId('access-domain').hidden,byId('access-callback').textContent];
+      });
+    }finally{render(previous);}
+  })()`),['https://work.example','https://192.168.10.14'].map((o,i)=>[o,o+'/',[o],o,!!i,o+'/api/auth/wps/callback']));
   activeWps={available:false};
-  await evaluate("document.querySelector('[data-tab=settings]').click()");
-  assert.equal(await evaluate("document.querySelector('[name=standardPorts]').checked"),true);
-  assert.deepEqual(await evaluate(`[byId('local-config').open,byId('ip-config').open,byId('lan-http').open]`),[false,false,false]);
+  await tab('settings');
+  assert.equal(await evaluate("field('standardPorts').checked"),true);
+  assert.deepEqual(await evaluate(`[byId('ip-config').open,byId('lan-http').open]`),[false,false]);
   await screenshot('settings');
-  assert.deepEqual(calls,[]);
-  const domainField=value=>evaluate(`{const input=field('domain');input.value=${JSON.stringify(value)};
-    input.dispatchEvent(new Event('input',{bubbles:true}));}`);
-  await evaluate("byId('local-config').open=true");
-  for(const value of ['ProjectDoc.DuckDNS.org.','https://projectdoc.duckdns.org/','projectdoc.duckdns.org']){
-    await domainField(value);
-    assert.equal(await evaluate("byId('apply').disabled&&!byId('domain-conflict').hidden&&!field('domain').validity.valid"),true);
-  }
-  await click('#domain-restore');
-  assert.deepEqual(await evaluate("[field('domain').value,field('enabled').checked,byId('domain-conflict').hidden]"),
-    [settings.domain,true,true]);
-  await domainField('team.lan.example');
-  assert.equal(await evaluate("byId('apply').disabled||!byId('domain-conflict').hidden"),false);
-  await evaluate("populate(snapshot.settings);byId('local-config').open=false");
   assert.deepEqual(calls,[]);
   const destination='E:\\络简工程\\新目录';
   await evaluate(`{const f=document.querySelector('[name=dataDir]');f.value=${JSON.stringify(destination)};f.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#refresh').click()}`);
@@ -742,7 +504,7 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await evaluate("{const ip=document.querySelector('[name=httpAddress]');ip.value='192.168.10.14';ip.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#apply').click()}");
   await wait("document.querySelector('dialog[open]')?.innerText.includes('未加密')");
   await evaluate("document.querySelector('#continue').click()");
-  await wait("document.querySelector('#url').textContent==='https://sdc.project.docment'&&!byId('lan-ip-row').hidden");
+  await wait("document.querySelector('#url').textContent==='https://192.168.10.14'&&!byId('lan-ip-row').hidden");
   assert.equal(settings.httpAddress,'192.168.10.14');
   await evaluate("document.querySelector('[data-tab=lan]').click()");
   await wait("!document.querySelector('#lan-endpoints').hidden");
@@ -750,34 +512,6 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await screenshot('lan-ip');
   await click('#edit-ip');
   assert.equal(await evaluate("byId('ip-config').open&&!byId('settings').hidden"),true);
-  // Existing local DuckDNS settings must stay intact until explicitly retired.
-  const previousSettings=settings,legacyDomain='projectdoc.duckdns.org';
-  settings={...settings,port:443,enabled:true,domain:legacyDomain};
-  duckdns={configured:true,domain:legacyDomain,address:settings.httpAddress,url:trustedUrl};
-  await click('#refresh');
-  await wait('!loading&&!byId("domain-disable").hidden&&!byId("duck-duplicate").hidden');
-  assert.match(await evaluate("byId('domain-warning').textContent"),/重复配置/);
-  await evaluate("field('projectClients').value='234';field('projectClients').dispatchEvent(new Event('input',{bubbles:true}))");
-  assert.equal(await evaluate("byId('apply').disabled"),false);
-  await screenshot('settings-migrate');
-  await click('#domain-disable');
-  await click('#refresh');
-  await wait('!loading');
-  assert.deepEqual(await evaluate("[field('enabled').checked,field('domain').value,field('projectClients').value,field('httpAddress').value]"),
-    [false,legacyDomain,'234',settings.httpAddress]);
-  assert.equal(settings.enabled,true);
-  await click('#apply');
-  await wait('byId("confirm").open&&byId("impact").textContent.includes("保留 DuckDNS")');
-  await click('#continue');
-  await wait('!busy&&!dirty&&!byId("confirm").open');
-  assert.equal(settings.enabled,false);
-  assert.equal(settings.domain,legacyDomain);
-  assert.equal(settings.httpAddress,previousSettings.httpAddress);
-  assert.equal(duckdns.url,trustedUrl);
-  await click('[name=enabled]');
-  assert.equal(await evaluate("byId('apply').disabled&&!byId('domain-restore').hidden"),true);
-  await click('#domain-restore');
-  assert.equal(await evaluate("field('enabled').checked"),false);
   await viewport(390,850);
   for(const id of ['settings','logs','server-projects','recycle','permissions','wps','activity','lan','maintenance','administrators','overview']){
     await evaluate(`document.querySelector('[data-tab=${id}]').click()`);
@@ -800,7 +534,7 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   assert.deepEqual(await evaluate('[byId("activity-find").value,byId("log-search").value,byId("impact").textContent]'),['','','']);
   assert.equal(await evaluate('byId("grants-list").children.length'),0);
   assert.equal(await evaluate("!document.querySelector('#login').hidden&&!sessionStorage.getItem('admin-key')"),true);
-  assert.equal(await evaluate("byId('management-access').hidden&&!byId('open-https').hasAttribute('href')"),true);
+  assert.equal(await evaluate("!byId('management-access')&&!byId('open-https')"),true);
   if(!remote){
     assert.equal(await evaluate("!byId('local-manual').open&&byId('admin-login-submit').hidden"),true);
     await click('#local-manual summary');

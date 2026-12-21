@@ -103,7 +103,7 @@ test('Windows WPS service configuration keeps the key out of administrator setti
   assert.match(installer,/reference:System.Security.dll/);
   assert.match(service,/ProtectedData.Unprotect\(ciphertext, null, DataProtectionScope.LocalMachine\)/);
   assert.doesNotMatch(service,/Arguments = .*WPS|Log\(.*(?:values|ciphertext|plain)/);
-  assert.match(main,/delete process.env.WENSHU_WPS_APP_SECRET;[\s\S]*await withLanDomain\(args\)/);
+  assert.match(main,/delete process.env.WENSHU_WPS_APP_SECRET;[\s\S]*await withLanSettings\(args\)/);
   assert.match(packaging,/runtimeScripts = new Set\(\[[^\]]*'scripts\/configure-wps.ps1'/);
 });
 

@@ -16,6 +16,21 @@ function Invoke-LuojianWpsSettings {
     if ((Get-Item -LiteralPath $base -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'service' }
     $action = $wpsRequest.action
     $configure = Join-Path $PSScriptRoot 'configure-wps.ps1'
+    if ($action -ceq 'maintenance-accounts') {
+        # Keep this branch independent from WPS settings and service restarts.
+        $store = Join-Path $base 'maintenance'
+        [void][IO.Directory]::CreateDirectory($store)
+        if ((Get-Item -LiteralPath $store -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'service' }
+        & "$env:SystemRoot\System32\icacls.exe" $store /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
+        if ($LASTEXITCODE) { throw 'admin' }
+        $env:NODE_OPTIONS=''
+        $env:NODE_PATH=''
+        $node = Join-Path $base 'node.exe'
+        $tool = Join-Path $PSScriptRoot 'maintenance-accounts.mjs'
+        $answer = $frame | & $node $tool
+        if ($LASTEXITCODE -or !$answer) { throw 'failed' }
+        return ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($answer)) | ConvertFrom-Json)
+    }
     if ($action -ceq 'read') { return (& $configure -FromConsole) }
     if ($action -cnotin @('save','remove')) { throw 'failed' }
 

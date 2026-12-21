@@ -1,13 +1,11 @@
-import { lookup } from 'node:dns/promises';
 import { readFile } from 'node:fs/promises';
+import {join} from 'node:path';
 import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
-import { publicHttpsOrigin } from './local-tls.js';
 
-export const DEFAULT_LAN_DOMAIN = 'luojian.Project.home';
 const configFile = new URL('../lan.config.json', import.meta.url);
 
-async function readConfiguration(file) {
+export async function readConfiguration(file=configFile) {
   let body;
   try { body = await readFile(file, 'utf8'); }
   catch (error) {
@@ -17,7 +15,7 @@ async function readConfiguration(file) {
   let config;
   try { config = JSON.parse(body.replace(/^\uFEFF/, '')); } catch {}
   if (!config || Array.isArray(config) || typeof config !== 'object' ||
-      Object.keys(config).some(key => !['domain', 'enabled','standardPorts','httpAddress'].includes(key)) ||
+      Object.keys(config).some(key => !['domain','accessMode','accessIp','enabled','standardPorts','httpAddress'].includes(key)) ||
       (config.httpAddress !== undefined && config.httpAddress !== '' && !isLanIPv4(config.httpAddress)) ||
       (config.standardPorts !== undefined && typeof config.standardPorts !== 'boolean') ||
       (config.enabled !== undefined && typeof config.enabled !== 'boolean') ||
@@ -27,42 +25,58 @@ async function readConfiguration(file) {
   return config;
 }
 
-export function validateLanDomain(value) {
-  const name = value.trim().replace(/\.$/, '');
-  if (name.length > 253 || !name.includes('.') || isIP(name) ||
-      !name.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
-      !/[a-z]/i.test(name.split('.').at(-1))) {
-    throw Error('局域网域名应为完整 DNS 名称，不含协议、端口或路径。');
-  }
+export function validateLanDomain(value){
+  const name=typeof value==='string'?value.trim().replace(/\.$/,'').toLowerCase():'';
+  if(name.length>253||!name.includes('.')||isIP(name)||name.endsWith('.localhost')||
+     !name.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))||
+     !/[a-z]/.test(name.split('.').at(-1))||URL.parse('https://'+name)?.hostname!==name)
+    throw Error('请填写完整域名，不含协议、端口或路径。');
   return name;
 }
 
-// Only the server administrator can enable this mode. No project data, request
-// headers or client-provided values are used to select an HTTPS origin.
-export async function withLanDomain(options, env = process.env, file = configFile) {
-  if (options.lan === false) return options;
-  const configured = env.WENSHU_LAN_DOMAIN?.trim();
-  // Ephemeral preview ports have no stable share URL. Keep previews isolated
-  // from the deployment beside them unless LAN mode was explicitly requested.
-  if (options.port === 0 && !options.lan && !configured) return options;
-  const config = await readConfiguration(file);
-  if(config?.httpAddress && options.tls)options={...options,httpAddress:config.httpAddress};
-  if (!options.lan && !configured && (!config || config.enabled === false)) return options;
-  if (!options.tls) throw Error('局域网域名模式需要 HTTPS，请取消 --http 和 WENSHU_HTTP=1，或使用 --no-lan。');
-  if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65535) {
-    throw Error('局域网域名模式需要固定端口（1–65535）。');
-  }
-  const domain = validateLanDomain(configured || (config?.domain ?? DEFAULT_LAN_DOMAIN));
-  const publicUrl = new URL(`https://${domain}:${options.port}`).origin;
-  if (options.publicUrl && publicHttpsOrigin(options.publicUrl) !== publicUrl) {
-    throw Error(`局域网地址 ${publicUrl} 与 WENSHU_PUBLIC_URL 冲突，请统一地址或使用 --no-lan。`);
-  }
-  const names = [options.tls.names, domain].filter(Boolean).join(',');
-  // The stock container publishes only its configured port. Do not advertise
-  // a port solely because WENSHU_LAN_DOMAIN is set inside that container.
-  const preferStandard = config?.standardPorts ?? options.standardPorts ?? !!(options.service || options.lan || config);
-  const standardPorts = !options.publicUrl && preferStandard;
-  return { ...options, lan: true, domain, publicUrl, standardPorts, tls: { ...options.tls, names } };
+// Windows keeps the choice in the service record. Older releases reject new
+// keys in lan.config.json, so that file must remain readable on rollback.
+export async function managedEntry(base=process.env.ProgramFiles){
+  if(!base)return;
+  try{
+    const file=join(base,'LuojianWorkspaceService','service.json');
+    return JSON.parse((await readFile(file,'utf8')).replace(/^\uFEFF/,'')).WorkspaceEntry;
+  }catch(error){if(error.code!=='ENOENT')throw error;}
+}
+
+// Only a deliberate mode selection can reactivate a saved hostname.
+export function accessSettings(config={}){
+  const {accessMode='ip',accessIp=''}=config;
+  if(!['ip','domain'].includes(accessMode)||typeof accessIp!=='string'||accessIp&&!isLanIPv4(accessIp))
+    throw Error('请选择内网 IP 或域名，并核对服务器网卡。');
+  const domain=config.accessMode&&config.domain?validateLanDomain(config.domain):'';
+  if(accessMode==='domain'&&!domain)throw Error('域名模式需要填写完整域名。');
+  return {accessMode,accessIp,domain};
+}
+
+export function resolveAccess(config,host,interfaces){
+  const settings=accessSettings(config);
+  if(host==='127.0.0.1'||host==='::1')return {mode:'ip',address:'127.0.0.1',hostname:'127.0.0.1'};
+  const ips=lanAddresses(host,interfaces).map(o=>o.address).filter(isLanIPv4);
+  const address=settings.accessIp||ips[0];
+  if(!address&&settings.accessMode==='ip'&&['::','0.0.0.0'].includes(host))
+    return {mode:'ip',address:'127.0.0.1',hostname:'127.0.0.1'};
+  if(!address||!ips.includes(address))return null;
+  return {mode:settings.accessMode,address,hostname:settings.accessMode==='domain'?settings.domain:address,
+    alias:settings.domain||undefined};
+}
+
+export async function withLanSettings(options,file = configFile) {
+  if (options.lan === false || options.port === 0 || !options.tls) return options;
+  const config = await readConfiguration(file) || {};
+  if(options.service)Object.assign(config,await managedEntry());
+  const shared = options.host==='0.0.0.0'||options.host==='::'||isLanIPv4(options.host);
+  const standardPorts=shared && !options.publicUrl && (config.standardPorts ??
+    options.standardPorts ?? !!(options.service || options.lan || config.enabled));
+  const managed=!options.publicUrl&&(options.service||config.accessMode!==undefined);
+  const access=managed?resolveAccess(config,options.host):undefined;
+  return {...options,standardPorts,...(managed&&{access,accessMode:config.accessMode||'ip'}),
+    ...(config.httpAddress&&{httpAddress:config.httpAddress})};
 }
 
 export function isLanIPv4(address) {
@@ -91,36 +105,4 @@ export function lanAddresses(host, interfaces) {
   const rank = item => Number(virtualAdapter(item.label))*2 + Number(!isLanIPv4(item.address));
   const seen = new Set();
   return addresses.sort((a,b)=>rank(a)-rank(b)).filter(({address})=>!seen.has(address) && seen.add(address));
-}
-
-export async function checkLanDomain({ domain, host, port }, {
-  resolve = lookup, interfaces = networkInterfaces, timeoutMs = 2200,
-} = {}) {
-  const messages = [];
-  let candidates = [];
-  try { candidates = lanAddresses(host, interfaces()); } catch {}
-  let answers = [], timer;
-  try {
-    answers = await Promise.race([
-      resolve(domain, { all: true, family: 4 }),
-      new Promise(done => { timer = setTimeout(() => done([]), timeoutMs); }),
-    ]);
-  } catch { /* Missing DNS or local resolver. The service can still accept IP connections. */ }
-  finally { clearTimeout(timer); }
-  const matches = answers.length > 0 &&
-    answers.every(item => candidates.some(entry => item.address === entry.address));
-  if (matches) messages.push(`本机解析正常：${domain} → ${answers.map(item => item.address).join('、')}。其他设备也需能解析此名称。`);
-  else {
-    messages.push(answers.length
-      ? `${domain} 当前解析到 ${answers.map(item => item.address).join('、')}，与监听网卡不一致。`
-      : `本机尚未解析 ${domain}。配置完成前，请先通过原地址访问。`);
-    if (candidates.length) messages.push('请在内网 DNS 中选择客户端可达的网卡 IP 添加一条 A 记录：');
-    else messages.push('未检测到可用的局域网 IPv4 地址，请检查监听地址或容器的宿主机映射。');
-  }
-  for (const { address, label } of candidates) {
-    if (matches && !answers.some(item => item.address === address)) continue;
-    const direct = new URL(`https://${address}:${port}`).origin;
-    messages.push(`  ${label}  ${domain} → ${address}  （${direct}）`);
-  }
-  return { matches, messages, candidates, addresses:answers.map(item=>item.address) };
 }

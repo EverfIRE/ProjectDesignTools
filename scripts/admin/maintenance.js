@@ -55,7 +55,17 @@ function createMaintenance(windowButtons){
       void change('update',ticket.file,ticket.force);
     }
   }
-  let lastRows='',authenticating=false;
+  let lastRows='',authenticating=false,localDirectory=null;
+  const isLocal=s=>!remoteConsole&&s?.localAccountManagement===true;
+  const accountDirectory=s=>isLocal(s)?localDirectory:s;
+  function accountForm(){
+    const name=add.elements.username.value.trim(),directory=accountDirectory(snapshot);
+    const existing=directory?.accounts?.includes(name);
+    add.querySelector('[type=submit]').textContent=existing?'重置密码并保存权限':'新增账号';
+    add.elements.manageAccounts.checked=!!directory?.managers?.includes(name);
+  }
+  add.elements.username.oninput=accountForm;
+  byId('read-accounts').onclick=()=>{if(isLocal(snapshot))void change('accounts/read',{});};
   async function post(path,data,token=key,force=false){
     const binary=data instanceof File;
     const headers={'Content-Type':binary?'application/octet-stream':'application/json'};
@@ -123,47 +133,9 @@ function createMaintenance(windowButtons){
       picker.files.length&&error?error:reason||error||'已选择更新包。确认后将校验签名和文件，短暂停服并自动重启。');
     rollback.disabled=locked||!!pending||!m?.previous||(!m.interrupted&&!!readiness(s));
     for(const button of byId('local').querySelectorAll('button'))button.disabled=locked;
-    showEntry();
   }
   // Older controllers appended the management port to a working workspace URL
   // without verifying the certificate on that separate listener.
-  function verifiedEntry(probe,domain){
-    if(probe?.verified!==true||!probe.url||!probe.domain||probe.domain!==domain||
-        !Number.isInteger(probe.port)||probe.port<1||probe.port>65535||probe.port===443)return '';
-    try{
-      const url=new URL(probe.url);
-      if(url.protocol==='https:'&&url.hostname===domain&&url.port===String(probe.port)&&
-         url.href===url.origin+'/')return url.href;
-    }catch{}
-    return '';
-  }
-  function showEntry(){
-    const s=snapshot,probe=s?.managementHttps,duck=s?.runtime?.duckdns;
-    const domain=duck?.configured?duck.domain:'';
-    const panel=byId('management-access'),link=byId('open-https');
-    const url=domain&&duck.url==='https://'+domain?verifiedEntry(probe,domain):'';
-    const port=Number.isInteger(probe?.port)?probe.port:3213;
-    panel.hidden=!domain||!['overview','lan','administrators'].some(id=>!byId(id).hidden);
-    panel.classList.toggle('unverified',!url);
-    set('management-ports','工作空间 HTTPS 443 · 远程管理 HTTPS '+port);
-    const same=url&&new URL(url).origin===location.origin;
-    const verified=same?'当前使用已验证的管理域名。':
-      '服务器已验证管理端口的域名证书。请仅向同子网管理员分享管理地址，打开后需单独登录。';
-    set('management-status',url?verified:(probe?.verified===false&&probe.domain===domain&&probe.message)||
-      '当前管理工具无法核实 '+port+' 的证书。工作空间的 443 检测结果只适用于项目访问。');
-    byId('management-repair').hidden=!!url;
-    set('management-repair',url?'':(busy||s?.busy||pending||uploading?'管理操作尚未结束，请勿关闭维护窗口。':reopenRemote)+
-      '如有证书警告，请停止访问，不要跳过警告或输入账号密码。');
-    byId('management-entry').hidden=!url;
-    if(url){if(link.href!==url)link.href=url;}else link.removeAttribute('href');
-    if(link.textContent!==url)link.textContent=url;
-  }
-  byId('management-copy').onclick=async()=>{
-    const link=byId('open-https');
-    if(!link.hasAttribute('href'))return;
-    try{await navigator.clipboard.writeText(link.href);notice('已复制管理地址。');}
-    catch{notice('请选中并复制管理地址。',true);}
-  };
   function render(s){
     const m=s.maintenance||{},r=s.runtime;
     set('version',r?.version?'v'+r.version:'未取得运行版本');
@@ -182,29 +154,49 @@ function createMaintenance(windowButtons){
     byId('recovery').hidden=!m.previous;
     rollback.textContent=(m.interrupted?'恢复到 ':'回退到 ')+(m.previous||'');
     set('admin-name',s.administrator||'本机管理密钥登录');
-    set('admin-scope',s.accounts?'远程管理仅限本机及同一子网。关闭服务器维护窗口后，远程管理将停止。':
+    const local=isLocal(s),directory=accountDirectory(s);
+    set('admin-scope',local?'账号保存在本机。读取或保存时请确认 Windows 管理员授权。远程登录需在服务器另行开启 remote-admin.cmd。':s.accounts?'远程管理仅限本机及同一子网。关闭服务器维护窗口后，远程管理将停止。':
       remoteConsole?'当前维护账号可管理服务器和项目。如需管理其他维护账号，请联系服务器本机管理员授权。':
       '如需局域网登录，在服务器双击 remote-admin.cmd。通过管理员确认后，在新窗口的「管理员」中开通账号。');
-    byId('local').hidden=!s.accounts;
-    byId('delegate').hidden=!s.owner;
-    const state=JSON.stringify([s.addresses,s.accounts,s.managers]);
+    byId('local').hidden=!local&&!s.accounts;
+    byId('read-accounts').hidden=!local;
+    byId('delegate').hidden=!local&&!s.owner;
+    if(s.managementHttps&&!s.managementHttps.verified)byId('admin-scope').textContent+=' '+s.managementHttps.message;
+    const state=JSON.stringify([s.addresses,s.runtime?.access?.origin,directory?.accounts,directory?.managers,local,s.owner]);
     if(state===lastRows)return;
     lastRows=state;
     byId('links').replaceChildren();byId('accounts').replaceChildren();
-    // Keep the explicit IP fallback for administrators who already trust the
-    // private CA. Never treat a hostname from a legacy list as a verified link.
+    // Allow the domain only if it matches this running service and its verified transport.
     const ips=(s.addresses||[]).filter(url=>/^https:\/\/(?:\d{1,3}\.){3}\d{1,3}:\d+\/?$/.test(url));
+    const active=s.runtime?.access;
+    if(active?.mode==='domain'&&active.ready){
+      const host=new URL(active.origin).hostname;
+      const management='https://'+host+':'+location.port+'/';
+      if(s.addresses?.includes(management)&&(!active.publicCertificate||s.managementHttps?.verified))ips.splice(0,ips.length,management);
+      else ips.length=0;
+    }
     byId('admin-ip').hidden=!ips.length;
     for(const url of ips)row('links',url,'复制地址',async()=>{
       try{await navigator.clipboard.writeText(url);notice('已复制管理地址。');}
       catch{notice('请选中并复制管理地址。',true);}
     });
-    for(const name of s.accounts||[]){
-      const elevated=s.managers.includes(name);
+    accountForm();
+    for(const name of directory?.accounts||[]){
+      const elevated=directory.managers?.includes(name);
       const button=row('accounts',name+(elevated?' · 可管理账号':''),'撤销',()=>{
         if(confirm('撤销 '+name+' 的管理员权限并结束其会话？'))void change('remove',{name});
       });
-      button.hidden=elevated&&!s.owner;
+      button.hidden=!!elevated&&!local&&!s.owner;
+      if(!button.hidden){
+        const reset=document.createElement('button');
+        reset.type='button';reset.textContent='重置密码';
+        reset.onclick=()=>{
+          add.closest('details').open=true;
+          add.elements.username.value=name;add.elements.password.value='';
+          accountForm();add.elements.password.focus();
+        };
+        button.before(reset);
+      }
     }
   }
   // Wait for a fresh listener. A restarted remote controller deliberately
@@ -232,14 +224,19 @@ function createMaintenance(windowButtons){
   async function change(action,data,force=false){
     if(!key||busy||snapshot?.busy)return;
     const current=key,upgrading=action==='update'||action==='rollback';
+    const reading=action==='accounts/read',account=reading||action==='account'||action==='remove';
     uploading=action==='update';busy=true;windowButtons();
-    notice(upgrading?'正在校验和处理程序文件，请勿关闭管理工具。':action==='controller/reload'?'正在校验已安装的管理工具。':'正在保存账号…');
+    notice(account&&isLocal(snapshot)?'请在服务器确认 Windows 管理员授权。':upgrading?'正在校验和处理程序文件，请勿关闭管理工具。':action==='controller/reload'?'正在校验已安装的管理工具。':'正在保存账号…');
     try{
       const result=await post(action,data,current,force);
       if(key!==current)return;
-      if(upgrading)update.reset();else if(action!=='controller/reload')add.reset();
+      if(isLocal(snapshot)&&account)localDirectory={accounts:result.accounts,managers:result.managers};
+      if(upgrading)update.reset();
+      else if(account&&!reading){add.reset();accountForm();}
       if(result.controllerRestart)return await afterSwitch(result.result,current);
-      notice(upgrading?'服务运行检查通过，当前版本 '+result.result+'。'+reopenConsole:'维护账号已更新。');
+      notice(upgrading?'服务运行检查通过，当前版本 '+result.result+'。'+reopenConsole:
+        reading?'已读取 '+result.accounts.length+' 个维护账号。':action==='remove'?'已撤销维护账号。':
+        data.createOnly?'已新增维护账号。':'维护账号已更新。');
     }catch(error){if(key===current)notice(error.message,true);}
     finally{uploading=false;busy=false;windowButtons();if(key===current)await refresh();}
   }
@@ -247,9 +244,15 @@ function createMaintenance(windowButtons){
     event.preventDefault();
     const {username,password}=add.elements;
     const data={name:username.value.trim(),password:password.value};
-    if(!snapshot?.accounts)return;
-    if(snapshot.owner)data.manageAccounts=add.elements.manageAccounts.checked;
-    if(!snapshot.accounts.includes(data.name)||confirm('按当前勾选的权限重置该账号并结束已有会话？'))void change('account',data);
+    const local=isLocal(snapshot),directory=accountDirectory(snapshot);
+    if(!local&&!directory?.accounts)return;
+    if(Array.from(data.password.trim()).length<6)return notice('密码至少 6 个字符，首尾空格不计入最短长度。',true);
+    if(snapshot.owner||local)data.manageAccounts=add.elements.manageAccounts.checked;
+    if(directory?.accounts?.includes(data.name)){
+      if(!confirm('确认重置「'+data.name+'」的密码并结束其已有会话？'+(snapshot.owner||local?'将按当前勾选项保存账号管理权限。':'')))return;
+      data.resetOnly=true;
+    }else data.createOnly=true;
+    void change('account',data);
   };
   forceBox.onchange=buttons;
   picker.onchange=picker.oninput=()=>{cancelWaiting();forceBox.checked=false;buttons();};
@@ -271,9 +274,9 @@ function createMaintenance(windowButtons){
     notice('');buttons();void refresh();
   };
   rollback.onclick=()=>{if(confirm('确认恢复程序文件并重启服务？项目数据保持不变。'))void change('rollback',{});};
-  return {render,showEntry,buttons,authenticate,signOut,check,cancelWaiting,get pending(){return pending;},reset(){
+  return {render,buttons,authenticate,signOut,check,cancelWaiting,get pending(){return pending;},reset(){
     cancelWaiting();
-    lastRows='';add.reset();update.reset();
+    lastRows='';localDirectory=null;add.reset();update.reset();
     byId('accounts').replaceChildren();byId('links').replaceChildren();byId('local').hidden=true;
     byId('admin-ip').hidden=true;byId('admin-ip').open=false;
     set('admin-name','');set('admin-scope','');

@@ -5,8 +5,15 @@ if (!$Address) { $Address=[IO.File]::ReadAllText((Join-Path $root 'lan-client-ad
 if (!$CaFile) { $CaFile=Join-Path $root 'local-ca.crt' }
 $uri=[Uri]$Url
 $domain=$uri.DnsSafeHost
+$dnsEntry=$false
+if ($domain -cne $Address -and $uri.HostNameType -eq 'Dns') {
+    $network=Join-Path $root 'lan-network.json'
+    if (Test-Path -LiteralPath $network) {
+        $dnsEntry=([IO.File]::ReadAllText($network)|ConvertFrom-Json).domain -ceq $domain
+    }
+}
 if ($uri.Scheme -ne 'https' -or $uri.UserInfo -or $uri.PathAndQuery -ne '/' -or $uri.Fragment -or $uri.Port -lt 1 -or
-    $domain.Length -gt 253 -or $domain -notmatch '\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}\z') { throw '接入包中没有有效的 HTTPS 域名。' }
+    (!$dnsEntry -and $domain -cne $Address) -or $Url -cne $uri.GetLeftPart('Authority')) {throw '接入包需要与网卡一致的 HTTPS 内网 IP 地址。'}
 $ip=[Net.IPAddress]::Parse($Address)
 if ($ip.ToString() -cne $Address -or $ip.AddressFamily -ne 'InterNetwork' -or
     $Address -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') { throw '请选择服务器的局域网 IPv4 地址。' }

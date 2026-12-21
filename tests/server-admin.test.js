@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bundledAdminAssets} from '../scripts/admin-assets.mjs';
-import {createAdmin,createManagementHttpsCheck,validateSettings} from '../scripts/server-admin.mjs';
+import {createAdmin,validateSettings} from '../scripts/server-admin.mjs';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
@@ -9,7 +9,7 @@ import {execFileSync} from 'node:child_process';
 import {createApp} from '../server/app.js';
 
 const key='b'.repeat(64);
-const settings={host:'0.0.0.0',port:3210,dataDir:'D:\\Server\\Data',enabled:true,domain:'luojian.Project.home',maxClients:1024,projectClients:256,lanHash:'',serviceHash:'c'.repeat(64)};
+const settings={host:'0.0.0.0',port:3210,dataDir:'D:\\Server\\Data',maxClients:1024,projectClients:256,lanHash:'',serviceHash:'c'.repeat(64)};
 test('management requires a local authenticated request, checks revisions and serves only its UI',async t=>{
   let actual,finish;
   const server=await createAdmin({port:0,key,status:async()=>({state:'running',settings}),
@@ -114,74 +114,40 @@ test('local console supports signed upload and rollback under the same authentic
   assert.deepEqual(calls,['test-upload','rollback','force:test-upload']);
 });
 
-test('local CA configuration preserves an existing DuckDNS name but cannot add or reactivate it',()=>{
-  const legacy={...settings,port:443,domain:'workspace-test.duckdns.org'};
-  assert.throws(()=>validateSettings(legacy,3211,settings),/DuckDNS/);
-  assert.throws(()=>validateSettings(legacy,3211,{...legacy,enabled:false}),/DuckDNS/);
-  assert.throws(()=>validateSettings({...legacy,domain:'another.DuckDNS.org.'},3211,legacy),/DuckDNS/);
-  assert.equal(validateSettings({...legacy,maxClients:2048},3211,legacy).maxClients,2048);
-  const disabled=validateSettings({...legacy,enabled:false},3211,legacy);
-  assert.equal(disabled.enabled,false);
-  assert.equal(disabled.domain,legacy.domain);
+test('retired domain endpoints cannot be invoked from a signed-in management session',async t=>{
+  const admin=await createAdmin({port:0,key,status:async()=>({settings,state:'running',runtime:{}})});
+  t.after(()=>admin.close());
+  const origin='http://127.0.0.1:'+admin.address().port;
+  const headers={Authorization:'Bearer '+key,'Content-Type':'application/json',Origin:origin};
+  for(const route of ['/duckdns','/domain-direct','/domain-diagnostics']){
+    const response=await fetch(origin+route,{method:'POST',headers,body:'{}'});
+    assert.equal(response.status,404);
+  }
+  const status=await (await fetch(origin+'/status',{headers})).json();
+  assert.equal(status.maintenance.duckdns,undefined);
+  assert.equal(status.managementHttps,undefined);
+  assert.throws(()=>validateSettings({...settings,enabled:true,domain:'legacy.example'},3211),/内网 IP/);
 });
 
-test('authenticated diagnostic download uses only the current DuckDNS target, independent of the DNS self-check',async t=>{
-  const target={domain:'workspace-test.duckdns.org',address:'192.168.4.25'};
-  const duckdns={...target,url:'',configured:true,message:'private server status'};
-  const server=await createAdmin({port:0,key,status:async()=>({state:'running',settings,runtime:{duckdns}})});
+test('switching the server address also changes WPS readback and rejects stale callback saves',async t=>{
+  const address='192.168.1.10',domain='team.example';
+  let stored={...settings,accessMode:'ip',accessIp:address,domain};
+  const server=await createAdmin({port:0,key,
+    status:async()=>({state:'running',settings:stored,adapters:[{address,label:'LAN'}],runtime:{access:{
+      mode:stored.accessMode,address,ready:true,origin:'https://'+(stored.accessMode==='domain'?domain:address)}}}),
+    readWps:async()=>({configured:true,redirectUri:'https://legacy.example/api/auth/wps/callback'}),
+    apply:async(action,next)=>{assert.equal(action,'configure');stored=next;}});
   t.after(()=>server.close());
   const origin='http://127.0.0.1:'+server.address().port;
-  const headers={Authorization:'Bearer '+key,Origin:origin,'Content-Type':'application/json'};
-  const post=(body,extra)=>fetch(origin+'/domain-diagnostics',{method:'POST',headers:{...headers,...extra},body:JSON.stringify(body)});
-  assert.equal((await (await fetch(origin+'/status',{headers})).json()).maintenance.domainDiagnostics,true);
-  assert.equal((await post(target,{Authorization:''})).status,401);
-  assert.equal((await post(target,{Origin:''})).status,403);
-  assert.equal((await post({...target,address:'192.168.4.26'})).status,409);
-  assert.equal((await post({...target,path:'ignored'})).status,409);
-  const result=await post(target);
-  assert.equal(result.status,200);
-  assert.equal(result.headers.get('content-type'),'application/zip');
-  const bytes=Buffer.from(await result.arrayBuffer());
-  assert.ok(bytes.includes(Buffer.from('diagnose-domain.cmd')));
-  assert.ok(!bytes.includes(Buffer.from(duckdns.message)));
-  duckdns.configured=false;
-  assert.equal((await post(target)).status,409);
-});
-
-test('maintenance TLS check is local, bounded, and invalidated on rotation, restart and DNS failure',async()=>{
-  const domain='workspace-test.duckdns.org',address='192.168.4.25';
-  const fingerprint=Array(32).fill('AA').join(':');
-  let now=10000,refused=false;
-  const duckdns={domain,address,fingerprint,configured:true,expires:1e6,url:'https://'+domain};
-  const current={adapters:[{address}],runtime:{startedAt:55,duckdns}};
-  const probes=[];
-  const check=createManagementHttpsCheck({now:()=>now,verify:async(target,port,ca,timeout)=>{
-    probes.push({target,port,ca,timeout});
-    if(refused)throw Object.assign(Error('private-path'),{code:'ECONNREFUSED'});
-  }});
-  assert.equal(await check({runtime:null},3213),undefined);
-  for(const override of [{domain:'invalid',url:'https://invalid'}, {address:'10.0.0.12'},{url:''},{fingerprint:''},{expires:5}]){
-    assert.equal((await check({...current,runtime:{duckdns:{...duckdns,...override}}},3213)).verified,false);
+  const post=(path,body)=>fetch(origin+path,{method:'POST',headers:{Authorization:'Bearer '+key,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  for(const mode of ['domain','ip']){
+    const saved=await post('/control',{action:'configure',settings:{...stored,accessMode:mode}});
+    assert.equal(saved.status,200,await saved.text());
+    assert.equal(stored.accessMode,mode);
+    const wps=await (await post('/wps/read',{})).json();
+    assert.equal(wps.redirectUri,'https://'+(mode==='domain'?domain:address)+'/api/auth/wps/callback');
+    const stale=await post('/wps',{action:'save',redirectUri:'https://legacy.example/api/auth/wps/callback'});
+    assert.equal(stale.status,400);
+    assert.match((await stale.json()).error,/入口已改变/);
   }
-  assert.deepEqual(probes,[]);
-  const [first,second]=await Promise.all([check(current,3213),check(current,3213)]);
-  assert.deepEqual(first,second);
-  assert.equal(first.url,'https://'+domain+':3213/');
-  assert.deepEqual(probes,[{target:{address,domain,fingerprint},port:3213,ca:undefined,timeout:2000}]);
-  refused=true;
-  duckdns.fingerprint=Array(32).fill('BB').join(':');
-  const failure=await check(current,3213);
-  assert.equal(failure.verified,false);
-  assert.equal(failure.url,undefined);
-  assert.doesNotMatch(failure.message,/private-path/);
-  refused=false;
-  now+=8100;
-  assert.equal((await check(current,3213)).verified,true);
-  current.runtime.startedAt++;
-  assert.equal((await check(current,3213)).verified,true);
-  duckdns.url='';
-  assert.equal((await check(current,3213)).verified,false);
-  duckdns.url='https://'+domain;
-  assert.equal((await check(current,3213)).verified,true);
-  assert.equal(probes.length,5);
 });

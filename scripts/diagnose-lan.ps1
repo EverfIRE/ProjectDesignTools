@@ -1,7 +1,7 @@
 ﻿# Collect evidence on the server or, optionally, inside an exported client kit.
 # No elevated privileges, proxy changes, certificate imports or firewall edits.
 [CmdletBinding()]
-param([string]$Url,[string]$Address,[string]$CaFile,[switch]$Server,[switch]$NoDomain,[switch]$HttpUnavailable,
+param([string]$Url,[string]$Address,[string]$CaFile,[switch]$Server,[switch]$HttpUnavailable,
       [ValidateRange(0,65535)][int]$ServicePort=0,[string]$HttpUrl,
       [string]$ReportDirectory=(Join-Path $env:USERPROFILE 'Downloads'))
 $ErrorActionPreference='Stop'
@@ -24,19 +24,18 @@ if (!$Server -and (Test-Path -LiteralPath $meta)) {
     $HttpUrl=[string]$info.httpUrl
 }
 $lines.Add('络简局域网诊断  '+$role+'  '+[DateTimeOffset]::Now.ToString('s'))
-if (!$NoDomain) {Record-Luojian 'TARGET' "$Url  →  $Address"}
-else {Record-Luojian 'DOMAIN_OFF' "未启用 HTTPS 自定义域名。所选 IP 为 $Address。"}
+Record-Luojian 'TARGET' "$Url"
 if ($HttpUnavailable) {Record-Luojian 'HTTP_IP_FAIL' '未找到已配置的 IP 入口。请核对网卡地址、端口 80 和 3212。'}
 elseif ($Server -and !$HttpUrl) {Record-Luojian 'HTTP_IP_OFF' '所选网卡未启用同子网 HTTP 入口。'}
 Record-Luojian 'CA_SHA256' $pin
 $messages=@{
-    IP_OK='已按指定 IP 直连，域名、签名和络简健康接口均通过。'
+    IP_OK='已按指定 IP 直连，IP 地址、签名和络简健康接口均通过。'
     TCP_TIMEOUT='等待超时。核对网卡 IP、服务器入站规则、访客 Wi-Fi、无线隔离和网络路由。'
     TCP_REFUSED='连接被拒绝。核对 IP、监听端口、服务状态和主动拒绝规则。'
     TCP_UNREACHABLE='无法到达主机或网络。核对网段、网关、VPN 和无线隔离。'
     TCP_ERROR='TCP 连接失败。核对所选地址和网络策略。'
     TLS_HANDSHAKE='TCP 已连接，TLS 握手未完成。检查该端口的服务、代理或拦截软件。'
-    TLS_NAME='证书与目标域名不匹配。检查是否接到了其他站点或使用了旧接入包。'
+    TLS_NAME='证书与目标IP 地址不匹配。检查是否接到了其他站点或使用了旧接入包。'
     TLS_CA='证书链与目标根证书不匹配或无效。核实服务器及证书，暂停安装。'
     TLS_DATE='证书有效期校验失败。请核对两端系统时间与证书日期。'
     HTTP_NOT_LUOJIAN='站点签名通过，但络简健康接口没有返回预期结果。'
@@ -108,8 +107,6 @@ if ($Server) {
         }
     }catch{Record-Luojian 'ADAPTER_UNKNOWN' '无法确认网卡和网络类别。'}
     Check-LuojianServerPort $uri.Port $Address
-    # DuckDNS may have its own address-specific listener even if the local
-    # domain was never enabled or the service keeps a separate primary port.
     if ($uri.Port -ne 443) {Check-LuojianServerPort 443 $Address}
 }
 if ($HttpUrl) {
@@ -134,41 +131,16 @@ if ($HttpUrl) {
         }finally{$response.Dispose()}
     }catch{Record-Luojian 'HTTP_IP_FAIL' 'IP 直连未通过。请核对选用的网卡、子网和监听端口。'}
 }
-function Test-LuojianDomainTrust([string]$BindAddress,[string]$Name) {
-    # The bundled CA probe intentionally rejects all other issuers. Recheck
-    # DuckDNS with normal system TLS validation on this exact interface.
-    $client=[Net.Sockets.TcpClient]::new()
-    try {
-        if (!$client.ConnectAsync($BindAddress,443).Wait(4500)) {return $false}
-        $stream=[Net.Security.SslStream]::new($client.GetStream(),$false)
-        try {
-            return $stream.AuthenticateAsClientAsync($Name).Wait(6000) -and $stream.IsAuthenticated
-        } finally {$stream.Dispose()}
-    } catch {return $false}
-    finally {$client.Dispose()}
-}
-if (!$NoDomain) {
-$dns=$null
-$systemTrust=$false
-try {$dns=[Net.Dns]::GetHostAddressesAsync($domain)}catch{}
 try {
     Add-Type -Path (Join-Path $PSScriptRoot 'LanCertificateProbe.cs')
     $main=[LanCertificateProbe]::Inspect($Address,$uri.Port,$domain,$ca)
-    $duckDomain=$Server -and $uri.Port -eq 443 -and $domain -like '*.duckdns.org'
-    if ($duckDomain -and $main.Code -eq 'TLS_CA') {
-        $systemTrust=Test-LuojianDomainTrust $Address $domain
-    }
-    if ($systemTrust) {
-        Record-Luojian 'TLS_SYSTEM_OK' 'Windows 信任所选网卡 443 返回的域名证书，签发链与络简本地根不同。请在服务管理页核对 DuckDNS 公开证书和健康状态。'
-    } elseif ($duckDomain -and $main.Code -eq 'IP_OK') {
-        Record-Luojian 'TLS_LOCAL_CA' '所选网卡 443 正在为 DuckDNS 域名返回络简本地证书。请在服务管理页检查公开证书是否已启用。'
-    } else {Record-Luojian $main.Code "HTTPS $($uri.Port)  $($messages[$main.Code])"}
+    Record-Luojian $main.Code "HTTPS $($uri.Port)  $($messages[$main.Code])"
     $source=$main.Source
     if ($ServicePort -and $ServicePort -ne $uri.Port) {
         $other=[LanCertificateProbe]::Inspect($Address,$ServicePort,$domain,$ca)
         if ($other.Code -eq 'IP_OK') {
             Record-Luojian 'SERVICE_PORT_OK' "原端口 $ServicePort 可达且证书正确。"
-            if (!$systemTrust -and $main.Code -ne 'IP_OK') {Record-Luojian 'PORT_DIFFERENCE' "仅主入口失败，请优先核对 TCP $($uri.Port) 的监听、证书和入站规则。"}
+            if ($main.Code -ne 'IP_OK') {Record-Luojian 'PORT_DIFFERENCE' "仅主入口失败，请优先核对 TCP $($uri.Port) 的监听、证书和入站规则。"}
         }else{Record-Luojian 'SERVICE_PORT_FAIL' "原端口 $ServicePort  $($other.Code)。仅开放主入口时原端口可以不通。"}
         if (!$source) {$source=$other.Source}
     }
@@ -190,44 +162,18 @@ if (!$Server -and $prefixLength -gt 0 -and $prefixLength -le 32) {
         else {Record-Luojian 'SUBNET_DIFFERENT' "按服务器 /$prefixLength 掩码属于不同子网。IP 直连仅限同一子网，请检查路由和 VPN。"}
     }catch{Record-Luojian 'SUBNET_UNKNOWN' '无法确认到服务器的本机路由。'}
 }
-if (!$systemTrust -and !$duckDomain) {
 try{
     $registered=(Test-Path -LiteralPath "Cert:\CurrentUser\Root\$($ca.Thumbprint)") -or (Test-Path -LiteralPath "Cert:\LocalMachine\Root\$($ca.Thumbprint)")
     if ($main.Trusted) {Record-Luojian 'ROOT_OK' 'Windows 已通过此站点信任检查。'}
     elseif (!$registered) {Record-Luojian 'ROOT_UNTRUSTED' 'Windows 未找到这张受信根证书。仅 HTTPS 受影响。'}
     else {Record-Luojian 'ROOT_PRESENT' '能找到根证书，但本次未确认站点信任。'}
 }catch{Record-Luojian 'ROOT_UNKNOWN' '无法读取 Windows 受信根。'}
-}
-try{
-    $found=@()
-    if ($dns -and $dns.Wait(3500)) {$found=@($dns.Result|ForEach-Object {$_.IPAddressToString})}
-    if (!$found.Count){Record-Luojian 'DNS_MISSING' '系统未解析到地址或查询超时。'}
-    elseif ($found -notcontains $Address) {Record-Luojian 'DNS_WRONG' '系统解析结果不含所选服务器地址。'}
-    elseif (@($found|Where-Object {$_ -ne $Address}).Count){Record-Luojian 'DNS_MIXED' '系统还返回其他地址，请核对多余的 A 或 AAAA 记录。'}
-    else{Record-Luojian 'DNS_OK' '该电脑的系统解析指向所选地址。'}
-}catch{Record-Luojian 'DNS_MISSING' '系统无法解析该域名。'}
-try{
-    $hostsFile=Join-Path ([Environment]::SystemDirectory) 'drivers\etc\hosts'
-    foreach($line in [IO.File]::ReadLines($hostsFile)){
-        $parts=($line -split '#',2)[0].Trim() -split '\s+'
-        if ($parts.Length -gt 1 -and $parts[1..($parts.Length-1)] -contains $domain){
-            if ($parts[0] -eq $Address){Record-Luojian 'HOSTS_LOCAL' '此电脑有对应 hosts 记录，其他电脑不会继承。'}
-            else{Record-Luojian 'HOSTS_WRONG' '此电脑还有指向其他地址的 hosts 记录，请核对。'}
-        }
-    }
-}catch{Record-Luojian 'HOSTS_UNKNOWN' '未能读取本机 hosts。'}
-try{
-    $answers=@(Resolve-DnsName -Name ($domain+'.') -Type A -DnsOnly -NoHostsFile -QuickTimeout | Where-Object {$_.Type -eq 'A'} | ForEach-Object {$_.IPAddress})
-    if ($answers.Count -eq 1 -and $answers[0] -eq $Address) {Record-Luojian 'DNS_A_OK' '独立 DNS 查询返回预期 IPv4。'}
-    else {Record-Luojian 'DNS_A_CHECK' '独立 DNS 查询未唯一指向所选地址。'}
-}catch{Record-Luojian 'DNS_A_UNKNOWN' '忽略 hosts 后未查到 DNS A 记录或查询不可用。'}
 try{
     $proxy=[Net.WebRequest]::GetSystemWebProxy()
-    if ($proxy.IsBypassed($uri)) {Record-Luojian 'PROXY_DIRECT' '系统代理配置对该域名直连。'}
-    else {Record-Luojian 'PROXY_USED' '系统代理会接管域名。请核对代理对该站点的处理。'}
+    if ($proxy.IsBypassed($uri)) {Record-Luojian 'PROXY_DIRECT' '系统代理配置对该IP 地址直连。'}
+    else {Record-Luojian 'PROXY_USED' '系统代理会接管IP 地址。请核对代理对该站点的处理。'}
     if ($direct -and !$proxy.IsBypassed($direct)) {Record-Luojian 'PROXY_IP' '系统代理会接管 IP 链接，请核对组织代理策略。'}
 }catch{Record-Luojian 'PROXY_UNKNOWN' '无法读取系统代理状态。'}
-}
 if ($Server) {Record-Luojian 'LIMIT' '服务器自身检查不代表其他设备可达。请在同子网设备使用服务管理页提供的完整访问地址复测。'}
 $null=[IO.Directory]::CreateDirectory($ReportDirectory)
 $file=Join-Path $ReportDirectory ("Luojian-LAN-$role-"+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.txt')

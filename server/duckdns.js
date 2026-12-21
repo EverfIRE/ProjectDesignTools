@@ -33,6 +33,14 @@ async function readSaved(data){
   return settings;
 }
 
+// Never send account data, certificate keys or tokens to the control plane.
+export async function savedPublicEndpoint(data){
+  try{
+    const {domain,address}=await readSaved(data);
+    return {domain,address};
+  }catch{return null;}
+}
+
 function identity({domain,address,cert,key}){
   publicHttpsOrigin('https://'+domain,cert);
   const leaf=new X509Certificate(cert);
@@ -42,7 +50,7 @@ function identity({domain,address,cert,key}){
     issuer:leaf.issuer.split('\n').find(field=>field.startsWith('CN='))?.slice(3),fingerprint:leaf.fingerprint256};
 }
 
-export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>lanAddresses(host),
+export function createDuckDns({data,host,selected,ensurePort,releasePort,addresses=()=>lanAddresses(host),
   update=updateDuck,lookup=records,matches=addressMatches,issue=issueCertificate,validate=validateChain,verify=verifyListener,wait=waitForRecord,now=Date.now}){
   let saved,active,task,timer,message='',stage='',dns=false,nextCheck=0,stopped=false;
   let preparation,unreadable=false,applying='';
@@ -87,7 +95,11 @@ export function createDuckDns({data,host,ensurePort,releasePort,addresses=()=>la
   // (including the self-probe of port 443) must wait for listen().
   function prepare(){
     return preparation??=(async()=>{
-      try{saved=await readSaved(data);}
+      try{
+        const config=await readSaved(data);
+        if(selected&&(selected.hostname!==config.domain||selected.address!==config.address))return;
+        saved=config;
+      }
       catch(e){
         if(e.code!=='ENOENT'){
           unreadable=true;

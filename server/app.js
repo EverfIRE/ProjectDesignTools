@@ -27,10 +27,9 @@ import { configuredWpsCardCallback, createWpsCardCallbacks, WPS_CARD_CALLBACK_PA
 import {normalizeWpsAccess,withWpsParticipantName,wpsRole,wpsOwner} from './wps-policy.js';
 import {createWpsProjectDirectory} from './wps-project-directory.js';
 import http from 'node:http';
-import {createDuckDns} from './duckdns.js';
-import {workspaceHttpsOrigin} from '../public/core/workspace-origin.js';
+import {createDuckDns,maintenanceDomain,savedPublicEndpoint} from './duckdns.js';
 import {isolateDomainTls} from './duckdns-https.js';
-import {DomainError} from './duckdns-provider.js';
+import {workspaceHttpsOrigin} from '../public/core/workspace-origin.js';
 import {listenOn,startLanAliases,startLanHttp,redirectToLan} from './lan-listeners.js';
 import https from 'node:https';
 import { loadServerTls, publicHttpsOrigin } from './local-tls.js';
@@ -270,7 +269,7 @@ function configuredWpsCloudDbsheet(env = process.env) {
 
 /** Start the real LAN application. Tokens remain in memory; all acknowledged edits are on disk. */
 export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '127.0.0.1', publicDir = fileURLToPath(new URL('../public/', import.meta.url)),
-  renderer: suppliedRenderer, renderOptions = {}, tls, publicUrl, standardPorts=false, httpAddress, httpPort, wpsOAuthClient, desktopNickname, monitorKey, initialWpsMembers, recycleNow=Date.now,
+  renderer: suppliedRenderer, renderOptions = {}, tls, publicUrl, access, accessMode:entryMode=access?.mode, standardPorts=false, httpAddress, httpPort, wpsOAuthClient, desktopNickname, monitorKey, initialWpsMembers, recycleNow=Date.now,
   wpsEnv = process.env, wpsDepartmentDirectory = configuredWpsDepartmentDirectory(wpsEnv), wpsDirectoryCheck = checkWpsDirectory,
   wpsEnterpriseContacts = wpsEnv.WENSHU_WPS_ENTERPRISE_CONTACTS === '1',
   wpsPartnerContacts = wpsEnv.WENSHU_WPS_PARTNER_CONTACTS === '1',
@@ -311,31 +310,32 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     throw error;
   });
   const storage = await createStorage(dataDir,{publicDirectory,recycleNow});
-  let media, imports, server, serverTls, publicOrigin, duck, duckPort, pluginCatalog, browserSessions;
+  let media, imports, server, serverTls, publicOrigin, domainTls, publicCert, stored, pluginCatalog, browserSessions;
   try {
     browserSessions = await createBrowserSessions(storage);
-    if (tls) serverTls = await loadServerTls(storage.directory, host, tls);
-    publicOrigin=publicHttpsOrigin(publicUrl,serverTls?.options.cert);
-    if(serverTls?.caPath&&typeof monitorKey==='string'&&/^[a-f0-9]{64}$/.test(monitorKey)){
-      duck=createDuckDns({data:storage.directory,host,
-        async ensurePort(address){
-          if(server.address().port===443||lanPorts?.https||duckPort?.listening)return;
-          const alias=https.createServer(serverTls.options);
-          attachHttps(alias);
-          await listenOn(alias,address,443);
-          if(closing){alias.close();throw Error();}
-          endpoints.push(alias);
-          duckPort=alias;
-        },
-        releasePort(){
-          if(!duckPort||closing)return;
-          duckPort.close();
-          endpoints.splice(endpoints.indexOf(duckPort),1);
-          duckPort=null;
-        }
-      });
-      serverTls.options.SNICallback=duck.sni;
+    if(entryMode&&!tls)throw Error('统一访问地址需要 HTTPS。');
+    if(entryMode){
+      stored=await savedPublicEndpoint(storage.directory);
+      const name=access?.alias||access?.hostname;
+      if(name&&!name.endsWith('.duckdns.org')&&name!==access?.address)
+        tls={...tls,names:[tls.names,name].filter(Boolean).join(',')};
     }
+    if (tls) serverTls = await loadServerTls(storage.directory, host, tls);
+    if(serverTls?.caPath&&entryMode){
+      if(access?.mode==='domain'&&access.hostname.endsWith('.duckdns.org')){
+        if(stored?.domain!==access.hostname||stored.address!==access.address)
+          throw Error('未找到与所选域名和网卡匹配的 DuckDNS 证书配置。');
+        publicCert=createDuckDns({data:storage.directory,host,selected:access,
+          ensurePort:async()=>{if(!lanPorts?.https&&server.address()?.port!==443)throw Error('需要 443 端口');},
+          releasePort:()=>{}});
+        domainTls=publicCert;
+      }else if(stored){
+        // A valid previous certificate lets old bookmarks reach the redirect.
+        // No DNS write or renewal is allowed while the hostname is inactive.
+        domainTls=maintenanceDomain(storage.directory);
+      }
+    }
+    publicOrigin=publicHttpsOrigin(publicUrl,serverTls?.options.cert);
     server = serverTls ? https.createServer(serverTls.options) : http.createServer();
     server.keepAliveTimeout = 15000;
     media = await createMediaStorage(storage.directory, storage.records, {isLegacyProject:storage.isLegacyProject,recycle:storage.recycle});
@@ -390,17 +390,9 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }
     const needsPagePermissions=[...rooms.values()].some(({record:{wpsAccess:p}})=>p&&(p.pages?.length||
       p.members.some(m=>['manager','downloader'].includes(m.role))||p.groups?.some(g=>!['reader','editor'].includes(g.role))));
-    const domainState=duck?.status();
-    // While applying or recovering an unreadable configuration, SNI already
-    // reserves the old alias. Do not let an older local address be shared.
-    const reservedName=reservedLocalAlias();
-    const lanDomainTarget=domainState?.configured?
-      {domain:domainState.domain,address:domainState.address,fingerprint:domainState.fingerprint}:
-      reservedName?{domain:reservedName}:null;
     return json(response,200,{...(needsDocumentArchive&&{needsDocumentArchive:true}),...(needsPagePermissions&&{needsPagePermissions:true}),version:VERSION,pid:process.pid,startedAt,at:Date.now(),rss:process.memoryUsage.rss(),
-      clients,maxClients,maxRoomClients,connections:connections.size,queued,uploads,projects,listed,inbound,outbound,publicUrl:publicOrigin||null,lanPorts,lanHttp,
-      ...(lanDomainTarget&&{lanDomainTarget}),
-      ...(isLocalMonitorAuthorized(request)&&{duckdns:domainState,activity:activity.snapshot(wps),wps:wpsSummary(wpsEnv,wps,wpsEnterpriseContacts&&wpsDepartmentDirectory)}),
+      clients,maxClients,maxRoomClients,connections:connections.size,queued,uploads,projects,listed,inbound,outbound,publicUrl:publicOrigin||null,lanPorts,lanHttp,access:entryStatus(),
+      ...(isLocalMonitorAuthorized(request)&&{savedDomain:stored?.domain,savedAddress:stored?.address,activity:activity.snapshot(wps),wps:wpsSummary(wpsEnv,wps,wpsEnterpriseContacts&&wpsDepartmentDirectory)}),
       listenHost:server.address().address,listenPort:server.address().port,mcpCaFingerprint:serverTls?.caFingerprint});
   }
   const enterpriseContactCursors = createBoundedCache({ maxEntries: 512, maxWeight: 512 });
@@ -447,19 +439,16 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   let pendingWpsDeliveryTick;
   const runningWpsSourceReads = new Map();
   let contactReminderTimer;
-  function reservedLocalAlias(){
-    if(!publicOrigin||!duck)return '';
-    const host=new URL(publicOrigin).hostname;
-    return duck.isCandidate(host)?host:'';
+  const workspaceOrigin=()=>publicOrigin;
+  function entryStatus(){
+    if(!entryMode)return;
+    const cert=publicCert?.status();
+    return {mode:entryMode,address:access?.address,origin:publicOrigin,
+      publicCertificate:!!publicCert,...(cert&&{fingerprint:cert.fingerprint,expires:cert.expires}),ready:!!publicOrigin&&(!publicCert||!!publicCert.activeDomain()),
+      ...(!access?{message:'所选内网 IP 已不可用，请在服务配置中重新选择网卡。'}:
+        publicCert&&!publicCert.activeDomain()?{message:cert.message||'域名证书尚未就绪，请检查证书及服务配置。'}:{})};
   }
-  function workspaceOrigin(request){
-    const trusted=duck?.origin()||duck?.servingOrigin(request);
-    if(trusted)return trusted;
-    // The old LAN alias may name the same domain whose local certificate
-    // is deliberately excluded from TLS while DuckDNS is being verified.
-    return reservedLocalAlias()?'':publicOrigin;
-  }
-  const wps=createWpsAuthentication({client:wpsOAuthClient,env:wpsEnv,workspaceOrigin,isReservedDomain:duck?.isCandidate,onLogout:revokeWpsIdentity,
+  const wps=createWpsAuthentication({client:wpsOAuthClient,env:wpsEnv,workspaceOrigin,canonicalOrigin:entryMode?workspaceOrigin:null,entryMode,onLogout:revokeWpsIdentity,
     onAuthResult:code=>activity?.log('WPS 授权','web',null,code),
     onCloudRelationsAuthorized:restoreWpsSourceWatches,cloudFilesEnabled:!!wpsCloudFiles,
     cloudRelationsEnabled:!!wpsCloudDbsheet&&!!wpsCloudRelationFiles,
@@ -3002,6 +2991,26 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     if (closing) throw new RequestError(503, 'SERVER_CLOSING', '服务正在停止，请稍后重试');
     if (!sameOrigin(request)) throw new RequestError(403, 'ORIGIN_FORBIDDEN', '不允许跨来源访问此服务');
     const url = new URL(request.url, 'http://localhost');
+    if(url.pathname==='/api/access-origin'&&['GET','HEAD'].includes(request.method)){
+      const entry=entryStatus();
+      return json(response,200,{origin:entry?.ready?publicOrigin:'',entryMode});
+    }
+    if(entryMode){
+      const here=request.socket.encrypted&&URL.parse('https://'+request.headers.host)?.origin;
+      const wrong=here!==publicOrigin;
+      const page=url.pathname==='/'||url.pathname.endsWith('.html');
+      const safeRead=request.method==='GET'||request.method==='HEAD';
+      const sensitive=['code','state','token','access_token','id_token','session','password','key'].some(k=>url.searchParams.has(k));
+      if(wrong&&safeRead&&page){
+        if(!entryStatus().ready)throw new RequestError(503,'ENTRY_UNAVAILABLE',entryStatus().message);
+        // Keep document queries and browser fragments. OAuth codes and session
+        // parameters always stay on the original origin and are never relayed.
+        if(sensitive||!/^\/(?![\\/])/.test(request.url)||/[\\\x00-\x20\x7f]/.test(request.url))
+          throw new RequestError(400,'ENTRY_CHANGED','访问地址已切换，请从当前工作空间重新打开。');
+        response.writeHead(302,{Location:publicOrigin+url.pathname+url.search,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+        response.end();return;
+      }
+    }
     if (await aiAPI(request, response, url, allowLargeBody)) return;
     let pathname = url.pathname;
     // Only the anonymous, CORS-bound image copier may request external images.
@@ -3024,20 +3033,6 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       if (url.searchParams.has('token')) throw new RequestError(400, 'URL_TOKEN_FORBIDDEN', '请在 Authorization 标头中传递会话令牌');
       const consent=/^\/api\/projects\/([A-Za-z_][A-Za-z0-9_-]{0,63})\/assets\/mcp-login$/.exec(pathname);
       if(consent||pathname.startsWith('/api/mcp-login/'))return mcpLogin.route(request,response,url,consent?.[1]);
-      if(pathname==='/api/local-admin/duckdns'){
-        if(!duck||!isLocalMonitorAuthorized(request))throw new RequestError(404,'NOT_FOUND','找不到此接口');
-        if(request.method!=='POST'||url.search)throw new RequestError(400,'INVALID_INPUT','仅接受域名配置请求。');
-        const input=await bodyJSON(request,4096);
-        // 1.26.11 controllers can forward this read-only check, but older
-        // processes reject the route before passing any data to the service.
-        if(input?.action==='status'&&Object.keys(input).length===1)return json(response,200,{supported:true});
-        rate('duckdns',10);
-        try{return json(response,200,duck.submit(input));}
-        catch(error){
-          if(error instanceof DomainError)throw new RequestError(400,'INVALID_INPUT',error.message);
-          throw error;
-        }
-      }
       if(pathname==='/api/local-admin/wps/check-directory'){
         if(!isLocalMonitorAuthorized(request))throw new RequestError(404,'NOT_FOUND','找不到此接口');
         if(request.method!=='POST')throw new RequestError(405,'METHOD_NOT_ALLOWED','此请求方法不受支持');
@@ -3141,9 +3136,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
       }
       if (pathname === '/api/v1/mcp/ca.crt' && request.method === 'GET' &&
           request.socket.encrypted && serverTls?.publicCertificate) {
-        // The public DuckDNS chain is unrelated to the LAN issuer. Let MCP
-        // validate it with the system trust store as with any external cert.
-        if(duck?.servingOrigin(request))throw new RequestError(404,'NOT_FOUND','当前域名使用公开证书。');
+        if(publicCert&&request.socket.servername===access.hostname)throw new RequestError(404,'NOT_FOUND','当前域名使用公开证书。');
         // Only the canonical, public certificate of this running issuer.
         // No filename, project, account or credential is accepted here.
         response.writeHead(200, {
@@ -3220,11 +3213,11 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         });
         const {secureOrigin,problem}=wps.loginEntry(request);
         const signIn=!identity&&restricted.length&&wps.available;
-        const publicUrl=workspaceHttpsOrigin(workspaceOrigin(request),'https://'+request.headers.host);
+        const publicUrl=entryMode?publicOrigin:workspaceHttpsOrigin(workspaceOrigin(request),'https://'+request.headers.host);
         return json(response,200,{workspaceId:storage.workspaceId,projects,demoOnServer:true,
           ...(signIn&&{wpsSignIn:true,...(problem&&!secureOrigin&&{wpsSignInError:problem})}),
           ...(secureOrigin&&{secureOrigin}),
-          ...(publicUrl&&(!serverTls||request.socket.encrypted)&&{publicUrl})});
+          ...(publicUrl&&(entryMode||!serverTls||request.socket.encrypted)&&{publicUrl,...(entryMode&&{entryMode})})});
       }
       if (pathname === '/api/workspace/demo' && request.method === 'POST') {
         rate(`auth:${ip}`,30);
@@ -3598,12 +3591,12 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     requests.add(task);
   }
   function attachHttps(endpoint){
-    if(duck)isolateDomainTls(endpoint,duck);
+    if(domainTls)isolateDomainTls(endpoint,domainTls);
     attachEndpoint(endpoint);
   }
   function attachEndpoint(endpoint,allowed){
     endpoint.on(serverTls&&!allowed?'secureConnection':'connection',countConnection);
-    const redirect=allowed&&redirectToLan(lanPorts?.https?publicOrigin:null,duck?.origin,403,duck?.isCandidate);
+    const redirect=allowed&&redirectToLan(lanPorts?.https?publicOrigin:null,403);
     endpoint.on('request',allowed?(req,res)=>{
       if(allowed(req))return receiveRequest(req,res);
       if(req.socket.localPort===80)return redirect(req,res);
@@ -3765,25 +3758,31 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
   notificationTimer?.unref();
 
   try {
-    await duck?.prepare();
+    await publicCert?.prepare();
     if(serverTls)attachHttps(server);else attachEndpoint(server);
     await listenOn(server,host,Number(port));
-    if(standardPorts && publicOrigin && serverTls){
+    if(standardPorts && serverTls){
       const aliases=await startLanAliases({server,host,origin:publicOrigin,tlsOptions:serverTls.options,attach:attachHttps,
-        ipEntry:!!httpAddress,verifiedOrigin:duck?.origin,isReserved:duck?.isCandidate});
+        ipEntry:!!httpAddress});
       endpoints.push(...aliases.servers);
       publicOrigin=aliases.publicUrl;lanPorts=aliases.report;
+    }
+    if(access){
+      const entryPort=lanPorts?.https?443:server.address().port;
+      publicOrigin=new URL('https://'+access.hostname+':'+entryPort).origin;
+      if(!publicCert)publicHttpsOrigin(publicOrigin,serverTls.options.cert);
     }
     if(httpAddress&&serverTls){
       const entry=await startLanHttp({host,address:httpAddress,port:httpPort,attach:attachEndpoint});
       lanHttp=entry.report;
       if(entry.endpoint)endpoints.push(entry.endpoint);
-      if(lanPorts?.https){
+      if(!entryMode&&publicOrigin&&lanPorts?.https){
         lanPorts.redirect=entry.endpoint?.address().port===80;
         if(!lanPorts.redirect)lanPorts.redirectError=lanHttp.standardError||lanHttp.error||'HTTP_UNAVAILABLE';
       }
     }
     aiAPI=initAiAPI();
+    await publicCert?.start();
   } catch (error) {
     for(const endpoint of endpoints)if(endpoint.listening){endpoint.close();endpoint.closeAllConnections();}
     clearInterval(heartbeat); clearInterval(notificationTimer); wss.close(); await imports.close(); await storage.close(); throw error;
@@ -3793,7 +3792,6 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     void aiChecks.tick().catch(error=>console.warn('项目规则调度失败',error.code));
   }
 
-  if(monitorSecret)await duck?.start();
   await recycleAdmin.sweep();
   const recycleTimer=setInterval(()=>void recycleAdmin.sweep(),3600000);
   recycleTimer.unref();
@@ -3804,7 +3802,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     close() {
       if (closePromise) return closePromise;
       closing = true;
-      const duckStopped=duck?.close();
+      const stoppedTls=publicCert?.close();
       clearInterval(recycleTimer);
       stopDepartmentReads.abort();
       stopWpsCloudFiles.abort();
@@ -3824,7 +3822,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         for(const endpoint of endpoints)endpoint.closeIdleConnections();
         for (const request of receivingLargeBodies) if (!request.complete) request.destroy();
         if (renderer) await renderer.close();
-        await Promise.allSettled([duckStopped,imports.close(), actionPreparation.close(), runningNotificationTick, pendingWpsDeliveryTick, pluginRuleTick,
+        await Promise.allSettled([stoppedTls,imports.close(), actionPreparation.close(), runningNotificationTick, pendingWpsDeliveryTick, pluginRuleTick,
           ...runningWpsSourceReads.values(), ...requests, ...[...rooms.values()].map(room => room.queue)]);
         for (const socket of wss.clients) socket.terminate();
         await new Promise(resolve => wss.close(resolve));

@@ -136,15 +136,12 @@ function createManagement(){
   function renderCallback(reload=false){
     if(!snapshot)return;
     const w=snapshot.runtime?.wps;
-    const pending=pendingDuck(snapshot);
     const addresses=wpsOrigins(snapshot).map(url=>url+callback);
-    // The service reports the callback it actually uses for authorization.
-    // Older versions may still require a manual change before login works.
-    const domain=pending?'':serviceEndpoints(snapshot).domain;
-    const target=domain?domain+callback:'';
-    const active=w?.domainRedirectUri||w?.redirectUri;
-    const override=!!target&&w?.domainRedirectUri===target&&target!==w.redirectUri;
-    const mismatch=target&&w?.redirectUri&&target!==w.redirectUri;
+    const managed=!!snapshot.runtime?.access;
+    const active=w?.redirectUri;
+    fields.redirectUri.readOnly=managed;
+    origin.closest('label').hidden=managed;
+    const mismatch=!!active&&addresses.length>0&&!addresses.includes(active);
     const signature=JSON.stringify(addresses);
     if(saved&&(reload||origin.dataset.options!==signature)){
       origin.dataset.options=signature;
@@ -152,18 +149,19 @@ function createManagement(){
       if(reload)fields.redirectUri.value=saved.redirectUri||addresses[0]||'';
       origin.value=addresses.includes(fields.redirectUri.value)?fields.redirectUri.value:'';
     }
-    const needsUpdate=target&&saved&&!saved.unreadable&&fields.redirectUri.value.trim()!==target;
+    if(managed&&saved)fields.redirectUri.value=addresses[0]||'';
+    const selected=fields.redirectUri.value.trim();
+    const target=saved&&addresses.includes(selected)?selected:addresses.includes(active)?active:addresses[0]||'';
+    const needsUpdate=target&&saved&&!saved.unreadable&&selected!==target;
     set('wps-uri',w?.redirectUri?(mismatch||!w.available?'服务配置回调地址 ':'生效回调地址 ')+w.redirectUri:'');
-    byId('wps-domain').hidden=!(pending||mismatch||needsUpdate);
+    byId('wps-domain').hidden=!(managed&&target||mismatch||needsUpdate);
     byId('wps-domain-actions').hidden=!target;
     byId('wps-use-domain').hidden=!needsUpdate;
     set('wps-domain-uri',target);
-    const note=pending?'DuckDNS 域名尚未通过验证。请在「局域网接入」检查解析和 443 证书，再配置登录入口。':
-      override?'域名登录已使用下方回调。请在 WPS 开放平台登记完整地址，并同步保存服务器配置。':
-      '回调地址与工作空间域名不一致。请在 WPS 开放平台登记下方地址，再填入并保存服务器配置。';
-    set('wps-domain-note',note+(mismatch&&!saved?' 点击「读取配置」后可填入。':''));
+    const note=managed?'回调随服务入口自动切换。请在 WPS 开放平台登记相同的完整地址。':'请在 WPS 开放平台登记这个完整回调，再在这里保存。多网卡服务器请核对实际访问的内网 IP 和端口。';
+    set('wps-domain-note',note+(!managed&&mismatch&&!saved?' 点击「读取配置」后可填入。':''));
     let loginAddress='';
-    if(w?.available&&active&&!pending&&(!target||active===target)){
+    if(w?.available&&addresses.includes(active)){
       try{loginAddress=new URL(active).origin;}catch{}
     }
     byId('wps-login-entry').hidden=!loginAddress;
@@ -172,11 +170,11 @@ function createManagement(){
   byId('wps-copy-domain').onclick=()=>copyAddress('wps-domain-uri');
   byId('wps-use-domain').onclick=()=>{
     const target=byId('wps-domain-uri').textContent;
-    if(!target||!saved||saved.unreadable||pendingDuck(snapshot)||target!==serviceEndpoints(snapshot).domain+callback)return;
+    if(!target||!saved||saved.unreadable||!wpsOrigins(snapshot).some(url=>url+callback===target))return;
     fields.redirectUri.value=origin.value=target;
     editing=true;
     renderCallback();
-    report('wps-result','已填入域名回调，尚未保存。请在 WPS 开放平台登记相同地址后保存配置。');
+    report('wps-result','已填入当前回调，尚未保存。请在 WPS 开放平台登记相同地址后保存配置。');
     fields.redirectUri.focus();
   };
   function fill(data){
