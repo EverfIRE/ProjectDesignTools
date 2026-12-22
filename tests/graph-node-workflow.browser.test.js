@@ -190,3 +190,36 @@ test('graph canvas follows live theme switches without rewriting node colors',{s
   assert.deepEqual(await colors('wenshu-green'),light);
   assert.deepEqual(await b.graph(),before);
 });
+
+test('graph author list locates nodes, groups, edges and source lines without changing the document',
+  {skip:!executable,timeout:65000},async t=>{
+    const b=await launch(t);
+    const call=(action,params)=>b.evaluate(`WenShu.call('${action}',{documentId:WenShu.state().documentId,...${JSON.stringify(params)}},{expectedRevision:WenShu.state().revision})`);
+    const find=text=>`[...document.querySelectorAll('.author-panel button.author-row')].find(btn=>btn.textContent.includes(${JSON.stringify(text)}))`;
+    const locate=async text=>{
+      await b.wait(`${find(text)}?.textContent.includes('测试')`);
+      await b.evaluate(`${find(text)}.click()`);
+    };
+    await call('node.create',{id:'First',label:'审核文本\n次行',x:3000,y:2800});
+    await call('node.create',{id:'Last',label:'通过',x:3400,y:2800});
+    await call('group.create',{id:'Review',label:'评审环节',nodeIds:['First']});
+    await call('edge.create',{id:'Next',source:'First',target:'Last',label:'流转'});
+    const revision=await b.evaluate('WenShu.state().revision');
+    assert.equal(await b.evaluate("!!document.querySelector('.author-panel:not([hidden])')"),false);
+    await b.click('#graph-authors .author-toggle');
+    await locate('次行');
+    const center=await b.center('.node.selected[data-node="First"]');
+    assert.ok(center.x>0 && center.x<1480 && center.y>0 && center.y<1050);
+    await locate('流转');
+    await b.wait("document.querySelector('.edge.selected[data-edge=Next]')");
+    await locate('评审环节');
+    await b.wait("document.querySelector('.node.selected[data-node=First]')");
+    assert.equal(await b.evaluate('WenShu.state().revision'),revision);
+    await call('graph.source.apply',{source:'sequenceDiagram\r\n    Alice->>Bob: 消息内容'});
+    await locate('消息内容');
+    assert.equal(await b.evaluate("(()=>{const e=document.querySelector('#code-editor');return e.value.slice(e.selectionStart,e.selectionEnd).trim()})()"),'Alice->>Bob: 消息内容');
+    await b.evaluate("(()=>{const e=document.querySelector('#code-editor');e.value+='\\n未提交草稿';e.dispatchEvent(new Event('input',{bubbles:true}))})()");
+    await b.click('#graph-authors .author-toggle');
+    await locate('消息内容');
+    assert.equal(await b.evaluate("document.querySelector('#code-editor').value.endsWith('未提交草稿')"),true);
+  });

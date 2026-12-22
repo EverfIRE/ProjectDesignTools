@@ -10,6 +10,7 @@ import {projectRecordPath} from '../server/project-paths.js';
 import {createPage,createBlock} from '../public/core/wiki.js';
 import {createResource} from '../public/core/resources.js';
 import {applyProjectChanges} from '../public/core/collaboration-updates.js';
+import {packPage} from '../public/core/document-archive.js';
 
 const password='edit-password',readerPassword='read-password';
 const note={kind:'note',id:'note',x:20,y:10,w:200,h:160,text:'初稿'};
@@ -27,7 +28,7 @@ const board=(opId,patch,baseRevision=0)=>({
 const content=project=>project.pages.find(p=>p.id==='article').blocks[0].content;
 const element=project=>project.resources.find(r=>r.id==='canvas').board.elements[0];
 
-async function fixture(t){
+async function fixture(t,extraPages=[]){
   const dataDir=await mkdtemp(path.join(tmpdir(),'luojian-live-'));
   let app=await createApp({dataDir});
   const sockets=new Set();
@@ -42,10 +43,10 @@ async function fixture(t){
   }
   const owner=await api('',{name:'协同验证',nickname:'创建者',password,readerPassword,
     pages:[createPage('页面',{id:'article',blocks:[createBlock('markdown',{id:'body',content:'正文'})]}),
-      createPage('白板',{kind:'board',resourceId:'canvas',id:'drawing'})],
+      createPage('白板',{kind:'board',resourceId:'canvas',id:'drawing'}),...extraPages],
     resources:[createResource('visualBoard',{id:'canvas',board:{version:1,elements:[note]}})]});
   const id=owner.project.id,primary=projectRecordPath(dataDir,id);
-  async function peer(nickname,{reader=false,legacy=false}={}){
+  async function peer(nickname,{reader=false,legacy=false,liveDelta=false}={}){
     const session=await api('/'+id+'/join',{nickname,role:reader?'reader':'editor',password:reader?readerPassword:password});
     const ws=new WebSocket(url().replace('http:','ws:')+'/ws',{origin:url()});
     sockets.add(ws);
@@ -68,7 +69,7 @@ async function fixture(t){
     }
     await once(ws,'open');
     send({type:'hello',projectId:id,token:session.token,clientId:session.clientId,role:'editor',
-      ...(!legacy&&{liveBatch:true,projectEncoding:'compact',projectPatches:true})});
+      ...(!legacy&&{liveBatch:true,projectEncoding:'compact',projectPatches:true,liveDelta,liveRemoval:liveDelta})});
     const snapshot=await next(m=>m.type==='snapshot');
     assert.equal(snapshot.liveBatch,legacy?undefined:true);
     const reply=opId=>next(m=>m.opId===opId&&(m.type==='error'||m.clientId===session.clientId));
@@ -137,6 +138,37 @@ test('live board preserves independent moves and edits and rejects stale changes
   assert.equal(element(persisted).text,'详细初稿');
 });
 
+test('a live reader receives the same paragraph authors as snapshots, persisted state and a fresh session',async t=>{
+  const h=await fixture(t);
+  const a=await h.peer('甲'),b=await h.peer('乙'),reader=await h.peer('丙',{reader:true,liveDelta:true});
+  assert.equal(reader.snapshot.liveDelta,true);
+  const initial='第一段\n\n第二段';
+  assert.equal((await a.submit(field('seed',initial))).type,'update');
+  const updates=await Promise.all([
+    b.submit(delta('revise',initial.length,'，乙的修订',1)),
+    a.submit(board('post',{text:'进展\n阻塞'},1)),
+  ]);
+  for(const message of updates)assert.equal(message.type,'update',message.message);
+  assert.equal((await b.submit(board('note',{text:'进展\n已解决'},3))).type,'update');
+  let view=reader.snapshot.project;
+  while(view.revision<4){
+    const update=await reader.next(m=>m.type==='update');
+    assert.ok(update.changes?.live);
+    view=applyProjectChanges(view,update.changes);
+  }
+  const verify=project=>{
+    assert.equal(content(project),initial+'，乙的修订');
+    assert.deepEqual(project.pages[0].paragraphAuthors['block:body:content'],['甲','乙']);
+    assert.deepEqual(project.resources[0].paragraphAuthors['element:note'],['甲','乙']);
+    assert.equal(project.pages[1].paragraphAuthors?.['element:note'],undefined);
+  };
+  verify(view);
+  verify(await h.current());
+  verify((await h.record()).project);
+  await h.restart();
+  verify((await h.peer('读者',{reader:true})).snapshot.project);
+});
+
 test('live validation isolates unauthorized peers, conflicting expectations and invalid revisions',async t=>{
   const h=await fixture(t),a=await h.peer('甲'),b=await h.peer('乙'),reader=await h.peer('只读',{reader:true});
   assert.equal(reader.snapshot.role,'reader');
@@ -202,4 +234,24 @@ test('two erasers of the same element receive separate deletion receipts and the
   assert.equal(element(await h.current()),undefined);
   assert.equal((await a.submit(board('later',{id:'another'},2))).type,'update');
   assert.equal(element(await h.current()).id,'another');
+});
+
+test('live authors cannot consume the space reserved for restoring archived documents',async t=>{
+  const archive=createPage('历史记录',{id:'archive',blocks:Array.from({length:83},(_,i)=>
+    createBlock('markdown',{id:'part_'+i,content:'x'.repeat(100000)}))});
+  packPage(archive,new Date().toISOString());
+  const h=await fixture(t,[archive]),a=await h.peer('甲');
+  // Both edits are 39 KB. Only the paragraph-level author index tips the
+  // expanded project over 8 MiB; its compressed snapshot is still tiny.
+  const many='a\n\n'.repeat(13000);
+  const rejected=await a.submit(field('too_many',many));
+  assert.equal(rejected.code,'PROJECT_STORAGE_LIMIT');
+  assert.match(rejected.message,/取消归档/);
+  const saved='a'.repeat(many.length);
+  assert.equal((await a.submit(field('fits',saved))).type,'update');
+  await h.restart();
+  const reopened=(await h.peer('重连')).snapshot.project;
+  assert.equal(reopened.revision,1);
+  assert.equal(content(reopened),saved);
+  assert.deepEqual(reopened.pages.find(p=>p.id==='article').paragraphAuthors['block:body:content'],['甲']);
 });

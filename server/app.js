@@ -1,5 +1,5 @@
 import {createReleaseStatus} from './release-status.js';
-import {archiveDirectory} from '../public/core/document-archive.js';
+import {archiveDirectory,packPage,unpackPage} from '../public/core/document-archive.js';
 import {createAiChecks} from './ai-rules.js';
 import {aiRuleViolations,auditsFiles,enforceAiWrite,allowedAiFilename} from '../public/core/ai-audit.js';
 import {createMcpLogin,retainMcpGrants,mcpActor} from './mcp-login.js';
@@ -239,6 +239,26 @@ function limiter() {
 
 function emptyDocument() {
   return { id: `d_${randomBytes(8).toString('hex')}`, name: '画布 1', mode: 'graph', source: '', graph: { direction: 'LR', nodes: [], edges: [], groups: [] } };
+}
+
+// POST /projects also accepts pasted/imported content. The creator need not
+// have written it, and this request is not a verified backup or a saved edit.
+function projectFromSeed(seed) {
+  const project = validateProject(seed,{compact:true});
+  for (const item of [project.home,...project.documents,...(project.resources ?? [])]) delete item.paragraphAuthors;
+  let repacked = false;
+  for (const page of project.pages) {
+    delete page.paragraphAuthors;
+    if (!page.vault) continue;
+    // Validate the aggregate expansion limit above before opening any vault.
+    const restored = unpackPage(page);
+    if (restored.paragraphAuthors === undefined) continue;
+    delete restored.paragraphAuthors;
+    packPage(restored,page.vault.at);
+    page.vault = restored.vault;
+    repacked = true;
+  }
+  return repacked ? validateProject(project,{compact:true}) : project;
 }
 
 export const DEFAULT_DATA_DIR = fileURLToPath(new URL('../data/', import.meta.url));
@@ -3315,7 +3335,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         let id;
         do { id = `P${randomBytes(6).toString('hex').toUpperCase()}`; } while (rooms.has(id));
         let project;
-        try { project = validateProject({ id, name, documents: body.documents ?? [emptyDocument()], pages: body.pages ?? [], home: body.home, resources: body.resources, revision: 0, createdAt: now, updatedAt: now },{compact:true}); }
+        try { project = projectFromSeed({ id, name, documents: body.documents ?? [emptyDocument()], pages: body.pages ?? [], home: body.home, resources: body.resources, revision: 0, createdAt: now, updatedAt: now }); }
         catch (error) { throw new RequestError(400, 'INVALID_PROJECT', error.message); }
         const responseProject = compatibleProject(project,request);
         const policy = await credentials(body,null,request);

@@ -330,3 +330,35 @@ test('missing imported resource routes cannot bind to unrelated canonical or leg
  for(const key of keys)assert.ok(!text.includes(url(key)),text);
  assert.match(text,/missing_resource|missing_page|missing_home/);assert.ok(plan.warnings.some(warning=>warning.includes('资料引用')));
 });
+
+test('moving a block between pages preserves paragraph authors while a new copy is attributed separately',()=>{
+ const base=fixture({linked:false}),pageId='page_source';
+ const block=createBlock('markdown',{id:'memo',content:'初稿\n\n结论'});
+ const written=applyOperations(base,[{kind:'block:add',pageId,block}],{actor:'原作者'});
+ const add={kind:'block:add',pageId:'page_target',block};
+ const copied=applyOperations(written,[add],{actor:'复制者'});
+ const moved=applyOperations(written,[add,{kind:'block:remove',pageId,id:'memo'},
+   {kind:'block:update',pageId:'page_target',id:'memo',patch:{content:'初稿\n\n已复核'}}],{actor:'复核人'});
+ const key='block:memo:content';
+ assert.deepEqual(copied.pages[1].paragraphAuthors[key],['复制者','复制者']);
+ assert.deepEqual(moved.pages[1].paragraphAuthors[key],['原作者','复核人']);
+ assert.equal(moved.pages[0].paragraphAuthors?.[key],undefined);
+ assert.deepEqual(written.pages[0].paragraphAuthors[key],['原作者','原作者']);
+});
+
+test('promoting an embedded workbook carries bylines from a page or home, keeping its caption on the host',()=>{
+ for(const home of [false,true]){
+  const base=fixture({linked:false}),block=base.pages[0].blocks[0];
+  const id=block.workbook.sheets[0].id;
+  const key='sheet:'+id+':A1',prefix=home?'module:home_source:':'block:source:';
+  const source=home?{id:'home:home_source:source',kind:'spreadsheet',projectId:base.id,homeModuleId:'home_source',blockId:block.id}:sourceRecord(base);
+  if(home)base.home.modules.push(createHomeModule('content',{id:'home_source',block}));
+  const host=project=>home?project.home:project.pages[0];
+  host(base).paragraphAuthors={[prefix+key]:['作者'],[prefix+'caption']:['说明人']};
+  const plan=actions.prepareResourceEmbedding(base,source);
+  const saved=applyOperations(base,plan.operations,{actor:'分享人'});
+  assert.deepEqual(saved.resources[0].paragraphAuthors,{name:['分享人'],[key]:['作者']});
+  assert.deepEqual(host(saved).paragraphAuthors,{[prefix+'caption']:['说明人']});
+  assert.equal(host(base).paragraphAuthors[prefix+key][0],'作者');
+ }
+});

@@ -1,5 +1,5 @@
 import {checkPageChanges,savePageVersions} from './page-permissions.js';
-import {applyLiveEdit,LIMITS} from '../public/core/operations.js';
+import {applyLiveEdit,LIMITS,validateProject} from '../public/core/operations.js';
 import {rebaseShared,captureBoardEdit} from '../public/collaboration.js';
 import {liveChanges} from './collaboration-updates.js';
 import {enqueue} from './queue.js';
@@ -161,10 +161,19 @@ export function createLiveEdits({activity,authenticate,commits,RequestError,hist
       record.appliedOperations=applied.slice(-historyLimit);
       // applyLiveEdit validates every changed field and board topology.
       // References, hierarchy and document structure are immutable here.
-      // Only the final serialized byte budget spans all the edits.
+      // Budget the final batch, including the space needed to restore every
+      // archive. validateProject reuses the cached sizes of unchanged vaults.
       const projectJSON=serializeProject(record.project);
+      let error;
       if(Buffer.byteLength(projectJSON)>LIMITS.projectBytes){
-        const error=new RequestError(413,'PROJECT_STORAGE_LIMIT','项目总大小不能超过 8 MB');
+        error=new RequestError(413,'PROJECT_STORAGE_LIMIT','项目总大小不能超过 8 MB');
+      }else if(record.project.pages.some(page=>page.vault)){
+        try{validateProject(record.project,{compact:true});}
+        catch(cause){
+          error=new RequestError(413,'PROJECT_STORAGE_LIMIT',cause.message);
+        }
+      }
+      if(error){
         if(requests.length===1)throw error;
         // Separate an oversized edit from valid edits. Every retry observes
         // the same queue barrier and runs all guards again.

@@ -273,7 +273,7 @@ test('board mouse and keyboard edit colors, text, size, connectors and marquee c
 
 test('board templates, mobile layout, focus mode and both exports work without modifying the view-only state', {skip: !executable, timeout: 60000}, async t => {
   const b = await launch(t), page = await createBoardPage(b);
-  const {tool, key, frame, rect, persisted} = boardDriver(b, page);
+  const {tool, key, frame, rect, persisted, click} = boardDriver(b, page);
   await tool('ideas');
   const elements = await persisted('els.length===9');
   const revision = await b.evaluate('WenShu.state().revision');
@@ -288,6 +288,16 @@ test('board templates, mobile layout, focus mode and both exports work without m
   }
   await tool('focus'); await frame();
   assert.equal((await rect('.board-canvas')).height, 844);
+  assert.ok((await rect('.board-options')).right < (await rect('.board-scale')).left);
+  assert.equal(await b.evaluate("!!document.querySelector('.author-panel:not([hidden])')"),false);
+  await click('.board-options .author-toggle');
+  const note = elements.find(el=>el.kind==='note' && el.text);
+  const row = `[...document.querySelectorAll('.author-panel button.author-row')].find(btn=>btn.textContent.includes(${JSON.stringify(note.text.split('\n')[0])}))`;
+  await b.wait(`${row}?.textContent.includes('测试')`);
+  await b.evaluate(`${row}.click()`);
+  await b.wait("document.querySelector('[data-board=fit]').getAttribute('aria-label')==='聚焦所选对象'");
+  await b.wait("!document.querySelector('.author-panel:not([hidden])')");
+  await key('Escape');
   await tool('in'); await tool('reset'); await tool('grid');
   assert.equal(await b.evaluate("document.querySelector('.board-zoom').textContent"), '100%');
   await key('Escape'); await frame();
@@ -895,6 +905,8 @@ test('ordinary pages accept pasted and modal video links, save direct playback a
   await b.evaluate(button+'.click()');
   await b.wait(frame+'?.src.includes("start=14")');
   await b.wait("window.testTimeReported");
+  // The mocked player may report time before the shared URL edit is acknowledged.
+  await b.wait("WenShu.state().pending===0&&WenShu.state().status==='synced'");
   await b.evaluate("WenShu.call('ui.mode.set',{mode:'read'})");
   await b.wait(button+'?.textContent.includes("0:37")');
   await b.evaluate(button+'.click()');

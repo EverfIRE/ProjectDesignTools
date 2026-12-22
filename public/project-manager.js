@@ -648,7 +648,10 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
       }
      }else if(!passwordRequired(access,role)){const nickname=(session.ordinaryNickname!=='本机用户'&&session.ordinaryNickname)||'访客';await session.join({projectId:shared,nickname,role});clearLocalMedia();return {restored:true};}
     }catch{ /* Unknown policy and failed joins use the guarded join form. */ }
-    await session.openDemo();return {restored:false,join:shared};
+    // Keep the requested server project context intact after a failed join.
+    // Opening the demo here silently changes the user's target and makes a
+    // later page link appear to work against the wrong project.
+    return {restored:false,join:shared};
    }
    await session.openDemo();await activateMedia();return {restored:false};
   },{guarded:false}),

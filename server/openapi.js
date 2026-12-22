@@ -392,7 +392,14 @@ export function buildOpenAPI(schema, version) {
     ['/layout', 'Read authored layout, block spans, graph coordinates and release status', { release, home: ref('Home'), pages: { type: 'array', items: { type: 'object' } }, documents: { type: 'array', items: { type: 'object' } } }],
     ['/export.json', 'Export project JSON', { format: { const: 'linkweave-project' }, version: { const: 2 }, project: ref('Project') }],
   ];
-  for (const [suffix, summary, properties] of reads) add(`${base}${suffix}`, 'get', summary, { responseSchema: envelope(properties) });
+  for (const [suffix, summary, properties] of reads) {
+    const responseSchema = envelope(properties);
+    if (properties.blocks || properties.block) {
+      responseSchema.properties.paragraphAuthors = { ...ref('ParagraphAuthors'), readOnly: true,
+        description:'Only the paragraph authors of the returned blocks, when recorded.' };
+    }
+    add(`${base}${suffix}`, 'get', summary, { responseSchema });
+  }
   paths[`${base}/archives`].get.parameters.push(query('query',{...text,maxLength:160}),query('offset',integer),
     query('limit',{type:'integer',minimum:1,maximum:100,default:30}));
   paths[`${base}/pages`].get.parameters.push(query('archived', { enum: ['false', 'true', 'all'], default: 'false' }), query('parentId', text, 'Parent ID, or literal null for root pages'));

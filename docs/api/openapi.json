@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "络简 API",
-    "version": "1.28.11",
+    "version": "1.28.13",
     "description": "HTTP mutations require exact expectedRevision and a requestId scoped to the authenticated project session. Successful retries return the current snapshot and the original action result. Dry runs do not save or reserve IDs. The browser interface and legacy WebSocket protocol remain available."
   },
   "servers": [
@@ -14471,6 +14471,11 @@
                       "items": {
                         "$ref": "#/components/schemas/Block"
                       }
+                    },
+                    "paragraphAuthors": {
+                      "$ref": "#/components/schemas/ParagraphAuthors",
+                      "readOnly": true,
+                      "description": "Only the paragraph authors of the returned blocks, when recorded."
                     }
                   },
                   "required": [
@@ -14681,6 +14686,11 @@
                     },
                     "block": {
                       "$ref": "#/components/schemas/Block"
+                    },
+                    "paragraphAuthors": {
+                      "$ref": "#/components/schemas/ParagraphAuthors",
+                      "readOnly": true,
+                      "description": "Only the paragraph authors of the returned blocks, when recorded."
                     }
                   },
                   "required": [
@@ -22526,6 +22536,10 @@
                     }
                   }
                 }
+              },
+              "paragraphAuthors": {
+                "$ref": "#/components/schemas/ParagraphAuthors",
+                "readOnly": true
               }
             },
             "required": [
@@ -23879,6 +23893,7 @@
                                   "contact",
                                   "department",
                                   "recordLink",
+                                  "pageLink",
                                   "lookup",
                                   "statistic",
                                   "parentRecord",
@@ -63476,6 +63491,10 @@
                     }
                   }
                 }
+              },
+              "paragraphAuthors": {
+                "$ref": "#/components/schemas/ParagraphAuthors",
+                "readOnly": true
               }
             },
             "required": [
@@ -64170,6 +64189,10 @@
                     }
                   }
                 }
+              },
+              "paragraphAuthors": {
+                "$ref": "#/components/schemas/ParagraphAuthors",
+                "readOnly": true
               }
             },
             "required": [
@@ -64403,6 +64426,10 @@
                     "maximum": 1000000000
                   }
                 }
+              },
+              "paragraphAuthors": {
+                "$ref": "#/components/schemas/ParagraphAuthors",
+                "readOnly": true
               }
             },
             "required": [
@@ -64451,6 +64478,10 @@
               "language": {
                 "type": "string",
                 "maxLength": 40
+              },
+              "paragraphAuthors": {
+                "$ref": "#/components/schemas/ParagraphAuthors",
+                "readOnly": true
               }
             },
             "required": [
@@ -64553,6 +64584,10 @@
                     }
                   }
                 }
+              },
+              "paragraphAuthors": {
+                "$ref": "#/components/schemas/ParagraphAuthors",
+                "readOnly": true
               }
             },
             "required": [
@@ -67107,6 +67142,7 @@
                               "contact",
                               "department",
                               "recordLink",
+                              "pageLink",
                               "lookup",
                               "statistic",
                               "parentRecord",
@@ -108929,6 +108965,7 @@
                               "contact",
                               "department",
                               "recordLink",
+                              "pageLink",
                               "lookup",
                               "statistic",
                               "parentRecord",
@@ -151717,6 +151754,7 @@
                                         "contact",
                                         "department",
                                         "recordLink",
+                                        "pageLink",
                                         "lookup",
                                         "statistic",
                                         "parentRecord",
@@ -191847,6 +191885,10 @@
               "additionalProperties": false
             },
             "maxItems": 40
+          },
+          "paragraphAuthors": {
+            "$ref": "#/components/schemas/ParagraphAuthors",
+            "readOnly": true
           }
         },
         "required": [
@@ -195306,6 +195348,7 @@
                               "contact",
                               "department",
                               "recordLink",
+                              "pageLink",
                               "lookup",
                               "statistic",
                               "parentRecord",
@@ -235171,6 +235214,9 @@
           "updatedBy": {
             "type": "string",
             "maxLength": 48
+          },
+          "paragraphAuthors": {
+            "$ref": "#/components/schemas/ParagraphAuthors"
           }
         },
         "required": [],
@@ -237150,6 +237196,7 @@
                               "contact",
                               "department",
                               "recordLink",
+                              "pageLink",
                               "lookup",
                               "statistic",
                               "parentRecord",
@@ -277659,6 +277706,10 @@
           },
           "graph": {
             "$ref": "#/components/schemas/Graph"
+          },
+          "paragraphAuthors": {
+            "$ref": "#/components/schemas/ParagraphAuthors",
+            "readOnly": true
           }
         },
         "required": [
@@ -277814,6 +277865,10 @@
               "$ref": "#/components/schemas/Block"
             },
             "maxItems": 250
+          },
+          "paragraphAuthors": {
+            "$ref": "#/components/schemas/ParagraphAuthors",
+            "readOnly": true
           }
         },
         "required": [
@@ -277827,6 +277882,31 @@
           "blocks"
         ],
         "additionalProperties": false
+      },
+      "ParagraphAuthors": {
+        "type": "object",
+        "description": "按字段和段落顺序记录最后修改人的昵称，例如 title、summary、block:<id>:content、module:<id>:content。空字符串或缺少记录表示未知。修改内容时由服务端按当前身份自动记录。",
+        "propertyNames": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[A-Za-z0-9_:-]+$",
+          "not": {
+            "enum": [
+              "__proto__",
+              "constructor",
+              "prototype"
+            ]
+          }
+        },
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 48
+          },
+          "maxItems": 500000
+        }
       },
       "HistoryPage": {
         "type": "object",
@@ -277973,6 +278053,10 @@
               "$ref": "#/components/schemas/Block"
             },
             "maxItems": 250
+          },
+          "paragraphAuthors": {
+            "$ref": "#/components/schemas/ParagraphAuthors",
+            "readOnly": true
           }
         },
         "required": [
@@ -282830,6 +282914,7 @@
                                       "contact",
                                       "department",
                                       "recordLink",
+                                      "pageLink",
                                       "lookup",
                                       "statistic",
                                       "parentRecord",
@@ -325282,6 +325367,7 @@
                                           "contact",
                                           "department",
                                           "recordLink",
+                                          "pageLink",
                                           "lookup",
                                           "statistic",
                                           "parentRecord",
@@ -367327,6 +367413,7 @@
                                             "contact",
                                             "department",
                                             "recordLink",
+                                            "pageLink",
                                             "lookup",
                                             "statistic",
                                             "parentRecord",
@@ -411168,6 +411255,7 @@
                                       "contact",
                                       "department",
                                       "recordLink",
+                                      "pageLink",
                                       "lookup",
                                       "statistic",
                                       "parentRecord",
@@ -453109,6 +453197,7 @@
                                           "contact",
                                           "department",
                                           "recordLink",
+                                          "pageLink",
                                           "lookup",
                                           "statistic",
                                           "parentRecord",
@@ -499064,6 +499153,7 @@
                                                     "contact",
                                                     "department",
                                                     "recordLink",
+                                                    "pageLink",
                                                     "lookup",
                                                     "statistic",
                                                     "parentRecord",
@@ -541258,6 +541348,7 @@
                                           "contact",
                                           "department",
                                           "recordLink",
+                                          "pageLink",
                                           "lookup",
                                           "statistic",
                                           "parentRecord",
@@ -583532,6 +583623,7 @@
                                           "contact",
                                           "department",
                                           "recordLink",
+                                          "pageLink",
                                           "lookup",
                                           "statistic",
                                           "parentRecord",
@@ -628224,6 +628316,7 @@
                             "contact",
                             "department",
                             "recordLink",
+                            "pageLink",
                             "lookup",
                             "statistic",
                             "parentRecord",
@@ -635247,6 +635340,7 @@
                                       "contact",
                                       "department",
                                       "recordLink",
+                                      "pageLink",
                                       "lookup",
                                       "statistic",
                                       "parentRecord",
@@ -642163,6 +642257,7 @@
                                 "contact",
                                 "department",
                                 "recordLink",
+                                "pageLink",
                                 "lookup",
                                 "statistic",
                                 "parentRecord",

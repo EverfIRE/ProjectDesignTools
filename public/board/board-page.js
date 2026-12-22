@@ -1,4 +1,7 @@
 import {pens} from '../pen-tools.js';
+import {mountAuthorPanel} from '../author-panel.js';
+import {authorRows} from '../core/document-authors.js';
+import {visibleCanvasWidth} from '../canvas-author-view.js';
 import {parseBoardVideo} from '../core/board-video.js';
 import {VISUAL_BOARD_LIMITS as LIMITS} from '../core/visual-board.js';
 import {makeId} from '../core/graph.js';
@@ -276,12 +279,38 @@ export function mountBoardPage(container, {
     camera.y = point.y - anchor.y * camera.zoom;
     mark();
   }
-  function fit(elements = board.elements, selection = false) {
+  function fit(elements = board.elements, selection = false, availableWidth = width) {
     const bounds = boundsOf(elements, selection ? byId() : undefined);
     if (!bounds) { Object.assign(camera, {x: 0, y: 0, zoom: 1}); mark(); return; }
-    zoomAt(center(), Math.min(selection ? 2.5 : 1, Math.max(40, width - 88) / bounds.w, Math.max(40, height - 200) / bounds.h),
+    zoomAt({x:availableWidth/2,y:height/2}, Math.min(selection ? 2.5 : 1, Math.max(40, availableWidth - 88) / bounds.w, Math.max(40, height - 200) / bounds.h),
       {x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2});
   }
+  // Resolve the canonical resource at read time. A second page may have
+  // changed the same board, and a pointer preview is not a saved edit.
+  const authors = mountAuthorPanel(get('.board-options'), {
+    rows() {
+      if(session.blocked)return [];
+      try { live(); } catch { return []; }
+      const saved=session.authoritative??session.project;
+      const page=pageId&&saved.pages.find(p=>p.id===pageId&&!p.archived);
+      const resource=saved.resources?.find(r=>r.id===resourceId);
+      if(!resource||pageId&&page?.resourceId!==resourceId)return [];
+      const rows = [...(page ? authorRows(page,'page') : []), ...authorRows(resource,'resource')];
+      for (const row of rows) row.selectable = row.key.startsWith('element:');
+      return rows;
+    },
+    savedOnly:()=>!!(session.pending?.length||editing),
+    select({key}) {
+      if (disposed || drag || importing || !sameSession()) return;
+      const item = byId().get(key.slice('element:'.length));
+      if (!item) return;
+      closePopup();
+      setTool('select');
+      selected = new Set([item.id]);
+      fit([item],true,visibleCanvasWidth(stage,authors));
+      if (!authors.open) focusCanvas();
+    },
+  });
   function fitSelection() {
     if (!selected.size || importing) return fit(importing?.preview);
     fit(board.elements.filter(el => selected.has(el.id)), true);
@@ -967,7 +996,7 @@ export function mountBoardPage(container, {
   document.addEventListener('visibilitychange', () => { if (document.hidden) viewer.close(); }, {signal});
   function keyDown(e) {
     if (e.key === 'Escape' && viewer.playing()) { viewer.close(); focusCanvas(); e.preventDefault(); return; }
-    if (e.target.matches?.('video,input,textarea,select') || e.isComposing || e.defaultPrevented || e.altKey || editing || document.querySelector('dialog[open]')) return;
+    if (e.target.matches?.('video,input,textarea,select') || e.target.closest?.('.author-toggle,.author-panel') || e.isComposing || e.defaultPrevented || e.altKey || editing || document.querySelector('dialog[open]')) return;
     if (e.target !== document.body && !view.contains(e.target)) return;
     const key = e.key.toLowerCase(), command = e.metaKey || e.ctrlKey;
     const selectedTool = TOOLS.find(([, , shortcut]) => shortcut.toLowerCase() === key);
@@ -1095,6 +1124,8 @@ export function mountBoardPage(container, {
     if (disposed) return;
     let valid = true;
     try { live(); } catch { valid = false; }
+    if (valid) authors.refresh();
+    else authors.close();
     const enabled = valid && !!session.writable;
     const accessChanged=writable!==enabled;
     if (accessChanged) {
@@ -1127,6 +1158,7 @@ export function mountBoardPage(container, {
     destroy() {
       if (disposed) return;
       disposed = true;
+      authors.destroy();
       peers.destroy();bindings.abort(); observer.disconnect(); cancelAnimationFrame(raf);
       importing?.controller.abort(); viewer.destroy(); scene.destroy();
       saves.destroy(); editing = null; host.classList.remove('board-focused'); view.remove();

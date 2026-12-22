@@ -117,3 +117,22 @@ test('permanent deletion requires an operation revision and discoverable typed a
     assert.equal(defs[name].required?.includes('viewId')??false,false);
   }
 });
+
+test('paragraph authors are optional read-only metadata in JSON Schema, OpenAPI and block projections',()=>{
+  const spec=getOpenAPI('1.28.12');
+  for(const defs of [getAutomationSchema().$defs,spec.components.schemas]){
+    for(const owner of [defs.Page,defs.Home,defs.Document,...defs.Resource.oneOf]){
+      const property=owner.properties.paragraphAuthors;
+      assert.equal(property.readOnly,true);
+      assert.ok(property.$ref.endsWith('/ParagraphAuthors'));
+      assert.ok(!owner.required?.includes('paragraphAuthors'));
+    }
+    for(const patch of [defs.PagePatch,defs.ResourcePatch,defs.BlockPatch])
+      assert.equal(patch.properties.paragraphAuthors,undefined);
+  }
+  for(const suffix of ['/blocks','/blocks/{blockId}']){
+    const schema=jsonResult(spec.paths[base+'/pages/{pageId}'+suffix].get);
+    assert.equal(schema.properties.paragraphAuthors.$ref,schemaRef('ParagraphAuthors'));
+    assert.ok(!schema.required.includes('paragraphAuthors'));
+  }
+});

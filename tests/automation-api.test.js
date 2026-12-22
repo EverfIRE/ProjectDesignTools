@@ -170,11 +170,43 @@ test('HTTP mutation saves once, broadcasts to WS, uses session author and detect
   const result = await h.mutate(payload);
   assert.equal(result.status, 200, JSON.stringify(result.data)); assert.equal(result.data.applied, true); assert.equal(result.data.deduplicated, false); assert.equal(result.data.dryRun, false); assert.equal(result.data.revision, 1);
   assert.equal(result.data.project.pages[0].updatedBy, '真实编辑者');
+  assert.deepEqual(result.data.project.pages[0].paragraphAuthors['block:b_intro:content'],['真实编辑者']);
   const update = await peer.next('update', m => m.opId === 'change_1'); assert.equal(update.project.revision, 1); assert.equal(update.clientId, h.session.clientId);
   assert.ok(update.recentOpIds.includes('change_1'));
   const retry = await h.mutate(payload); assert.equal(retry.status, 200); assert.equal(retry.data.deduplicated, true); assert.equal(retry.data.applied, false); assert.equal(retry.data.revision, 1);
   const changed = await h.mutate({ ...payload, ops: rename('不同请求') }); assert.equal(changed.status, 409); assert.equal(changed.data.code, 'IDEMPOTENCY_CONFLICT');
   const stored = JSON.parse(await readFile(projectRecordPath(h.dataDir,h.session.project.id), 'utf8')); assert.equal(stored.project.revision, 1); assert.equal(stored.project.pages[0].blocks[0].content, '新的正文');
+});
+
+test('page and block reads expose only the selected authors and never let an action override them', async t => {
+  const h=await harness(t,{},[createPage('段落',{id:'article',blocks:[
+    createBlock('markdown',{id:'a',content:'初稿'}),createBlock('callout',{id:'ab',content:'提示'}),
+  ]})]);
+  const second=await h.api('/join',{body:{nickname:'校对者',password}});
+  const reader=await h.api('/join',{body:{nickname:'读者',role:'reader',password:readerPassword}});
+  const save=await h.mutate({requestId:'write_paragraphs',expectedRevision:0,ops:[
+    {kind:'page:update',pageId:'article',patch:{title:'已修订'}},
+    {kind:'block:update',pageId:'article',id:'a',patch:{content:'一\n\n二'}},
+    {kind:'block:update',pageId:'article',id:'ab',patch:{content:'提示内容'}},
+  ]});
+  assert.equal(save.status,200,JSON.stringify(save.data).slice(0,200));
+  const args={pageId:'article',blockId:'a',patch:{content:'一\n\n二（修改）'}};
+  const edit=await h.api('/actions',{token:second.data.token,body:{
+    requestId:'change_one',expectedRevision:1,action:'block.update',args,
+  }});
+  assert.equal(edit.status,200,JSON.stringify(edit.data).slice(0,200));
+  const forged=await h.mutate({requestId:'overwrite_author',expectedRevision:2,ops:[
+    {kind:'page:update',pageId:'article',patch:{paragraphAuthors:{'block:a:content':['伪造者']}}},
+  ]});
+  assert.equal(forged.status,400);
+  const read=async suffix=>(await h.api('/pages/article'+suffix,{token:reader.data.token})).data;
+  const page=await read(''),all=await read('/blocks'),one=await read('/blocks/a');
+  assert.equal(page.revision,2);
+  assert.deepEqual(page.page.paragraphAuthors.title,['真实编辑者']);
+  assert.deepEqual(one.paragraphAuthors,{'block:a:content':['真实编辑者','校对者']});
+  assert.deepEqual(all.paragraphAuthors,{...one.paragraphAuthors,'block:ab:content':['真实编辑者']});
+  assert.equal(one.block.content,args.patch.content);
+  assert.equal(one.block.paragraphAuthors,undefined);
 });
 
 test('HTTP strict revisions and atomic validation share the WS queue and preserve legacy stale granular operations', async t => {

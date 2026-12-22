@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#247c6e"><title>络简 · 图表编辑</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css">
 <link rel="stylesheet" href="/project-manager.css"><link rel="stylesheet" href="/workspace-navigation.css"><link rel="stylesheet" href="/webgl.css">
-<link rel="stylesheet" href="/context-menu.css"><link rel="stylesheet" href="/resource-library.css"><link rel="stylesheet" href="/resource-access.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/graph-canvas.css"><script type="module" src="/theme-runtime.js"></script><link rel="stylesheet" href="/profile.css"><link rel="stylesheet" href="/collaboration.css"><script type="module" src="/access-entry.js"></script></head>
+<link rel="stylesheet" href="/context-menu.css"><link rel="stylesheet" href="/resource-library.css"><link rel="stylesheet" href="/resource-access.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/graph-canvas.css"><script type="module" src="/theme-runtime.js"></script><link rel="stylesheet" href="/profile.css"><link rel="stylesheet" href="/collaboration.css"><script type="module" src="/access-entry.js"></script><link rel="stylesheet" href="/author-panel.css"></head>
 <body>
 <div class="app-shell">
 <aside id="workspace-sidebar" class="sidebar wiki-sidebar" aria-label="工作空间导航"></aside>
@@ -18,7 +18,7 @@
 </header>
 <section class="workspace-heading">
  <div><div class="title-row"><h1 id="doc-title" title="双击修改图表名称">协作工作流</h1><button class="icon-button" data-action="doc-menu" title="图表选项" aria-label="图表选项"><span data-icon="more"></span></button></div><p id="doc-subtitle" hidden></p></div>
- <button class="button outline" data-action="export"><span data-icon="download" data-size="17"></span> 导出图表</button>
+ <div class="graph-heading-actions"><span id="graph-authors"></span><button class="button outline" data-action="export"><span data-icon="download" data-size="17"></span> 导出图表</button></div>
 </section>
 <div class="workspace-bar">
  <label class="edge-line-type" hidden><span>线型</span><select id="edge-line-type" aria-label="连线线型" title="选中连线后切换线型"><option value="auto">自动</option><option value="curve">曲线</option><option value="straight">直线</option><option value="polyline">折线</option></select></label>

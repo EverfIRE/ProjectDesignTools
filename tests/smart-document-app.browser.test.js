@@ -843,6 +843,7 @@ test('independent smartTable application saves shared references, enforces reade
  const call=(action,args={},options={})=>evaluate(`window.WenShu.call(${JSON.stringify(action)},${JSON.stringify(args)},${JSON.stringify(options)})`);
  const mutation=async(action,args)=>call(action,args,{expectedRevision:(await evaluate('WenShu.state()')).revision});
  await send('Page.enable');await send('Runtime.enable');await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+ await useTestNickname(send,'验证编辑者');
  await send('Page.navigate',{url:`http://127.0.0.1:${app.port}/`});await wait('window.WenShu?.state().projectId');
  // The project ID becomes visible while the initial workspace write is still
  // owned by ProjectManager. Retry only the preflight busy rejection; it cannot
@@ -868,8 +869,38 @@ test('independent smartTable application saves shared references, enforces reade
  await evaluate(`document.activeElement?.blur();location.hash='/page/smart_reference'`);await wait('document.querySelector("[data-smart-document-view]")');
  assert.match(await evaluate('document.querySelector("[data-smart-document-view]").textContent'),/稳定记录内容/);
  await evaluate('document.querySelector("[data-reader-edit]").click()');await wait('document.querySelector(".sd-editor-dialog[open] .sd-editor")');
+ assert.equal(await evaluate('document.querySelectorAll(".sd-editor-dialog .author-toggle").length'),1);
+ assert.equal(await evaluate('!!document.querySelector(".sd-editor-dialog .author-panel")'),false);
+ await evaluate('document.querySelector(".sd-editor-dialog .author-toggle").click()');
+ assert.match(await evaluate('document.querySelector(".sd-editor-dialog .author-list").textContent'),/稳定记录内容/);
+ await evaluate('document.querySelector(".sd-editor-dialog button.author-row").click()');
+ assert.equal(await evaluate('document.querySelector(".sd-editor-dialog td.author-located input").value'),'稳定记录内容');
+ await evaluate(`(()=>{const search=document.querySelector('.sd-editor-dialog .author-search');search.focus();search.value='共享引用已更新';search.dispatchEvent(new Event('input'));})()`);
+ assert.equal(await evaluate('document.querySelectorAll(".sd-editor-dialog .author-row").length'),0);
  await evaluate(`(()=>{const input=document.querySelector('.sd-editor-dialog [data-cell-field=field_1]');input.focus();input.value='共享引用已更新';input.dispatchEvent(new Event('input',{bubbles:true}));input.blur();})()`);
- await wait('document.querySelector(".sd-editor-dialog [data-smart-status]")?.textContent.includes("已保存")');await evaluate('document.querySelector(".sd-editor-dialog [data-action=close]").click()');await wait('!document.querySelector(".sd-editor-dialog")');
+ await wait('document.querySelector(".sd-editor-dialog [data-smart-status]")?.textContent.includes("已保存")');
+ await wait('document.querySelector(".sd-editor-dialog .author-row")?.textContent.includes("共享引用已更新")');
+ await evaluate('document.querySelector(".sd-editor-dialog .author-heading button").click()');
+ assert.equal(await evaluate('document.querySelector(".sd-editor-dialog .author-panel")'),null);
+ await evaluate('document.querySelector(".sd-editor-dialog .sd-row-number [data-action=record-menu]").click()');
+ await wait('document.querySelector(".sd-editor-dialog [data-action=record-detail]")');
+ await evaluate('document.querySelector(".sd-editor-dialog [data-action=record-detail]").click()');
+ await wait('document.querySelector(".sd-editor-dialog [data-action=detail-fullscreen]")');
+ await evaluate('document.querySelector(".sd-editor-dialog [data-action=detail-fullscreen]").click()');
+ await wait('document.querySelector(".sd-editor-dialog [data-detail-fullscreen] .author-toggle")');
+ assert.equal(await evaluate('document.querySelectorAll(".sd-editor-dialog .author-toggle").length'),1);
+ await send('Emulation.setDeviceMetricsOverride',{width:390,height:810,deviceScaleFactor:1,mobile:false});
+ assert.equal(await evaluate(`[...document.querySelectorAll('.sd-editor-dialog [data-detail-fullscreen] > header button')].every(el=>{
+   const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===el;
+ })`),true);
+ await evaluate('document.querySelector(".sd-editor-dialog .author-toggle").click()');
+ assert.equal(await evaluate('document.querySelector(".sd-editor-dialog .author-row:last-child .author-name").textContent'),'验证编辑者');
+ assert.equal(await evaluate('document.querySelectorAll(".sd-editor-dialog button.author-row").length'),0);
+ await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+ await evaluate('document.querySelector(".sd-editor-dialog .author-toggle").click()');
+ await evaluate('document.querySelector(".sd-editor-dialog [data-action=detail-close]").click()');
+ await wait('document.querySelector(".sd-editor-dialog .sd-top-actions .author-toggle")');
+ await evaluate('document.querySelector(".sd-editor-dialog [data-action=close]").click()');await wait('!document.querySelector(".sd-editor-dialog")');
  await evaluate(`location.hash='/home'`);await wait('document.querySelector("[data-home-module=smart_home] [data-smart-document-view]")');
  assert.match(await evaluate('document.querySelector("[data-home-module=smart_home]").textContent'),/共享引用已更新/);
  await evaluate('document.querySelector("#resource-library-button").click()');await wait('document.querySelector("[data-resource-category=smartTable]")');
@@ -888,7 +919,7 @@ test('independent smartTable application saves shared references, enforces reade
  );
  const response=await fetch(`http://127.0.0.1:${app.port}/api/projects`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'只读智能表格验证',password:'editor-secret',readerPassword:'reader-secret',nickname:'编辑者',documents:final.documents,pages:final.pages,resources:final.resources,home:final.home})}),server=await response.json();assert.equal(response.status,201,JSON.stringify(server));
  await send('Page.navigate',{url:`http://127.0.0.1:${app.port}/?project=${server.project.id}#/page/${pageId}`});await wait('document.querySelector("#join-form")');
- await evaluate(`(()=>{const form=document.querySelector('#join-form');form.elements.nickname.value='只读查看者';form.elements.role.value='reader';form.elements.role.dispatchEvent(new Event('change',{bubbles:true}));form.elements.password.value='reader-secret';form.requestSubmit();})()`);
+ await evaluate(`(()=>{const form=document.querySelector('#join-form');form.elements.role.value='reader';form.elements.role.dispatchEvent(new Event('change',{bubbles:true}));form.elements.password.value='reader-secret';form.requestSubmit();})()`);
  await wait(`window.WenShu?.state().projectId===${JSON.stringify(server.project.id)}&&document.querySelector('#typed-smart-document-editor .sd-editor')&&!document.querySelector('#wiki-modal').open`);
  assert.equal(await evaluate('document.querySelector(".sd-editor [data-action=save]").disabled'),true);assert.equal(await evaluate('!!document.querySelector(".sd-editor input[data-cell-record]")'),false);assert.match(await evaluate('document.querySelector(".sd-editor").textContent'),/共享引用已更新|只读/);
  assert.equal(await evaluate('!!document.querySelector(".sd-editor [data-action=import-smart-table]")'),false);
@@ -935,7 +966,7 @@ test('independent smartTable application saves shared references, enforces reade
  await wait('document.querySelector("[data-reader-print-dialog][open] [data-print-execute]:enabled")');
  await evaluate('document.querySelector("[data-reader-print-close]").click()');
  await call('ui.dialog.open',{name:'join-project'});
- await evaluate(`(()=>{const form=document.querySelector('#join-form');form.elements.nickname.value='待撤权编辑者';form.elements.role.value='editor';form.elements.role.dispatchEvent(new Event('change',{bubbles:true}));form.elements.password.value='editor-secret';form.requestSubmit();})()`);await wait('WenShu.state().writable&&!document.querySelector("#wiki-modal").open');
+ await evaluate(`(()=>{const form=document.querySelector('#join-form');form.elements.role.value='editor';form.elements.role.dispatchEvent(new Event('change',{bubbles:true}));form.elements.password.value='editor-secret';form.requestSubmit();})()`);await wait('WenShu.state().writable&&!document.querySelector("#wiki-modal").open');
  await evaluate(`location.hash='/page/${pageId}'`);await wait('document.querySelector(".sd-editor input[data-cell-field=field_1]")');
  await evaluate(`(()=>{const input=document.querySelector('.sd-editor input[data-cell-field=field_1]');input.value='撤权后保留的未提交输入';input.dispatchEvent(new Event('input',{bubbles:true}));input.blur();})()`);
  const changed=await fetch(`http://127.0.0.1:${app.port}/api/projects/${server.project.id}/access`,{method:'PUT',headers:{'Content-Type':'application/json',Authorization:`Bearer ${server.token}`},body:JSON.stringify({expectedRevision:0,accessMode:'public-read',password:'rotated-secret'})});assert.equal(changed.status,200);await changed.json();

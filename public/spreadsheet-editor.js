@@ -1,3 +1,4 @@
+import {mountTableDialogAuthors} from './table-dialog-authors.js';
 import {pageRefreshAction} from './context-menu.js';
 import {mountSpreadsheetCollaboration} from './spreadsheet-collaboration.js';
 import { createWorkbook } from './core/spreadsheet.js';
@@ -352,8 +353,9 @@ function installPublicApi() {
 export function openSpreadsheetEditor(options = {}) {
   const dialog = document.createElement('dialog'); dialog.className = 'ws-editor-dialog'; dialog.setAttribute('aria-label', options.title || '电子表格'); document.body.append(dialog);
   const previousFocus = document.activeElement; let closed = false;
-  const close = () => { if (closed) return; closed = true; dialog.close(); dialog.remove(); if (previousFocus?.isConnected) previousFocus.focus(); options.onClose?.(); };
+  const close = () => { if (closed) return; closed = true; removeAuthors?.(); dialog.close(); dialog.remove(); if (previousFocus?.isConnected) previousFocus.focus(); options.onClose?.(); };
   const mounted = mountSpreadsheetEditor(dialog, { ...options, onClose: close });
+  const removeAuthors = mountTableDialogAuthors(dialog, options, 'spreadsheet');
   dialog.addEventListener('cancel', event => { event.preventDefault(); void mounted.requestClose(); });
   dialog.showModal(); mounted.ready.then(() => { if (!closed) dialog.querySelector('iframe')?.focus(); }).catch(() => {});
   return { ...mounted, dialog, destroy() { mounted.destroy(); close(); } };

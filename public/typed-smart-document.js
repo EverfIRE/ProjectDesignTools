@@ -13,14 +13,14 @@ import {resolveProjectSmartRelationSource} from './core/smart-document-relation-
 import {createProjectSmartPersonInfoReader} from './smart-document-person-info-reader.js';
 import {createWpsRelationReader} from './smart-document-wps-relation-reader.js';
 import {resolveSmartAutomationDocument} from './core/smart-document-automation-events.js';
-import {projectShareOrigin,smartRelationSourceURL} from './project-navigation.js';
+import {projectShareOrigin,smartRelationSourceURL,projectPageLinks} from './project-navigation.js';
 
 const copy=value=>structuredClone(value),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 
 /** One persistence boundary for dedicated pages, independent resources and embedded editors. */
 export function mountSmartDocumentHost(container,{session,pageId,resourceId:requestedResourceId,commit,mountEditor=mountSmartDocumentEditor,
  persist=(ops,{contactReminders}={})=>commitAutomation({session,ops,commit,contactReminders,sharedSmartTable:true}),readSource,readConfirmed,persistDocument,contactReminderSourceId,getRelationSourceHistory,
- initialTableId,initialViewId,autosaveRichText=true,onClose=()=>{},onState=()=>{},onMessage=()=>{},confirmLeave=message=>window.confirm(message)}={}){
+ initialTableId,initialViewId,autosaveRichText=true,onClose=()=>{},onState=()=>{},onMessage=()=>{},confirmLeave=message=>window.confirm(message),getPageLinks}={}){
  const origin=captureResourceSession(session);
  const personInfoReader=createProjectSmartPersonInfoReader(session,origin);
  const initialPage=pageId?session.project?.pages.find(page=>page.id===pageId&&!page.archived):null;
@@ -498,7 +498,9 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
    onState(value);
    if(shared&&finished)refreshAfterDismiss();
   }
-  mounted=mountEditor(container,{presence,retryRemote:refreshAfterDismiss,discardForRemote,document:base,title:current.title,initialTableId,initialViewId,editable:session.writable,actor:session.nickname||'',actorContact:smartProjectActorContact(session),readViewerContactId,onSave:save,autosave:true,beforeClose:canClose,onClose:()=>{disposed=true;stopDelayWatch();stopSaveObserver();contactReminderReceipts.clear();cloudRelations?.destroy();onClose();},onState:editorState,signatureLibraryKey,
+  const {page,homeModule,block}=current.source??{};
+  const authorSource=container?undefined:{session,resourceId,pageId:page?.id,homeModuleId:homeModule?.id,blockId:block?.id};
+  mounted=mountEditor(container,{getPageLinks:getPageLinks || (() => projectPageLinks(session.project,{session})),authorSource,presence,retryRemote:refreshAfterDismiss,discardForRemote,document:base,title:current.title,initialTableId,initialViewId,editable:session.writable,actor:session.nickname||'',actorContact:smartProjectActorContact(session),readViewerContactId,onSave:save,autosave:true,beforeClose:canClose,onClose:()=>{disposed=true;stopDelayWatch();stopSaveObserver();contactReminderReceipts.clear();cloudRelations?.destroy();onClose();},onState:editorState,signatureLibraryKey,
    onAddressPickerDismiss:refreshAfterDismiss,onRichTextDismiss:refreshAfterDismiss,fieldTemplateStorageKey,checkFieldTemplateAccess,...notificationOptions,...wpsOptions,
    formPublication, buttonDelays, resolveRelationSource, resolveWpsRelationSource, listRelationSources, relationSourceUrl, wpsRelationSources:cloudRelations,
    getFlowSession: () => readRelationProject() ? session : undefined,

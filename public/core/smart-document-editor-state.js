@@ -136,6 +136,15 @@ export function parseSmartInput(field, raw) {
     const ids = typeof raw === 'string' ? raw.split(/[,，\n]/).map(id => id.trim()).filter(Boolean) : raw;
     return coerceSmartValue(field, ids);
   }
+  if (field.type === 'pageLink') {
+    let value = raw;
+    if (typeof raw === 'string') {
+      const text = raw.trim();
+      if (!text) return null;
+      try { value = JSON.parse(text); } catch { value = text; }
+    }
+    return coerceSmartValue(field, value);
+  }
   if (field.type === 'contact') {
     try { return coerceSmartValue(field, typeof raw === 'string' ? JSON.parse(raw) : raw); }
     catch (error) { throw Error(`联系人需要含 id 的 JSON 对象数组：${error.message}`); }

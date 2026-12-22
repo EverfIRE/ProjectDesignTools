@@ -1,3 +1,4 @@
+import {normalizeParagraphAuthors,stampAuthors,stampLiveText,includeMovedBlocks,priorInlineResource} from './document-authors.js';
 import {packPage,unpackPage,archiveInfo,withArchivedBodies} from './document-archive.js';
 import {normalizeAiRules} from './ai-rules.js';
 import {normalizeModelNotes,applyModelNote,projectNoteFiles} from './model-notes.js';
@@ -406,6 +407,18 @@ export function validateProject(value, {compact = false} = {}) {
     createdAt: timestamp(value.createdAt, '创建时间'), updatedAt: timestamp(value.updatedAt, '更新时间'),
   };
   for (const item of pages) resolveTypedPage(clean, item);
+  // Only the verified snapshot format carries saved attribution. Operation
+  // builders use page()/home()/document() without accepting writable bylines.
+  const restore = (owner, saved) => {
+    if (saved?.paragraphAuthors !== undefined && !owner.vault) {
+      const names=normalizeParagraphAuthors(saved.paragraphAuthors);
+      if (Object.keys(names).length) owner.paragraphAuthors=names;
+    }
+  };
+  pages.forEach((item,i)=>restore(item,value.pages[i]));
+  documents.forEach((item,i)=>restore(item,value.documents[i]));
+  resources?.forEach((item,i)=>restore(item,value.resources[i]));
+  restore(clean.home,value.home);
   const storedBytes=jsonSize(clean);
   requireValue(storedBytes<=LIMITS.projectBytes,'项目总大小不能超过 8 MB');
   let checked=clean,restoreBytes=storedBytes;
@@ -419,7 +432,9 @@ export function validateProject(value, {compact = false} = {}) {
         restoreBytes+=cached.extra;
         return item;
       }
-      const restored=page(unpackPage(item),resourceMap);
+      const unpacked=unpackPage(item);
+      const restored=page(unpacked,resourceMap);
+      restore(restored,unpacked);
       resolveTypedPage(clean,restored);
       const extra=Math.max(0,jsonSize(restored)-jsonSize(item));
       restoreBytes+=extra;
@@ -492,7 +507,7 @@ function resourceFields(resource, language = resource.language) {
 }
 
 function resourceExpectedFields(resource, expected) {
-  return {...resourceFields(resource, expected?.language), id: value => identifier(value, '资料 ID'),
+  return {...resourceFields(resource, expected?.language), paragraphAuthors:normalizeParagraphAuthors, id: value => identifier(value, '资料 ID'),
     type: value => choice(value, new Set(Object.keys(RESOURCE_PAYLOAD_FIELDS)), '资料类型'),
     createdAt: value => pageTimestamp(value, '资料创建时间'), updatedAt: value => pageTimestamp(value, '资料更新时间'),
     updatedBy: value => string(value, '资料修改人', LIMITS.nickname)};
@@ -912,14 +927,19 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
   const result = validateProject(project,{compact:true});
   if (actor !== undefined) string(actor, '修改人昵称', LIMITS.nickname);
   const now = new Date().toISOString();
-  const pageContent = ({ updatedAt, updatedBy, ...content }) => JSON.stringify(content);
+  const pageContent = ({ updatedAt, updatedBy, paragraphAuthors, ...content }) => JSON.stringify(content);
+  const originalPages = new Map(project.pages?.map(item=>[item.id,item]));
+  const originalDocuments = new Map(project.documents.map(item=>[item.id,item]));
+  const initialHome=result.home;
+  const promotions = new Map();
+  let blocksAdded = false, blocksRemoved = false, homeChanged = false;
   const previousPages = new Map(result.pages.map(item => [item.id, {
     stored:!!item.vault,content:pageContent(item),updatedAt:item.updatedAt,updatedBy:item.updatedBy,
   }]));
   // Updates replace payload fields. The shallow snapshot retains the original
   // payload for comparison without multiplying it by the number of references.
   const previousResources = new Map((result.resources || []).map(item => [item.id, {...item}]));
-  const previousDocuments = new Map(result.documents.map(item => [item.id, JSON.stringify(item)]));
+  const previousDocuments = new Map(result.documents.map(item => [item.id, pageContent(item)]));
   let count = 0, bytes = 2, exclusive = '';
   function apply(operations) {
     list(operations, '操作批次', LIMITS.operations);
@@ -950,14 +970,18 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
       }
       if (operation.kind === 'history:apply') {
         applyEditHistory(result,operation);
+        if (operation.changes.pages?.length > 1) blocksAdded=blocksRemoved=true;
         continue;
       }
       if (typeof operation.kind === 'string' && /^(?:page|block|trash):/.test(operation.kind)) {
         applyWikiOperation(result, operation, now);
+        if (operation.kind==='block:add') blocksAdded=true;
+        if (operation.kind==='block:remove') blocksRemoved=true;
         continue;
       }
       if (operation.kind === 'model:annotate') {
         applyModelNote(result,operation,actor,now);
+        if (operation.moduleId) homeChanged=true;
         continue;
       }
       if (operation.kind === 'home:replace') {
@@ -974,6 +998,10 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
       }
       if (typeof operation.kind === 'string' && operation.kind.startsWith('resource:')) {
         applyResourceOperation(result, operation);
+        if (operation.kind==='resource:add' && operation.source) {
+          promotions.set(operation.resource.id,priorInlineResource(project,operation.source));
+          if (operation.source.homeModuleId) homeChanged=true;
+        }
         continue;
       }
       if (operation.kind === 'project:rename') {
@@ -1112,17 +1140,29 @@ export function createOperationDraft(project, { actor, compact = false } = {}) {
         }
       }
     }
-    const currentDocuments = new Map(result.documents.map(item => [item.id, JSON.stringify(item)]));
+    if (homeChanged || result.home!==initialHome) stampAuthors(project.home??initialHome,result.home,'home',actor);
+    for (const item of result.resources ?? []) {
+      if (changedResources.has(item.id)) stampAuthors(previousResources.get(item.id)??promotions.get(item.id),item,'resource',actor);
+    }
+    const currentDocuments = new Map(result.documents.map(item => [item.id, pageContent(item)]));
     const changedDocuments = new Set([...previousDocuments.keys(), ...currentDocuments.keys()].filter(id => previousDocuments.get(id) !== currentDocuments.get(id)));
+    for (const item of result.documents) {
+      if (changedDocuments.has(item.id)) stampAuthors(originalDocuments.get(item.id),item,'document',actor);
+    }
+    const moved = blocksAdded && blocksRemoved ? includeMovedBlocks(originalPages,result.pages) : null;
     for (const item of result.pages) {
       const previous = previousPages.get(item.id);
+      const contentChanged = !previous || pageContent(item)!==previous.content;
+      if (!item.vault && !previous?.stored && contentChanged) {
+        stampAuthors(moved?.get(item.id)??originalPages.get(item.id),item,'page',actor);
+      }
       if (!previous) {
         // An attributed creation is a new edit. Pure import/normalization retains supplied history.
         if (actor !== undefined) { item.updatedAt = now; item.updatedBy = actor; }
       } else if (item.vault || previous.stored) {
         // Storage transitions are not edits to the document.
         item.updatedAt=previous.updatedAt;item.updatedBy=previous.updatedBy;
-      } else if (pageContent(item) !== previous.content ||
+      } else if (contentChanged ||
         (['spreadsheet','smartTable','board'].includes(item.kind) && changedResources.has(item.resourceId)) ||
         item.blocks.some(block => changedPayloads.has(block.resourceId) || (block.type === 'diagram' && changedDocuments.has(block.docId)))) {
         item.updatedAt = now; item.updatedBy = actor ?? '';
@@ -1188,6 +1228,7 @@ export function applyLiveEdit(project,op,actor,now,positions){
     }
     const resources=project.resources.slice();
     resources[index]={...copy,...changed};
+    stampAuthors(resource,resources[index],'resource',actor);
     const pages=project.pages.map(page=>page.kind==='board'&&page.resourceId===copy.id||
       page.blocks.some(b=>b.resourceId===copy.id)?{...page,...changed}:page);
     return {...project,resources,pages};
@@ -1214,5 +1255,6 @@ export function applyLiveEdit(project,op,actor,now,positions){
     blocks[blocks.indexOf(target)]={...target,content:value};
     pages[index]={...page,blocks,...changed};
   }else pages[index]={...page,[key]:value,...changed};
+  stampLiveText(page,pages[index],target,key,actor);
   return {...project,pages};
 }

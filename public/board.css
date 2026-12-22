@@ -168,6 +168,8 @@ img.board-playing{pointer-events:none;background:transparent}
   .board-starters svg{width:min(22cqw,90px)}
   .board-context .board-divider{margin:0 2px}
   .board-options,.board-scale{padding:4px}
+  .board-options button.author-toggle{min-width:31px;padding:5px}
+  .board-options .author-toggle span{display:none}
   .board-palette{gap:6px}
   .board-options .board-tool,.board-scale .board-tool:not(.board-zoom){min-width:31px;padding:0 5px}
 }

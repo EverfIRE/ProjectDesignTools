@@ -67,6 +67,11 @@ for(const [kind,action,title] of [['spreadsheet','new-spreadsheet-page','空白�
   const project=await b.call('project.get'),page=project.pages.find(page=>page.title===title);
   assert.equal(page.kind,kind);
   assert.equal(project.resources.find(item=>item.id===page.resourceId)?.name,title);
+  assert.equal(await b.evaluate('document.querySelectorAll(".author-toggle").length'),1);
+  await b.click('#topbar .author-toggle');
+  assert.match(await b.evaluate('document.querySelector(".author-list").textContent'),new RegExp(title));
+  await b.click('.author-heading button');
+  assert.equal(await b.evaluate('!!document.querySelector(".author-panel")'),false);
  });
 
 live('resource menu supports keyboard creation and confirmed deletion from the open library',async t=>{
@@ -643,6 +648,20 @@ live('one click on a spreadsheet header margin in a reading page opens its edita
  await b.evaluate(`WenShuSpreadsheets.writeRange(${JSON.stringify(sheetId)},'A1',[['重开后仍可编辑']])`);
  await b.evaluate(`WenShuSpreadsheets.save()`);
  assert.equal((await b.call('page.get',{pageId:'sheet_title_page'})).blocks[0].workbook.sheets[0].cells.A1.value,'重开后仍可编辑');
+ const revision=await b.evaluate('WenShu.state().revision');
+ assert.equal(await b.evaluate('document.querySelectorAll(".ws-editor-dialog .author-toggle").length'),1);
+ assert.equal(await b.evaluate('!!document.querySelector(".ws-editor-dialog .author-panel")'),false);
+ await b.viewport(390,810);
+ assert.equal(await b.evaluate(`[...document.querySelectorAll('.ws-editor-dialog .ws-editor-header button')].every(el=>{
+   const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===el;
+ })`),true);
+ await b.click('.ws-editor-dialog .author-toggle');
+ assert.deepEqual(await b.evaluate(`[...document.querySelectorAll('.ws-editor-dialog .author-row')].map(row=>row.textContent)`),['项目计划 · A1测试重开后仍可编辑']);
+ await b.click('.ws-editor-dialog .author-search');
+ assert.equal(await b.evaluate('document.activeElement.matches(".author-search")'),true);
+ for(const type of ['keyDown','keyUp'])await b.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+ assert.equal(await b.evaluate('document.querySelector(".ws-editor-dialog[open] .author-toggle")?.getAttribute("aria-expanded")'),'false');
+ assert.equal(await b.evaluate('WenShu.state().revision'),revision);
  await b.evaluate(`document.querySelector('.ws-editor-dialog [data-ws-action="close"]').click()`);
  assert.deepEqual(b.errors,[]);
 });
@@ -2186,5 +2205,84 @@ live('home reading layout and single-page compression restore through the archiv
  const page=await b.call('page.get',{pageId:'store_doc'});
  assert.equal(page.summary,'原有摘要');
  assert.equal(page.blocks[0].content,'需长期保留的内容'.repeat(90));
+ assert.deepEqual(b.errors,[]);
+});
+
+live('author navigation targets the exact visible table and block, including inactive sheets sharing cell IDs',async t=>{
+ const b=await browser(t);
+ const workbook=createWorkbook();
+ workbook.sheets[0].cells.A1={value:'第一工作表'};
+ workbook.sheets.push({...workbook.sheets[0],id:'sheet2',name:'工作表2',cells:{A1:{value:'第二工作表'}}});
+ const other=createWorkbook();
+ other.sheets[0].cells.A1={value:'其他组件'};
+ const smartTable=await b.evaluate(`import('/core/smart-document.js').then(({createSmartDocument})=>{
+   const doc=createSmartDocument(),table=doc.tables[0];
+   table.records=[{id:'record',values:{field_1:'第一数据表'}}];
+   doc.tables.push({...table,id:'other',title:'另一张表',records:[{id:'record',values:{field_1:'第二数据表'}}]});
+   return doc;
+ })`);
+ await b.mutate('page.create',{id:'table_sources',title:'表格定位',blocks:[
+   {id:'book',type:'spreadsheet',workbook},
+   {id:'another',type:'spreadsheet',workbook:other},
+   {id:'smart',type:'smartTable',smartTable},
+ ]});
+ await b.call('ui.navigate',{route:'page',pageId:'table_sources'});
+ await b.call('ui.mode.set',{mode:'read'});
+ await b.click('#topbar .author-toggle');
+ const states=()=>b.evaluate(`Object.fromEntries([...document.querySelectorAll('.author-row')].map(el=>[el.querySelector('.author-excerpt').textContent,el.tagName]))`);
+ const locate=text=>b.evaluate(`(()=>{
+   const row=[...document.querySelectorAll('button.author-row')].find(el=>el.querySelector('.author-excerpt').textContent===${JSON.stringify(text)});
+   row?.click();
+   const target=document.querySelector('td.author-located');
+   return [target?.closest('.wiki-block').dataset.block,target?.textContent.trim()];
+ })()`);
+ const initial=await states();
+ assert.equal(initial['第二工作表'],'DIV');
+ assert.equal(initial['第二数据表'],'DIV');
+ assert.deepEqual(await locate('第一工作表'),['book','第一工作表']);
+ assert.deepEqual(await locate('其他组件'),['another','其他组件']);
+ assert.deepEqual(await locate('第一数据表'),['smart','第一数据表']);
+ await b.evaluate(`(()=>{
+   document.querySelector('[data-block=book] [data-sheet-id=sheet2]').click();
+   const select=document.querySelector('[data-block=smart] [data-reader-table]');
+   select.value='other';select.dispatchEvent(new Event('change',{bubbles:true}));
+ })()`);
+ await b.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))');
+ const switched=await states();
+ assert.equal(switched['第一工作表'],'DIV');
+ assert.equal(switched['第一数据表'],'DIV');
+ assert.deepEqual(await locate('第二工作表'),['book','第二工作表']);
+ assert.deepEqual(await locate('第二数据表'),['smart','第二数据表']);
+ assert.deepEqual(b.errors,[]);
+});
+
+live('local article bylines stay outside the draft, keyboard shortcuts and saved Markdown',async t=>{
+ const b=await browser(t);
+ await b.call('ui.mode.set',{mode:'edit'});
+ await b.click('.author-toggle');
+ const wait=condition=>b.evaluate(`new Promise((resolve,reject)=>{const started=Date.now();function check(){
+  if(${condition})resolve();else if(Date.now()-started>6000)reject(Error(document.body.innerText.slice(-1000)));else setTimeout(check,30);
+ }check();})`);
+ await wait('document.querySelector(".author-panel")');
+ const text='正文第一段。\n\n细节复核。';
+ await b.editBlock('preview_markdown');
+ await b.evaluate(`(()=>{const input=document.querySelector('[data-smart-text]');input.focus();input.value=${JSON.stringify(text)};input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+ await b.evaluate('new Promise(resolve=>requestAnimationFrame(()=>resolve()))');
+ assert.equal(await b.evaluate('document.querySelector(".author-saved-note").hidden'),false);
+ assert.equal(await b.evaluate('document.querySelectorAll("[data-block=preview_markdown] [data-paragraph-author]").length'),0);
+ await b.evaluate('document.querySelector(".author-search").focus()');
+ await b.saved();
+ await wait('document.querySelector(".author-saved-note").hidden&&document.querySelector(".author-list").textContent.includes("细节复核")');
+ await b.evaluate('document.querySelector(".author-panel button.author-row").focus()');
+ await b.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Delete',code:'Delete'});
+ await b.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Delete',code:'Delete'});
+ assert.equal(await b.evaluate('document.querySelector("[data-block=preview_markdown]")!==null'),true);
+ await b.call('ui.mode.set',{mode:'read'});
+ await wait('document.querySelectorAll("[data-block=preview_markdown] p[data-paragraph-author]").length===2');
+ const page=(await b.call('project.get')).pages.find(p=>p.id==='preview_page');
+ assert.equal(page.blocks.find(block=>block.id==='preview_markdown').content,text);
+ assert.deepEqual(page.paragraphAuthors['block:preview_markdown:content'],['测试','测试']);
+ await b.click('.author-toggle');
+ assert.equal(await b.evaluate('document.querySelectorAll("[data-paragraph-author]").length'),0);
  assert.deepEqual(b.errors,[]);
 });

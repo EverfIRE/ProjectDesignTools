@@ -1,3 +1,4 @@
+import {mountTableDialogAuthors} from './table-dialog-authors.js';
 import { bindSmartTools, bindDetailTools, viewSymbol } from './smart-document-ui.js';
 import { bindTaskFlow } from './smart-document-flow.js';
 import { initialFlowOptions } from './core/smart-document-flow.js';
@@ -13,7 +14,7 @@ import { isSmartButtonNavigation, resolveSmartButtonLink, smartAirScriptSteps, s
 import { makeId } from './core/graph.js';
 import { createSmartEditorSession, parseSmartInput, smartFieldSourceDeleted, smartFieldSourceDeletedMessage, smartReadOnlyTypes } from './smart-document-editor-state.js';
 import { createSmartPersonInfoLoader } from './smart-document-person-info-reader.js';
-import { esc, fieldOption, button, inputMarkup, controlValue, choiceOptionsMarkup, recordLinkLabel, recordLinkPresentations, recordLinkMarkup, recordLinkPreviewButton, findRecordLinkLabel, parentRecordMarkup, recordLinkControl, renderSmartBody, ratingDisplay, richTextCellMarkup, hyperlinkCellMarkup, attachmentDetailMarkup, emailCellMarkup, emailLinkMarkup, signatureCellMarkup, addressCellMarkup, smartButtonMarkup, formulaErrorMarkup } from './smart-document-render.js';
+import { esc, fieldOption, button, inputMarkup, controlValue, choiceOptionsMarkup, recordLinkLabel, recordLinkPresentations, recordLinkMarkup, recordLinkPreviewButton, findRecordLinkLabel, parentRecordMarkup, recordLinkControl, renderSmartBody, pageLinkMarkup, ratingDisplay, richTextCellMarkup, hyperlinkCellMarkup, attachmentDetailMarkup, emailCellMarkup, emailLinkMarkup, signatureCellMarkup, addressCellMarkup, smartButtonMarkup, formulaErrorMarkup } from './smart-document-render.js';
 import { bindSmartFieldSettings, readSmartFieldSettings, readSmartAccumulationDraftFields, readSmartDuplicateMarkDraftFields } from './smart-document-field-settings.js';
 import { confirmedFormulaResultFormat } from './smart-document-formula-format-settings.js';
 import { applyPersonalFieldTemplate, createPersonalFieldTemplateStore } from './core/smart-document-field-templates.js';
@@ -54,6 +55,8 @@ import { smartCascadeText } from './core/smart-document-cascade.js';
 import { bindSmartEmailControls } from './smart-document-email.js';
 import { bindSmartSignatureControls } from './smart-document-signature-controls.js';
 import { smartHyperlinkAddress } from './core/smart-document-hyperlink.js';
+import { normalizePageLinks } from './core/smart-document-page-link.js';
+import { openSmartPageLinkPicker } from './smart-document-page-picker.js';
 import { assertRecordLinkFilterChoices, bindSmartRecordLinkCreation, bindSmartRecordLinkPicker, filteredRecordLinkPicker, projectRecordLinkSourceView, readSmartRecordLinkPicker, recordLinkPicker, scopedRecordLinkPicker } from './smart-document-record-link-picker.js';
 import { observeSmartGridLinkTags, openSmartLinkedRecords } from './smart-document-linked-records.js';
 import { heightChoices, openSmartMenu, smartToolbar, tableTabs } from './smart-document-toolbar.js';
@@ -705,7 +708,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     toolbar.innerHTML = smartToolbar({ ...context, inlineChildRecords, batchAttachmentAvailable, projectImportAvailable: Boolean(options.getSmartImportProject) });
     if (gridFieldPopover && (context.view.type !== 'grid' || gridFieldPopover.scope !== viewKey)) gridFieldPopover.close();
     if (viewKey === renderedView) toolbar.querySelector('.sd-tools-main').scrollLeft = toolbarScroll;
-    const result = renderSmartBody(context.document, { tableId, viewId, search, options: context.options, viewerContactId:context.viewerContactId, editable, printButtons:true, selected, selectedGridFields, collapsed, collapsedParents: parentBranches(tableId), inlineChildRecords, month, ganttStart, pending: state.input, formValues: state.getDraft(`form:${tableId}`), actorContact: state.getActorContact(), notificationsAvailable, notificationsProjectInbox });
+    const result = renderSmartBody(context.document, { getPageLinks:options.getPageLinks, tableId, viewId, search, options: context.options, viewerContactId:context.viewerContactId, editable, printButtons:true, selected, selectedGridFields, collapsed, collapsedParents: parentBranches(tableId), inlineChildRecords, month, ganttStart, pending: state.input, formValues: state.getDraft(`form:${tableId}`), actorContact: state.getActorContact(), notificationsAvailable, notificationsProjectInbox });
     if (options.wpsRelationSources) {
       const actions = element.querySelector('.sd-top-actions');
       if (!actions.querySelector('[data-action=wps-relation-access]')) {
@@ -1562,6 +1565,10 @@ export function mountSmartDocumentEditor(container, options = {}) {
           ? recordLinkControl(field, value, link, attrs, record.id, table.id)
           : `<span class="sd-link-cell">${recordLinkMarkup(value, link.labels, link, linkOwner)}${recordLinkPreviewButton(field, value, linkOwner, link)}</span>`;
         return `<label>${title}${control}</label>`;
+      }
+      if (field.type === 'pageLink') {
+        const attrs = `data-cell-record="${esc(record.id)}" data-cell-field="${esc(field.id)}"`;
+        return `<label>${title}${pageLinkMarkup(value, {pageLinks: options.getPageLinks?.() ?? [], editable, attrs, field, recordId: record.id})}</label>`;
       }
       if (field.type === 'richText') {
         const attrs = `data-cell-record="${esc(record.id)}" data-cell-field="${esc(field.id)}"`;
@@ -4031,6 +4038,19 @@ export function mountSmartDocumentEditor(container, options = {}) {
     if(action.startsWith('gantt-')){const input=element.querySelector('[data-gantt-start]'),date=new Date(`${input.value}T00:00:00Z`);if(action==='gantt-today')ganttStart=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());else{date.setUTCDate(date.getUTCDate()+(action==='gantt-prev'?-14:14));ganttStart=date.toISOString().slice(0,10);}render();return;}
   }
   element.addEventListener('click',event=>{
+    const pagePicker=event.target.closest('[data-page-link-picker]');
+    if(pagePicker){
+      event.preventDefault();event.stopPropagation();
+      const table=current().table, record=table.records.find(item=>item.id===pagePicker.dataset.pageLinkRecord), field=table.fields.find(item=>item.id===pagePicker.dataset.pageLinkPicker);
+      if(field?.type!=='pageLink') return;
+      const form=pagePicker.closest('[data-record-form]'), input=form?.querySelector(`[data-form-field="${win.CSS.escape(field.id)}"]`);
+      const selected=record ? normalizePageLinks(record.values[field.id]) : parseSmartInput(field, input?.value);
+      openSmartPageLinkPicker({document:owner,pages:options.getPageLinks?.()??[],selected,onSubmit:ids=>{
+        if(record){state.apply([{type:'record:update',tableId:table.id,recordId:record.id,values:{[field.id]:ids}}]);render();}
+        else if(input){input.value=JSON.stringify(ids);input.dispatchEvent(new win.Event('input',{bubbles:true}));}
+      }});
+      return;
+    }
     if (event.target.closest('[data-smart-document-view]')) return;
     if (updateGridFieldSelection(event)) return;
     if (selectedGridFields.size && !event.target.closest('[data-action=field-menu], .sd-floating-menu')) clearGridFieldSelection();
@@ -4516,6 +4536,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
       }
       scheduleFormPreview(element.querySelector('[data-record-form]'));
     },
+    refreshPageLinks() { render(); },
     refreshViewer() {
       if (renderedViewerContactId === readViewerContactId()) return;
       contactPicker.reset();
@@ -4544,10 +4565,11 @@ export function mountSmartDocumentEditor(container, options = {}) {
 
 export function openSmartDocumentEditor(options = {}) {
   const document=options.container?.ownerDocument||globalThis.document,previous=document.activeElement,dialog=document.createElement('dialog');dialog.className='sd-editor-dialog';document.body.append(dialog);
-  let editor;const close=()=>{dialog.close?.();dialog.remove();previous?.focus?.();options.onClose?.();};
+  let editor,removeAuthors;const close=()=>{removeAuthors?.();dialog.close?.();dialog.remove();previous?.focus?.();options.onClose?.();};
   editor=mountSmartDocumentEditor(dialog,{...options,onClose:close});dialog.addEventListener('cancel',event=>{event.preventDefault();void editor.requestClose();});
+  if(options.authorSource)removeAuthors=mountTableDialogAuthors(dialog,options.authorSource,'smartTable');
   if(dialog.showModal)dialog.showModal();else dialog.setAttribute('open','');
-  return {...editor,dialog,destroy(){editor.destroy();dialog.close?.();dialog.remove();previous?.focus?.();}};
+  return {...editor,dialog,destroy(){removeAuthors?.();editor.destroy();dialog.close?.();dialog.remove();previous?.focus?.();}};
 }
 
 

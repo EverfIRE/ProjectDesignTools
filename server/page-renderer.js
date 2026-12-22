@@ -18,7 +18,7 @@ const ASSET_ID = /^a_[a-f0-9]{32}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const SCRIPT_PATHS = new Set([
-  '/core/smart-document.js','/core/smart-document-query.js','/core/smart-document-relation-sources.js','/core/smart-document-formula.js','/core/smart-document-lookup.js','/core/smart-document-tenure.js','/core/smart-document-duplicate-mark.js','/core/smart-document-accumulation.js','/smart-document-view.js','/smart-document-render.js','/smart-document-ui.js','/smart-document-flow.js','/core/smart-document-flow.js','/smart-document-rating.js','/smart-document-editor-state.js',
+  '/core/smart-document.js','/core/smart-document-query.js','/core/smart-document-page-link.js','/core/smart-document-relation-sources.js','/core/smart-document-formula.js','/core/smart-document-lookup.js','/core/smart-document-tenure.js','/core/smart-document-duplicate-mark.js','/core/smart-document-accumulation.js','/smart-document-view.js','/smart-document-render.js','/smart-document-ui.js','/smart-document-flow.js','/core/smart-document-flow.js','/smart-document-rating.js','/smart-document-editor-state.js','/smart-document-page-picker.js',
   '/core/smart-document-media.js',
   '/smart-document-contact-actor.js',
   '/core/smart-document-contact-actor.js','/core/wps-identity.js','/core/workspace-origin.js','/core/escape-html.js',
@@ -49,7 +49,7 @@ const SCRIPT_PATHS = new Set([
   '/context-menu.js', '/resource-actions.js', '/project-navigation.js', '/typed-page-editor.js', '/core/typed-pages.js', '/home-placement.js', '/component-resize.js', '/core/component-size.js',
   '/smart-document-presence.js','/resource-presence.js','/core/smart-document-merge.js','/spreadsheet-merge.js','/spreadsheet-peers.js',
   '/canvas.js', '/edge-geometry.js', '/graph-collaboration.js', '/peer-layer.js', '/collaboration.js', '/icons.js', '/core/graph.js', '/core/graph-appearance.js', '/core/graph-navigation.js', '/core/graph-group-hierarchy.js', '/core/wiki.js', '/core/home.js',
-  '/core/flow-sources.js','/core/document-archive.js','/core/archive-codec.js','/core/operations.js','/core/ai-rules.js','/core/project-capabilities.js', '/core/model-notes.js', '/core/trash.js', '/core/resources.js', '/core/resource-references.js', '/core/visual-board.js', '/core/board-video.js', '/core/extension-resource.js','/core/wiki-links.js','/core/wiki-url.js', '/core/bounded-cache.js', '/core/plot.js','/core/formula.js','/core/plot-session.js','/plot-view.js','/draft-undo.js','/webgl-view.js','/core/gpu-case.js','/gpu-case-media.js','/gpu-live-input.js',
+  '/core/flow-sources.js','/core/document-archive.js','/core/document-authors.js','/core/paragraph-authors.js','/core/archive-codec.js','/core/operations.js','/core/ai-rules.js','/core/project-capabilities.js', '/core/model-notes.js', '/core/trash.js', '/core/resources.js', '/core/resource-references.js', '/core/visual-board.js', '/core/board-video.js', '/core/extension-resource.js','/core/wiki-links.js','/core/wiki-url.js', '/core/bounded-cache.js', '/core/plot.js','/core/formula.js','/core/plot-session.js','/plot-view.js','/draft-undo.js','/webgl-view.js','/core/gpu-case.js','/gpu-case-media.js','/gpu-live-input.js',
   '/core/render-archive.js','/material-assets.js','/material-view.js','/core/material-resource.js',
   '/spreadsheet-preview-controller.js','/spreadsheet-formula-preview.js','/core/spreadsheet-formula-preview.js','/core/spreadsheet-adapter.js',
   '/spreadsheet-data-view.js','/spreadsheet-floating.js','/smart-table-editor.js','/core/smart-table.js','/core/spreadsheet-views.js','/core/spreadsheet-chart-options.js','/core/spreadsheet-view-data.js','/core/smart-table-schema.js',
@@ -63,7 +63,7 @@ const STYLE_PATHS = new Set([
   '/smart-document-grid-edge.css','/smart-document-choice-cells.css','/smart-document-field-settings.css','/smart-document-notifications.css','/smart-document-contact-picker.css',
   '/smart-document-time-picker.css','/smart-document-record-link-picker.css','/smart-document-rating.css','/smart-document-progress.css','/smart-document-formula-editor.css',
   '/smart-document-record-link-list-settings.css',
-  '/smart-document-rich-text.css','/smart-document-attachment.css','/smart-document-hyperlink.css','/smart-document-cascade.css',
+  '/smart-document-rich-text.css','/smart-document-attachment.css','/smart-document-hyperlink.css','/smart-document-cascade.css','/smart-document-page-link.css','/smart-document-page-picker.css',
   '/smart-document-barcode.css','/smart-document-signature.css','/smart-document-button.css','/smart-document-date-picker.css','/smart-document-editor.css',
   '/smart-document-address.css',
   '/ai-render.css','/wiki.css','/wiki-home.css','/styles.css','/graph-canvas.css','/fonts.css','/spreadsheet.css','/plot.css','/webgl.css',

@@ -53,7 +53,7 @@ function renderPageCard(page, project, featured = false) {
   return `<button type="button" class="home-page-card${featured ? ' home-featured-card' : ''}" data-open-page="${esc(page.id)}"><span class="home-page-symbol">${renderPageIcon(page.icon)}</span><span class="home-page-copy"><strong>${esc(page.title)}</strong>${summary ? `<span class="home-page-summary">${esc(summary)}</span>` : ''}<span class="home-page-meta">${dateLabel(page.updatedAt)}<span>·</span>${esc(page.updatedBy || '未记录')}${listChildren(project, page.id).length ? `<span>·</span>${listChildren(project, page.id).length} 个子页面` : ''}</span></span>${icon('arrow', 16)}</button>`;
 }
 
-function renderModuleBody(item, project, editCaption = false, exclude) {
+function renderModuleBody(item, project, editCaption = false, exclude, pageLinks) {
   const pages = activePages(project), limit = limitFor(item.limit);
   switch (item.type) {
     case 'featured': case 'pages': {
@@ -78,7 +78,7 @@ function renderModuleBody(item, project, editCaption = false, exclude) {
     }
     case 'content': {
       if (!item.block) return '';
-      const { html } = renderBlock(item.block, project, { editable: false, editCaption, inertMedia:editCaption, prefix: `home-${item.id}` });
+      const { html } = renderBlock(item.block, project, { editable: false, editCaption, inertMedia:editCaption, prefix: `home-${item.id}`, pageLinks });
       return `<div class="home-content-block wiki-block" data-block="${esc(item.block.id)}" data-home-block="${esc(item.block.id)}">${html.replaceAll('data-lightbox=', 'data-home-lightbox=').replaceAll('data-expand-diagram=', 'data-home-expand-diagram=')}</div>`;
     }
     default: return '';
@@ -99,7 +99,7 @@ function modulePreview(item, project, options) {
   const graph = item.block?.type === 'diagram' && project.documents?.some(doc => doc.id === item.block.docId);
   const editCaption = editing && options.canEdit && !options.saving && !!item.block?.caption && ['image','video','pdf','model','diagram'].includes(item.block.type);
   const inert = editing && !editCaption && !graph && !isInlineTextBlock(item.block, project);
-  return `<div class="home-module-preview component-size-content">${heading}<div class="home-module-body"${inert ? ' inert' : ''}>${renderModuleBody(item, project, editCaption, item.type==='pages' ? options.exclude : undefined)}</div></div>`;
+  return `<div class="home-module-preview component-size-content">${heading}<div class="home-module-body"${inert ? ' inert' : ''}>${renderModuleBody(item, project, editCaption, item.type==='pages' ? options.exclude : undefined, options.pageLinks)}</div></div>`;
 }
 
 function field(label, control, className = '') {

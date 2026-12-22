@@ -2,7 +2,10 @@
 import {makeId} from './core/graph.js';
 
 const clone=value=>structuredClone(value);
-const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// A confirmed snapshot can add author names after a save was queued. They
+// belong to the server, not the editable layout used for conflict detection.
+const layout=home=>home?.paragraphAuthors ? {...home,paragraphAuthors:undefined} : home;
+const same=(a,b)=>JSON.stringify(layout(a))===JSON.stringify(layout(b));
 
 export function findStagedHomeDocument(draft,docId){
  if(!docId||!draft?.value.modules.some(module=>module.block?.docId===docId))return null;

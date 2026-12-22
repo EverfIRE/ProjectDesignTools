@@ -104,6 +104,18 @@ export function getAutomationSchema() {
   vault.readOnly=true;
   vault.description='长期归档目录信息，size 为原始字节数，bytes 为压缩字节数。完整备份还包含校验值和压缩数据。';
   entities.Page = object({ id: ID, vault, ...entities.PagePatch.properties, kind: { enum: ['document', 'spreadsheet', 'smartTable', 'board', 'graph'] }, resourceId: ID, docId: ID, parentId: nullableId, order: { type: 'number', minimum: -1e9, maximum: 1e9 }, archived: bool, createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' }, updatedBy: str(48), blocks: array(ref('Block'), 250) }, ['id', 'title', 'parentId', 'order', 'archived', 'createdAt', 'updatedAt', 'blocks']);
+  entities.ParagraphAuthors = {
+    type:'object',
+    description:'按字段和段落顺序记录最后修改人的昵称，例如 title、summary、block:<id>:content、module:<id>:content。空字符串或缺少记录表示未知。修改内容时由服务端按当前身份自动记录。',
+    propertyNames:{type:'string',minLength:1,maxLength:300,pattern:'^[A-Za-z0-9_:-]+$',not:{enum:['__proto__','constructor','prototype']}},
+    additionalProperties:array(str(LIMITS.nickname),500000),
+  };
+  // Read models and full-value preconditions may contain this map. Neither
+  // native field patches nor AI actions may supply the identity to stamp.
+  for(const owner of [entities.Page,entities.Home,entities.Document,...entities.Resource.oneOf]){
+    owner.properties.paragraphAuthors={...ref('ParagraphAuthors'),readOnly:true};
+  }
+  entities.ResourceExpected.properties.paragraphAuthors=ref('ParagraphAuthors');
   const historyEntry=name=>object({id:ID,value:{anyOf:[ref(name),{type:'null'}]}});
   entities.HistoryPage={...entities.Page,required:entities.Page.required.filter(key=>key!=='updatedAt')};
   entities.HistoryChanges=object({name:str(120),home:ref('Home'),pages:array(historyEntry('HistoryPage'),LIMITS.pages),
@@ -308,6 +320,14 @@ export function createAutomationAPI({ releaseStatus=createReleaseStatus(),getRoo
           const blocks = blockId ? [found(page.blocks,blockId,'内容块')] : page.blocks;
           const [selected] = projectScope({pages:[{...page,blocks}]}).pages;
           result = blockId ? {pageId,block:selected.blocks[0]} : {pageId,blocks:selected.blocks};
+          if(page.paragraphAuthors){
+            const ids=new Set(blocks.map(block=>block.id));
+            const authors=Object.entries(page.paragraphAuthors).filter(([key])=>{
+              const [scope,id]=key.split(':',2);
+              return scope==='block'&&ids.has(id);
+            });
+            if(authors.length)result.paragraphAuthors=Object.fromEntries(authors);
+          }
         }
         else if (part === 'backlinks') result = { pageId, backlinks: backlinks(project, pageId) };
         else result = { page:projectScope({pages:[page]}).pages[0], breadcrumbs: getBreadcrumbs(project, pageId).map(({ id, title }) => ({ id, title })) };

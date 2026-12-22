@@ -7,7 +7,7 @@ import {createResource,compactProject,resourceReferenceBlock} from '../public/co
 import {createPage} from '../public/core/wiki.js';
 import {ProjectSession} from '../public/session.js';
 import {watchResourcePresence} from '../public/resource-presence.js';
-
+import {visibleProject} from '../server/page-permissions.js';
 const date='2026-12-01T00:00:00.000Z';
 function sample(){
   const sheet=createResource('spreadsheet',{id:'budget'});
@@ -264,4 +264,48 @@ test('online roster deduplicates verified users without losing the per-device pa
   assert.equal(s.devicePeers.length,6);
   s.peers=s.devicePeers.filter(p=>p.clientId!=='peer2');
   assert.deepEqual(s.peers,[a,c,e,f]);
+});
+
+test('whole and incremental updates keep author maps on their owners and page grants exclude hidden authors',()=>{
+  const before=sample(),after=structuredClone(before);
+  after.revision++;
+  after.home.paragraphAuthors={title:['首页作者']};
+  after.pages[0].paragraphAuthors={'block:intro:content':['甲']};
+  after.resources[0].paragraphAuthors={name:['乙']};
+  after.documents[0].paragraphAuthors={name:['图表作者']};
+  after.pages.push(createPage('另一页',{id:'hidden'}));
+  after.pages[1].paragraphAuthors={title:['隐藏作者']};
+  roundtrip(before,after);
+  const view=visibleProject(after,{base:'deny',pages:{article:'reader'}});
+  assert.deepEqual(view.pages[0].paragraphAuthors,after.pages[0].paragraphAuthors);
+  assert.deepEqual(view.resources[0].paragraphAuthors,after.resources[0].paragraphAuthors);
+  assert.doesNotMatch(JSON.stringify(view),/隐藏作者|图表作者|首页作者/);
+  roundtrip(after,{...before,revision:after.revision+1});
+});
+
+test('live deltas preserve multiple editors, remove the final author index and reject malformed names atomically',()=>{
+  const before=sample(),key='block:intro:content',count=1000;
+  const old=Array.from({length:count},(_,i)=>'第'+i+'段').join('\n\n');
+  before.pages[0].blocks[0].content=old;
+  before.pages[0].paragraphAuthors={[key]:Array(count).fill('原作者')};
+  const saved=structuredClone(before);
+  const edit=(project,content,actor)=>{
+    const op={kind:'block:update',id:'intro',pageId:'article',expected:{content:project.pages[0].blocks[0].content},patch:{content}};
+    return {...applyLiveEdit(project,op,actor,date),revision:project.revision+1,updatedAt:date};
+  };
+  const one=edit(before,old.replace('第10段','修改一'),'甲');
+  const two=edit(one,one.pages[0].blocks[0].content.replace('第11段','修改二'),'乙');
+  const wire=liveChanges(before,two);
+  assert.ok(Buffer.byteLength(wire)<1024);
+  const changes=JSON.parse(wire);
+  const received=applyProjectChanges(before,changes);
+  assert.deepEqual(received.pages[0].paragraphAuthors[key].slice(9,13),['原作者','甲','乙','原作者']);
+  assert.deepEqual(received,two);
+  const empty=edit(two,'','丙');
+  assert.equal(applyProjectChanges(two,JSON.parse(liveChanges(two,empty))).pages[0].paragraphAuthors,undefined);
+  for(const value of [JSON.parse('{"__proto__":["甲"]}'),{title:['a'.repeat(49)]},{title:[null]}]){
+    changes.live.pages[0][4]=['set',value];
+    assert.throws(()=>applyProjectChanges(before,changes),/段落修改人/);
+    assert.deepEqual(before,saved);
+  }
 });

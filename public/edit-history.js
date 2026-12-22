@@ -13,8 +13,9 @@ function compactBlock(block) {
   for(const key of RESOURCE_PAYLOAD_FIELDS[block.type]||[])delete value[key];
   return value;
 }
-function editablePart(key,item) {
-  if(!item)return null;
+function editablePart(key,source) {
+  if(!source)return null;
+  const {paragraphAuthors,...item}=source;
   if(key==='pages'){
     const {updatedAt,updatedBy,...value}=item;
     return {...value,blocks:value.blocks.map(compactBlock)};
@@ -25,7 +26,7 @@ function editablePart(key,item) {
   }
   return item;
 }
-const editableHome = home => ({...home,modules:home.modules.map(module=>module.block?{...module,block:compactBlock(module.block)}:module)});
+const editableHome = ({paragraphAuthors,...home}) => ({...home,modules:home.modules.map(module=>module.block?{...module,block:compactBlock(module.block)}:module)});
 
 function difference(before,after) {
   const previous={},next={};

@@ -21,12 +21,12 @@ import { setSmartPersonInfo } from './core/smart-document-person-info-runtime.js
 import { createSmartPersonInfoLoader } from './smart-document-person-info-reader.js';
 import { smartButtonEnabled } from './core/smart-document-button.js';
 
-export function renderSmartDocument(input, { blockId = '', tableId, viewId, editable = false, initialRecordId, runtimeOnly = false } = {}) {
+export function renderSmartDocument(input, { blockId = '', tableId, viewId, editable = false, initialRecordId, runtimeOnly = false, pageLinks } = {}) {
   try {
     const document = copySmartRelationSources(input, normalizeSmartDocument(input)), table = document.tables.find(t => t.id === (tableId || document.activeTableId)) || document.tables[0], view = table.views.find(v => v.id === viewId) || table.views[0];
     const data = runtimeOnly ? '' : `<script type="application/json" class="sd-document-data">${JSON.stringify(document)
       .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')}</script>`;
-    return `<section class="sd-reader" data-smart-document data-smart-document-view data-smart-block-id="${esc(blockId)}" data-block-id="${esc(blockId)}" data-table-id="${esc(table.id)}" data-view-id="${esc(view.id)}"${initialRecordId ? ` data-initial-record-id="${esc(initialRecordId)}"` : ''}>${data}<header class="sd-reader-toolbar"><strong>智能表格</strong><select data-reader-table aria-label="数据表">${document.tables.map(t => `<option value="${esc(t.id)}"${t.id === table.id ? ' selected' : ''}>${esc(t.title)}</option>`).join('')}</select><select data-reader-view aria-label="视图">${table.views.map(v => `<option value="${esc(v.id)}"${v.id === view.id ? ' selected' : ''}>${esc(v.title)}</option>`).join('')}</select>${editable ? '<button type="button" data-reader-edit>打开编辑</button>' : ''}<button type="button" data-reader-filter>筛选 / 排序</button><input type="search" data-reader-search aria-label="查找记录" placeholder="查找">${runtimeOnly ? '' : '<button type="button" data-reader-export>导出 JSON</button>'}</header><div data-reader-config hidden></div><div class="sd-reader-body">${renderSmartBody(document, { tableId: table.id, viewId: view.id, editable: false, preview: true }).html}</div><footer class="sd-reader-footer"><span data-reader-count></span><span data-reader-status role="status"></span></footer><div data-reader-detail></div></section>`;
+    return `<section class="sd-reader" data-smart-document data-smart-document-view data-smart-block-id="${esc(blockId)}" data-block-id="${esc(blockId)}" data-table-id="${esc(table.id)}" data-view-id="${esc(view.id)}"${initialRecordId ? ` data-initial-record-id="${esc(initialRecordId)}"` : ''}>${data}<header class="sd-reader-toolbar"><strong>智能表格</strong><select data-reader-table aria-label="数据表">${document.tables.map(t => `<option value="${esc(t.id)}"${t.id === table.id ? ' selected' : ''}>${esc(t.title)}</option>`).join('')}</select><select data-reader-view aria-label="视图">${table.views.map(v => `<option value="${esc(v.id)}"${v.id === view.id ? ' selected' : ''}>${esc(v.title)}</option>`).join('')}</select>${editable ? '<button type="button" data-reader-edit>打开编辑</button>' : ''}<button type="button" data-reader-filter>筛选 / 排序</button><input type="search" data-reader-search aria-label="查找记录" placeholder="查找">${runtimeOnly ? '' : '<button type="button" data-reader-export>导出 JSON</button>'}</header><div data-reader-config hidden></div><div class="sd-reader-body">${renderSmartBody(document, { tableId: table.id, viewId: view.id, editable: false, preview: true, pageLinks }).html}</div><footer class="sd-reader-footer"><span data-reader-count></span><span data-reader-status role="status"></span></footer><div data-reader-detail></div></section>`;
   } catch (error) { return `<div class="sd-invalid" role="alert">智能表格无法显示：${esc(error.message)}</div>`; }
 }
 
@@ -35,11 +35,12 @@ export function mountSmartDocumentViews(root, {
   readPersonInfoDocument, resolvePersonInfoRelationSource = resolveRelationSource,
   hasSavedWpsRelations, authorizeWpsRelations, readRuntimeDocument, readViewerContactId, wpsCloudFiles, workbookPreview, documentPreview,
   relationSourceUrl, documentSource, initialSelection, backFromInitialRecord,
-  readPrintDocument, readPrintActorName,
+  readPrintDocument, readPrintActorName, pageLinks, getPageLinks,
 } = {}) {
   const cleanups = [], documentSources = [], refreshViews = [], refreshAttachmentAccess = [];
   let personInfoLoader, reader, released = false;
   const viewerContactId = () => released ? undefined : readViewerContactId?.();
+  const currentPageLinks = () => typeof getPageLinks === 'function' ? (getPageLinks() ?? []) : (pageLinks ?? []);
   let lastViewerContactId = viewerContactId();
   const hasPersonInfo = Boolean(personInfoReader || readPersonInfo);
   const personValue = (id, part) => released ? undefined : readPersonInfo ? readPersonInfo(id, part) : personInfoLoader?.value(id, part);
@@ -158,8 +159,9 @@ export function mountSmartDocumentViews(root, {
         const fieldGroups = get().view.options.fieldGroups.map(group => ({ ...group, collapsed: overrides.get(group.id) ?? group.collapsed }));
         options = { ...options, fieldGroups };
       }
+      const resolvedPageLinks = currentPageLinks();
       const result = renderSmartBody(document, { tableId, viewId, search, options, viewerContactId:viewerContactId(), editable: false, preview: true,
-        printButtons:printingAvailable(), month, ganttStart, collapsed, collapsedParents: parentBranches() });
+        printButtons:printingAvailable(), month, ganttStart, collapsed, collapsedParents: parentBranches(), pageLinks: resolvedPageLinks });
       stopFreezing?.();
       stopFittingLinks?.();
       stopFlow?.();
@@ -220,7 +222,8 @@ export function mountSmartDocumentViews(root, {
     }
     function showRecordDetail(recordId, detailTable, detailView, trigger, ownerDocument = document, readLiveDocument, back, source) {
       attachRuntime(ownerDocument);
-      const projection = projectSmartTable(ownerDocument, { tableId: detailTable.id, viewId: detailView.id, options: { filters: [], sorts: [], groups: [], hiddenFieldIds: [] } });
+      const resolvedPageLinks = currentPageLinks();
+      const projection = projectSmartTable(ownerDocument, { tableId: detailTable.id, viewId: detailView.id, options: { filters: [], sorts: [], groups: [], hiddenFieldIds: [] }, pageLinks: resolvedPageLinks });
       const record = projection.records.find(item => item.id === recordId);
       if (!record) return false;
       detailDocument = ownerDocument;
@@ -238,7 +241,7 @@ export function mountSmartDocumentViews(root, {
           : link ? `<span class="sd-link-cell">${recordLinkMarkup(value, link.labels, link, linkOwner)}${recordLinkPreviewButton(field, value, linkOwner, link)}</span>`
           : field.type === 'attachment' || isSmartLookupField(field) && isSmartAttachmentList(value) ? attachmentDetailMarkup(field, value)
           : field.type === 'button' ? smartButtonMarkup(field, record, false, fieldsById, printButtons)
-          : isSmartPersonMetadataField(field) || ['progress', 'rating', 'formula', 'url', 'email', 'cascade', 'barcode', 'address', 'signature', 'department'].includes(field.type) ? displayValue(field, value)
+          : isSmartPersonMetadataField(field) || ['progress', 'rating', 'formula', 'url', 'email', 'cascade', 'barcode', 'address', 'signature', 'department', 'pageLink'].includes(field.type) ? displayValue(field, value, undefined, { pageLinks: resolvedPageLinks })
           : field.type === 'richText' ? richTextCellMarkup(field, value) : esc(formatSmartValue(field, value)));
         return `<p><b data-detail-field="${esc(field.id)}">${esc(field.title)}</b> ${display}</p>`;
       }).join('');
@@ -491,7 +494,8 @@ export function mountSmartDocumentViews(root, {
         return fresh;
       });
       const unmount = mountSmartDocumentViews(dialog, { loadActorAvatars, resolveRelationSource, resolveWpsRelationSource, relationSourceUrl, documentSource,
-        readRuntimeDocument, readViewerContactId:viewerContactId, readPersonInfo: hasPersonInfo ? personValue : undefined, wpsCloudFiles, workbookPreview, documentPreview });
+        readRuntimeDocument, readViewerContactId:viewerContactId, readPersonInfo: hasPersonInfo ? personValue : undefined, wpsCloudFiles, workbookPreview, documentPreview,
+        pageLinks: currentPageLinks(), getPageLinks });
       dialog.addEventListener('close', () => {
         unmount(); dialog.remove();
         if (sourcePreview === dialog) { sourcePreview = undefined; unmountSourcePreview = undefined; readPreviewDocument = undefined; }

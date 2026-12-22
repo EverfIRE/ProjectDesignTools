@@ -36,12 +36,12 @@ import { SMART_PERSON_INFO_PARTS } from './core/smart-document-person-info.js';
 const featuredTypes = ['accumulation', 'duplicateMark', 'dateInterval'];
 const typeGroups = {
   精选: featuredTypes,
-  基础: ['text', 'richText', 'number', 'attachment', 'select', 'multiSelect', 'date', 'time', 'contact', 'parentRecord'],
+  基础: ['text', 'richText', 'number', 'attachment', 'select', 'multiSelect', 'date', 'time', 'contact', 'parentRecord', 'pageLink'],
   业务: ['idCard', 'phone', 'address', 'email', 'progress', 'rating', 'percent', 'currency', 'url', 'button', 'checkbox', 'cascade', 'barcode', 'department', 'signature', 'formula'],
   高级: [SMART_BIDIRECTIONAL_PICKER_TYPE, 'recordLink', 'lookup', 'statistic', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt', 'numbering', 'automation'],
 };
 const imageWatermarkUtility = 'imageWatermark';
-const typeLabels = { select: '单选项', multiSelect: '多选项', rating: '评分', recordLink: '单向关联', [SMART_BIDIRECTIONAL_PICKER_TYPE]: '双向关联', url: '超链接', updatedAt: '最后修改时间', updatedBy: '最后修改人', [imageWatermarkUtility]: '图片水印' };
+const typeLabels = { select: '单选项', multiSelect: '多选项', rating: '评分', recordLink: '单向关联', pageLink: '关联页面', [SMART_BIDIRECTIONAL_PICKER_TYPE]: '双向关联', url: '超链接', updatedAt: '最后修改时间', updatedBy: '最后修改人', [imageWatermarkUtility]: '图片水印' };
 const typeLabel = type => typeLabels[type] ?? SMART_FIELD_TYPES[type];
 const isText = type => type === 'text' || type === 'longText';
 const textLengthKinds = { equal: '等于', minimum: '最少(≥)', maximum: '最多(≤)', between: '介于' };
@@ -91,6 +91,7 @@ const fieldPurposes = {
   department: '基于企业管理后台的通讯录设置，获取部门。支持手动选择部门和根据联系人自动获取对应部门两种形式。仅对企业用户开放',
   formula: '根据字段值和公式自动计算',
   parentRecord: '显示当前记录所属的父记录',
+  pageLink: '关联当前工程中的页面，可多选并点击标签跳转',
   longText: '录入支持换行的纯文本',
   email: '录入可点击的电子邮箱',
   progress: '用进度条显示完成比例',
@@ -711,6 +712,7 @@ export function fieldPanel(existingField, { tables = [], tableId, automationPres
         </div>
       </div>
       ${fieldCenterMarkup(type, enterpriseTemplatesAvailable)}
+      <p class="sd-note" data-page-link-note hidden>可在单元格中搜索或粘贴本工程页面链接，一格可关联多个页面。页面归档、删除或权限变化后会显示“页面不可用”。</p>
       ${duplicateMarkSettingsMarkup(field)}
       ${accumulationSettingsMarkup(field)}
       ${dateIntervalSettingsMarkup(field, table)}
@@ -1176,7 +1178,8 @@ export function bindSmartFieldSettings(form, { tables = [], tableId, createLooku
       || ['select','multiSelect','progress','rating','contact','department'].includes(type) && !controls.required.checked && !controls.unique.checked;
     controls.required.closest('label').hidden = isPhoneOrIdCard(type) || temporal && !controls.required.checked;
     if (temporal && !controls.unique.checked) controls.unique.closest('label').hidden = true;
-    root.querySelector('[data-default-setting]').hidden = readOnly || hideTimeDefault || ['rating', 'cascade', 'address', 'department'].includes(type) || isPhoneOrIdCard(type) || isChoice(type) && controls.choiceReferenceEnabled.checked;
+    root.querySelector('[data-default-setting]').hidden = readOnly || hideTimeDefault || ['rating', 'cascade', 'address', 'department', 'pageLink'].includes(type) || isPhoneOrIdCard(type) || isChoice(type) && controls.choiceReferenceEnabled.checked;
+    root.querySelector('[data-page-link-note]').hidden = type !== 'pageLink';
   }
   function showTextDefaultAvailability() {
     const unavailable = controls.type.value === 'text' && controls.unique.checked;
@@ -1236,7 +1239,7 @@ export function bindSmartFieldSettings(form, { tables = [], tableId, createLooku
     showDepartmentSettings();
     showTemporalRange(type);
     showLimit();
-    if (type === SMART_BIDIRECTIONAL_PICKER_TYPE || isPhoneOrIdCard(type) || ['richText', 'attachment', 'barcode', 'cascade', 'address', 'signature', 'department'].includes(type) || smartReadOnlyTypes.has(type)) root.querySelector('[data-default-control]').replaceChildren();
+    if (type === SMART_BIDIRECTIONAL_PICKER_TYPE || isPhoneOrIdCard(type) || ['richText', 'attachment', 'barcode', 'cascade', 'address', 'signature', 'department', 'pageLink'].includes(type) || smartReadOnlyTypes.has(type)) root.querySelector('[data-default-control]').replaceChildren();
     else defaultControl(form, type, defaults.has(type) ? defaults.get(type)
       : originalType === 'richText' && isText(type) ? plainSmartRichText(originalDefault) : undefined, false, defaultModes[type]);
     showTextDefaultAvailability();

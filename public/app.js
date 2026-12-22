@@ -1,4 +1,7 @@
 import {checkBrowserAiWrite} from './project-ai-write.js';
+import {mountAuthorPanel} from './author-panel.js';
+import {authorRows} from './core/document-authors.js';
+import {visibleCanvasWidth} from './canvas-author-view.js';
 import {mountMemberAvatars} from './member-avatars.js';
 import { showWpsAccount } from './wps-login.js';
 import {mermaidTask} from './mermaid-theme.js';
@@ -146,6 +149,16 @@ const canvas=new GraphCanvas($('#canvas-stage'),{
  onCursor:pos=>{lastPresence=pos;queueMicrotask(()=>sendPresence(pos));}
 });
 
+const graphAuthors=mountAuthorPanel($('#graph-authors'),{
+ rows:()=>{
+  if(session.blocked)return [];
+  const saved=(session.authoritative??session.project)?.documents.find(item=>item.id===activeDocId);
+  return saved?authorRows(saved,'document'):[];
+ },
+ savedOnly:()=>!!(session.pending.length||codeDrafts[activeDocId]),
+ select:locateGraphAuthor,
+});
+
 function renderStatus(status,count=0){
  if(!session.writable)finishTitle(false);
  $('#doc-title').title=session.writable?'双击修改图表名称':'';
@@ -180,11 +193,12 @@ function renderPeers(peers=[],change){
  renderNavigationFooter();
 }
 function renderProject(project,meta={}){
- if(!project){location.href='/#/home';return;}
+ if(!project){graphAuthors.close();location.href='/#/home';return;}
  syncHomeDraftDocument(project);project=graphProject(project);
  if(meta.origin==='enter'&&session.isShared)projectManager.syncURL();
  const switched=currentProjectId!==project.id;
  if(switched){
+  graphAuthors.close();
   routerTrail.length=0;collectionStates.clear();contextMenus?.close();
   currentProjectId=project.id;activeDocId=new URLSearchParams(location.search).get('doc')||'';
   history=[];redo=[];initialFit=true;
@@ -199,7 +213,7 @@ function renderProject(project,meta={}){
   }
   if(interrupted)persistDrafts();
  }
- if(!project.documents.some(d=>d.id===activeDocId)){contextMenus?.close();activeDocId=project.documents[0].id;selection=[];selectedEdge=null;initialFit=true;}
+ if(!project.documents.some(d=>d.id===activeDocId)){graphAuthors.close();contextMenus?.close();activeDocId=project.documents[0].id;selection=[];selectedEdge=null;initialFit=true;}
  if(meta.origin==='remote'){
   history=history.filter(item=>item.sharedGraph);redo=redo.filter(item=>item.sharedGraph);
  }else if(['rejected','snapshot','local-recovery'].includes(meta.origin)){history=[];redo=[];}
@@ -232,6 +246,7 @@ function renderProject(project,meta={}){
  // Fit before the document becomes interactive, so the first click cannot race a deferred viewport shift.
  if(initialFit){initialFit=false;canvas.fit();}
  if(view==='preview')renderPreview();
+ graphAuthors.refresh();
  resourceAccess?.refresh();
 }
 // A document can have several real page entries. Keep the explicitly opened one.
@@ -314,6 +329,7 @@ function sourceDraftRecovery(){
 }
 function switchDoc(id){
  if(!graphProject().documents.some(d=>d.id===id))return;
+ if(id!==activeDocId)graphAuthors.close();
  contextMenus?.close();finishTitle(true);canvas.finishEditing(true);document.body.classList.remove('sidebar-open');activeDocId=id;
  const nextURL=new URL(location.href),page=graphPageForDocument(session.project,id,nextURL.searchParams.get('page')||'');
  nextURL.searchParams.set('doc',id);if(page)nextURL.searchParams.set('page',page.id);else nextURL.searchParams.delete('page');
@@ -362,9 +378,65 @@ function setCollectionExpanded(id,expanded){
 function toggleCollection(id){return setCollectionExpanded(id,!activeCollections().has(id));}
 function focusGraphNode(id,minZoom=0){
  const owner=collectionProjection.owners.get(id);
+ revealCollection(owner);
+ canvas.focusNode(id,minZoom);
+}
+function revealCollection(owner){
  const group=collectionProjection.hierarchy.ancestors(owner,true).find(item=>item.collection);
  if(group)setCollectionExpanded(group.id,true);
- canvas.focusNode(id,minZoom);
+}
+function locateGraphAuthor({key,start,end}){
+ if(!doc()||canvas.gesture)return;
+ if(key==='name'){
+  const title=$('#doc-title');
+  title.tabIndex=-1;title.focus({preventScroll:true});
+  return;
+ }
+ if(key==='source'){
+  if(doc().mode!=='text')return;
+  const draft=codeDrafts[activeDocId];
+  if(draft&&draft.text!==doc().source){
+   toast('当前有未应用的源码草稿，请先处理草稿再定位。','warning');return;
+  }
+  graphAuthors.close();
+  showGraphSource(session.writable);
+  const editor=$('#code-editor');
+  const offset=pos=>doc().source.slice(0,pos).replace(/\r\n?/g,'\n').length;
+  editor.setSelectionRange(offset(start),offset(end));
+  const line=editor.value.slice(0,editor.selectionStart).split('\n').length-1;
+  editor.scrollTop=line*parseFloat(getComputedStyle(editor).lineHeight)-editor.clientHeight/2;
+  return;
+ }
+ if(doc().mode!=='graph')return;
+ const [kind,id]=key.split(':');
+ setView('canvas');
+ $('#editor-grid').classList.remove('show-mobile-inspector');
+ const width=visibleCanvasWidth(canvas.container,graphAuthors);
+ if(kind==='node'){
+  focusGraphNode(id,.85);
+  canvas.view.x-=(canvas.container.clientWidth-width)/2;
+ }else{
+  let point;
+  if(kind==='edge'){
+   const edge=graph().edges.find(item=>item.id===id);
+   if(!edge)return;
+   for(const node of [edge.source,edge.target])revealCollection(collectionProjection.owners.get(node));
+   point=canvas.edgeElements.get(id)?.geometry.label;
+   if(point)canvas.select([],id);
+  }else if(kind==='group'){
+   revealCollection(id);
+   const group=canvas.graph.groups.find(item=>item.id===id);
+   const frame=group&&groupFrame(group,canvas.nodesById);
+   if(frame){
+    point={x:frame.x+Math.min(100,frame.width/2),y:frame.y+24};
+    canvas.select(group.nodeIds);
+   }
+  }
+  if(!point)return;
+  const zoom=Math.max(.85,canvas.view.zoom);
+  canvas.view={zoom,x:width/2-point.x*zoom,y:canvas.container.clientHeight/2-point.y*zoom};
+ }
+ canvas.transform();
 }
 function moveCanvasNodes(positions){
  const cards=new Map(collectionProjection.graph.nodes.filter(node=>node.collectionId).map(node=>[node.id,node]));
@@ -696,7 +768,7 @@ function pasteSelection(point,{link=selection[0]}={}){
 }
 
 const GRAPH_CLIPBOARD_TYPE='application/x-wenshu-graph+json';
-const canvasClipboardTarget=event=>view==='canvas'&&!$('#modal').open&&!canvas.editing&&!canvas.gesture&&!event.target.closest?.('input,textarea,select,[contenteditable="true"],[contenteditable=""]');
+const canvasClipboardTarget=event=>view==='canvas'&&!$('#modal').open&&!canvas.editing&&!canvas.gesture&&!event.target.closest?.('input,textarea,select,[contenteditable="true"],[contenteditable=""],.author-panel,.author-toggle');
 function selectedClipboardGraph(){
  const selected=new Set(clipboard.nodes.map(node=>node.id));
  const groups=graph().groups.filter(group=>group.nodeIds.length&&group.nodeIds.every(id=>selected.has(id))).map(copy);
@@ -1340,7 +1412,7 @@ $('#code-editor').addEventListener('keydown',e=>{if(e.key==='Tab'&&session.writa
 $('#import-file').addEventListener('change',e=>{const files=[...e.target.files];e.target.value='';void importGraphFiles(files);});
 window.addEventListener('keydown',e=>{
  const typing=e.target.matches('input,textarea,select')||e.target.isContentEditable;
- if(e.defaultPrevented||document.querySelector('dialog[open]')||typing)return;
+ if(e.defaultPrevented||document.querySelector('dialog[open]')||typing||e.target.closest?.('.author-panel,.author-toggle'))return;
  const key=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
  if(key==='escape'){document.body.classList.remove('sidebar-open');canvas.clear();setTool('select');$('#menu').hidden=true;return;}
  if(mod){if(['z','y','d','k','a','s'].includes(key))e.preventDefault();if(key==='z')e.shiftKey?redoAction():undoAction();else if(key==='y')redoAction();else if(key==='d'){if(copySelection())pasteSelection();}else if(key==='k')searchModal();else if(key==='a')canvas.select(canvas.graph.nodes.filter(n=>!n.collectionId).map(n=>n.id));else if(key==='s')exportFile('json');return;}
@@ -1373,13 +1445,13 @@ mountPageTreeDrag({
  }
 });
 mountGraphDragNavigation({getSession:()=>session,onEmbed:async(ops)=>{await commitAutomation({session,ops,commit:commitGraphAutomation});toast('图表已嵌入页面');},onError:error=>toast(error.message,'error')});
-try{await session.initializeWorkspace();await requireNickname(session,renderNavigationFooter);try{navigationCollapsed=new Set(JSON.parse(localStorage.getItem(session.storageKey('linkweave:wiki-collapsed')))||[]);}catch{}const {missingLocalProjectId,folderIssue}=await projectManager.start(createDemoProject);if(missingLocalProjectId)location.href=`/?local=${encodeURIComponent(missingLocalProjectId)}#/home`;else if(!folderIssue&&!session.project&&!session.room)location.href='/#/home';else if(session.project)renderProject(session.project);}
+try{await session.initializeWorkspace();await requireNickname(session,renderNavigationFooter);try{navigationCollapsed=new Set(JSON.parse(localStorage.getItem(session.storageKey('linkweave:wiki-collapsed')))||[]);}catch{}const {missingLocalProjectId,folderIssue}=await projectManager.start(createDemoProject);if(missingLocalProjectId)location.href=`/?local=${encodeURIComponent(missingLocalProjectId)}#/home`;else if(!folderIssue&&!session.project&&!session.room&&!navigationParams.has('project')&&!navigationParams.has('local'))location.href='/#/home';else if(session.project)renderProject(session.project);}
 catch(error){toast(`无法读取当前工作空间：${error.message}`,'error');openModal('无法读取当前工作空间','',`<p>${esc(error.message)}</p><button class="button primary" data-action="retry-workspace">重新连接</button>`);}
 
 window.addEventListener('pagehide',event=>{session.disconnect();if(!event.persisted){contextMenus?.destroy();resourceAccess?.destroy();}});
 window.addEventListener('pageshow',event=>{if(event.persisted){session.resume();resourceAccess?.refresh();}});
 window.addEventListener('storage',event=>{if(!event.key||event.key.includes(':linkweave:editor-draft:source:'))renderStatus(session.status,session.pending.length);});
-// Opening a fallback demo can update the address before a protected invitation is handled.
+// A protected invitation keeps its requested project in the address until the join flow completes.
 const queryProject=navigationParams.get('project');if(session.workspace&&queryProject&&queryProject!==session.room?.projectId){setTimeout(()=>joinProjectModal(queryProject),150);}
 window.addEventListener('resize',()=>canvas.transform());
 

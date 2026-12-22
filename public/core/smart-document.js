@@ -1,6 +1,7 @@
 import { normalizeWorkbook, parseCellAddress, cellAddress } from './spreadsheet.js';
 import { createFormulaEngine, getSpreadsheetPreviewResults } from './spreadsheet-formula.js';
 import { readSmartTable } from './smart-table.js';
+import {normalizePageLinks, parsePageLinks} from './smart-document-page-link.js';
 import { invalidateSmartFormulaField, invalidateSmartFormulaTable, parseSmartFormula, rewriteSmartFormulaReferences, smartFormulaRowRangeFields, SMART_FORMULA_SOURCE_LENGTH, SMART_FORMULA_STORAGE_LENGTH } from './smart-document-formula.js';
 import { isSmartDocumentDate, smartDateParts, smartDateTimeInShanghai, isSmartRelativeDateOperand,
   SMART_RELATIVE_DATE_LABELS, supportsSmartRelativeDateFilter, supportsSmartDateRangeFilter,
@@ -75,7 +76,7 @@ const smartPrintRecordPaginationModes = ['newPage', 'continuous'];
 const smartPrintCellBooleans = ['bold', 'italic', 'underline', 'strike', 'wrap', 'border'];
 const smartPrintCellAlignments = ['left', 'center', 'right'];
 const smartPrintCellVerticalAlignments = ['top', 'middle', 'bottom'];
-export const SMART_FIELD_TYPES = Object.freeze({ text: '文本', longText: '长文本', richText: '富文本', attachment: '图片和附件', number: '数字', currency: '货币', percent: '百分比', progress: '进度', rating: '等级', barcode: '条码', address: '地址', signature: '签名', button: '按钮', date: '日期', time: '时间', contact: '联系人', department: '部门', recordLink: '关联记录', lookup: '查找引用', statistic: '统计', parentRecord: '父记录', checkbox: '复选框', select: '单选', multiSelect: '多选', cascade: '级联选项', url: '链接', idCard: '身份证', phone: '电话', email: '邮箱', createdAt: '创建时间', updatedAt: '修改时间', createdBy: '创建人', updatedBy: '修改人', numbering: '编号', formula: '公式', automation: '自动任务', tenure: '工龄', dateInterval: '时间间隔计算', duplicateMark: '标记重复值', accumulation: '数据累加', idCardExtract: '身份证号信息提取', invoiceRecognition: "电子发票识别", invoiceResult: "发票识别结果", ocrRecognition: '证照识别', ocrResult: '证照识别结果', documentExtraction: '文档提取', documentExtractionResult: '文档提取结果', personInfoResult: '人员信息', ...SMART_TRANSFORM_TITLES });
+export const SMART_FIELD_TYPES = Object.freeze({ text: '文本', longText: '长文本', richText: '富文本', attachment: '图片和附件', number: '数字', currency: '货币', percent: '百分比', progress: '进度', rating: '等级', barcode: '条码', address: '地址', signature: '签名', button: '按钮', date: '日期', time: '时间', contact: '联系人', department: '部门', recordLink: '关联记录', pageLink: '关联页面', lookup: '查找引用', statistic: '统计', parentRecord: '父记录', checkbox: '复选框', select: '单选', multiSelect: '多选', cascade: '级联选项', url: '链接', idCard: '身份证', phone: '电话', email: '邮箱', createdAt: '创建时间', updatedAt: '修改时间', createdBy: '创建人', updatedBy: '修改人', numbering: '编号', formula: '公式', automation: '自动任务', tenure: '工龄', dateInterval: '时间间隔计算', duplicateMark: '标记重复值', accumulation: '数据累加', idCardExtract: '身份证号信息提取', invoiceRecognition: "电子发票识别", invoiceResult: "发票识别结果", ocrRecognition: '证照识别', ocrResult: '证照识别结果', documentExtraction: '文档提取', documentExtractionResult: '文档提取结果', personInfoResult: '人员信息', ...SMART_TRANSFORM_TITLES });
 export const SMART_PHONE_LENGTH = 11;
 export const SMART_RATING_MAXIMUM = 5;
 export const SMART_DATE_FORMATS = Object.freeze(['YYYY/MM/DD', 'YYYY-MM-DD', 'YYYY年M月D日', 'YYYY年M月', 'MM/DD', 'YYYY/M/D']);
@@ -298,6 +299,7 @@ function fieldValue(field, value, path) {
   if (field.type === 'contact' && value != null) return contactValue(value, path);
   if (field.type === 'richText' && value !== null) return normalizeSmartRichText(value, path);
   if (field.type === 'attachment') return normalizeSmartAttachments(value);
+  if (field.type === 'pageLink') return normalizePageLinks(value);
   return scalar(value, path, field.type === 'multiSelect' ? SMART_DOCUMENT_LIMITS.choiceOptions : SMART_DOCUMENT_LIMITS.options);
 }
 export function isAutomaticRecordLink(field) {
@@ -424,6 +426,16 @@ export function coerceSmartValue(field, input, previousChoices, retainedRecordLi
     const kept = field.retainUnlistedChoices && input === previousChoices ? new Set([previousChoices]) : null;
     if (!field.options.includes(input) && !isRetainedChoiceLabel(input, kept)) throw new Error('请选择已定义的选项');
     return input;
+  }
+  if (field.type === 'pageLink') {
+    let links;
+    try { links = normalizePageLinks(input); }
+    catch (error) {
+      if (typeof input === 'string') links = parsePageLinks(input);
+      else throw error;
+    }
+    if (typeof input === 'string' && input.trim() && !links.length) throw Error('关联页面格式无效，请选择系统内页面');
+    return links;
   }
   if (field.type === 'recordLink') {
     const links = list(input, SMART_DOCUMENT_LIMITS.options, '关联记录').map(id => identifier(id, '关联记录 ID'));
@@ -2978,6 +2990,8 @@ export function applySmartDocumentOperations(input, operations, context = {}) {
                 : field.type === 'cascade' && textTypes.has(normalized.type) && old != null ? smartCascadeText(field.cascadeSettings, old, true)
                 : field.type === 'address' && textTypes.has(normalized.type) && old != null ? smartAddressText(old)
                 : field.type === 'checkbox' && ['text', 'longText'].includes(normalized.type) && typeof old === 'boolean' ? String(Number(old))
+                : textTypes.has(field.type) && normalized.type === 'pageLink' && old != null ? parsePageLinks(old)
+                : field.type === 'pageLink' && textTypes.has(normalized.type) && old != null ? (old ?? []).join(',')
                 : field.type === 'url' && normalized.type !== 'url' && old != null ? smartHyperlinkAddress(old) : old;
               if (changes?.size && normalized.required && !blank(old) && blank(value)) fail(`删除选项会清空必填字段“${field.title}”，请先调整记录`);
               const retainedLinks = isManualOneWayRecordLink(field) && field.recordLinkSettings?.multiple === false ? old : undefined;

@@ -31,6 +31,11 @@ import { smartDuplicateMarkIndexValue } from './smart-document-duplicate-mark.js
 
 const blank = value => value === null || value === undefined || value === '' || Array.isArray(value) && !value.length;
 export const smartUnavailableRelationLabel = '关联记录不可用';
+export function formatSmartPageLinks(value, resolvePageLabel) {
+  if (!Array.isArray(value) || !value.length) return '';
+  const resolve = typeof resolvePageLabel === 'function' ? resolvePageLabel : id => undefined;
+  return value.map(id => resolve(id) || id).join('、');
+}
 const groupKeyEncoder = new TextEncoder();
 const plainValue = (value, field) => field?.type === 'cascade' ? smartCascadeText(field.cascadeSettings, value, true) || null
   : field?.type === 'address' ? smartAddressText(value) || null
@@ -70,7 +75,7 @@ export function smartRecordMetadataValue(record, type, scope) {
   const update = scope ? record.fieldUpdates?.findLast(entry => entry.fieldIds.some(id => scope.has(id))) : record;
   return update?.[type] ?? null;
 }
-const sortValue = (value, field) => field.type === 'contact' || isSmartPersonMetadataField(field) ? formatSmartValue(field, value) : plainValue(value, field);
+const sortValue = (value, field, resolvePageLabel) => field.type === 'contact' || isSmartPersonMetadataField(field) || field.type === 'pageLink' ? formatSmartValue(field, value, resolvePageLabel) : plainValue(value, field);
 const formulaValue = (value, field) => isSmartPersonMetadataField(field) ? formatSmartPerson(value) || null : plainValue(value, field);
 
 function formatTime(value, pattern) {
@@ -107,7 +112,7 @@ export function smartKanbanGroupField(fields, fieldId) {
   if (field) return SMART_KANBAN_GROUP_TYPES.includes(field.type) ? field : undefined;
   return fields.find(item => item.type === 'select') ?? fields.find(item => item.type === 'contact');
 }
-export function formatSmartValue(field, value) {
+export function formatSmartValue(field, value, resolvePageLabel) {
   if (blank(value)) return '';
   if (field.type === 'department' && Array.isArray(value)) return value.map(item => smartDepartmentLabel(item, field.departmentSettings?.fullPath)).join('、');
   const valueType = projectedValueType(field);
@@ -120,6 +125,7 @@ export function formatSmartValue(field, value) {
   if (field.type === 'signature') return isSmartSignature(value) ? '已签名' : '';
   if (field.type === 'richText') return plainSmartRichText(value);
   if (field.type === 'url') return smartHyperlinkLabel(value);
+  if (field.type === 'pageLink') return formatSmartPageLinks(value, resolvePageLabel);
   if (field.type === 'cascade') return smartCascadeText(field.cascadeSettings, value);
   if (field.type === 'attachment' && isSmartAttachmentList(value)) return value.map(file => file.name).join('、');
   if (field.type === 'contact' && Array.isArray(value)) return value.map(formatSmartPerson).join('、');
@@ -178,12 +184,12 @@ function compare(a, b) {
 }
 function directional(a, b, direction) { const order = compare(a, b); return blank(a) || blank(b) || direction !== 'desc' ? order : -order; }
 
-export function smartRecordComparator(fieldsById, sorts) {
+export function smartRecordComparator(fieldsById, sorts, resolvePageLabel) {
   const optionRanks = new Map(sorts.filter(rule => rule.optionOrder)
     .map(rule => [rule.fieldId, new Map(fieldsById.get(rule.fieldId).options.map((value, index) => [value, index]))]));
   const read = (record, fieldId) => {
     const value = record.values[fieldId];
-    return optionRanks.has(fieldId) ? optionRanks.get(fieldId).get(value) ?? null : sortValue(value, fieldsById.get(fieldId));
+    return optionRanks.has(fieldId) ? optionRanks.get(fieldId).get(value) ?? null : sortValue(value, fieldsById.get(fieldId), resolvePageLabel);
   };
   return (left, right) => {
     for (const { fieldId, direction } of sorts) {
@@ -1105,7 +1111,7 @@ function exceedsGridGroupExpansion(records, multiSelectRules, rules, visibleFiel
   return false;
 }
 
-function makeGroups(records, rules, fields, splitChoiceGroups, relationLabels, level = 0, path = '') {
+function makeGroups(records, rules, fields, splitChoiceGroups, relationLabels, resolvePageLabel, level = 0, path = '') {
   if (level >= rules.length) return [];
   const rule = rules[level], field = fields.get(rule.fieldId), buckets = new Map();
   const split = splitChoiceGroups && field.type === 'multiSelect';
@@ -1121,10 +1127,10 @@ function makeGroups(records, rules, fields, splitChoiceGroups, relationLabels, l
       buckets.get(local).records.push(record);
     }
   }
-  return [...buckets.entries()].sort((a, b) => directional(sortValue(a[1].value, field), sortValue(b[1].value, field), rule.direction)).map(([local, bucket]) => {
+  return [...buckets.entries()].sort((a, b) => directional(sortValue(a[1].value, field, resolvePageLabel), sortValue(b[1].value, field, resolvePageLabel), rule.direction)).map(([local, bucket]) => {
     const key = `${path}/${field.id}:${field.recordLinkSettings?.sourceResourceId ? sha256Bytes(groupKeyEncoder.encode(local)) : local}`;
-    const label = blank(bucket.value) ? '未分组' : relationLabels?.(field, bucket.records[0]) ?? formatSmartValue(field, bucket.value);
-    return { key, label, fieldId: field.id, value: bucket.value, records: bucket.records, children: makeGroups(bucket.records, rules, fields, splitChoiceGroups, relationLabels, level + 1, key), count: bucket.records.length };
+    const label = blank(bucket.value) ? '未分组' : relationLabels?.(field, bucket.records[0]) ?? formatSmartValue(field, bucket.value, resolvePageLabel);
+    return { key, label, fieldId: field.id, value: bucket.value, records: bucket.records, children: makeGroups(bucket.records, rules, fields, splitChoiceGroups, relationLabels, resolvePageLabel, level + 1, key), count: bucket.records.length };
   });
 }
 function contactKanbanGroups(records, field, direction) {
@@ -1189,13 +1195,13 @@ function orderSmartRecordIds(records, ids) {
   records.sort((left, right) => (rank.get(left.id) ?? rank.size) - (rank.get(right.id) ?? rank.size));
 }
 
-function orderSmartViewRecords(records, fieldsById, configuration) {
+function orderSmartViewRecords(records, fieldsById, configuration, resolvePageLabel) {
   orderSmartRecordIds(records, configuration.recordOrder);
   const sorts = configuration.autoSort === false ? [] : configuration.sorts ?? [];
-  if (sorts.length) records.sort(smartRecordComparator(fieldsById, sorts));
+  if (sorts.length) records.sort(smartRecordComparator(fieldsById, sorts, resolvePageLabel));
 }
 
-export function projectSmartTable(input, { tableId, viewId, search = '', options = {}, now = Date.now(), viewerContactId } = {}) {
+export function projectSmartTable(input, { tableId, viewId, search = '', options = {}, now = Date.now(), viewerContactId, pageLinks, resolvePageLabel } = {}) {
   const document = copySmartRelationSources(input, normalizeSmartDocument(input));
   copySmartPersonInfo(input, document);
   const table = document.tables.find(table => table.id === (tableId ?? document.activeTableId));
@@ -1210,6 +1216,9 @@ export function projectSmartTable(input, { tableId, viewId, search = '', options
   const freezeBoundary = view.type === 'grid' ? orderedFields.findIndex(field => field.id === configuration.freezeThroughFieldId) : -1;
   const frozenFieldIds = orderedFields.slice(0, freezeBoundary + 1).filter(field => !hidden.has(field.id)).map(field => field.id);
   const query = typeof search === 'string' ? search.trim().slice(0, 32767).toLocaleLowerCase('zh-CN') : '';
+  const pageLabel = typeof resolvePageLabel === 'function' ? resolvePageLabel
+    : Array.isArray(pageLinks) ? id => pageLinks.find(page => page?.id === id)?.title
+    : pageLinks && typeof pageLinks === 'object' ? id => pageLinks[id] : undefined;
   const byId = new Map(table.fields.map(field => [field.id, field]));
   const matches = smartViewRecordFilter(configuration, byId, { now, viewerContactId });
   const relationState = createRelationProjection(input, document);
@@ -1227,21 +1236,21 @@ export function projectSmartTable(input, { tableId, viewId, search = '', options
   const records = calculateRecords(document, table, { now, relationProjection: relationState }).filter(record => {
     if (query && !table.fields.some(field => {
       const value = record.values[field.id];
-      return text(relationLabels(field, record) ?? formatSmartValue(field, value)).includes(query)
+      return text(relationLabels(field, record) ?? formatSmartValue(field, value, pageLabel)).includes(query)
         || (field.type === 'cascade' && text(plainValue(value, field)).includes(query))
         || (field.type === 'url' && !blank(value) && (text(smartHyperlinkAddress(value)).includes(query) || text(field.urlButtonText).includes(query)))
         || ((field.type === 'date' || hasSmartDisplayFormat(field) || lookupDisplaySources.has(field)) && text(value).includes(query));
     })) return false;
     return matches(record);
   });
-  orderSmartViewRecords(records, byId, configuration);
+  orderSmartViewRecords(records, byId, configuration, pageLabel);
   const groupRules = configuration.groups?.length ? configuration.groups : view.type === 'kanban' && configuration.groupFieldId ? [{ fieldId: configuration.groupFieldId, direction: 'asc' }] : [];
   const kanbanField = view.type === 'kanban' ? smartKanbanGroupField(table.fields, configuration.groupFieldId) : undefined;
   const gridMultiSelectRules = new Set(view.type === 'grid' ? groupRules.filter(rule => byId.get(rule.fieldId).type === 'multiSelect').map(rule => rule.fieldId) : []);
   const groupingLimited = gridMultiSelectRules.size > 0 && exceedsGridGroupExpansion(records, gridMultiSelectRules, groupRules, fields);
   const groups = groupingLimited ? [] : kanbanField?.type === 'contact'
     ? contactKanbanGroups(records, kanbanField, groupRules.find(rule => rule.fieldId === kanbanField.id)?.direction)
-    : makeGroups(records, groupRules, byId, gridMultiSelectRules.size > 0, relationLabels);
+    : makeGroups(records, groupRules, byId, gridMultiSelectRules.size > 0, relationLabels, pageLabel);
   const summary = summarize(table.fields, records);
-  return { table, view, fields, records, groups, groupingLimited, frozenFieldIds, totalCount: table.records.length, filteredCount: records.length, summary };
+  return { table, view, fields, records, groups, groupingLimited, frozenFieldIds, pageLinks, resolvePageLabel: pageLabel, totalCount: table.records.length, filteredCount: records.length, summary };
 }

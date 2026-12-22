@@ -1,5 +1,5 @@
 import { pageTreeMove, DOCUMENT_DRAG_TYPE, graphDragPayload, graphEmbedOperations } from './core/project-navigation.js';
-export { projectURL, projectShareOrigin, projectShareURL, smartRelationSourceURL, pageTreeRows } from './core/project-navigation.js';
+export { projectURL, projectShareOrigin, projectShareURL, smartRelationSourceURL, pageTreeRows, projectPageLinks } from './core/project-navigation.js';
 export { pageTreeMove, DOCUMENT_DRAG_TYPE, graphDragPayload, graphEmbedOperations };
 
 export function mountGraphDragNavigation({element=document,getSession,getPageId=()=>'',onEmbed,onError=()=>{}}) {

@@ -16,11 +16,12 @@ function encode(bytes){
 }
 
 export function packPage(page,at){
-  const {summary,tags,blocks}=page;
-  const raw=encoder.encode(JSON.stringify({summary,tags,blocks}));
+  const {summary,tags,blocks,paragraphAuthors}=page;
+  const raw=encoder.encode(JSON.stringify({summary,tags,blocks,paragraphAuthors}));
   check(raw.length<=limit);
   const bytes=deflateSync(raw,{level:9});
   page.vault={format:'deflate-v1',at,size:raw.length,bytes:bytes.length,checksum:sha256Bytes(raw),data:encode(bytes)};
+  delete page.paragraphAuthors;
   Object.assign(page,{archived:true,summary:'',tags:[],blocks:[]});
 }
 
@@ -39,7 +40,8 @@ export function unpackPage(page){
   }catch{check(false);}
   check(typeof body?.summary==='string'&&Array.isArray(body.tags)&&Array.isArray(body.blocks));
   const {vault,...metadata}=page;
-  return {...metadata,archived:false,summary:body.summary,tags:body.tags,blocks:body.blocks};
+  return {...metadata,archived:false,summary:body.summary,tags:body.tags,blocks:body.blocks,
+    ...(body.paragraphAuthors!==undefined?{paragraphAuthors:body.paragraphAuthors}:{})};
 }
 
 export function archiveInfo({format,at,size,bytes}){return {format,at,size,bytes};}

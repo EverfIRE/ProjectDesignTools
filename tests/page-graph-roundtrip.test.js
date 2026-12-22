@@ -101,7 +101,7 @@ function restorationFixture({home=false,dirty=true}={}){
  const priorHome=structuredClone(h.state.homeDraft),priorDrafts=structuredClone(h.state.drafts),context=api.capturePageEditContext(h.session,h.state,{hash:h.location.hash,scrollTop:317,sidebarScrollTop:52,panelExpanded:true});
  const draftStore={home:structuredClone(priorHome),drafts:structuredClone(priorDrafts)};
  api.writePageEditContext(h.storage,h.session,context);
- Object.assign(h.scope,{pendingPageContextId:context.id,activePageContextId:'',pageRestoreView:null,pageRouteReady:false,pageHideStored:{drafts:true,home:true},currentProjectId:'',pendingPageEditId:'',acceptedHash:h.location.hash,graphAttempt:'',
+ Object.assign(h.scope,{wikiAuthors:{refresh(){}},pendingPageContextId:context.id,activePageContextId:'',pageRestoreView:null,pageRouteReady:false,pageHideStored:{drafts:true,home:true},currentProjectId:'',pendingPageEditId:'',acceptedHash:h.location.hash,graphAttempt:'',
   beginHomeDraft,createDefaultHome,reconcileHomeDraft,reconcileDrafts,
   clearVideoProgress,scheduleInitialAction(){},closeDiagramPreview(){},clearHomeUploads(){},textFocus:()=>false,
   resourceAccess:null,contextMenus:null,renderSidebar(){},renderStatus(){},renderTopbar(){},sendPresence(){},parseWikiTarget,

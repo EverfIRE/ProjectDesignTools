@@ -2,13 +2,13 @@
 import { makeId } from './graph.js';
 import { createBlock } from './wiki.js';
 
-const TITLES = Object.freeze({ featured: '精选页面', search: '搜索', pages: '页面入口', recent: '最近更新', tags: '标签', graphs: '图表入口', content: '内容' });
+export const HOME_MODULE_TITLES = Object.freeze({ featured: '精选页面', search: '搜索', pages: '页面入口', recent: '最近更新', tags: '标签', graphs: '图表入口', content: '内容' });
 
 export function createHomeModule(type, options = {}) {
   const module = {
     id: options.id ?? makeId('home'), type, span: options.span ?? 12,
     ...(options.height !== undefined && options.height !== null ? {height: options.height} : {}),
-    title: options.title ?? TITLES[type] ?? '', limit: options.limit ?? 6,
+    title: options.title ?? HOME_MODULE_TITLES[type] ?? '', limit: options.limit ?? 6,
     pageId: options.pageId ?? '', pageIds: [...(options.pageIds ?? [])],
   };
   if (type === 'content') module.block = createBlock(options.block?.type ?? 'markdown', options.block ?? {});

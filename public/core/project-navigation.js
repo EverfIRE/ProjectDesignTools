@@ -100,3 +100,22 @@ export function pageTreeMove(project, pageId, targetId, position) {
   if (at === index) return null;
   return {kind:'page:move',pageId,parentId,beforeId:siblings[at]?.id ?? null};
 }
+
+/** Return active pages from the current authorized project snapshot. */
+export function projectPageLinks(project, {excludeId = '', session} = {}) {
+  const pages = (project?.pages ?? []).filter(page => !page.archived && page.id !== excludeId);
+  const pageHref = id => session ? projectURL(session, { pageId: id }) : `#/page/${encodeURIComponent(id)}`;
+  const byId = new Map(pages.map(page => [page.id, page]));
+  const pathOf = page => {
+    const parts = [], seen = new Set();
+    for (let current = page; current && !seen.has(current.id); current = byId.get(current.parentId)) {
+      seen.add(current.id);
+      if (current.title) parts.unshift(current.title);
+    }
+    return parts.join(' / ');
+  };
+  return pages.map(page => ({
+    id: page.id, title: page.title || '未命名页面', path: pathOf(page),
+    href: pageHref(page.id), available: true,
+  })).sort((a,b) => a.path.localeCompare(b.path, 'zh-Hans') || a.id.localeCompare(b.id));
+}

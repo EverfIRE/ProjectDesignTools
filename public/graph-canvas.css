@@ -27,3 +27,12 @@
 
 :root[data-wenshu-theme] .canvas-wrap .icon-button {color:var(--w-muted-text)}
 :root[data-wenshu-theme] .canvas-wrap .icon-button:hover {background:var(--w-hover);color:var(--w-primary)}
+
+.workspace-heading > :first-child { min-width:0 }
+.graph-heading-actions { display:flex; flex:none; align-items:center; gap:10px }
+#graph-authors { display:flex }
+@media (max-width:650px) {
+  .workspace-heading { gap:8px }
+  .graph-heading-actions { gap:4px }
+  .graph-heading-actions .button { font-size:11px; padding:8px }
+}

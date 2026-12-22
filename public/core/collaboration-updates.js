@@ -1,6 +1,7 @@
 import {LIMITS,removeBoardItems} from './operations.js';
 import {editedBoard,normalizeVisualBoard,VISUAL_BOARD_LIMITS} from './visual-board.js';
 import {compactProject} from './resources.js';
+import {normalizeParagraphAuthors} from './document-authors.js';
 
 // Keep every device in the patch baseline. Display one representative per
 // verified account, preferring this tab, then activity in the current view.
@@ -156,13 +157,21 @@ function applyLiveChanges(project,{live,revision,updatedAt}){
     typeof updatedAt!=='string'||!Number.isFinite(Date.parse(updatedAt))||new Date(updatedAt).toISOString()!==updatedAt||
     !Array.isArray(live.pages)||!Array.isArray(live.boards))mismatch();
   const next={...project,revision,updatedAt};
-  const copy=(collection,i,id,updatedBy)=>{
+  const copy=(collection,i,id,updatedBy,authors)=>{
     if(!Number.isSafeInteger(i)||!collection?.[i]||collection[i].id!==id||typeof updatedBy!=='string'||updatedBy.length>LIMITS.nickname)mismatch();
-    return collection[i]={...collection[i],updatedAt,updatedBy};
+    const item={...collection[i],updatedAt,updatedBy};
+    if(authors!==undefined){
+      if(!Array.isArray(authors))mismatch();
+      if(authors[0]==='remove'){
+        if(authors.length!==1||!item.paragraphAuthors)mismatch();
+        delete item.paragraphAuthors;
+      }else item.paragraphAuthors=normalizeParagraphAuthors(applyPatch(item.paragraphAuthors,authors));
+    }
+    return collection[i]=item;
   };
   if(live.pages.length)next.pages=project.pages.slice();
-  for(const [i,id,actor,fields] of live.pages){
-    const page=copy(next.pages,i,id,actor);
+  for(const [i,id,actor,fields,authors] of live.pages){
+    const page=copy(next.pages,i,id,actor,authors);
     page.blocks=page.blocks.slice();
     for(const [key,...edit] of fields){
       if(key==='title'||key==='summary'){
@@ -180,16 +189,16 @@ function applyLiveChanges(project,{live,revision,updatedAt}){
     }
   }
   if(live.boards.length)next.resources=project.resources.slice();
-  for(const [i,id,actor,edits,removed] of live.boards){
-    const resource=copy(next.resources,i,id,actor);
+  for(const [i,id,actor,edits,removed,authors] of live.boards){
+    const resource=copy(next.resources,i,id,actor,authors);
     if(resource.type!=='visualBoard')mismatch();
     if(removed!==undefined&&!Array.isArray(removed))mismatch();
     const original=resource.board.elements;
-    if(removed&&!edits.length){
+    if(removed?.length&&!edits.length){
       resource.board=removeBoardItems(original,removed);
       continue;
     }
-    const discard=removed&&new Set(removed);
+    const discard=removed?.length&&new Set(removed);
     const elements=discard?original.filter(el=>!discard.has(el.id)):original.slice();
     if(discard&&(discard.size!==removed.length||elements.length+discard.size!==original.length))mismatch();
     let structural=false,appendOnly=true;

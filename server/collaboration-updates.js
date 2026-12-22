@@ -74,6 +74,16 @@ function encode(changes){
   return Buffer.byteLength(text)<=maxDelta?text:undefined;
 }
 
+// A batch may contain edits by several people. Use the committed field map,
+// never the page's last editor, and avoid resending every unchanged paragraph.
+function authorPatch(before,after){
+  if(before===after)return;
+  if(after===undefined)return ['remove'];
+  const budget={visits:100000};
+  const patch=difference(before,after,budget,0);
+  return budget.visits<0?['set',after]:patch;
+}
+
 // Encode at most once per negotiated format, independent of room size.
 export function projectUpdates(before,after,{whole,patches}){
   // Rule changes are rare. Send an authoritative snapshot, also on removal.
@@ -127,7 +137,10 @@ export function liveChanges(before,after,canRemove){
     if(page.blocks!==old.blocks)for(let j=0;j<page.blocks.length;j++){
       if(old.blocks[j]!==page.blocks[j])fields.push([j,...textSplice(old.blocks[j].content,saved.blocks[j].content)]);
     }
-    pages.push([i,saved.id,saved.updatedBy,fields]);
+    const entry=[i,saved.id,saved.updatedBy,fields];
+    const authors=authorPatch(old.paragraphAuthors,saved.paragraphAuthors);
+    if(authors)entry.push(authors);
+    pages.push(entry);
   }
   for(const [i,resource] of (after.resources??[]).entries()){
     const old=before.resources[i];
@@ -160,7 +173,10 @@ export function liveChanges(before,after,canRemove){
       edits.push([j,value]);
     }
     const entry=[i,saved.id,saved.updatedBy,edits];
-    if(removed)entry.push(removed);
+    const authors=authorPatch(old.paragraphAuthors,saved.paragraphAuthors);
+    // Preserve the existing removal slot for clients predating author labels.
+    if(removed||authors)entry.push(removed??[]);
+    if(authors)entry.push(authors);
     boards.push(entry);
   }
   return encode({baseRevision:before.revision,revision:after.revision,updatedAt:after.updatedAt,live:{pages,boards}});

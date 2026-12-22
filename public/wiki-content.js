@@ -19,7 +19,7 @@ import {renderMarkdown,safeUrl} from './wiki-render.js';
 import {GraphCanvas} from './canvas.js';
 import {displayPageSummary} from './wiki-copy.js';
 import {resolveProjectSmartRelationSource,setSmartRelationSources} from './core/smart-document-relation-sources.js';
-import {smartRelationSourceURL} from './project-navigation.js';
+import {smartRelationSourceURL,projectPageLinks} from './project-navigation.js';
 import {renderExtensionResource} from './extension-resource-ui.js';
 
 const extensionType={type:'extension',name:'扩展资料',icon:'code'};
@@ -34,7 +34,7 @@ export function graphSVG(graph){
  svg=svg.replace(/tabindex="[^"]*"/g,'').replaceAll('role="button"','role="img"').replaceAll('aria-label="关系编辑画布，双击空白处添加节点"','aria-label="关系图表"');
  return svg;
 }
-export function renderBlock(block,project,{editable=false,prefix='page',editCaption=false,inertMedia=false}={}){
+export function renderBlock(block,project,{editable=false,prefix='page',editCaption=false,inertMedia=false,pageLinks=projectPageLinks(project)}={}){
  const headings=[];let html='';
  const caption=block.caption?`<figcaption${editCaption?' data-inline-caption tabindex="0" title="双击或按 Enter 编辑说明文字"':''}>${esc(block.caption)}</figcaption>`:'';
  if(block.unconfigured)return {headings,html:`<div class="unconfigured-component" role="img" aria-label="${esc(typeInfo(block.type).name)}尚未配置资料"></div>`};
@@ -66,7 +66,7 @@ export function renderBlock(block,project,{editable=false,prefix='page',editCapt
   }
   case 'diagram':{const doc=project.documents.find(d=>d.id===block.docId);const source=block.content||doc?.source;html=`<div class="diagram-card" ${doc?`data-diagram-doc="${esc(doc.id)}" title="${editCaption?'双击画布或标题栏打开关系图':'双击画布、标题栏或说明区打开关系图'}"`:''}><div class="diagram-header">${icon('nodes',15)}<strong>${esc(doc?.name||'Mermaid 图表')}</strong><span class="diagram-actions"><button data-expand-diagram="${esc(block.id)}">放大查看</button>${doc&&editable?`<a href="/graph.html?doc=${encodeURIComponent(doc.id)}" data-graph-link="${esc(doc.id)}">编辑图表 ${icon('external',11)}</a>`:''}</span></div>${doc?.mode==='graph'?`<div class="embedded-graph">${graphSVG(doc.graph)}</div>`:source?`<pre class="wiki-mermaid"><code>${esc(source)}</code></pre>`:`<div class="media-placeholder">${icon('nodes',26)}<span>请选择项目中的图表</span>${editable?`<button class="button outline small" data-diagram-block="${esc(block.id)}">选择图表</button>`:''}</div>`}${block.caption?`<div class="media-figure">${caption}</div>`:''}</div>`;break;}
   case 'spreadsheet':html=renderSpreadsheet(block.workbook,{editable,blockId:block.id,viewId:block.viewId});break;
-  case 'smartTable':html=renderSmartDocument(setSmartRelationSources(block.smartTable,id=>resolveProjectSmartRelationSource(project,id)),{editable,blockId:block.id,viewId:block.viewId});break;
+  case 'smartTable':html=renderSmartDocument(setSmartRelationSources(block.smartTable,id=>resolveProjectSmartRelationSource(project,id)),{editable,blockId:block.id,viewId:block.viewId,pageLinks});break;
   case 'webgl':html=renderWebGL(block,{editable});break;
   case 'plot':html=renderPlot(block.plot,{editable,blockId:block.id});break;
   case 'extension':html=renderExtensionResource(block.extension,{resourceId:prefix==='resource'?'':block.resourceId,editable});break;
@@ -119,7 +119,7 @@ export function hydrateMermaids(root){
  }));
 }
 
-export function mountInteractiveBlocks(root,{editable=false,onEdit,resolveResource,spreadsheetContext,resolveRelationSource,personInfoReader,readPersonInfoDocument,resolvePersonInfoRelationSource,wpsRelationContext,workbookPreview,documentPreview,initialSelection,readSavedBlockSource,readPrintDocument,readPrintActorName,getAssetSession}={}){
+export function mountInteractiveBlocks(root,{editable=false,onEdit,resolveResource,spreadsheetContext,resolveRelationSource,pageLinks=projectPageLinks(),personInfoReader,readPersonInfoDocument,resolvePersonInfoRelationSource,wpsRelationContext,workbookPreview,documentPreview,initialSelection,readSavedBlockSource,readPrintDocument,readPrintActorName,getAssetSession}={}){
  const pdfBlocks=mountPdfBlocks(root,documentPreview);
  const cleanupVideos=mountInlineVideos(root,spreadsheetContext);
  const cleanupModels=mountModelViews(root,getAssetSession,spreadsheetContext);
@@ -146,7 +146,7 @@ export function mountInteractiveBlocks(root,{editable=false,onEdit,resolveResour
    resolveRelationSource,readWpsSourceInfo:id=>relations?.info(id),embeddedSource:readSavedBlockSource?.(blockId),
   });
  }:undefined;
- const cleanupSmart=mountSmartDocumentViews(root,{presenceContext:spreadsheetContext,onEdit:editable?onEdit:undefined,resolveRelationSource,personInfoReader,readPersonInfoDocument,resolvePersonInfoRelationSource,readViewerContactId,wpsCloudFiles,workbookPreview,documentPreview,
+ const cleanupSmart=mountSmartDocumentViews(root,{presenceContext:spreadsheetContext,onEdit:editable?onEdit:undefined,pageLinks,resolveRelationSource,personInfoReader,readPersonInfoDocument,resolvePersonInfoRelationSource,readViewerContactId,wpsCloudFiles,workbookPreview,documentPreview,
   relationSourceUrl,initialSelection,readPrintDocument,readPrintActorName,
   ...(relations?{
    resolveWpsRelationSource:(id,source)=>relations.resolve(id,source??relations.listCached().find(item=>item.id===id)?.wpsSource),

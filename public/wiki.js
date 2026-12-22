@@ -1,3 +1,4 @@
+import {createWikiAuthors} from './wiki-authors.js';
 import {checkBrowserAiWrite} from './project-ai-write.js';
 import {clearVideoProgress} from './board/board-video-player.js';
 import {mountMemberAvatars} from './member-avatars.js';
@@ -11,6 +12,7 @@ import {createSmartDocumentCreator} from './smart-document-creation.js';
 import {createSmartAttachmentSource} from './smart-document-attachment-source.js';
 import {createProjectSmartPersonInfoReader} from './smart-document-person-info-reader.js';
 import {resolveProjectSmartRelationSource} from './core/smart-document-relation-sources.js';
+import {projectPageLinks} from './core/project-navigation.js';
 import {capturePageEditContext,writePageEditContext,readPageEditContext,pageEditState,waitForGraphNavigationWrites} from './page-edit-context.js';
 import {mountDiagramNavigation} from './diagram-navigation.js';
 import {createTypedPageOperations} from './core/typed-pages.js';
@@ -546,7 +548,7 @@ function syncArticle(page,prior){
  const structure=page.blocks.length!==sections.size||page.blocks.some((b,i)=>prior.blocks[i]?.id!==b.id||b.span!==previous.get(b.id)?.span||b.height!==previous.get(b.id)?.height);
  if(structure&&!state.placementDragging&&!state.resizing){
   const template=document.createElement('template');
-  template.innerHTML=renderArticle(page,project(),{editing:state.mode==='edit'&&editable(),selectedBlockIds:state.selectedBlockIds,drafts:state.drafts}).html;
+  template.innerHTML=renderArticle(page,project(),{editing:state.mode==='edit'&&editable(),selectedBlockIds:state.selectedBlockIds,drafts:state.drafts,pageLinks:projectPageLinks(project(),{session})}).html;
   const next=new Map([...template.content.querySelectorAll('#block-grid > .wiki-block')].map(el=>[el.dataset.block,el]));
   for(const [id,el] of sections)if(!next.has(id)&&!el.contains(document.activeElement))el.remove();
   let end=grid.querySelector(':scope > .insert-block');
@@ -573,6 +575,7 @@ function syncArticle(page,prior){
  if(resize||structure)resizeTextareas();
 }
 function onProject(p,meta={},prior){
+ wikiAuthors.refresh();
  if(!p||currentProjectId!==p.id)clearVideoProgress();
  // A board-only update cannot change navigation, article fields or the
  // breadcrumb. Leave open menus and the rest of the workspace intact.
@@ -744,7 +747,7 @@ function render({force=false}={}){
   main.innerHTML='<section class="typed-page-view"><p class="typed-page-notice" role="status" hidden></p><div id="typed-smart-document-editor"></div></section>';
   typedPageController=mountTypedSmartDocumentPage($('#typed-smart-document-editor'),{session,pageId:p.id,commit,getRelationSourceHistory:readRelationSourceHistory,onClose:()=>{typedPageController=null;navigate(p.parentId?'page/'+p.parentId:'home');},onState:()=>renderStatus(),onMessage:(text,error)=>{const notice=main.querySelector('.typed-page-notice');if(notice){notice.hidden=!text;notice.textContent=text;notice.classList.toggle('is-error',!!error);}}});
  }
- else if(state.route==='page'&&p){document.title=`${p.title} · ${project().name} · 络简`;$('#main-content').innerHTML=renderArticle(p,project(),{editing:state.mode==='edit'&&editable(),selectedBlockId:state.selectedBlockId,selectedBlockIds:state.selectedBlockIds,drafts:state.drafts,bookmarked:bookmarks().includes(p.id),lastRemoved:state.lastRemoved?.pageId===p.id,editAction:pageEditAction(session)}).html;}
+ else if(state.route==='page'&&p){document.title=`${p.title} · ${project().name} · 络简`;$('#main-content').innerHTML=renderArticle(p,project(),{editing:state.mode==='edit'&&editable(),selectedBlockId:state.selectedBlockId,selectedBlockIds:state.selectedBlockIds,drafts:state.drafts,bookmarked:bookmarks().includes(p.id),lastRemoved:state.lastRemoved?.pageId===p.id,editAction:pageEditAction(session),pageLinks:projectPageLinks(project(),{session})}).html;}
  else if(state.route==='resource'){
   const current=currentResource();document.title=`${current?.record.title||'资料'} · ${project().name} · 络简`;
   if(current?.record.kind==='visualBoard'&&current.source.resource){
@@ -764,13 +767,14 @@ function render({force=false}={}){
  main.dataset.renderKey=renderKey;
  for(const el of main.querySelectorAll('.wiki-block img,.wiki-block video')){const retained=retainedMedia.get(`${el.closest('.wiki-block').dataset.block}:${el.tagName}:${el.getAttribute('src')}`);if(retained){for(const attr of ['alt','aria-label']){if(el.hasAttribute(attr))retained.el.setAttribute(attr,el.getAttribute(attr));}el.replaceWith(retained.el);if(retained.playing&&retained.el.paused)retained.el.play().catch(()=>{});}}
  if(focusBlockId)main.querySelector(`[data-block="${focusBlockId}"][tabindex="0"]`)?.focus({preventScroll:true});
- articlePeers.draw();previousPage=currentPage();mountEditorPanel(main);captureRenderedFields();hydrateMermaids(main);if(state.route!=='home')interactiveCleanup=mountInteractiveBlocks(main,{editable:editable(),onEdit:openRichBlockEditor,getAssetSession:assetSessionReader(),resolveResource:spreadsheetResourceResolver(),spreadsheetContext,resolveRelationSource:smartRelationResourceResolver(),...smartPersonInfoOptions()});resizeTextareas();renderStatus();
+ articlePeers.draw();previousPage=currentPage();mountEditorPanel(main);captureRenderedFields();hydrateMermaids(main);if(state.route!=='home')interactiveCleanup=mountInteractiveBlocks(main,{editable:editable(),onEdit:openRichBlockEditor,getAssetSession:assetSessionReader(),resolveResource:spreadsheetResourceResolver(),spreadsheetContext,resolveRelationSource:smartRelationResourceResolver(),pageLinks:projectPageLinks(project(),{session}),...smartPersonInfoOptions()});resizeTextareas();renderStatus();
  if(state.route==='page'&&p&&!['spreadsheet','smartTable','graph','board'].includes(p.kind)&&state.mode==='edit'&&editable())paletteCleanup=mountComponentPalette({root:main,getPage:currentPage,getProject:project,getContext:placementContext,isEditable:()=>editable()&&state.mode==='edit'&&state.route==='page'&&!state.placementPending,onInsert:insertPaletteComponent,onInsertResource:insertPaletteComponent,onMove:movePaletteBlock,onDragStateChange:placementDragChanged,onError:error=>toast(error.message,'error')});
  if(state.route==='page'&&p&&!['spreadsheet','smartTable','graph','board'].includes(p.kind)&&state.mode==='edit'&&editable())mountCanvasResize();
  resourceAccess?.refresh();focusResourceSource();applyRestoredPageView();
  }catch(error){toast(`页面暂时无法显示：${error.message}`,'error');console.error(error);}finally{rendering=false;}
 }
 function renderEmptyWorkspace(){
+ wikiAuthors.destroy();
  $('#sidebar').innerHTML='<a class="brand" href="/#/home"><span class="brand-title">络简</span></a><button class="nav-item" data-action="workspace">工作空间</button><button class="nav-item" data-action="create-project">新建工程</button>';
  $('#topbar').innerHTML='<div class="top-breadcrumb">工作空间</div>';
  if(session.room){
@@ -800,6 +804,16 @@ function renderSidebarFooter(){
  target.innerHTML=`<div class="workspace-members">${session.isShared?`<div class="small-members">${dots}</div><span>${peers.length} 人在线</span><button class="text-link" data-action="share">分享项目</button>`:`<button class="button outline" data-action="create-project">${icon('plus',14)} 创建项目</button><button class="text-link" data-action="join-project">加入项目</button>`}</div><button class="button quiet small project-import-entry" data-action="import-project">${icon('upload',15)} ${esc(importActionLabel(projectImporter.snapshot()))}</button><div class="sidebar-foot"><a href="/api-docs.html" target="_blank" rel="noopener">API 接口</a><button data-action="help">${icon('help',13)} 使用指南</button><button data-action="profile" title="${session.room?.authProvider==='wps'?'当前 WPS 账号':'修改昵称'}">${icon('users',13)} ${esc(session.nickname)}</button></div>`;
  mountMemberAvatars(target,peers,session.room);
 }
+const wikiAuthors=createWikiAuthors(()=>{
+ const active=hasProjectSnapshot(session)&&!session.blocked?project():null;
+ const saved=active&&session.authoritative?.id===active.id?session.authoritative:active;
+ const pending=session.pending.length>0||session.status==='local-saving'||
+  (state.route==='home'&&state.homeEditing&&homeDraftDirty(state.homeDraft))||
+  (state.route==='page'&&Object.values(state.drafts).some(draft=>draft.pageId===state.pageId));
+ return {project:saved,state,pending,
+  page:state.route==='page'&&saved?.pages.find(p=>p.id===state.pageId&&!p.archived),
+  resource:state.route==='resource'&&saved&&findResourcePage(saved,state.resourceId)};
+});
 function renderTopbar(){
  const page=currentPage(),resource=currentResource();
  const nameEditor=$('#rename-resource-form');
@@ -824,6 +838,7 @@ function renderTopbar(){
   title.title=resource?'双击或按 Enter 修改资料名称':'双击或按 Enter 修改页面标题';
   title.tabIndex=0;
  }
+ wikiAuthors.attach($('#topbar .top-actions'));
  showActivity();
 }
 function renderStatus(status=session.status,count=session.pending.length){
@@ -844,12 +859,12 @@ function renderStatus(status=session.status,count=session.pending.length){
 function renderHome(){
  document.title=`${project().name} · 络简`;
  const main=$('#main-content'),home=state.homeEditing&&state.homeDraft?state.homeDraft.value:project().home||createDefaultHome();
- const options={home,withPalette:true,selectedModuleId:state.selectedHomeModuleId,selectedModuleIds:state.selectedHomeModuleIds,editing:state.homeEditing,canEdit:editable(),saving:!!state.homeDraft?.pending,conflict:!!state.homeDraft?.conflict,error:state.homeError,shared:session.isShared};
- main.innerHTML='<div id="home-root"></div>';
- const root=$('#home-root');
- const bind=()=>{mountHomePlacement();mountCanvasResize();hydrateMermaids(root);clearInteractiveBlocks();interactiveCleanup=mountInteractiveBlocks(root,{editable:editable()&&state.homeEditing,onEdit:openRichBlockEditor,getAssetSession:assetSessionReader(),resolveResource:spreadsheetResourceResolver(),spreadsheetContext,resolveRelationSource:smartRelationResourceResolver(),...smartPersonInfoOptions()});const search=root.querySelector('#home-search');if(search)search.onsubmit=e=>{e.preventDefault();state.query=String(new FormData(search).get('query')||'');state.tag='';navigate('search');};};
  const pending=state.homeEditing?state.homeDraft?.resourceOperations||[]:[];
  const homeProject={...project(),documents:[...project().documents,...pending.filter(op=>op.kind==='doc:add').map(op=>op.document)],resources:[...(project().resources||[]),...pending.filter(op=>op.kind==='resource:add').map(op=>op.resource)]};
+ const options={home,withPalette:true,selectedModuleId:state.selectedHomeModuleId,selectedModuleIds:state.selectedHomeModuleIds,editing:state.homeEditing,canEdit:editable(),saving:!!state.homeDraft?.pending,conflict:!!state.homeDraft?.conflict,error:state.homeError,shared:session.isShared,pageLinks:projectPageLinks(homeProject,{session})};
+ main.innerHTML='<div id="home-root"></div>';
+ const root=$('#home-root');
+ const bind=()=>{wikiAuthors.refresh();mountHomePlacement();mountCanvasResize();hydrateMermaids(root);clearInteractiveBlocks();interactiveCleanup=mountInteractiveBlocks(root,{editable:editable()&&state.homeEditing,onEdit:openRichBlockEditor,getAssetSession:assetSessionReader(),resolveResource:spreadsheetResourceResolver(),spreadsheetContext,resolveRelationSource:smartRelationResourceResolver(),...smartPersonInfoOptions()});const search=root.querySelector('#home-search');if(search)search.onsubmit=e=>{e.preventDefault();state.query=String(new FormData(search).get('query')||'');state.tag='';navigate('search');};};
  root.innerHTML=renderHomePage(homeProject,options);
  homeController=mountHomeEditor(root,{project:homeProject,...options,uploads:ensureHomeUploads(),
   onChange:value=>{if(!state.homeDraft||!editable())return;changeTrackedHomeDraft(changeHomeDraft(state.homeDraft,value));persistHomeDraft();renderStatus();},
@@ -1250,7 +1265,7 @@ function beginInlineBlockEdit(id,point,edge='end'){
     const body=refreshArticlePreview($('#main-content'),currentPage(),project(),state.drafts,{pageId:page.id,blockId:id,field:'content'},section);
     if(body)hydrateMermaids(body);
    }
-   preview.classList.remove('is-live-preview');editor.remove();
+   preview.classList.remove('is-live-preview');editor.remove();wikiAuthors.refresh();
   }
   editor.addEventListener('focusout',close);
   tools?.addEventListener('focusout',close);
@@ -2706,6 +2721,7 @@ document.addEventListener('click',event=>{
  if(target.closest('[data-save-resource-as]')){void openStandaloneResourceEditor(undefined,{saveAs:true});return;}
  if(target.closest('[data-rename-resource]')){renameCurrentResource();return;}
  if(target.closest('[data-export-resource]')){void exportCurrentResource().catch(error=>toast(error.message,'error'));return;}
+ const smartPageLink=target.closest('a[data-page-link][data-page-id]');if(smartPageLink){const id=smartPageLink.dataset.pageId;const page=project().pages.find(item=>item.id===id&&!item.archived);event.preventDefault();if(page){closeModal();navigatePage(id);}else toast('关联页面已归档、删除或无权访问','error');return;}
  const pageLink=target.closest('[data-open-page],[data-wiki-page]');if(pageLink){if(state.route==='page'&&state.mode==='edit'&&pageLink.closest('.wiki-block')&&!event.ctrlKey&&!event.metaKey){event.preventDefault();selectBlock(pageLink.closest('.wiki-block').dataset.block);return;}event.preventDefault();closeModal();navigatePage(pageLink.dataset.openPage||pageLink.dataset.wikiPage);return;}
  const section=target.closest('[data-tree-section]');if(section){const key='section:'+section.dataset.treeSection;if(state.collapsed.has(key))state.collapsed.delete(key);else state.collapsed.add(key);writeStore(session.storageKey('linkweave:wiki-collapsed'),[...state.collapsed]);renderSidebar();return;}
  const toggle=target.closest('[data-toggle-page]');if(toggle){const id=toggle.dataset.togglePage;if(state.collapsed.has(id))state.collapsed.delete(id);else state.collapsed.add(id);writeStore(session.storageKey('linkweave:wiki-collapsed'),[...state.collapsed]);renderSidebar();return;}
@@ -2772,6 +2788,7 @@ function updateEditorField(el){
   if(mirror!==el&&mirror.dataset.pageField===el.dataset.pageField)mirror.value=el.value;
  }
  const key=editorFieldKey(el);if(el.wikiComposing){clearTimeout(timers.get(key));timers.delete(key);}
+ wikiAuthors.refresh();
  const section=el.dataset.blockField&&el.closest('.wiki-block');
  if(section&&deferHiddenPreview(section,el.value.length))return;
  const preview=refreshArticlePreview($('#main-content'),currentPage(),project(),state.drafts,el.wikiField.target,section);
@@ -2811,7 +2828,7 @@ document.addEventListener('focusout',event=>{
  const el=event.target;
  if(el.matches('[data-block-field],[data-page-field],#home-root [contenteditable=true],#home-root [contenteditable=plaintext-only],[data-inline-tools] *')){const t=el.wikiField?.target;setTimeout(()=>{if(t)submitDraft(draftKey(t.pageId,t.blockId,t.field));if(state.needsRender&&!state.pointerActive&&!state.placementDragging&&!state.placementPending&&!state.resizing&&!state.resizePending&&!textFocus()&&!$('#wiki-modal').open)render({force:true});},0);}});
 document.addEventListener('keydown',event=>{
- if(event.isComposing||event.target.wikiComposing)return;
+ if(event.isComposing||event.target.wikiComposing||event.target.closest?.('.author-toggle,.author-panel'))return;
  if(document.querySelector('dialog[open]'))return;
  if(event.defaultPrevented||editArticleCaption(event))return;
  const surface=selectionSurface();

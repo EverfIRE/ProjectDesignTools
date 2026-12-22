@@ -178,7 +178,7 @@ test('actual create and settings forms render and submit pasted images through t
 test('actual side-panel binding records image strings as icon drafts without changing other text fields',async()=>{
  const page=createPage('侧栏',{icon:'🍃'}),c=contextScope(page),icon=control('🍃'),other=control('原摘要');
  icon.input.dataset.pageField='icon';other.input.dataset.pageField='summary';const changes=[];
- Object.assign(c.scope,{currentPage:()=>page,document:{querySelectorAll:()=>[icon.input,other.input]},captureField,readPageIconInput,
+ Object.assign(c.scope,{wikiAuthors:{refresh(){}},currentPage:()=>page,document:{querySelectorAll:()=>[icon.input,other.input]},captureField,readPageIconInput,
  bindPageIconInput:(el,options)=>bindPageIconInput(el,{...options,normalize:async()=>image}),editField:(field,value)=>changes.push([field.target.field,value]),editorFieldKey:()=>'',refreshArticlePreview:()=>null,resizeTextareas(){},$:()=>null});
  c.scope.captureIconPasteContext=wikiFunction('captureIconPasteContext','function captureRenderedFields(',c.scope);
  c.scope.updateEditorField=wikiFunction('updateEditorField',"document.addEventListener('compositionstart'",c.scope);

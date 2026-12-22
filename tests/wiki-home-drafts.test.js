@@ -3,6 +3,22 @@ import assert from 'node:assert/strict';
 import {beginHomeDraft,changeHomeDraft,prepareHomeSave,settleHomeSave,homeDraftDirty,reconcileHomeDraft} from '../public/wiki-home-drafts.js';
 
 const original={version:1,title:'项目首页',modules:[]};
+test('reconnecting after a lost home acknowledgement ignores only the stamped author map',()=>{
+ const base={...original,paragraphAuthors:{title:['甲']}};
+ const save=prepareHomeSave(changeHomeDraft(beginHomeDraft('project',base),{...base,title:'更新后的首页'}));
+ const confirmed={...save.context.value,paragraphAuthors:{title:['乙']}};
+ assert.equal(reconcileHomeDraft(save.draft,confirmed),null);
+ const restored=beginHomeDraft('project',confirmed,save.draft);
+ assert.equal(homeDraftDirty(restored),false);
+ assert.deepEqual(restored.value,confirmed);
+ const typed=changeHomeDraft(save.draft,{...save.context.value,title:'继续修改'});
+ const later=reconcileHomeDraft(typed,confirmed);
+ assert.equal(later.conflict,false);
+ assert.equal(later.pending,null);
+ assert.equal(later.value.title,'继续修改');
+ assert.equal(homeDraftDirty(later),true);
+ assert.equal(reconcileHomeDraft(typed,{...confirmed,title:'别人的新改动'}).conflict,true);
+});
 test('home save waits for acknowledgement and keeps edits made while a save is pending',()=>{
  let draft=changeHomeDraft(beginHomeDraft('project',original),{...original,title:'计划'});
  const save=prepareHomeSave(draft);draft=save.draft;

@@ -18,6 +18,7 @@ import { smartRecordHierarchy } from './smart-document-hierarchy.js';
 import { smartEmailHref } from './smart-document-email.js';
 import { smartSignaturePreview } from './smart-document-signature-controls.js';
 import { smartAddressPresetDefault, smartAddressText } from './core/smart-document-address.js';
+import { normalizePageLinks } from './core/smart-document-page-link.js';
 import { smartDepartmentLabel } from './core/smart-document-department.js';
 import { isSmartLookupField } from './core/smart-document-lookup.js';
 import { smartAutomationScheduledDate } from './core/smart-document-automation.js';
@@ -36,7 +37,7 @@ const maxGridLinkTags = Math.ceil(maxGridColumnWidth / minGridLinkTagWidth);
 
 import {esc} from './core/escape-html.js';
 export {esc};
-export const fieldIcons = { text: 'Aa', longText: '¶', richText: '▤', attachment: '▧', number: '#', currency: '¥', percent: '%', progress: '◔', rating: '☆', barcode: '▥', address: '址', signature: '✑', button: '▰', date: '▦', time:'◷', contact:'人', recordLink: '↪', lookup: '⌕', parentRecord: '↰', numbering: '№', checkbox: '☑', select: '●', multiSelect: '≡', cascade: '⌘', url: '↗', email: '@', formula: 'ƒ', createdAt: '◷', updatedAt: '◷', createdBy: '人', updatedBy: '人' };
+export const fieldIcons = { text: 'Aa', longText: '¶', richText: '▤', attachment: '▧', number: '#', currency: '¥', percent: '%', progress: '◔', rating: '☆', barcode: '▥', address: '址', signature: '✑', button: '▰', date: '▦', time:'◷', contact:'人', recordLink: '↪', pageLink: '⌁', lookup: '⌕', parentRecord: '↰', numbering: '№', checkbox: '☑', select: '●', multiSelect: '≡', cascade: '⌘', url: '↗', email: '@', formula: 'ƒ', createdAt: '◷', updatedAt: '◷', createdBy: '人', updatedBy: '人' };
 fieldIcons.statistic = 'Σ';
 fieldIcons.phone = '☎';
 fieldIcons.department = '部';
@@ -318,7 +319,40 @@ function dateInputMarkup(field, value, attrs, paint = '') {
   return `<span data-smart-date${paint ? ' class="sd-formatted-cell"' : ''}${field.dateFormat?.markRestDays ? ' data-mark-rest-days' : ''}>${paint}<input type="${showTime ? 'datetime-local' : 'date'}" ${attrs} value="${esc(visible)}"${stored} aria-label="${esc(field.title)}"><button type="button" data-date-picker-open aria-label="选择${esc(field.title)}" aria-haspopup="dialog" aria-expanded="false">▦</button></span>`;
 }
 
-export function inputMarkup(field, value, attrs = '', { recordCell = false, personHints } = {}) {
+function pageLinkIds(value) {
+  try { return normalizePageLinks(value); } catch { return []; }
+}
+function pageLinkEntries(value, pages) {
+  const ids = pageLinkIds(value);
+  const byId = new Map(Array.isArray(pages) ? pages.filter(item => item && typeof item.id === 'string').map(item => [item.id, item]) : []);
+  return ids.map(id => ({id, page: byId.get(id)}));
+}
+export function pageLinkLabel(entry) {
+  const page = entry?.page;
+  return page && typeof page.title === 'string' && page.title.trim() ? page.title.trim() : '页面不可用';
+}
+export function pageLinkMarkup(value, {pageLinks, editable = false, attrs = '', field, recordId = ''} = {}) {
+  const entries = pageLinkEntries(value, pageLinks);
+  const links = entries.map(entry => {
+    const page = entry.page;
+    const hrefOK = page && typeof page.href === 'string' && (/^#\/page\/[A-Za-z0-9_%~-]+$/u.test(page.href) || /^\/(?!\/)/.test(page.href) || (()=>{ try { return typeof location !== 'undefined' && new URL(page.href, location.href).origin === location.origin; } catch { return false; } })());
+    const available = page?.available !== false && hrefOK;
+    const title = pageLinkLabel(entry);
+    const anchor = available
+      ? `<a class="sd-page-link-tag" data-page-link data-page-id="${esc(entry.id)}" href="${esc(page.href)}" title="${esc(page.path || title)}"><span aria-hidden="true">▱</span>${esc(title)}</a>`
+      : `<span class="sd-page-link-tag is-unavailable" data-page-link-unavailable title="页面已删除、归档或无权访问"><span aria-hidden="true">▱</span>${esc(title)}</span>`;
+    return anchor;
+  }).join('');
+  const extra = editable && field ? button('page-link-picker', entries.length ? '＋' : '关联页面', `class="sd-page-link-picker" data-page-link-picker="${esc(field.id)}" data-page-link-record="${esc(recordId)}" aria-haspopup="dialog" aria-label="编辑${esc(field.title)}" data-write`) : '';
+  const hidden = editable ? `<input type="hidden" data-page-links ${attrs} value="${esc(JSON.stringify(pageLinkIds(value)))}">` : '';
+  return `<span class="sd-page-links"${field ? ` data-page-link-field="${esc(field.id)}"` : ''}>${links || (!editable ? '<span class="sd-page-link-empty">未关联页面</span>' : '')}${extra}${hidden}</span>`;
+}
+export function pageLinkCellMarkup(field, value, {pageLinks, attrs = '', editable = false, recordId = ''} = {}) {
+  return pageLinkMarkup(value, {pageLinks, editable, attrs, field, recordId});
+}
+
+export function inputMarkup(field, value, attrs = '', { recordCell = false, personHints, pageLinks, recordId = '' } = {}) {
+  if (field.type === 'pageLink') return pageLinkCellMarkup(field, value, { pageLinks, attrs, editable: true, recordId });
   if (field.type === 'cascade') return cascadeCellMarkup(field, value, attrs, true);
   if (field.type === 'address') return addressCellMarkup(field, value, attrs, true);
   if (smartReadOnlyTypes.has(field.type)) return `<output>${displayValue(field, value, undefined, undefined, personHints)}</output>`;
@@ -584,6 +618,7 @@ export function formulaErrorMarkup(field, record) {
 
 export function displayValue(field, value, link, owner, personHints) {
   if (smartFieldSourceDeleted(field)) return '';
+  if (field.type === 'pageLink') return pageLinkMarkup(value, { pageLinks: owner?.pageLinks, field });
   if (field.type === 'duplicateMark') return value ? '<span class="sd-duplicate-mark" data-duplicate-mark><span aria-hidden="true">!</span>重复</span>' : '';
   const equal = field.type === 'fieldComparison' && value === '相同';
   const different = field.type === 'fieldComparison' && value === '不同';
@@ -889,6 +924,8 @@ function renderGrid(projection, context) {
       let content;
       if (sourceDeleted) {
         content = '';
+      } else if (field.type === 'pageLink') {
+        content = pageLinkCellMarkup(field, value, { pageLinks: context.pageLinks, attrs, editable, recordId: record.id });
       } else if (field.type === 'parentRecord') {
         content = parentRecordMarkup(record, value, table.id);
       } else if (field.type === 'automation') {
@@ -995,7 +1032,7 @@ function renderGrid(projection, context) {
   const rowNumberCol = '<col style="width:70px">';
   const colgroups = stackedHeaders ? `<colgroup>${rowNumberCol}</colgroup>${sections.map(({ start, end }) => `<colgroup>${colTags.slice(start, end).join('')}</colgroup>`).join('')}`
     : `<colgroup>${rowNumberCol}${colTags.join('')}</colgroup>`;
-  const dataGrid = `<table class="sd-grid sd-row-${esc(options.rowHeight || 'standard')}"${stackedHeaders ? ' data-stacked-field-headers' : ''} style="width:${columns.reduce((sum, { width }) => sum + width, 70)}px">
+  const dataGrid = `<table data-author-table="${esc(table.id)}" class="sd-grid sd-row-${esc(options.rowHeight || 'standard')}"${stackedHeaders ? ' data-stacked-field-headers' : ''} style="width:${columns.reduce((sum, { width }) => sum + width, 70)}px">
     ${colgroups}
     <thead><tr><th class="sd-row-number"${rowSpan}>${selectAll}</th>${firstHeaders.join('')}</tr>${stackedHeaders ? `<tr>${memberHeaders.join('')}</tr>` : ''}</thead>
     <tbody>${groupingNotice}${rows}${empty}${addRecord}</tbody>
@@ -1023,7 +1060,7 @@ function card(record, projection, context, draggable = false) {
       : f.type === 'parentRecord' ? parentRecordMarkup(record, value, projection.table.id)
       : f.type === 'button' ? smartButtonMarkup(f, record, context.editable, context.fieldsById, context.printButtons)
       : f.type === 'attachment' || isSmartLookupField(f) && isSmartAttachmentList(value) ? attachmentCellMarkup(f, value)
-      : displayValue(f, value, context.linkPresentations.get(f.id), { tableId: projection.table.id, recordId: record.id }, context.personHints)) || '—';
+      : displayValue(f, value, context.linkPresentations.get(f.id), { tableId: projection.table.id, recordId: record.id, pageLinks: context.pageLinks }, context.personHints)) || '—';
     const group = visible.length < 3 || ['button','automation'].includes(f.type) ? visible : overflow;
     group.push(`<div class="sd-card-field">${context.options.showFieldNames !== false ? `<span>${esc(f.title)}${fieldDescriptionMarkup(f)}</span>` : ''}<div>${display}</div></div>`);
   }
@@ -1159,7 +1196,7 @@ function renderGantt(projection, context) {
       if (field.type === 'parentRecord') return `<div>${parentRecordMarkup(record, value, projection.table.id) || '—'}</div>`;
       if (field.id === title.id) return `<button type="button" data-action="record-detail" data-record-id="${recordId}">${label || '未命名记录'}</button>`;
       const link = context.linkPresentations.get(field.id);
-      const display = formulaErrorMarkup(field, record) || displayValue(field, value, link, { tableId: projection.table.id, recordId: record.id }, context.personHints) || '—';
+      const display = formulaErrorMarkup(field, record) || displayValue(field, value, link, { tableId: projection.table.id, recordId: record.id, pageLinks: context.pageLinks }, context.personHints) || '—';
       const formatted = link ? '' : esc(formatSmartValue(field, value));
       if (index === 0 && !titleVisible && !link && !['url', 'email', 'signature', 'button'].includes(field.type)) return `<button type="button" data-action="record-detail" data-record-id="${recordId}" title="${formatted}">${display}</button>`;
       return `<div title="${formatted}">${display}</div>`;
@@ -1221,7 +1258,7 @@ function formDerivedField(field) {
   return isAutomaticRecordLink(field) || isSmartLookupField(field);
 }
 
-export function recordFormFields(fields, { formValues, linkPresentations, renderRecordLink, actorContact, tableId, showDerived = false, fieldAttribute = 'data-form-field' } = {}) {
+export function recordFormFields(fields, { formValues, linkPresentations, renderRecordLink, actorContact, tableId, showDerived = false, fieldAttribute = 'data-form-field', pageLinks } = {}) {
   return fields.map(field => {
     if (smartFieldSourceDeleted(field)) return showDerived ? `<div class="sd-form-derived"><span>${esc(field.title)}</span><small class="sd-note">${smartFieldSourceDeletedMessage}</small></div>` : '';
     if (formDerivedField(field)) {
@@ -1249,7 +1286,7 @@ export function recordFormFields(fields, { formValues, linkPresentations, render
     const link = linkPresentations?.get(field.id);
     const control = field.type === 'recordLink' && renderRecordLink
       ? renderRecordLink(field, value, attrs)
-      : link ? recordLinkControl(field, value, link, attrs, '', tableId) : inputMarkup(field, value, attrs);
+      : link ? recordLinkControl(field, value, link, attrs, '', tableId) : inputMarkup(field, value, attrs, { pageLinks });
     const entry = `<span>${esc(field.title)}${field.required ? '<b class="sd-required">*</b>' : ''}</span>${control}${note}`;
     return field.type === 'contact' ? `<div class="sd-contact-entry">${entry}</div>` : `<label>${entry}</label>`;
   }).join('');
@@ -1268,9 +1305,9 @@ export function addressCellMarkup(field, value, attrs = '', editable = false, { 
   </span>`;
 }
 
-function renderForm(projection, { editable, formValues, linkPresentations, actorContact }) {
+function renderForm(projection, { editable, formValues, linkPresentations, actorContact, pageLinks }) {
   if (!editable) return '<div class="sd-form-view" data-smart-form><p class="sd-empty">此表单当前为只读。请联系项目编辑者添加记录。</p></div>';
-  const fields = recordFormFields(projection.fields, { formValues, linkPresentations, actorContact, tableId: projection.table.id, showDerived: true });
+  const fields = recordFormFields(projection.fields, { formValues, linkPresentations, actorContact, tableId: projection.table.id, showDerived: true, pageLinks });
   return `<div class="sd-form-view" data-smart-form><form data-record-form><h3>添加记录</h3>${fields}<p data-form-derived-status class="sd-error" role="status" hidden></p><p data-form-error class="sd-error" role="alert"></p><button type="submit" class="sd-primary">提交记录</button>${button('form-cancel','取消输入')}</form></div>`;
 }
 
@@ -1286,13 +1323,17 @@ function renderGallery(projection, context) {
 }
 
 export function renderSmartBody(document, { tableId, viewId, search = '', options, viewerContactId, ...context } = {}) {
-  const projection = projectSmartTable(document, { tableId, viewId, search, options, viewerContactId });
+  // Resolve page links before projecting so filtering, sorting and grouping use page titles.
+  const resolvedPageLinks = context.pageLinks ?? context.getPageLinks?.() ?? [];
+  const projection = projectSmartTable(document, { tableId, viewId, search, options, viewerContactId, pageLinks: resolvedPageLinks });
+  context.pageLinks = resolvedPageLinks;
   context.options = { ...projection.view.options, ...options };
   context.fieldsById = new Map(projection.table.fields.map(field => [field.id, field]));
   context.personHints = tablePersonHints(projection.table);
   context.unavailableAutomationFields = smartAutomationUnavailableFields(document, projection.table);
   if (projection.fields.some(field => field.automationSettings?.trigger === 'dueDate')) context.automationNow = smartDateTimeInShanghai();
   context.linkPresentations = recordLinkPresentations(projection.table, document, projection.table.fields);
+  context.pageLinks = context.pageLinks ?? context.getPageLinks?.() ?? [];
   let html;
   switch (projection.view.type) {
     case 'flow': html = renderTaskFlow(projection, context, choiceTags); break;

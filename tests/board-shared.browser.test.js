@@ -129,6 +129,9 @@ test('shared board persists two PNG originals and one preview sheet, renders and
     const reader = await openBoard(cdp, url, 'reader');
     await reader.wait(`document.querySelector('.board-view.board-readonly')`);
     await reader.wait(painted);
+    await reader.evaluate("document.querySelector('.board-options .author-toggle').click()");
+    await reader.wait("[...document.querySelectorAll('.author-panel button.author-row')].some(btn=>btn.textContent.includes('红色.png') && btn.textContent.includes('编辑成员'))");
+    await reader.evaluate("document.querySelector('.board-options .author-toggle').click()");
     const zoom = `document.querySelector('[data-board="reset"]').textContent`;
     const before = await reader.evaluate(zoom);
     await reader.evaluate(`document.querySelector('[data-board="out"]').click()`);
