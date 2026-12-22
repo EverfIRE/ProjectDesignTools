@@ -2,6 +2,7 @@ import { sha256Bytes } from './portable-archive.js';
 import { normalizeWpsIdentity } from './wps-identity.js';
 
 export const wpsContactId = /^wps:[a-f0-9]{64}$/u;
+export const contactSearchKey = value => value.normalize('NFKC').replace(/\s+/gu, '').toLocaleLowerCase('zh-CN');
 
 export function readSmartContacts(value) {
   if (typeof value === 'string') {

@@ -441,10 +441,11 @@ export function createWpsDepartmentDirectory({
   const invalidCursor = () => new WpsDirectoryError('WPS_DIRECTORY_CURSOR_INVALID', '通讯录范围已变化或翻页已失效，请重新打开。');
   // Both consumers wrap our cursors in session-specific handles. Keep upstream
   // tokens here so the 256-byte limit also works for multi-department paging.
-  async function rootPage(kind, cursor, signal) {
+  async function rootPage(kind, cursor, signal, batch) {
     const position = cursor === undefined ? { index:0 } : positions.get(cursor);
     if (!position || cursor !== undefined && (position.kind !== kind || position.until <= now())) throw invalidCursor();
-    const roots = await readAuthorizedRoots(client, signal);
+    const roots = batch?.roots ?? await readAuthorizedRoots(client, signal);
+    if (batch) batch.roots = roots;
     const revision = createHash('sha256').update(JSON.stringify(roots.map(root => root.id))).digest('hex');
     if (cursor !== undefined && revision !== position.revision) throw invalidCursor();
     function next(index, token) {
@@ -515,7 +516,7 @@ export function createWpsDepartmentDirectory({
     }
   }
 
-  async function listContacts({ identity, cursor, signal } = {}) {
+  async function listContacts({ identity, cursor, signal } = {}, batch = {}) {
     if (!belongsToEnterprise(identity)) {
       throw new WpsDirectoryError('WPS_DIRECTORY_FORBIDDEN', '当前账号没有此企业的 WPS 通讯录访问权限');
     }
@@ -524,7 +525,8 @@ export function createWpsDepartmentDirectory({
     }
     try {
       return await bounded(async requestSignal => {
-        const page = automatic ? await rootPage('contacts', cursor, requestSignal) : null;
+        // Only reuse the authorized roots and child IDs within one HTTP request.
+        const page = automatic ? await rootPage('contacts', cursor, requestSignal, batch) : null;
         const currentId = page ? page.roots[page.index].id : rootDepartmentId;
         const token = page ? page.token : cursor;
         const path = '/v7/depts/' + encodeURIComponent(currentId) + '/members';
@@ -535,11 +537,15 @@ export function createWpsDepartmentDirectory({
         if (next !== undefined && next !== '' && (!text(next, 256) || next === token)) throw unavailable();
         const people = data.items.filter(item => item?.user_info?.company_id === undefined || item.user_info.company_id === companyId)
           .map(parseContact).filter(Boolean);
-        const catalogue = new Map();
-        if (people.some(person => person.departmentId !== currentId)) await addChildren(currentId, catalogue, requestSignal);
+        if (batch.department !== currentId && people.some(person => person.departmentId !== currentId)) {
+          const catalogue = new Map();
+          await addChildren(currentId, catalogue, requestSignal);
+          batch.department = currentId;
+          batch.catalogue = catalogue;
+        }
         const contacts = new Map();
         for (const { userId, departmentId, name, avatarUrl } of people) {
-          if (departmentId !== currentId && !catalogue.has(departmentId)) continue;
+          if (departmentId !== currentId && !batch.catalogue.has(departmentId)) continue;
           const id = smartAutomationContactId({ appId, companyId, userId });
           if (!contacts.has(id)) contacts.set(id, { id, name, ...(avatarUrl ? { avatarUrl } : {}) });
         }

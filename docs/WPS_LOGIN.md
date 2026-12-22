@@ -216,9 +216,9 @@ WPS 登录工程的所有者已有多维表读取授权时，保存启用「内�
 
 设置 `WENSHU_WPS_ENTERPRISE_CONTACTS=1` 并沿用第 6 节的企业 ID、根部门 ID 和自建应用凭据。管理员在 WPS 授予应用 `kso.contact.read`，将通讯录可见范围覆盖需要读取的部门。当前企业的 WPS 项目编辑者可在联系人选择器浏览所选入口及范围内的子部门成员。 [WPS 部门成员查询](https://open.wps.cn/documents/app-integration-dev/wps365/server/address-book/user/get-dept-user)
 
-从「从通讯录选择」进入后，切换到「企业通讯录」。每页读取最多 50 位活跃成员，可搜索已加载名单。选择器使用符合限制的 WPS HTTPS 头像地址，缺失或加载失败时显示姓名首字。保存的联系人包含姓名及作用域内的稳定标识。工程访问和文枢通知接收资格仍由项目成员授权决定，部门自动同步和人员扩展沿用各自的授权规则。
+在联系人框输入姓名，或点「从通讯录选择 → 企业通讯录」后搜索。服务器通过 WPS 部门成员接口按页查询授权范围内的活跃成员，按姓名片段匹配，忽略空白、大小写和全半角差异。搜索覆盖尚未浏览的页面。名单较大时先显示已找到的成员，可补全姓名或继续搜索。清空关键词后可继续浏览原名单。查询失败可重试。选择器使用符合限制的 WPS HTTPS 头像地址，缺失或加载失败时显示姓名首字。保存的联系人包含姓名及作用域内的稳定标识。工程访问和文枢通知接收资格仍由项目成员授权决定，部门自动同步和人员扩展沿用各自的授权规则。
 
-`GET /api/projects/{projectId}/wps-enterprise-contacts` 接受该项目会话的可选 `cursor`。继续浏览使用上一次响应的 `nextCursor`。暂存翻页凭据作用域为当前项目会话，10 分钟后失效。 [接口定义](api/openapi.json)
+`GET /api/projects/{projectId}/wps-enterprise-contacts` 接受可选姓名参数 `q`（最多 256 个字符）和翻页参数 `cursor`。每次返回最多 50 人。如有 `nextCursor`，即使本批没有匹配项，也应携带原查询词和该游标继续。游标绑定当前项目、会话和查询，10 分钟后失效。 [接口定义](api/openapi.json)
 
 此配置授权的是企业目录。WPS 把个人账号目录称为「我的联系人」。金山文档开放平台的权限表列有 `user_contacts`，公开接口总览目前未给出对应的读取接口。WPS 协作客户端的 `chooseContact` 需要应用配置可信域名并完成 JSAPI 鉴权，个人目录的读取和选人回读仍待联调。 [WPS 联系人字段教程](https://bbs.wps.cn/topic/18232) · [金山文档权限说明](https://developer.kdocs.cn/server/guide/permission.html) · [API 总览](https://developer.kdocs.cn/server/guide/api-overview.html) · [WPS 客户端选人](https://open.wps.cn/documents/app-integration-dev/wps365/client/web-jsapi/business/contact/chooseContact)
 

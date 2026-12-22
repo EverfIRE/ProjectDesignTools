@@ -472,8 +472,10 @@ test('the verified WPS account and scoped contact directories show avatars witho
  const enterpriseId=smartAutomationContactId({appId:'browser_fixture_app',companyId:'company',userId:'enterprise_member'});
  const fallbackId=smartAutomationContactId({appId:'browser_fixture_app',companyId:'company',userId:'no_avatar'});
  const enterpriseAvatar=`${images}enterprise.png`;
- const h=await setup(t,{profileAvatars,wpsEnterpriseContacts:true,wpsDepartmentDirectory:{async listContacts(){
-  return {contacts:[{id:enterpriseId,name:'企业成员',avatarUrl:enterpriseAvatar},
+ const remoteId=smartAutomationContactId({appId:'browser_fixture_app',companyId:'company',userId:'remote_member'});
+ const h=await setup(t,{profileAvatars,wpsEnterpriseContacts:true,wpsDepartmentDirectory:{async listContacts({cursor}){
+  if(cursor==='second')return {contacts:[{id:remoteId,name:'远端成员'}]};
+  return {nextCursor:'second',contacts:[{id:enterpriseId,name:'企业成员',avatarUrl:enterpriseAvatar},
    {id:fallbackId,name:'备用成员',avatarUrl:`${images}fallback.png?private=discard`}]};
  }}});
  const received=[], replies=[];
@@ -514,6 +516,10 @@ test('the verified WPS account and scoped contact directories show avatars witho
  await h.until(`${row}?.querySelector('img[data-contact-avatar-loaded]')?.naturalWidth === 1`);
  assert.equal(await h.evaluate(`!document.querySelector('[data-contact-person="${neverJoinedId}"]')`),true);
  assert.equal(await h.evaluate(`${row}.querySelector('img').referrerPolicy`),'no-referrer');
+ const search=name=>h.evaluate(`(()=>{const box=document.querySelector('[data-contact-search]');box.value=${JSON.stringify(name)};box.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+ await search('远端');
+ await h.until(`document.querySelector('[data-contact-person="${remoteId}"]')?.textContent.includes('远端成员')`);
+ await search('');
  await h.evaluate('document.querySelector("[data-contact-directory-open]").click()');
  await h.until(`document.querySelector('[data-contact-directory-dialog][open] [data-contact-person="${neverJoinedId}"]')`);
  await h.evaluate('document.querySelector("[data-contact-enterprise-open]").click()');

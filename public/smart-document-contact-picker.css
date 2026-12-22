@@ -70,6 +70,7 @@
 .sd-contact-reminder label { display: flex; align-items: center; gap: 6px; }
 .sd-contact-reminder input { margin: 0; }
 .sd-contact-reminder p { margin: 4px 0 0 19px; font-size: 12px; color: var(--sd-muted, #52616c); }
+.sd-contact-picker [data-contact-search-more] { margin-top: 8px; color: var(--sd-green, #287f61); }
 .sd-contact-picker [data-contact-add] { margin-top: 8px; }
 .sd-contact-picker [data-contact-directory-open] { margin-top: 8px; }
 .sd-contact-directory-dialog {

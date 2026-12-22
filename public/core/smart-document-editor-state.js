@@ -1,5 +1,5 @@
 import { checkSmartInputs, mergeSmartDocument } from './smart-document-merge.js';
-import { appendSmartDocumentTables, normalizeSmartDocument, normalizeSmartViewOptions, applySmartDocumentOperations, coerceSmartValue, isAutomaticRecordLink, isSmartContactViewerOperand, validateSmartRecord } from './smart-document.js';
+import { appendSmartDocumentTables, normalizeSmartDocument, normalizeSmartViewOptions, applySmartDocumentOperations, coerceSmartValue, isAutomaticRecordLink, isRetiredSmartField, isSmartContactViewerOperand, validateSmartRecord } from './smart-document.js';
 import { formatSmartValue, matchesSmartCondition, matchesSmartContactViewer, projectSmartRecords } from './smart-document-query.js';
 import { isSmartRichText, isSmartRichTextEmpty } from './smart-document-rich-text.js';
 import { parseSmartCascadeText } from './smart-document-cascade.js';
@@ -19,6 +19,10 @@ export const smartReadOnlyTypes = new Set(['button', 'automation', 'createdAt', 
 export const smartFieldSourceDeleted = field => field?.recordLinkSettings?.sourceDeleted === true || field?.lookupSettings?.sourceDeleted === true;
 export const smartFieldSourceDeletedMessage = '来源数据表已删除';
 const isProjectedField = field => smartReadOnlyTypes.has(field?.type) || isAutomaticRecordLink(field);
+export function canClearSmartCell(field) {
+  return !field.required && !isProjectedField(field) && !isRetiredSmartField(field)
+    && !smartFieldSourceDeleted(field) && !field.barcodeScanOnly && !field.departmentSettings?.sourceContactFieldId;
+}
 const maxContactReminderCells = 256;
 const maxContactReminderRecipients = 512;
 const activeButtonConditions = settings => settings?.conditions?.filter(({ operator, value }) =>

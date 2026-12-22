@@ -10,7 +10,7 @@ import { isInlineProjectAsset, projectAssetMime, projectAssetPdfPreviewUrl } fro
 import { renderedMediaURL } from './local-media.js';
 import { smartHyperlinkAddress, smartHyperlinkHref, smartHyperlinkLabel } from './core/smart-document-hyperlink.js';
 import { smartCascadeText } from './core/smart-document-cascade.js';
-import { readSmartRichTextInput, smartFieldSourceDeleted, smartFieldSourceDeletedMessage, smartReadOnlyTypes } from './smart-document-editor-state.js';
+import { canClearSmartCell, readSmartRichTextInput, smartFieldSourceDeleted, smartFieldSourceDeletedMessage, smartReadOnlyTypes } from './smart-document-editor-state.js';
 import { smartInvoiceOutputType } from './core/smart-document-invoice.js';
 import { smartOcrOutputType } from './core/smart-document-ocr.js';
 import { smartExtractionOutputType } from './core/smart-document-extraction.js';
@@ -303,6 +303,7 @@ function choiceCellMarkup(field, value, attrs) {
   return `<div class="sd-choice-cell"><span class="sd-choice-paint" aria-hidden="true">${choiceTags(field, value)}</span>${nativeChoices(field, value, `class="sd-choice-control" ${attrs}`, true)}</div>`;
 }
 function gridInputMarkup(field, value, attrs, pending, personHints) {
+  if (field.type === 'text' || field.type === 'longText') attrs += ' data-grid-text aria-keyshortcuts="F2"';
   if (['select', 'multiSelect'].includes(field.type)) return choiceCellMarkup(field, value, attrs);
   if (field.type === 'progress') return progressInputMarkup(field, value, attrs);
   const paint = field.type === 'rating' || pending || !hasSmartDisplayFormat(field) || value == null || value === ''
@@ -964,7 +965,7 @@ function renderGrid(projection, context) {
       const background = fillColor ?? colorFor(record, field, options, fieldsById);
       const ink = textColor || (background && readableInk(background));
       const style = [background && `background-color:${background}`, ink && `color:${ink}`].filter(Boolean).join(';');
-      const transferAddress = ` data-grid-field-id="${esc(field.id)}"${context.preview ? '' : ' tabindex="-1"'}`;
+      const transferAddress = ` data-grid-field-id="${esc(field.id)}"${context.editable && !canClearSmartCell(field) ? ' data-grid-preserve' : ''}${context.preview ? '' : ' tabindex="-1"'}`;
       return `<td${transferAddress}${cellAttributes(i, style)}${background ? ' data-smart-cell-fill' : ''}${textColor ? ' data-smart-cell-text-color' : ''}${generated ? ' data-generated-cell' : ''} class="${issues?.length ? ' has-error' : ''}"${issues?.length ? ` title="${esc(issues.map(issue => issue.message).join('\n'))}"` : ''}>${content}${issues?.length && !formulaError ? `<span class="sd-cell-error" data-smart-issue role="img" aria-label="${esc(issues.map(i=>i.message).join('；'))}">!</span>` : ''}</td>`;
     }).join('')}</tr>`;
   };

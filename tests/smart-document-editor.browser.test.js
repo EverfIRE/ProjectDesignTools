@@ -7015,7 +7015,7 @@ test('contact directory stages searchable project members until confirmation and
   assert.match(await evaluate(`${find('[data-record-row=a] [data-contact-labels]')}.textContent`), /表格访客.*乔同学/u);
 });
 
-test('contact picker switches between project and enterprise members and searches incrementally loaded pages', { skip: !executable, timeout: 60000 }, async t => {
+test('contact picker searches unvisited enterprise pages, retries and ignores stale results without losing selections', { skip: !executable, timeout: 60000 }, async t => {
   const { evaluate, send } = await setup(t);
   const projectId = `wps:${'a'.repeat(64)}`, firstId = `wps:${'b'.repeat(64)}`, secondId = `wps:${'c'.repeat(64)}`;
   const opener = '[data-record-row=a] [data-contact-open]', enterprise = '[data-contact-enterprise-open]';
@@ -7045,8 +7045,8 @@ test('contact picker switches between project and enterprise members and searche
     window.enterpriseRequests = [];
     window.directoryOptions = {
       listNotificationRecipients: () => Promise.resolve({ contacts:[{ id:'${projectId}', name:'项目同事' }] }),
-      listEnterpriseDirectory: ({ cursor, signal }) => new Promise((resolve, reject) => {
-        enterpriseRequests.push({ cursor:cursor ?? null, signal, resolve, reject });
+      listEnterpriseDirectory: ({ cursor, signal, query }) => new Promise((resolve, reject) => {
+        enterpriseRequests.push({ cursor:cursor ?? null, signal, query, resolve, reject });
       }),
     };
     await reopen(true, directoryOptions);
@@ -7068,26 +7068,34 @@ test('contact picker switches between project and enterprise members and searche
   await click(`[data-contact-person="${firstId}"]`);
   assert.deepEqual(await people(), [[firstId, '第一位同事', 'true']]);
   await setSearch('第二位');
-  assert.match(await evaluate(`${find('[data-contact-people]')}.textContent`), /已加载/u);
-  await click(more);
+  assert.match(await evaluate(`${find(status)}.textContent`), /正在搜索/u);
   await wait('enterpriseRequests.length === 2');
-  assert.deepEqual(await evaluate('enterpriseRequests.map(request => request.cursor)'), [null, 'page-2']);
+  assert.deepEqual(await evaluate('enterpriseRequests.map(request => request.cursor)'), [null, null]);
+  assert.equal(await evaluate('enterpriseRequests[1].query'),'第二位');
   await evaluate('enterpriseRequests[1].reject(Error("temporary failure"))');
-  await wait(`${find(status)}.textContent.includes('无法读取企业') && !${find(more)}.disabled`);
+  await wait(`${find(status)}.textContent.includes('搜索未完成') && !${find(more)}.hidden`);
   await click(more);
   await wait('enterpriseRequests.length === 3');
-  await evaluate(`enterpriseRequests[2].resolve({ available:true, contacts:[{ id:'${secondId}', name:'第二位同事' }], nextCursor:'page-3' })`);
+  await evaluate(`enterpriseRequests[2].resolve({ available:true, contacts:[], nextCursor:'search-page-2' })`);
+  await wait('enterpriseRequests.length === 4');
+  assert.equal(await evaluate('enterpriseRequests[3].cursor'),'search-page-2');
+  await evaluate(`enterpriseRequests[3].resolve({ available:true, contacts:[{ id:'${secondId}', name:'第二位同事' }] })`);
   await wait(`Boolean(${find(`[data-contact-person="${secondId}"]`)})`);
   assert.deepEqual(await people(), [[secondId, '第二位同事', 'false']]);
   await click(`[data-contact-person="${secondId}"]`);
+  await setSearch('别的名字');
+  await wait('enterpriseRequests.length === 5');
   await setSearch('');
-  assert.deepEqual(await people(), [[firstId, '第一位同事', 'true'], [secondId, '第二位同事', 'true']]);
+  assert.equal(await evaluate('enterpriseRequests[4].signal.aborted'),true);
+  await evaluate(`enterpriseRequests[4].resolve({available:true,contacts:[{id:'${firstId}',name:'别的名字'}]})`);
+  assert.deepEqual(await people(), [[firstId, '第一位同事', 'true']]);
 
   await click(more);
-  await wait('enterpriseRequests.length === 4');
+  await wait('enterpriseRequests.length === 6');
+  assert.equal(await evaluate('enterpriseRequests[5].cursor'),'page-2');
   await click(project);
-  assert.equal(await evaluate('enterpriseRequests[3].signal.aborted'), true);
-  await evaluate(`enterpriseRequests[3].resolve({ available:true, contacts:[{ id:'${firstId}', name:'已取消的回答' }] })`);
+  assert.equal(await evaluate('enterpriseRequests[5].signal.aborted'), true);
+  await evaluate(`enterpriseRequests[5].resolve({ available:true, contacts:[{ id:'${firstId}', name:'已取消的回答' }] })`);
   await wait(`Boolean(${find(`[data-contact-person="${projectId}"]`)})`);
   assert.deepEqual(await people(), [[projectId, '项目同事', 'false']]);
   assert.match(await evaluate(`${find('[data-contact-directory-selected]')}.textContent`), /工程访客.*第一位同事.*第二位同事/u);
@@ -7112,8 +7120,16 @@ test('contact picker switches between project and enterprise members and searche
   await click(opener);
   await click('[data-contact-directory-open]');
   await click(enterprise);
-  await wait('enterpriseRequests.length === 5');
-  await evaluate('enterpriseRequests[4].resolve({ available:false, contacts:[] })');
+  await wait('enterpriseRequests.length === 7');
+  await setSearch('第二位');
+  assert.equal(await evaluate('enterpriseRequests[6].signal.aborted'), true);
+  await wait('enterpriseRequests.length === 8');
+  await evaluate("enterpriseRequests[6].reject({code:'INVALID_DIRECTORY_CURSOR'})");
+  await evaluate(`enterpriseRequests[7].resolve({available:true,contacts:[{id:'${secondId}',name:'第二位同事'}]})`);
+  await wait(`Boolean(${find(`[data-contact-person="${secondId}"]`)})`);
+  await setSearch('');
+  await wait('enterpriseRequests.length === 9');
+  await evaluate('enterpriseRequests[8].resolve({ available:false, contacts:[] })');
   await wait(`${find(status)}.textContent.includes('未启用') && ${find(more)}.hidden`);
   assert.deepEqual(await people(), []);
 });

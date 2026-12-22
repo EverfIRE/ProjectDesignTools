@@ -1063,3 +1063,32 @@
   .sd-editor .sd-view-heading{display:none}
   .sd-detail-tools{padding:7px 10px}
 }
+
+/* Keep the grid stationary while dragging or moving between text cells. */
+.sd-editor .sd-footer { min-height: 33px; align-items: center; }
+.sd-editor [data-grid-tools]:not([hidden]), .sd-editor .sd-revision-tools {
+  display: flex; align-items: center; gap: 8px; white-space: nowrap;
+}
+.sd-editor [data-grid-selection] { font-variant-numeric: tabular-nums; }
+.sd-editor [data-grid-tools] button, .sd-editor .sd-revision-tools button {
+  color: var(--sd-green); font-size: 12px; padding: 2px 7px; min-height: 22px;
+  line-height: 16px; background: transparent; border: 1px solid var(--sd-line); border-radius: 5px;
+}
+.sd-editor [data-grid-tools] button:hover, .sd-editor .sd-revision-tools button:hover {
+  background: color-mix(in srgb, var(--sd-green) 9%, transparent);
+}
+.sd-editor [data-grid-tools] kbd { font: inherit; font-size: 10px; margin-inline-start: 3px; color: var(--sd-muted); }
+.sd-editor [data-grid-tools] [data-action=grid-deselect] { border-color: transparent; color: var(--sd-muted); font-size: 16px; }
+.sd-editor .sd-grid td[data-cell-range][data-grid-preserve] {
+  --sd-range-shade: color-mix(in srgb, var(--sd-green) 6%, transparent);
+  outline-style: dashed; outline-color: var(--sd-muted);
+}
+.sd-editor .sd-panel:has([data-grid-revision]) { --sd-field-panel-width: 480px; }
+.sd-editor .sd-panel textarea[data-grid-revision] {
+  display: block; width: 100%; min-height: 120px; resize: vertical; font-size: 14px; line-height: 1.6;
+}
+.sd-editor .sd-revision-tools { justify-content: space-between; color: var(--sd-muted); font-size: 12px; margin-top: 6px; }
+.sd-editor .sd-revision-shortcut { margin-right: auto; color: var(--sd-muted); font-size: 11px; }
+@media(max-width: 600px) {
+  .sd-editor .sd-revision-shortcut, .sd-editor [data-grid-tools] kbd { display: none; }
+}

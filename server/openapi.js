@@ -160,7 +160,8 @@ export function buildOpenAPI(schema, version) {
   airScriptRun.description = 'Runs one registered WPS script or an ordered sequence of registered scripts. An earlier script’s text result can supply an argument when both registry entries permit the binding. Editor access and the saved revision are checked before each step. The receipt reports execution status.';
   const contactCursor = { ...text, pattern: '^d_[a-f0-9]{32}$' };
   const enterpriseContacts = add('/api/projects/{projectId}/wps-enterprise-contacts', 'get', 'Read a page of eligible enterprise contacts', {
-    parameters: [query('cursor', contactCursor, 'Opaque continuation issued to this project session')],
+    parameters: [query('cursor', contactCursor, 'Opaque continuation issued to this project session and search'),
+      query('q', { ...text, maxLength:256 }, 'Name substring across the authorized directory. Continue with the same q and nextCursor even when contacts is empty.')],
     headers: { 'Cache-Control': { schema: { const: 'no-store' } } },
     responseSchema: object({ available: { type: 'boolean' }, contacts: { type: 'array', maxItems: 50, items: object({
       id: { ...text, pattern: '^wps:[a-f0-9]{64}$' }, name: { ...text, minLength: 1, maxLength: 128 },

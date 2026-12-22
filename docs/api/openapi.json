@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "络简 API",
-    "version": "1.28.14",
+    "version": "1.28.15",
     "description": "HTTP mutations require exact expectedRevision and a requestId scoped to the authenticated project session. Successful retries return the current snapshot and the original action result. Dry runs do not save or reserve IDs. The browser interface and legacy WebSocket protocol remain available."
   },
   "servers": [
@@ -5708,7 +5708,17 @@
               "type": "string",
               "pattern": "^d_[a-f0-9]{32}$"
             },
-            "description": "Opaque continuation issued to this project session"
+            "description": "Opaque continuation issued to this project session and search"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "description": "Name substring across the authorized directory. Continue with the same q and nextCursor even when contacts is empty."
           }
         ],
         "responses": {

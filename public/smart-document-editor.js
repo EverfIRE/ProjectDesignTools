@@ -12,7 +12,7 @@ import { createChoiceReferenceResolver } from './core/smart-document-choice-refe
 import { smartAutomationUnavailableFields } from './core/smart-document-automation-events.js';
 import { isSmartButtonNavigation, resolveSmartButtonLink, smartAirScriptSteps, smartButtonEnabled, smartButtonRequiresPhases, smartButtonLinkFieldIds } from './core/smart-document-button.js';
 import { makeId } from './core/graph.js';
-import { createSmartEditorSession, parseSmartInput, smartFieldSourceDeleted, smartFieldSourceDeletedMessage, smartReadOnlyTypes } from './smart-document-editor-state.js';
+import { canClearSmartCell, createSmartEditorSession, parseSmartInput, smartFieldSourceDeleted, smartFieldSourceDeletedMessage, smartReadOnlyTypes } from './smart-document-editor-state.js';
 import { createSmartPersonInfoLoader } from './smart-document-person-info-reader.js';
 import { esc, fieldOption, button, inputMarkup, controlValue, choiceOptionsMarkup, recordLinkLabel, recordLinkPresentations, recordLinkMarkup, recordLinkPreviewButton, findRecordLinkLabel, parentRecordMarkup, recordLinkControl, renderSmartBody, pageLinkMarkup, ratingDisplay, richTextCellMarkup, hyperlinkCellMarkup, attachmentDetailMarkup, emailCellMarkup, emailLinkMarkup, signatureCellMarkup, addressCellMarkup, smartButtonMarkup, formulaErrorMarkup } from './smart-document-render.js';
 import { bindSmartFieldSettings, readSmartFieldSettings, readSmartAccumulationDraftFields, readSmartDuplicateMarkDraftFields } from './smart-document-field-settings.js';
@@ -181,7 +181,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
   let notificationsUi, contactReminderUi;
   let tableId, viewId, search = '', navSearch = '', panel = null, detailId = '', month = '', ganttStart = '', renderTimer, activeResize = null, linkedRecords;
   let formPreviewTimer, pendingRecordSearch, recordLinkClipboard;
-  let gridCellRange, gridCellDrag;
+  let gridCellRange, gridCellDrag, gridTextInput;
   let detailOrigin, relatedDetail, refreshExternalPersonInfo, refreshExternalRelations, externalWpsSourceId, linkedExternalSource;
   const relatedControls = new WeakMap();
   const selected = new Set(), collapsed = new Set();
@@ -660,7 +660,12 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const oldScroll = element.querySelector('.sd-grid-scroll'), scroll = oldScroll ? [oldScroll.scrollLeft,oldScroll.scrollTop] : null;
     const toolbarScroll = element.querySelector('.sd-tools-main')?.scrollLeft || 0;
     const fieldTriggerFocused = gridFieldPopover && owner.activeElement?.matches('.sd-toolbar [data-action=fields]');
-    if (!element.querySelector('.sd-main')) element.innerHTML = `<header class="sd-topbar"><div class="sd-document-title"></div><span class="sd-permission"></span><div class="sd-top-actions">${button('undo','↶','title="撤销 Ctrl+Z" aria-label="撤销"')}${button('redo','↷','title="重做 Ctrl+Shift+Z" aria-label="重做"')}${button('export','导出')}${button('save','保存','class="sd-primary" data-write')}${options.onClose ? button('close','关闭') : ''}</div></header><div class="sd-workspace"><aside class="sd-navigation" aria-label="数据表与视图"></aside><div class="sd-main"><header class="sd-view-heading"></header><div class="sd-toolbar"></div><div class="sd-searchbar" hidden><label>查找 <input type="search" data-record-search aria-label="查找记录" placeholder="搜索当前表中的内容"></label>${button('search-clear','清除')}</div><div class="sd-selectionbar" hidden></div><div class="sd-stage"></div><footer class="sd-footer"><span data-smart-count></span><span data-smart-status role="status" aria-live="polite"></span></footer></div></div><div class="sd-detail-host"></div><div class="sd-panel-host"></div>`;
+    if (!element.querySelector('.sd-main')) element.innerHTML = `<header class="sd-topbar"><div class="sd-document-title"></div><span class="sd-permission"></span><div class="sd-top-actions">${button('undo','↶','title="撤销 Ctrl+Z" aria-label="撤销"')}${button('redo','↷','title="重做 Ctrl+Shift+Z" aria-label="重做"')}${button('export','导出')}${button('save','保存','class="sd-primary" data-write')}${options.onClose ? button('close','关闭') : ''}</div></header><div class="sd-workspace"><aside class="sd-navigation" aria-label="数据表与视图"></aside><div class="sd-main"><header class="sd-view-heading"></header><div class="sd-toolbar"></div><div class="sd-searchbar" hidden><label>查找 <input type="search" data-record-search aria-label="查找记录" placeholder="搜索当前表中的内容"></label>${button('search-clear','清除')}</div><div class="sd-selectionbar" hidden></div><div class="sd-stage"></div><footer class="sd-footer"><div data-grid-tools hidden>
+        <span data-grid-selection></span>
+        ${button('grid-clear', '清空内容 <kbd>Del</kbd>', 'title="清空可编辑内容，保留必填和只读单元格，可撤销"')}
+        ${button('grid-deselect', '×', 'aria-label="取消选区" title="取消选区 Esc"')}
+        ${button('grid-edit-text', '展开编辑 <kbd>F2</kbd>', 'title="保留选中文字，在大输入框中修订"')}
+      </div><span data-smart-count></span><span data-smart-status role="status" aria-live="polite"></span></footer></div></div><div class="sd-detail-host"></div><div class="sd-panel-host"></div>`;
     if (!buttonPromptNotice.parentElement) element.append(buttonPromptNotice);
     if (automationDraftAvailable && !automationDraftStatus.parentElement) element.querySelector('[data-smart-status]').before(automationDraftStatus);
     const context = current(), viewKey = JSON.stringify([tableId,viewId]);
@@ -719,6 +724,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
     const stage = element.querySelector('.sd-stage');
     stopFreezing?.();
     stopFittingLinks?.();
+    gridTextInput = undefined;
     clearGridCellRange();
     gridCellDrag = undefined;
     stopFlow?.();
@@ -2666,7 +2672,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
   const fillableGridLink = field => field?.type === 'recordLink' && !smartFieldSourceDeleted(field) && isManualOneWayRecordLink(field);
   const gridTransferAddress = cell => cell.querySelector('[data-action=record-link-pick]') ?? cell;
   const gridCellControl = 'button, input, textarea, select, a, [contenteditable], label, .sd-choice-picker';
-  const gridDragControl = 'input:is([type=text], [type=number], [type=email], [type=tel]), textarea, button.sd-cell-value';
+  const gridDragControl = 'input:is([type=text], [type=number], [type=email], [type=tel]), textarea, button.sd-cell-value, .sd-choice-control, [data-contact-open], [data-action=record-link-pick], [data-rich-text-open]';
 
   function gridTransferColumn(cell, fieldId) {
     const field = win.CSS.escape(fieldId);
@@ -2688,18 +2694,112 @@ export function mountSmartDocumentEditor(container, options = {}) {
     return { ...scope, cell, field, record, address:gridTransferAddress(cell) };
   }
 
+  function updateGridTools() {
+    const tools = element.querySelector('[data-grid-tools]');
+    const range = gridCellRange;
+    tools.hidden = !range && !gridTextInput;
+    element.querySelector('[data-smart-count]').hidden = !tools.hidden;
+    if (tools.hidden) return;
+    const summary = tools.querySelector('[data-grid-selection]');
+    summary.hidden = !range;
+    if (range) summary.textContent = `已选 ${range.cells.length} 格` + (range.preserved ? ` · 保留 ${range.preserved} 格` : '');
+    tools.querySelector('[data-action=grid-edit-text]').hidden = !!range;
+    tools.querySelector('[data-action=grid-deselect]').hidden = !range;
+    tools.querySelector('[data-action=grid-clear]').hidden = !editable || !range || range.preserved === range.cells.length;
+  }
+
   function clearGridCellRange() {
     for (const cell of gridCellRange?.cells ?? []) cell.removeAttribute('data-cell-range');
     gridCellRange = undefined;
+    updateGridTools();
   }
 
   function paintGridCellRange(cells, anchor, endpoint) {
-    clearGridCellRange();
-    if (cells.length < 2) return;
+    if (cells.length < 2) return clearGridCellRange();
+    for (const cell of gridCellRange?.cells ?? []) cell.removeAttribute('data-cell-range');
     const ids = [...new Set(cells.map(gridRowId))];
     const fieldIds = [...new Set(cells.map(gridFieldId))];
-    gridCellRange = { cells, ids, fieldIds, anchor, endpoint };
+    const preserved = cells.filter(cell => cell.hasAttribute('data-grid-preserve')).length;
+    gridCellRange = { cells, ids, fieldIds, anchor, endpoint, preserved };
     for (const cell of cells) cell.setAttribute('data-cell-range', '');
+    updateGridTools();
+  }
+
+  function clearGridContents(range) {
+    if (!range || !editable || panel) return;
+    const selection = latestViewSelection;
+    void guard(() => {
+      const changed = '选区或编辑权限已改变，请重新选择';
+      const scope = readGridTransferCell(range.anchor);
+      if (!scope || panel || range !== gridCellRange || selection !== latestViewSelection) throw Error(changed);
+      if (state.isBusy()) throw Error('正在保存，请稍后再清空');
+      const { table, view } = scope;
+      const projection = projectView(scope.document, { tableId:table.id, viewId:view.id, search, options:scope.options });
+      const visible = new Set(projection.records.map(record => record.id));
+      const fields = new Map(projection.fields.map(field => [field.id, field]));
+      const records = new Map(table.records.map(record => [record.id, record]));
+      const updates = new Map();
+      let count = 0;
+      for (const cell of range.cells) {
+        const recordId = gridRowId(cell), fieldId = gridFieldId(cell);
+        const field = fields.get(fieldId), record = records.get(recordId);
+        if (!field || !record || !visible.has(recordId)) throw Error(changed);
+        if (cell.hasAttribute('data-grid-preserve') || !canClearSmartCell(field)) continue;
+        const value = record.values[fieldId];
+        if (value == null || value === '' || Array.isArray(value) && !value.length) continue;
+        if (!updates.has(recordId)) updates.set(recordId, { recordId, values:{} });
+        const { values } = updates.get(recordId);
+        if (Object.hasOwn(values, fieldId)) continue;
+        values[fieldId] = null;
+        count++;
+      }
+      if (!count) return state.announce('选区内没有可清空的内容');
+      const anchorId = gridRowId(range.anchor), anchorField = gridFieldId(range.anchor);
+      state.apply([{ type:'record:updateMany', tableId:table.id, records:[...updates.values()] }]);
+      render();
+      restoreGridCellRange(anchorId, anchorField, range);
+      state.announce(`已清空 ${count} 格，可撤销`);
+    });
+  }
+
+  function editGridText(input) {
+    if (!input || !editable || panel) return;
+    const { selectionStart, selectionEnd, selectionDirection, value } = input;
+    void guard(() => {
+      const scope = readGridTransferCell(input);
+      const changed = '单元格或编辑权限已改变，请重新选择';
+      if (!scope || panel || !input.isConnected || input.value !== value) throw Error(changed);
+      const { table, view, record, field, cell } = scope;
+      const form = openPanel({
+        title:field.title, submit:'应用', exportDraft:false,
+        body:`<textarea data-grid-revision autofocus aria-label="${esc(field.title)}" rows="6"></textarea>
+          <div class="sd-revision-tools"><span data-grid-length></span>${button('grid-select-text','全选')}</div>`,
+        footerStart:'<span class="sd-revision-shortcut">Ctrl / ⌘ + Enter 应用</span>',
+      }, () => {
+        const live = readGridTransferCell(input);
+        if (!live || live.table.id !== table.id || live.view.id !== view.id || live.record.id !== record.id
+          || live.field.id !== field.id || live.field.type !== field.type
+          || live.record.values[field.id] !== record.values[field.id]) throw Error(changed);
+        if (area.value === value) return closePanel();
+        state.apply([{ type:'record:update', tableId:table.id, recordId:record.id, values:{ [field.id]:area.value } }]);
+        closePanel();
+        render();
+        const target = element.querySelector(`.sd-stage [data-grid-text][data-cell-record="${win.CSS.escape(record.id)}"][data-cell-field="${win.CSS.escape(field.id)}"]`);
+        target?.focus({ preventScroll:true });
+        target?.setSelectionRange(area.selectionStart, area.selectionEnd, area.selectionDirection);
+      }, 'grid-text', { anchor:cell, discardOnEscape:true });
+      const area = form.querySelector('[data-grid-revision]');
+      area.value = value;
+      area.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      const count = () => {
+        const selected = area.value.slice(area.selectionStart, area.selectionEnd);
+        form.querySelector('[data-grid-length]').textContent = (selected ? `已选 ${[...selected].length} 字 · ` : '') + `共 ${[...area.value].length} 字`;
+      };
+      area.addEventListener('selectionchange', count);
+      area.addEventListener('select', count);
+      area.addEventListener('input', count);
+      count();
+    });
   }
 
   function selectGridCellRectangle(anchor, endpoint) {
@@ -3160,9 +3260,12 @@ export function mountSmartDocumentEditor(container, options = {}) {
 
   function openRecordLinkCellMenu(address, point) {
     dismissMenu?.();
+    const range = gridCellRange?.cells.includes(readGridCell(address)) ? gridCellRange : null;
     dismissMenu = openSmartMenu(element, address, '关联单元格', [
       { value:'copy', label:'复制' }, { value:'paste', label:'粘贴' },
+      ...(range && editable && range.preserved < range.cells.length ? [{ value:'clear', label:'清空内容' }] : []),
     ], action => {
+      if (action === 'clear') return clearGridContents(range);
       const cell = readGridRecordLink(address);
       if (!cell || owner.activeElement !== address) return;
       if (action === 'paste') { void pasteRecordLinkFromMenu(cell).catch(report); return; }
@@ -3235,6 +3338,15 @@ export function mountSmartDocumentEditor(container, options = {}) {
 
   async function handleAction(action,target, pickerOrigin, point) {
     const scope = relatedScope(target);
+    if (action === 'grid-clear') return clearGridContents(gridCellRange);
+    if (action === 'grid-deselect') return clearGridCellRange();
+    if (action === 'grid-edit-text') return editGridText(gridTextInput);
+    if (action === 'grid-select-text') {
+      const area = panel?.node.querySelector('[data-grid-revision]');
+      area?.focus();
+      area?.select();
+      return;
+    }
     if (action === 'wps-relation-access' && options.wpsRelationSources) {
       target.disabled = true;
       try {
@@ -4113,9 +4225,23 @@ export function mountSmartDocumentEditor(container, options = {}) {
     input.value = value;
     return true;
   }
+  element.addEventListener('focusin', event => {
+    if (event.target.closest('[data-grid-tools]')) return;
+    if (editable && event.target.matches('[data-grid-text]') && readGridCell(event.target)) {
+      gridTextInput = event.target;
+      clearGridCellRange();
+    } else if (gridTextInput) {
+      gridTextInput = undefined;
+      updateGridTools();
+    }
+  });
   element.addEventListener('focusout', event => {
     if (receiving) return;
     const input = event.target;
+    if (gridTextInput && !event.relatedTarget?.closest?.('[data-grid-tools]')) {
+      gridTextInput = undefined;
+      updateGridTools();
+    }
     if (!autosave || !input.matches('[data-cell-record][data-cell-field]') || discardRejectedGridInput(input)) return;
     finishCell(input);
   });
@@ -4172,8 +4298,10 @@ export function mountSmartDocumentEditor(container, options = {}) {
       dismissMenu?.();
       dismissMenu = openSmartMenu(element, gridTransferAddress(range.anchor), '单元格选区', [
         { value:'copy', label:'复制选区' },
-      ], () => {
+        ...(editable && range.preserved < range.cells.length ? [{ value:'clear', label:'清空内容' }] : []),
+      ], action => {
         if (range !== gridCellRange) return;
+        if (action === 'clear') return clearGridContents(range);
         try {
           writeClipboardFormats({ 'text/plain':gridCellRangeText(range) }, { document:owner });
           state.announce('已复制选区');
@@ -4225,6 +4353,27 @@ export function mountSmartDocumentEditor(container, options = {}) {
       if (add) { event.preventDefault(); add.click(); }
     }
     if(event.key==='Tab'&&panel){const controls=[...panel.node.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')].filter(input=>!input.disabled&&input.offsetParent!==null&&input.tabIndex!==-1),first=controls[0],last=controls.at(-1);if(event.shiftKey&&(owner.activeElement===first||!panel.node.contains(owner.activeElement))){event.preventDefault();last?.focus();}else if(!event.shiftKey&&(owner.activeElement===last||!panel.node.contains(owner.activeElement))){event.preventDefault();first?.focus();}}
+    if (!event.defaultPrevented && panel?.kind === 'grid-text' && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      if (!event.repeat) panel.node.querySelector('form').requestSubmit();
+      return;
+    }
+    if (!panel && editable && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      if (gridCellRange && (event.key === 'Delete' || event.key === 'Backspace')
+        && event.target === gridTransferAddress(gridCellRange.anchor)) {
+        event.preventDefault();
+        if (!event.repeat) clearGridContents(gridCellRange);
+        return;
+      }
+      if (!gridCellRange && event.key === 'F2') {
+        const input = readGridCell(event.target)?.querySelector('[data-grid-text]');
+        if (input) {
+          event.preventDefault();
+          if (!event.repeat) editGridText(input);
+          return;
+        }
+      }
+    }
     if (!panel && navigateGridCells(event)) return;
     if (!panel && !event.defaultPrevented && gridCellRange && (event.ctrlKey || event.metaKey)
       && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'd') {
@@ -4327,6 +4476,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
   element.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0) return;
     gridCellDrag = undefined;
+    if (event.target.closest('[data-grid-tools]')) { event.preventDefault(); return; }
     if (event.target.closest('.sd-floating-menu')) return;
     const origin = !panel && event.pointerType !== 'touch' ? readGridCell(event.target) : null;
     if (!origin) {
@@ -4334,7 +4484,7 @@ export function mountSmartDocumentEditor(container, options = {}) {
       return;
     }
     const anchor = event.shiftKey ? gridCellRange?.anchor ?? readGridCell(owner.activeElement) : null;
-    if (anchor && selectGridCellRectangle(anchor, origin)) {
+    if (anchor && anchor !== origin && selectGridCellRectangle(anchor, origin)) {
       event.preventDefault();
       win.getSelection()?.removeAllRanges();
       gridTransferAddress(anchor).focus({ preventScroll:true });
@@ -4345,6 +4495,8 @@ export function mountSmartDocumentEditor(container, options = {}) {
     clearGridCellRange();
     const control = event.target.closest(gridCellControl);
     if (control && !control.matches(gridDragControl)) return;
+    // Keep a second drag in a focused text editor native, even past the cell edge.
+    if (control === owner.activeElement && control?.matches('[data-grid-text]')) return;
     gridCellDrag = { anchor:origin, last:origin, pointerId:event.pointerId };
     if (!control) {
       event.preventDefault();

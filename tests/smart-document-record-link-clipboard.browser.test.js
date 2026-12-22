@@ -1167,3 +1167,111 @@ test('native association TSV adds text fields and rows at the grid boundary in o
   await run(`document.querySelector('#app [data-action=undo]').click()`);
   assert.deepEqual(await table(), before);
 });
+
+test('grid clearing protects required and generated fields, leaves rows intact and undoes as one edit', {
+  skip: !executable, timeout: 60000,
+}, async t => {
+  const { run, send, waitFor, shortcut, click, clickCellPadding, dragCells } = await setup(t);
+  await send('Emulation.setDeviceMetricsOverride', {width:1520,height:820,deviceScaleFactor:1,mobile:false});
+  await run("(() => { sample.tables[0].fields.splice(2, 0, {id:'created',title:'创建时间',type:'createdAt'}); return reopen(); })()");
+  const title = '#app [data-cell-record=a][data-cell-field=title]';
+  const amount = '#app [data-cell-record=b][data-cell-field=amount]';
+  const clear = '#app [data-action=grid-clear]';
+  const key = (key, code) => send('Input.dispatchKeyEvent', { type:'rawKeyDown', key, code:key, windowsVirtualKeyCode:code });
+  await dragCells(title, amount);
+  assert.equal(await run("document.querySelector('[data-grid-selection]').textContent"), '已选 8 格 · 保留 4 格');
+  assert.equal(await run("document.querySelectorAll('[data-cell-range][data-grid-preserve]').length"), 4);
+  await key('Delete', 46);
+  await waitFor(`${status}.includes('已清空 4 格')`);
+  assert.equal(await run(`document.querySelector('${amount}').value`), '');
+  await shortcut('z');
+  await waitFor(`document.querySelector('${amount}').value === '5'`);
+  assert.equal(await run('editor.isDirty()'), false);
+  await dragCells(title, amount);
+  await click(clear);
+  await waitFor(`${status}.includes('已清空 4 格')`);
+  await key('Backspace', 8);
+  await waitFor(`${status}.includes('没有可清空')`);
+  await shortcut('z');
+  await waitFor(`document.querySelector('${amount}').value === '5'`);
+  await dragCells(title, amount);
+  await clickCellPadding(amount, 'right');
+  await click('[aria-label=单元格选区] [data-menu-choice=clear]');
+  await waitFor(`document.querySelector('${amount}').value === ''`);
+  await run('editor.save()');
+  assert.deepEqual(await run('persisted[0].tables[0].records.map(({id,values:v})=>[id,v.title,v.status,v.amount,v.start])'), [
+    ['a','第一条',null,null,'2026-11-06'], ['b','第二条',null,null,'2026-11-08'],
+  ]);
+  await run('reopen(false)');
+  await dragCells('[data-record-row=a] [data-grid-field-id=start]', '[data-record-row=b] [data-grid-field-id=end]');
+  await key('Delete', 46);
+  assert.equal(await run(`document.querySelector('${clear}').hidden && !editor.isDirty()`), true);
+});
+
+test('grid revision preserves a text selection, supports full multiline replacement, cancel and validation', {
+  skip: !executable, timeout: 60000,
+}, async t => {
+  const harness = await setup(t);
+  const { run, send, waitFor, click } = harness;
+  await run("document.querySelector('#fallback').style.cssText='position:fixed;left:-1000px'");
+  const title = '#app [data-cell-record=a][data-cell-field=title]';
+  const area = '#app [data-grid-revision]';
+  const value = selector => `document.querySelector('${selector}')?.value`;
+  const key = (key, code, modifiers = 0) => send('Input.dispatchKeyEvent', { type:'rawKeyDown', key, code:key, windowsVirtualKeyCode:code, modifiers });
+  await click(title);
+  await run('document.activeElement.setSelectionRange(1,2)');
+  await click('[data-action=grid-edit-text]');
+  await waitFor(`document.activeElement.matches('${area}')`);
+  assert.deepEqual(await run('[document.activeElement.selectionStart,document.activeElement.selectionEnd]'),[1,2]);
+  await send('Input.insertText', { text:'三' });
+  await key('Enter',13,2);
+  await waitFor(`${value(title)} === '第三条'`);
+  await key('F2',113);
+  await waitFor(`document.activeElement.matches('${area}')`);
+  await click('[data-action=grid-select-text]');
+  await key('Backspace',8);
+  await waitFor(`${value(area)} === ''`);
+  await click('[data-panel-form] [type=submit]');
+  await waitFor("document.querySelector('[data-panel-error]').textContent.includes('必填')");
+  await key('Escape',27);
+  assert.equal(await run(value(title)), '第三条');
+  await key('F2',113);
+  await waitFor(`document.activeElement.matches('${area}')`);
+  await click('[data-action=grid-select-text]');
+  await pastePlainText(harness, area, '整段\n下一行\t文字');
+  await click('[data-panel-form] [type=submit]');
+  await waitFor(`${value(title)} === '整段\\n下一行\\t文字'`);
+  await run('editor.save()');
+  assert.deepEqual(await run('persisted[0].tables[0].records.map(({values:v})=>[v.title,v.status])'), [
+    ['整段\n下一行\t文字','待办'], ['第二条','完成'],
+  ]);
+});
+
+test('dragging out of an active text field extends its native selection while a choice can start a grid range', {
+  skip: !executable, timeout: 60000,
+}, async t => {
+  const { run, send, waitFor, click } = await setup(t);
+  await send('Emulation.setDeviceMetricsOverride', {width:1220,height:690,deviceScaleFactor:1,mobile:false});
+  const title = '#app [data-cell-record=a][data-cell-field=title]';
+  const choice = '#app [data-cell-record=a][data-cell-field=status]';
+  const amount = '#app [data-cell-record=b][data-cell-field=amount]';
+  const drag = async (from, to) => {
+    const [start,end] = await run(`${JSON.stringify([from,to])}.map(selector => {
+      const rect = document.querySelector(selector).getBoundingClientRect();
+      return {x:Math.floor(rect.left + 4),y:Math.floor(rect.top + rect.height/2)};
+    })`);
+    await send('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', buttons:1, clickCount:1, ...start });
+    await send('Input.dispatchMouseEvent', { type:'mouseMoved', button:'left', buttons:1, ...end });
+    await send('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', clickCount:1, ...end });
+  };
+  await click(title);
+  await drag(title, choice);
+  assert.deepEqual(await run('[document.activeElement.selectionStart,document.activeElement.selectionEnd,document.querySelectorAll("[data-cell-range]").length]'),[0,3,0]);
+  await send('Input.insertText',{text:'改过的标题'});
+  await drag(choice, amount);
+  await waitFor("document.querySelectorAll('[data-cell-range]').length === 4");
+  assert.equal(await run("!!document.querySelector('.sd-choice-picker')"), false);
+  await send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8});
+  await waitFor(`${status}.includes('已清空 4 格')`);
+  assert.equal(await run(`document.querySelector('${title}').value`),'改过的标题');
+});

@@ -658,6 +658,28 @@ test('enterprise contacts page within one authorized root, advance to the next, 
   await assert.rejects(list(second.nextCursor), {code:'WPS_DIRECTORY_CURSOR_INVALID'});
 });
 
+test('one contact search batch reuses a department tree only inside its own root and request', async () => {
+  const roots = ['A','B'];
+  const member = (dept_id, user_id) => ({dept_id, user_id, user_info:{id:user_id,status:'active',user_name:user_id}});
+  const { directory, calls } = scopedProvider(roots, (path, query) => {
+    if (path === '/v7/depts/A/children') return page([item('subA','设计')]);
+    if (path === '/v7/depts/B/children') return page([item('subB','研发')]);
+    if (path === '/v7/depts/A/members') return query.has('page_token')
+      ? page([member('subA','two')]) : page([member('subA','one')], 'more');
+    if (path === '/v7/depts/B/members') return page([member('subA','unrelated'),member('subB','three')]);
+    throw Error('Unexpected path ' + path);
+  });
+  const batch = {};
+  const first = await directory.listContacts({identity}, batch);
+  const second = await directory.listContacts({identity,cursor:first.nextCursor}, batch);
+  const third = await directory.listContacts({identity,cursor:second.nextCursor}, batch);
+  assert.deepEqual([first,second,third].flatMap(result => result.contacts.map(person => person.name)), ['one','two','three']);
+  assert.equal(calls.filter(path => path.endsWith('/permissions_scope')).length, 1);
+  assert.deepEqual(calls.filter(path => path.endsWith('/children')), ['/v7/depts/A/children','/v7/depts/B/children']);
+  roots.pop();
+  await assert.rejects(directory.listContacts({identity,cursor:second.nextCursor}, {}), {code:'WPS_DIRECTORY_CURSOR_INVALID'});
+});
+
 test('authorized departments use bounded batches, opaque paging and reject arbitrary cursors', async () => {
   const { directory, calls } = scopedProvider(Array.from({length:51}, (_,i)=>'d'+i));
   const get = cursor => directory.listAccessDirectory({ identity,kind:'departments',cursor });

@@ -79,7 +79,7 @@ import { normalizeSmartDepartments } from '../public/core/smart-document-departm
 import { SMART_PERSON_INFO_PARTS, smartPersonInfoContactId } from '../public/core/smart-document-person-info.js';
 import { resourceBlocks } from '../public/core/resources.js';
 import { createBoundedCache } from '../public/core/bounded-cache.js';
-import { smartAutomationContactId } from '../public/core/smart-document-contact-actor.js';
+import { smartAutomationContactId, contactSearchKey } from '../public/core/smart-document-contact-actor.js';
 import { resolveSmartAutomationDocument, smartAutomationWpsSourceGroups, smartAutomationWpsSourceInputs } from '../public/core/smart-document-automation-events.js';
 import { SMART_AUTOMATION_PROJECT_INBOX } from '../public/core/smart-document-automation.js';
 import { normalizeWpsAvatarUrl } from '../public/core/wps-identity.js';
@@ -2592,9 +2592,14 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     if (session.authProvider !== 'wps') throw new RequestError(403, 'WPS_LOGIN_REQUIRED', '企业通讯录需要 WPS 项目身份');
     const cursors = query.getAll('cursor'), [cursor] = cursors;
     const cursorInvalid = () => new RequestError(400, 'INVALID_DIRECTORY_CURSOR', '翻页已失效，请重新打开企业通讯录');
-    if (query.size !== cursors.length || cursors.length > 1 || cursor !== undefined && !/^d_[a-f0-9]{32}$/u.test(cursor)) throw cursorInvalid();
+    const names = query.getAll('q'), name = names[0] ?? '';
+    if (names.length > 1 || name.length > 256 || /[\u0000-\u001f\u007f-\u009f]/u.test(name))
+      throw new RequestError(400, 'INVALID_INPUT', '请填写有效的联系人姓名。');
+    const search = contactSearchKey(name);
+    if (query.size !== cursors.length + names.length || cursors.length > 1 || cursor !== undefined && !/^d_[a-f0-9]{32}$/u.test(cursor)) throw cursorInvalid();
     const paging = cursor && enterpriseContactCursors.get(cursor);
-    if (cursor && (!paging || paging.token !== session.token || paging.projectId !== projectId || paging.expiresAt <= Date.now())) throw cursorInvalid();
+    if (cursor && (!paging || paging.token !== session.token || paging.projectId !== projectId
+      || paging.search !== search || paging.expiresAt <= Date.now())) throw cursorInvalid();
     if (!wpsEnterpriseContacts || typeof wpsDepartmentDirectory?.listContacts !== 'function') return json(response, 200, { available:false, contacts:[] });
     rate(`enterprise-contact-read:${session.clientId}`, 60);
     const disconnected = new AbortController();
@@ -2602,36 +2607,42 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     response.once('close', cancel);
     if (response.destroyed) cancel();
     const signal = AbortSignal.any([stopDepartmentReads.signal, disconnected.signal]);
-    let result;
+    let upstream = paging?.upstream;
+    const contactsById = new Map(), seen = new Set(), batch = {};
+    // Search in bounded batches. Empty batches with a continuation are not
+    // final results. Never send unfiltered directory pages to a search client.
+    const deadline = Date.now() + 3500;
     try {
-      signal.throwIfAborted();
-      result = await wpsDepartmentDirectory.listContacts({ identity:session.wpsIdentity, cursor:paging?.upstream, signal });
-      signal.throwIfAborted();
+      do {
+        signal.throwIfAborted();
+        seen.add(upstream);
+        const result = await wpsDepartmentDirectory.listContacts({ identity:session.wpsIdentity, cursor:upstream, signal }, batch);
+        signal.throwIfAborted();
+        requireEditor(sessionFor(session.token, projectId, session.clientId));
+        upstream = result?.nextCursor;
+        if (!Array.isArray(result?.contacts) || result.contacts.length > 50
+          || upstream !== undefined && (typeof upstream !== 'string' || !/^[\x21-\x7e]{1,256}$/u.test(upstream) || seen.has(upstream)))
+          throw new RequestError(503, 'WPS_DIRECTORY_UNAVAILABLE', '企业通讯录返回的数据无效，请重试');
+        for (const contact of result.contacts) {
+          if (!/^wps:[a-f0-9]{64}$/u.test(contact?.id ?? '') || typeof contact.name !== 'string' || !contact.name.trim()
+            || contact.name.length > 128 || /[\u0000-\u001f\u007f-\u009f]/u.test(contact.name)) continue;
+          if (contactsById.has(contact.id) || search && !contactSearchKey(contact.name).includes(search)) continue;
+          const avatarUrl = normalizeWpsAvatarUrl(contact.avatarUrl);
+          contactsById.set(contact.id, { id:contact.id, name:contact.name, ...(avatarUrl ? { avatarUrl } : {}) });
+        }
+      } while (search && !contactsById.size && upstream && seen.size < 16 && Date.now() < deadline);
     } catch (error) {
+      if (error instanceof RequestError) throw error;
       if (error.code === 'WPS_DIRECTORY_FORBIDDEN') throw new RequestError(403, error.code, '当前账号不在已授权企业的通讯录范围内');
       if (error.code === 'WPS_DIRECTORY_CURSOR_INVALID') throw cursorInvalid();
       throw new RequestError(503, 'WPS_DIRECTORY_UNAVAILABLE', '无法读取企业通讯录，请检查企业应用授权');
     } finally {
       response.off('close', cancel);
     }
-    requireEditor(sessionFor(session.token, projectId, session.clientId));
-    const upstream = result?.nextCursor;
-    if (!Array.isArray(result?.contacts) || result.contacts.length > 50
-      || upstream !== undefined && (typeof upstream !== 'string' || !/^[\x21-\x7e]{1,256}$/u.test(upstream) || upstream === paging?.upstream)) {
-      throw new RequestError(503, 'WPS_DIRECTORY_UNAVAILABLE', '企业通讯录返回的数据无效，请重试');
-    }
-    const contactsById = new Map();
-    for (const contact of result.contacts) {
-      if (!/^wps:[a-f0-9]{64}$/u.test(contact?.id ?? '') || typeof contact.name !== 'string' || !contact.name.trim()
-        || contact.name.length > 128 || /[\u0000-\u001f\u007f-\u009f]/u.test(contact.name)) continue;
-      if (contactsById.has(contact.id)) continue;
-      const avatarUrl = normalizeWpsAvatarUrl(contact.avatarUrl);
-      contactsById.set(contact.id, { id:contact.id, name:contact.name, ...(avatarUrl ? { avatarUrl } : {}) });
-    }
     const contacts = [...contactsById.values()];
     if (upstream === undefined) return json(response, 200, { available:true, contacts });
     const nextCursor = `d_${randomBytes(16).toString('hex')}`;
-    enterpriseContactCursors.set(nextCursor, { token:session.token, projectId, upstream, expiresAt:Date.now() + 10 * 60 * 1000 });
+    enterpriseContactCursors.set(nextCursor, { token:session.token, projectId, search, upstream, expiresAt:Date.now() + 10 * 60 * 1000 });
     return json(response, 200, { available:true, contacts, nextCursor });
   }
 

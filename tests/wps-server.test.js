@@ -200,6 +200,34 @@ test('enterprise contacts require an opted-in WPS editor and use session-bound p
  assert.equal((await pending).status, 401);
 });
 
+test('enterprise contact search crosses the browsing limit and binds continuations to the query', async t=>{
+ const member=i=>({id:smartAutomationContactId({appId:'fixture_app',companyId:'company',userId:'user'+i}),name:'张 三Ａ',email:'hidden'});
+ const calls=[];
+ const f=await fixture(t,{wpsEnterpriseContacts:true,wpsDepartmentDirectory:{async listContacts({identity,cursor}){
+  const page=cursor?Number(cursor.slice(5)):0;
+  calls.push([identity.userId,page]);
+  return page<22?{contacts:Array.from({length:50},(_,i)=>({...member(i),name:'其他成员'})),nextCursor:'page-'+(page+1)}
+   :{contacts:[member(1101),member(1102),member(1102)]};
+ }}});
+ const {cookie}=await f.login('owner');
+ const {data}=await f.request('/api/projects',{cookie,body:{name:'跨页搜索',accessMode:'wps'}});
+ const route='/api/projects/'+data.project.id+'/wps-enterprise-contacts',token=data.token;
+ const search=route+'?q='+encodeURIComponent('张三a');
+ const first=await f.request(search,{token});
+ assert.equal(first.status,200);
+ assert.deepEqual(first.data.contacts,[]);
+ assert.ok(first.data.nextCursor);
+ const cursor=first.data.nextCursor,n=calls.length;
+ for(const path of [route+'?cursor='+cursor,route+'?q=x&cursor='+cursor,search+'&q=x',route+'?q=%00',route+'?q='+'a'.repeat(257)])
+  assert.equal((await f.request(path,{token})).status,400);
+ assert.equal(calls.length,n);
+ let result=first;
+ while(result.data.nextCursor)result=await f.request(search+'&cursor='+result.data.nextCursor,{token});
+ assert.deepEqual(result.data.contacts,[member(1101),member(1102)].map(({id,name})=>({id,name})));
+ assert.deepEqual(calls,Array.from({length:23},(_,i)=>['owner',i]));
+ assert.doesNotMatch(JSON.stringify([first.data,result.data]),/page-|hidden|其他成员/);
+});
+
 test('related-organization navigation binds organization, department and page handles to the current WPS project session', async t => {
  const calls = [];
  const contact = { id:`wps-partner:${'a'.repeat(64)}`, name:'协作成员' };

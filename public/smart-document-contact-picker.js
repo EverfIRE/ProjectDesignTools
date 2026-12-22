@@ -1,6 +1,6 @@
 import { SMART_DOCUMENT_LIMITS } from './core/smart-document.js';
 import { contactNameHints, smartContactLabel as nameOf, loadSmartActorAvatars, readSmartContacts, setSmartContactSelection, smartActorMarkup } from './smart-document-render.js';
-import { wpsContactId } from './smart-document-contact-actor.js';
+import { contactSearchKey, wpsContactId } from './smart-document-contact-actor.js';
 import { normalizeWpsAvatarUrl } from './wps-login.js';
 
 const wpsPartnerMemberId = /^wps-partner:[a-f0-9]{64}$/u;
@@ -16,7 +16,7 @@ const directoryLabels = {
   table: { heading: '表格联系人', search: '搜索联系人' },
   recent: { heading: '最近联系人', search: '搜索最近联系人' },
   project: { heading: '当前项目的 WPS 成员', search: '搜索项目成员', scope: '项目成员' },
-  enterprise: { heading: '企业通讯录', search: '搜索已加载的企业成员', scope: '企业成员' },
+  enterprise: { heading: '企业通讯录', search: '搜索企业成员姓名', scope: '企业成员' },
 };
 const partnerLabels = {
   partners: { search: '搜索已加载的关联组织', scope: '关联组织' },
@@ -115,6 +115,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
     const directoryAvatars = new Map();
     const partnerPath = [];
     let source = 'table', tableSearch = '', request, nextCursor, directoryMessage = '', selectionMessage = '', directoryDraft;
+    let lookup, composing = false;
     let participantsPending = false, participantsMessage = '';
     let reachedLimit = false, retryDirectory = false, partnerKind = 'partners';
     const host = trigger.closest('.sd-panel') || editor;
@@ -129,6 +130,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
     popup.innerHTML = `<input type="search" data-contact-search placeholder="搜索" aria-label="搜索联系人" maxlength="256" autocomplete="off">
       <p class="sd-contact-people-heading" id="${headingId}" data-contact-heading>${tableHeading}</p>
       <div class="sd-contact-people" data-contact-people role="group" aria-labelledby="${headingId}"></div>
+      <button type="button" data-contact-search-more hidden>继续搜索</button>
       <button type="button" data-contact-add hidden>＋ 添加本机联系人</button>
       ${hasDirectory ? '<button type="button" data-contact-directory-open>从通讯录选择</button>' : ''}
       <p role="status" data-contact-status></p>
@@ -165,6 +167,8 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
           <button type="button" data-contact-directory-confirm disabled>确定</button></footer>`;
     }
     const search = popup.querySelector('[data-contact-search]'), list = popup.querySelector('[data-contact-people]');
+    const searchMore = popup.querySelector('[data-contact-search-more]');
+    if (hasEnterpriseDirectory) search.placeholder = '搜索表格联系人或企业成员';
     const add = popup.querySelector('[data-contact-add]'), status = popup.querySelector('[data-contact-status]');
     const heading = popup.querySelector('[data-contact-heading]');
     const statusAfter = status.nextElementSibling, directoryButton = popup.querySelector('[data-contact-directory-open]');
@@ -177,6 +181,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
     const directorySelectionLabel = dialog?.querySelector('[data-contact-directory-selection-label]');
     const editable = () => canChange(control, trigger);
     function currentPeople() {
+      if (lookup) return source === 'table' ? new Map([...tablePeople, ...lookup.people]) : lookup.people;
       if (source === 'table') return tablePeople;
       if (source !== 'recent') return directoryMembers;
       return new Map([...recentPeople.keys()].map(id => [id, tablePeople.get(id)]));
@@ -202,7 +207,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
     function describePerson(option, person, hints) {
       const hint = hints.get(person.id);
       const me = person.id === self?.id;
-      if (!me && !hint) return;
+      if (!me && !hint && !lookup?.people.has(person.id)) return;
       const origin = me ? '我' : origins.get(person.id) ?? '表格联系人';
       const info = hint ? origin + ' · ' + hint : origin;
       option.querySelector('.sd-contact-person').dataset.contactHint = info;
@@ -225,7 +230,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
       confirm.disabled = !selectionChanged() || !editable();
     }
     function directoryActorMarkup({ id, name }) {
-      const avatarUrl = (directoryDraft && directoryAvatars.get(id)) ?? participantAvatars.get(id);
+      const avatarUrl = directoryAvatars.get(id) ?? participantAvatars.get(id);
       return smartActorMarkup({ id, name, avatarUrl });
     }
     function listHeading(label, recent = false) {
@@ -239,20 +244,22 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
       const focused = owner.activeElement?.dataset.contactPerson || owner.activeElement?.dataset.contactPartnerEntry;
       const paged = isPaged(), browse = source === 'partner' && partnerKind !== 'contacts';
       const fromTable = source === 'table' || source === 'recent';
-      const pending = request || fromTable && participantsPending;
-      const scrollTop = focused || paged && owner.activeElement === more ? list.scrollTop : 0;
-      const query = search.value.trim().toLocaleLowerCase('zh-CN');
+      const pending = lookup?.pending || !lookup && request || fromTable && participantsPending;
+      const scrollTop = focused || lookup || paged && owner.activeElement === more ? list.scrollTop : 0;
+      const query = contactSearchKey(search.value);
+      if (source === 'table') heading.textContent = lookup ? '联系人和企业成员' : tableHeading;
       const people = currentPeople();
       const all = [...people.values()];
       const hints = browse ? new Map() : contactNameHints(all);
       const myself = self && people.has(self.id) && ['我', '本人'].includes(query);
-      const matches = !query ? all : all.filter(person => nameOf(person).toLocaleLowerCase('zh-CN').includes(query)
+      const matches = !query ? all : all.filter(person => contactSearchKey(nameOf(person)).includes(query)
         || !browse && (person.id.toLocaleLowerCase('zh-CN').includes(query) || myself && person.id === self.id));
+      if (lookup) matches.sort((a,b) => Number(contactSearchKey(nameOf(b)) === query) - Number(contactSearchKey(nameOf(a)) === query));
       const recent = source === 'recent' ? matches
         : source === 'table' && !query ? [...recentPeople.keys()].map(id => people.get(id)) : [];
       const recentMatches = new Set(recent.map(person => person.id));
       const ordered = recent.length ? [...recent, ...matches.filter(person => !recentMatches.has(person.id))] : matches;
-      const items = (paged ? ordered : ordered.slice(0, 120)).map(person => {
+      const items = (paged || lookup ? ordered : ordered.slice(0, 120)).map(person => {
         const option = owner.createElement('button');
         option.type = 'button';
         if (browse) {
@@ -274,8 +281,9 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
       list.replaceChildren(...items);
       loadSmartActorAvatars(list);
       list.setAttribute('aria-busy', String(Boolean(pending)));
-      if (!matches.length && !pending && !directoryMessage) {
-        if (paged) {
+      if (!matches.length && !pending && !(lookup ? lookup.error : directoryMessage)) {
+        if (lookup) list.textContent = '未找到匹配的联系人';
+        else if (paged) {
           const { scope } = currentLabels();
           list.textContent = nextCursor || reachedLimit ? `已加载的${scope}中没有匹配项` : query ? '未搜索到匹配的数据' : `暂无${scope}`;
         }
@@ -283,22 +291,26 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
         else if (source === 'recent') list.textContent = '暂无最近联系人';
         else list.textContent = query ? '没有匹配的联系人' : source === 'project' ? '暂无项目成员' : '暂无联系人';
       }
-      if (!paged && matches.length > 120) {
+      if (!paged && !lookup && matches.length > 120) {
         const remaining = owner.createElement('p');
         remaining.textContent = '请继续搜索以缩小联系人范围';
         list.append(remaining);
       }
-      add.hidden = source !== 'table' || participantsPending || !query || myself || matches.some(person =>
-        nameOf(person).toLocaleLowerCase('zh-CN') === query || hints.get(person.id)?.toLocaleLowerCase('zh-CN') === query);
+      add.hidden = source !== 'table' || pending || !query || myself || matches.some(person =>
+        contactSearchKey(nameOf(person)) === query || hints.get(person.id)?.toLocaleLowerCase('zh-CN') === query);
+      const canContinue = lookup && !lookup.pending && (lookup.cursor || lookup.error);
+      searchMore.hidden = source !== 'table' || !canContinue;
+      searchMore.textContent = lookup?.error ? '重试企业搜索' : '继续搜索企业成员';
       if (more) {
         const restoreSearch = owner.activeElement === more;
-        more.hidden = !paged || !(nextCursor || retryDirectory);
-        more.setAttribute('aria-disabled', String(Boolean(request)));
-        more.textContent = retryDirectory ? '重试' : '加载更多';
+        more.hidden = lookup ? source !== 'enterprise' || !canContinue : !paged || !(nextCursor || retryDirectory);
+        more.setAttribute('aria-disabled', String(Boolean(lookup ? lookup.pending : request)));
+        more.textContent = lookup ? lookup.error ? '重试' : '继续搜索' : retryDirectory ? '重试' : '加载更多';
         if (restoreSearch && more.hidden) search.focus({ preventScroll: true });
       }
-      status.textContent = selectionMessage || directoryMessage || (fromTable ? participantsMessage : '')
-        || (reachedLimit ? `已达到本次浏览上限，可搜索已加载${source === 'enterprise' ? '成员' : currentLabels().scope}` : '');
+      const searchStatus = lookup?.pending ? '正在搜索企业通讯录…' : lookup?.error || (lookup?.cursor ? '还有更多结果，可继续搜索或补全姓名' : '');
+      status.textContent = selectionMessage || (lookup ? searchStatus : directoryMessage) || (fromTable ? participantsMessage : '')
+        || (!lookup && reachedLimit ? source === 'enterprise' ? '请输入姓名搜索更多企业成员' : `已达到本次浏览上限，可搜索已加载${currentLabels().scope}` : '');
       list.scrollTop = scrollTop;
       if (focused) Array.from(list.children).find(option => (option.dataset.contactPerson || option.dataset.contactPartnerEntry) === focused)?.focus({ preventScroll: true });
       if (directoryDraft) paintDirectorySelection();
@@ -363,7 +375,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
         if ((source === 'table' || source === 'recent') && isCurrent()) paint();
       }
     }
-    function showSource(nextSource) {
+    function showSource(nextSource, initialSearch = '') {
       source = nextSource;
       const { heading: label, search: searchLabel } = currentLabels();
       heading.textContent = source === 'table' ? tableHeading
@@ -377,16 +389,90 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
           button.setAttribute('aria-pressed', String(button.dataset.contactPartnerKind === partnerKind));
         }
       }
-      search.value = source === 'table' ? tableSearch : '';
+      search.value = source === 'table' ? tableSearch : initialSearch;
       search.setAttribute('aria-label', searchLabel);
-      search.placeholder = isPaged() ? searchLabel : '搜索';
+      search.placeholder = source === 'table' && hasEnterpriseDirectory ? '搜索表格联系人或企业成员' : isPaged() ? searchLabel : '搜索';
       list.scrollTop = 0;
       paint();
       (source === 'table' ? directoryButton : search).focus({ preventScroll: true });
     }
     function abortDirectory() {
+      stopSearch();
       request?.abort();
       request = undefined;
+    }
+    function stopSearch() {
+      if (!lookup) return;
+      win.clearTimeout(lookup.timer);
+      lookup.controller.abort();
+      lookup = undefined;
+    }
+    // Browsing keeps its own cursor and selection. A name search starts at
+    // the first authorized department, regardless of how far browsing got.
+    function searchChanged() {
+      stopSearch();
+      selectionMessage = '';
+      list.scrollTop = 0;
+      const name = search.value.trim();
+      if (hasEnterpriseDirectory && !composing && name && (source === 'enterprise' || source === 'table')) {
+        if (source === 'enterprise' && request) {
+          // A late browse error must not reset the new search or its cursor.
+          request.abort();
+          request = undefined;
+          directoryMessage = '';
+        }
+        const job = lookup = { name, key:contactSearchKey(name), people:new Map(), cursors:new Set(), controller:new win.AbortController(), pending:true };
+        job.timer = win.setTimeout(() => void findEnterprise(job), 260);
+      } else if (source === 'enterprise' && !name && !loadedCursors.size && !request && !directoryMessage) {
+        void loadDirectory();
+      }
+      paint();
+    }
+    async function findEnterprise(job) {
+      const current = () => lookup === job && !signal.aborted && editable() && search.value.trim() === job.name;
+      if (!current()) return;
+      job.pending = true;
+      job.error = '';
+      paint();
+      const start = job.people.size;
+      try {
+        do {
+          const result = await listEnterpriseDirectory({query:job.name, cursor:job.cursor, signal:job.controller.signal});
+          if (!current()) return;
+          if (result?.available === false) {
+            job.cursor = undefined;
+            if (source === 'enterprise') job.error = '企业通讯录未启用';
+            return;
+          }
+          if (!result?.available || !Array.isArray(result.contacts)) throw Error('通讯录数据无效');
+          const next = result.nextCursor;
+          if (next !== undefined && (typeof next !== 'string' || !enterpriseCursor.test(next) || job.cursors.has(next)))
+            throw Error('通讯录分页无效');
+          for (const person of result.contacts) {
+            if (!validDirectoryPerson(person, wpsContactId) || !contactSearchKey(person.name).includes(job.key)) continue;
+            job.people.set(person.id, { id:person.id, name:person.name });
+            if (!origins.has(person.id)) origins.set(person.id, '企业成员');
+            const avatar = normalizeWpsAvatarUrl(person.avatarUrl);
+            if (avatar) directoryAvatars.set(person.id, avatar);
+          }
+          job.cursor = next;
+          if (next) job.cursors.add(next);
+          if (result.contacts.length) paint();
+        } while (job.cursor && job.people.size - start < 50 && current());
+      } catch (error) {
+        if (!current()) return;
+        if (error.code === 'INVALID_DIRECTORY_CURSOR') {
+          job.cursor = undefined;
+          job.cursors.clear();
+          job.people.clear();
+        }
+        job.error = error.code === 'RATE_LIMITED' ? '查询较频繁，请稍后重试' : '企业通讯录搜索未完成，请重试';
+      } finally {
+        if (current()) { job.pending = false; paint(); }
+      }
+    }
+    function continueSearch() {
+      if (lookup && !lookup.pending && (lookup.cursor || lookup.error)) void findEnterprise(lookup);
     }
     async function loadDirectory(cursor) {
       if (!editable() || source === 'table' || request) return;
@@ -468,12 +554,14 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
     }
     function switchSource(nextSource) {
       if (!editable() || source === nextSource) return;
+      const name = nextSource === 'enterprise' && source !== 'partner' ? search.value : '';
       if (source === 'table') tableSearch = search.value;
       resetDirectory();
       partnerPath.length = 0;
       partnerKind = 'partners';
-      showSource(nextSource);
-      if (nextSource !== 'table' && nextSource !== 'recent') void loadDirectory();
+      showSource(nextSource, name);
+      if (name.trim()) searchChanged();
+      else if (nextSource !== 'table' && nextSource !== 'recent') void loadDirectory();
     }
     function browsePartner(kind) {
       resetDirectory();
@@ -489,7 +577,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
       results.append(search, heading, list, status);
       host.append(dialog);
       dialog.showModal();
-      switchSource(sources[0][0]);
+      switchSource(search.value.trim() && hasEnterpriseDirectory ? 'enterprise' : sources[0][0]);
     }
     function finishDirectory(accept = false) {
       if (!directoryDraft) return;
@@ -500,7 +588,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
       resetDirectory();
       dialog.close();
       dialog.remove();
-      for (const node of [search, heading, list]) popup.insertBefore(node, add);
+      for (const node of [search, heading, list]) popup.insertBefore(node, searchMore);
       popup.insertBefore(status, statusAfter);
       if (accepted) {
         if (trackRecent) for (const [id, person] of accepted) if (!selected.has(id)) rememberContact(person);
@@ -511,6 +599,7 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
       }
       popup.showPopover();
       showSource('table');
+      if (tableSearch.trim()) searchChanged();
     }
     const remind = address && (() => {
       if (!editable() || !popup.querySelector('[data-contact-reminder-toggle]').checked) return;
@@ -524,7 +613,10 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
     if (hasProjectParticipants) void loadProjectParticipants();
     else paint();
     search.focus({ preventScroll: true });
-    search.addEventListener('input', paint, { signal });
+    search.addEventListener('compositionstart', () => { composing = true; stopSearch(); }, { signal });
+    search.addEventListener('compositionend', () => { composing = false; searchChanged(); }, { signal });
+    search.addEventListener('input', searchChanged, { signal });
+    searchMore.addEventListener('click', continueSearch, { signal });
     list.addEventListener('click', event => {
       const entryId = event.target.closest('[data-contact-partner-entry]')?.dataset.contactPartnerEntry;
       const entry = entryId && directoryMembers.get(entryId);
@@ -570,7 +662,10 @@ export function bindSmartContactPicker(editor, directory, canEdit, {
         if (kind && kind !== partnerKind) browsePartner(kind);
       }
     }, { signal });
-    more?.addEventListener('click', () => { if (isPaged() && (nextCursor || retryDirectory)) void loadDirectory(nextCursor); }, { signal });
+    more?.addEventListener('click', () => {
+      if (lookup) continueSearch();
+      else if (isPaged() && (nextCursor || retryDirectory)) void loadDirectory(nextCursor);
+    }, { signal });
     signal.addEventListener('abort', abortDirectory, { once: true });
     popup.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || event.isComposing) return;

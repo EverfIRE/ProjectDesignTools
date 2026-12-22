@@ -462,7 +462,12 @@ export function mountSmartDocumentHost(container,{session,pageId,resourceId:requ
       }
      },
     }:{}),
-    listEnterpriseDirectory: ({cursor,signal}={})=>query(`/wps-enterprise-contacts${cursor ? `?${new URLSearchParams({cursor})}` : ''}`,undefined,{signal,requireEditor:true}),
+    listEnterpriseDirectory({cursor,query:name,signal}={}) {
+     const params=new URLSearchParams();
+     if(cursor)params.set('cursor',cursor);
+     if(name)params.set('q',name);
+     return query('/wps-enterprise-contacts'+(params.size?'?'+params:''),undefined,{signal,requireEditor:true});
+    },
     listPartnerDirectory({kind,parent,cursor,signal}) {
      const params=new URLSearchParams({kind});
      if(parent)params.set('parent',parent);
