@@ -7,13 +7,10 @@ import {request} from 'node:https';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
-import tls from 'node:tls';
-import {fileURLToPath} from 'node:url';
+import {mcpEntry as entry,skipMcp} from './helpers/project-design-mcp.js';
 import {randomBytes} from 'node:crypto';
 import {projectRecordPath} from '../server/project-paths.js';
 import {createApp} from '../server/app.js';
-
-const entry=fileURLToPath(new URL('../third-party/luojian-mcp/dist/server.cjs',import.meta.url));
 
 function exchange(url,ca,{body,headers,method=body?'POST':'GET'}={}){
   return new Promise((resolve,reject)=>{
@@ -36,7 +33,7 @@ async function post(url,ca,body){
   return data;
 }
 
-// Use only the shipped stdio entry and an isolated home. Never read the local
+// Use only the ProjectDesign stdio entry and an isolated home. Never read the local
 // user's profile, nickname export, known-server pins or exchange directory.
 async function client(root,profile,children,existingHome,captureLauncher=false){
   const home=existingHome??await mkdtemp(join(root,'profile-'));
@@ -91,8 +88,8 @@ async function client(root,profile,children,existingHome,captureLauncher=false){
   return call;
 }
 
-test('bundled MCP stdio discovers new server actions, previews, writes and reads with revision and reader checks',
-  {timeout:30000,skip:typeof tls.setDefaultCACertificates!=='function'},async t=>{
+test('ProjectDesign MCP stdio discovers new server actions, previews, writes and reads with revision and reader checks',
+  {timeout:30000,skip:skipMcp},async t=>{
   const root=await mkdtemp(join(tmpdir(),'luojian-stdio-'));
   const children=[];
   let app;
@@ -188,8 +185,8 @@ test('bundled MCP stdio discovers new server actions, previews, writes and reads
   assert.equal(await read('canvas','board/elements/0/text',result.revision),'已核对');
 });
 
-test('shipped stdio uses only browser consent for protected projects, attributes writes and renews across restarts',
-  {timeout:45000,skip:typeof tls.setDefaultCACertificates!=='function'},async t=>{
+test('ProjectDesign stdio uses only browser consent for protected projects, attributes writes and renews across restarts',
+  {timeout:45000,skip:skipMcp},async t=>{
   const root=await mkdtemp(join(tmpdir(),'luojian-device-')),children=[];
   const home=await mkdtemp(join(root,'account-')),monitorKey=randomBytes(32).toString('hex');
   const options={dataDir:join(root,'data'),host:'127.0.0.1',port:0,tls:{},monitorKey,automationTickMs:0};
@@ -276,7 +273,7 @@ test('shipped stdio uses only browser consent for protected projects, attributes
 });
 
 test('automatic launcher hands off a one-use link and WPS writes retain the consenting identity',
-  {timeout:45000,skip:typeof tls.setDefaultCACertificates!=='function'},async t=>{
+  {timeout:45000,skip:skipMcp},async t=>{
   const root=await mkdtemp(join(tmpdir(),'luojian-launch-')),children=[];
   const home=await mkdtemp(join(root,'account-')),dataDir=join(root,'data');
   const monitorKey=randomBytes(32).toString('hex'),name='测试孙小静';
@@ -343,7 +340,7 @@ test('automatic launcher hands off a one-use link and WPS writes retain the cons
 });
 
 test('stdio MCP reads project AI_RULES.json, cannot relax it, and checks actions, native operations and attachment names',
-  {timeout:30000,skip:typeof tls.setDefaultCACertificates!=='function'},async t=>{
+  {timeout:30000,skip:skipMcp},async t=>{
   const {projectRules,saveRulesFromWorkspace}=await import('./helpers/ai-rules-fixture.js');
   const {makeAttachmentPdf}=await import('./helpers/pdf-fixture.js');
   const {createPage}=await import('../public/core/wiki.js');
@@ -401,7 +398,6 @@ test('stdio MCP reads project AI_RULES.json, cannot relax it, and checks actions
   assert.equal((await call('apply_changes',approved)).revision,2);
   const saved=await call('read_project',{projectId,view:'page',id:'draft',pointer:'/page/title'});
   assert.equal(saved.data,'文档-草案');
-  // The shipped 1.0.4 client passes the guide through without a plugin upgrade.
   const content='打开团队工作空间，核对过期的登录凭证并重新校验绑定账号的访问权限。';
   const entry=(id,title)=>({action:'page.create',args:{id,title,parentId:'folder',tags:['权限','WPS'],
     blocks:[{id:'text_'+id,type:'markdown',content}]}});

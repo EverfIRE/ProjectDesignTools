@@ -9,7 +9,7 @@ import {createApp} from '../server/app.js';
 import {isLanIPv4,lanAddresses} from '../server/lan-domain.js';
 import {connectionPlan,diagnoseLan,deploymentKit} from '../scripts/lan-access.mjs';
 import {buildClientKit} from '../scripts/export-lan-client.mjs';
-import {checkPublicCA,checkServer} from '../scripts/lan-client.mjs';
+import {checkPublicCA,checkServer} from '../scripts/lan-https.mjs';
 import {createAdmin} from '../scripts/server-admin.mjs';
 import {loadServerTls} from '../server/local-tls.js';
 import {openPortableZip} from '../public/core/portable-archive.js';
@@ -103,7 +103,14 @@ test('authenticated management exports the running LAN kit ahead of DNS and Wind
   }
   assert.ok(bytes.includes(Buffer.from('diagnose-lan.cmd')));
   assert.ok(bytes.includes(Buffer.from('scripts/diagnose-lan.ps1')));
-  assert.ok(bytes.includes(Buffer.from('luojian-mcp/dist/server.cjs')));
+  for (const kit of [archive,dnsArchive,domainArchive]) {
+    for (const name of kit.entries.keys()) {
+      assert.doesNotMatch(name,/third-party|setup-lan-client|install-mcp|\.mcp\.json|\.[cm]?js$/);
+    }
+    const instructions=await (await kit.read('Luojian-LAN-Client/连接说明.txt')).text();
+    assert.match(instructions,/ProjectDesign/);
+    assert.match(instructions,/lan-mcp-url\.txt/);
+  }
   assert.ok(!bytes.includes(await readFile(path.join(dir,'.tls','local-ca.pem'))));
   assert.ok(!bytes.includes(Buffer.from('-----BEGIN PRIVATE KEY-----')));
   await assert.rejects(buildClientKit({url:url.replace(local,'wrong.domain'),address:local,directory:dir}),/内网 IPv4/);
@@ -118,15 +125,6 @@ test('authenticated management exports the running LAN kit ahead of DNS and Wind
   assert.equal((await readFile(path.join(folder,'lan-client-url.txt'),'utf8')).trim(),url);
   const paired='https://'+local+':'+app.port;
   assert.equal((await readFile(path.join(folder,'lan-mcp-url.txt'),'utf8')).trim(),paired+'/#sha256='+app.caFingerprint);
-  const home=path.join(dir,'mcp-test-user');
-  const install=()=>run(process.execPath,['scripts/lan-client.mjs','--mcp','--client','stdio'],{
-    ...options,cwd:folder,env:{...options.env,USERPROFILE:home,HOME:home}
-  });
-  const profileDir=path.join(home,'.config','luojian-mcp');
-  const profile=path.join(profileDir,'paired-'+local+'-'+app.port+'-'+app.caFingerprint.slice(0,12)+'.json');
-  await install();
-  assert.deepEqual(JSON.parse(await readFile(profile)),{url:paired,caFingerprint:app.caFingerprint});
-  await assert.rejects(readFile(path.join(profileDir,'certs',app.caFingerprint+'.crt')),{code:'ENOENT'});
   const meta=JSON.parse(await readFile(path.join(folder,'lan-network.json'),'utf8'));
   assert.equal(meta.servicePort,app.port);
   assert.ok(Number.isInteger(meta.prefixLength));
@@ -142,6 +140,5 @@ test('authenticated management exports the running LAN kit ahead of DNS and Wind
   await writeFile(path.join(folder,'lan-client-url.txt'),url);
   const wrong=await loadServerTls(path.join(dir,'other-site'),'127.0.0.1',{names:domain});
   await writeFile(path.join(folder,'local-ca.crt'),await readFile(wrong.caPath));
-  await install(); // MCP ignores the browser helper's CA file, even on reinstall.
   await assert.rejects(check());
 });

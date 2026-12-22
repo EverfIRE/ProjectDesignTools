@@ -1,38 +1,21 @@
-# 络简 MCP 安装与服务器配对
+# 络简 MCP 连接与授权
 
-络简 1.28.4 已使用本机插件 1.1.0 验证。已安装该插件时，升级服务即可查版本，无需重新安装。在已授权的工程中调用 `read_project({"projectId":"工程编号","view":"layout","pointer":"/release"})`，查看返回的 `data`。`unverified` 表示最近 30 秒没有收到管理工具的有效报告。打开管理页、登录、刷新状态后重新读取。AI 不能安装或回退服务。[完整接口与权限](PROJECT_AI.md#版本和项目内容接口)
+## 安装与更新
 
-下文的独立接入包安装步骤适用于络简 1.28.10 和随包的 MCP 1.0.5。使用 Node.js 24。在用户授权后，从可信渠道取得安装包和服务器地址。解压后进入客户端目录。
+络简 MCP 的源码、插件、技能和版本由 [ProjectDesign](https://github.com/EverfIRE/ProjectDesign) 统一维护。请在 Codex 的 ProjectDesign 插件市场安装或更新「络简 MCP」。首次添加市场或使用其他 stdio 客户端，请按 [ProjectDesign 的安装说明](https://github.com/EverfIRE/ProjectDesign/tree/main/plugins/luojian-mcp) 操作。
 
-**升级已有连接**　请同时更新服务和每台使用 MCP 的电脑。从本次发布或更新后的服务取得新接入包。单独更新服务器不会替换已安装的客户端。按下文安装，遇到同名连接时用 `--name luojian-lan` 另建连接，重启 AI 工具并选择新连接。来源仅供运行统计，工程身份与读写权限仍由服务端核验。
+升级服务器不会修改用户电脑上的 MCP 配置。曾用旧接入包安装独立客户端的用户，先在新插件中验证服务器地址和工程权限，再停用旧的同名连接，避免重复调用。不要把原有的工程密码或会话复制到新连接。
 
-## 已指定服务器的接入包
+## 连接服务器
 
-确认 `lan-mcp-url.txt` 的服务器地址属于目标部署。Windows 可直接运行 `setup-lan-client.bat`。AI 可在有 Codex CLI 的环境执行以下命令。
-
-```powershell
-node scripts/lan-client.mjs --mcp --client codex
-```
-
-「局域网接入」使用管理员选定的 HTTPS 主机和端口。已安装插件时，重新复制完整 MCP 连接地址到新的连接配置。内置本地证书地址要保留 `/#sha256=` 指纹，已验证的公开证书域名直接使用 HTTPS 根地址。安装器不修改系统信任库，首次浏览器授权需要浏览器已信任服务器。
-
-切换地址后重启客户端，用 `connection` 检查实际地址，再重新加入工程。原连接的配置和授权不会自动转移。不要复制旧登录令牌或跳过证书校验。
-
-## 通用接入包或直接配置 MCP
-
-Windows 用户可双击 `setup-lan-client.bat` 后粘贴服务器地址。支持浏览器的同子网 HTTP 直连地址和 HTTPS 服务根地址。命令行安装请替换下面的示例 IP。
-
-```powershell
-node scripts/lan-client.mjs --url "https://192.168.1.20" --mcp --client codex
-```
-
-已安装的独立插件可直接配置 `{"url":"https://192.168.1.20"}`，也可以设置 `LUOJIAN_URL`。同子网 HTTP 地址仅用于获取原 IP 的 HTTPS 端口。首次接入只填写地址，工具会自动下载并记录首次取得的公开证书，无需修改 Windows 信任。仅在可信网络使用首次信任模式。
-
-需要提前核实服务器身份或配置里已有工程凭据时，让管理员在“局域网接入”选择网卡，复制带 SHA-256 指纹的 MCP 连接地址。把完整地址用作 `--url` 或 `LUOJIAN_URL`，也可分别提供 `url` 和 `caFingerprint`。旧服务器可继续使用已核实的 `caFile` 配置。
+1. 请管理员在「局域网接入」复制 **MCP 连接地址**，或从管理员发放的接入包中读取 `lan-mcp-url.txt`。接入包提供浏览器工具和连接信息，不包含 MCP 程序。
+2. 在 ProjectDesign 的连接设置中填写完整地址。使用本地证书时保留末尾的 `/#sha256=` 指纹，并通过可信渠道核对。使用公开证书时直接填 HTTPS 根地址。使用手动配置时按插件说明设置 `url` 或 `LUOJIAN_URL`。
+3. 重启客户端，在新任务调用 `connection` 核对实际主机和端口。调用 `workspace` 查看工程，再用 `join_project` 申请访问。首次浏览器授权需要浏览器信任服务端证书。
+4. 服务器切换 IP、域名或根证书后，重新复制地址并核对连接，按提示重新授权。不要关闭 TLS 校验。
 
 ## WPS 工程只能看到目录时
 
-先用 `connection` 核对 MCP 实际连接的 HTTPS 根地址。如果它显示 `https://localhost:3210`，而浏览器使用另一台服务器，请在本机配置中填写浏览器所用的服务根地址并重启 MCP。使用插件时可在重启 Codex 后新建任务，再核对一次连接。如果原配置已有工程绑定、凭据或证书设置，请保留原连接，为新地址单独建立连接。
+先用 `connection` 核对 MCP 实际连接的 HTTPS 根地址。如果它指向本机，而浏览器使用另一台服务器，请在本机配置中填写浏览器所用的服务根地址并重启 MCP。使用插件时可在重启 Codex 后新建任务，再核对一次连接。如果原配置已有工程绑定、凭据或证书设置，请保留原连接，为新地址单独建立连接。
 
 `workspace` 中的工程名可能来自公开目录。按工程编号调用 `join_project`，本人在浏览器确认账号和权限后，在原 MCP 进程完成授权。仅有阅读权限时不能提交修改。1.28.2 起本机 MCP 支持按页面授权，1.28.3 起远程 MCP 也遵循同一套 WPS 页面权限，读取和预演只返回可见内容，整工程导出仍须具备相应的下载权限。只靠单页授权的设备在权限规则变更后需重新确认。
 
@@ -50,18 +33,13 @@ node scripts/lan-client.mjs --url "https://192.168.1.20" --mcp --client codex
 
 ## 同步本机署名
 
-未使用浏览器授权的普通项目默认使用运行 MCP 的电脑登录名。如果络简网页设了自己的昵称，可以在侧栏昵称窗口选择「导出 MCP 署名」。下载完成后，在接入包目录运行以下命令，将文件路径换成下载文件的实际位置。
-
-```powershell
-node third-party/luojian-mcp/dist/server.cjs --import-nickname "C:/Users/你的用户名/Downloads/luojian-mcp-nickname.json"
-```
+未使用浏览器授权的普通项目默认使用运行 MCP 的电脑登录名。如果络简网页设了自己的昵称，可以在侧栏昵称窗口选择「导出 MCP 署名」。下载后按 [ProjectDesign 的署名导入说明](https://github.com/EverfIRE/ProjectDesign/tree/main/plugins/luojian-mcp#使用本机络简昵称署名) 操作。
 
 重启 MCP 后，普通工程使用导入的昵称署名。网页改名后可重新导入。网页没有导出按钮时，可在 MCP 配置中填写与网页相同的 `nickname`。显式配置的个人昵称优先。WPS 和现有工程会话使用服务器记录的署名。
 
 ## 验证与维护
 
-- 程序安装在当前用户的 `~/.config/luojian-mcp`。配对配置只保存 HTTPS 地址和指纹。每次启动 MCP 时会重新下载并核对公开证书，根证书更换后需取得新地址。不要关闭 TLS 校验。
-- 默认保留已有连接。其他客户端可将 `--client codex` 改为 `--client stdio`，导入输出的连接描述文件。同名连接冲突时，使用 `--name luojian-lan` 另建连接。卸载注册可用 `codex mcp remove luojian`，另取名称时替换为实际名称。
+- 在已授权的工程中调用 `read_project({"projectId":"工程编号","view":"layout","pointer":"/release"})` 查看版本。若返回 `unverified`，请登录管理页、刷新状态后再次读取。AI 不能安装或回退服务。[完整接口与权限](PROJECT_AI.md#版本和项目内容接口)
 - 调用 `join_project` 加入目标工程后，`save_file` 可下载附件、Markdown 和工程备份。未配置 `fileRoot` 时保存在当前用户的 `Downloads/Luojian`。上传需要明确指定交换目录。
 - 服务器支持四类 Markdown 导出时，使用 `read_project` 的 `view: "markdown"` 或 `save_file` 的 `kind: "markdown"`。用 `scope` 选择 `project`、`page`、`resource` 或 `document`。除整个工程外需传对应的 `id`。续读和下载可传 `atRevision` 校验修订。旧版单页接口可能不返回修订号。
 - 新开 Codex 任务检查 `connection` 和 `workspace`。配对不授予工程访问权。需要登录时请用户在本机浏览器完成。不要在对话里收集密码，也不要把原有工程密码或会话传给其他服务器。

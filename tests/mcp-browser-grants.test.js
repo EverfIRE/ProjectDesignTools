@@ -8,13 +8,11 @@ import {mkdtemp,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
-import {fileURLToPath} from 'node:url';
-import tls from 'node:tls';
+import {mcpEntry as entry,skipMcp} from './helpers/project-design-mcp.js';
 import {loadServerTls} from '../server/local-tls.js';
 
-const entry=fileURLToPath(new URL('../third-party/luojian-mcp/dist/server.cjs',import.meta.url));
 const secret=()=>randomBytes(32).toString('base64url');
-const options={timeout:35000,skip:typeof tls.setDefaultCACertificates!=='function'};
+const options={timeout:35000,skip:skipMcp};
 
 async function fixture(t){
   const home=await mkdtemp(join(tmpdir(),'mcp-browser-client-'));

@@ -42,7 +42,7 @@
 
 ## MCP 连接
 
-在「局域网接入」点「复制 MCP 连接地址」，把完整值用于新的插件连接。使用本地证书时保留末尾的 `/#sha256=` 指纹，使用公开证书时使用不带指纹的 HTTPS 地址。Windows 用户也可以安装 Node.js 24，解压新接入包后双击 `setup-lan-client.bat`。
+在「局域网接入」点「复制 MCP 连接地址」，把完整值用于新的插件连接。使用本地证书时保留末尾的 `/#sha256=` 指纹，使用公开证书时使用不带指纹的 HTTPS 地址。MCP 由 [ProjectDesign](https://github.com/EverfIRE/ProjectDesign/tree/main/plugins/luojian-mcp) 统一安装和更新。接入包中的 `lan-mcp-url.txt` 保存同一连接地址。
 
 重启客户端，使用 `connection` 核对地址，再用 `workspace` 和 `join_project` 加入目标工程。首次浏览器授权仍需浏览器信任 HTTPS 证书。已安装的客户端不会被服务器远程重写。不要复制旧令牌，切换后用本人账号重新授权。详见随包的 `AI-INSTALL.md`。
 

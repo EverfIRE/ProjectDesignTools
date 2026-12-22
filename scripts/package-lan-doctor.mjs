@@ -9,22 +9,23 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {APP_VERSION} from '../public/core/app-version.js';
 import {createZipWriter} from '../server/zip.js';
-import {packagedMcp} from './install-mcp.mjs';
+import {bundleAcme} from './bundle-acme.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const {metafile}=await build({absWorkingDir:root,entryPoints:['scripts/repair-lan.mjs'],bundle:true,
-  format:'esm',platform:'node',treeShaking:false,metafile:true,write:false});
+  format:'esm',platform:'node',external:['./acme.cjs'],treeShaking:false,metafile:true,write:false});
 const modules=Object.keys(metafile.inputs);
-if(modules.some(f=>!/^(?:server|public\/core|scripts)\/[a-zA-Z0-9-]+\.m?js$/.test(f)))throw Error('诊断依赖中出现未审核路径。');
+const clientModules=new Set(['public/computer-name.js','public/vendor/markdown/marked.esm.js']);
+if(modules.some(f=>!clientModules.has(f)&&!/^(?:server|public\/core|scripts)\/[a-zA-Z0-9-]+\.m?js$/.test(f)))throw Error('诊断依赖中出现未审核路径。');
 const files=[...modules,'diagnose-lan.cmd','scripts/diagnose-lan.ps1','scripts/lan-target.ps1',
   'scripts/connect-browser.ps1','scripts/LanCertificateProbe.cs',
-  'setup-browser.cmd','setup-lan-client.bat','docs/AI-INSTALL.md','docs/LAN_DOMAIN.md','docs/WINDOWS_SERVICE.md',
-  'LICENSE','THIRD_PARTY_NOTICES.md'];
+  'setup-browser.cmd','docs/AI-INSTALL.md','docs/LAN_DOMAIN.md','docs/WINDOWS_SERVICE.md',
+  'public/vendor/markdown/LICENSE','LICENSE','THIRD_PARTY_NOTICES.md'];
 const chunks=[];
 const writer=createZipWriter({writeFile:b=>chunks.push(b),sync:()=>{}},{maxBytes:12*1024*1024});
 const add=(name,bytes)=>writer.add('Luojian-LAN-Diagnostics/'+name,bytes);
 for(const name of files)await add(name,await readFile(path.join(root,name)));
-for(const [name,data] of await packagedMcp())await add(name,data);
+await add('server/acme.cjs',await bundleAcme(root));
 await add('package.json','{"type":"module","private":true}\n');
 await add('使用说明.txt','\uFEFF'+[
   '络简局域网诊断 '+APP_VERSION,'',

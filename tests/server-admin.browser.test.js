@@ -440,6 +440,9 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await evaluate("document.querySelector('[data-tab=lan]').click()");
   await wait("!document.querySelector('#lan-endpoints').hidden");
   assert.equal(await evaluate("document.querySelector('#lan-download').disabled"),false);
+  const lanText=await evaluate("document.querySelector('#lan').textContent");
+  assert.match(lanText,/ProjectDesign/);
+  assert.doesNotMatch(lanText,/setup-lan-client/);
   await evaluate("{const select=document.querySelector('#lan-address');select.value='192.168.10.14';select.dispatchEvent(new Event('change'))}");
   assert.equal(await evaluate("document.querySelector('#lan-direct').href"),'https://192.168.10.14/');
   assert.equal(await evaluate("document.querySelector('#lan-mcp-url').textContent"),'https://192.168.10.14/#sha256='+'2b9e'.repeat(16));

@@ -104,7 +104,7 @@ async function main(){
     await mkdir(path.dirname(output),{recursive:true});
     await writeFile(output,kit.bytes,{flag:'wx',mode:0o600});
     console.log('\n已生成这台服务器的客户端接入包\n'+output);
-    console.log('安装 MCP 请解压并运行 setup-lan-client.bat，无需安装根证书。');
+    console.log('请在 ProjectDesign 插件市场安装或更新「络简 MCP」，使用上方的 MCP 连接地址。');
     console.log('其他电脑解压后运行 setup-browser.cmd。请将上方指纹通过可信渠道单独告知使用者。');
   }
   if(!interactive&&!values.check)return;

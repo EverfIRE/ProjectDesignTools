@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "luojian": {
-      "command": "node",
-      "args": ["dist/server.cjs"],
-      "cwd": "."
-    }
-  }
-}

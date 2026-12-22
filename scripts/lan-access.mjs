@@ -3,7 +3,7 @@ import {promisify} from 'node:util';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {isLanIPv4,lanAddresses,virtualAdapter,validateLanDomain} from '../server/lan-domain.js';
-import {checkPublicCA} from './lan-client.mjs';
+import {checkPublicCA} from './lan-https.mjs';
 import {buildClientKit} from './export-lan-client.mjs';
 
 // On some Windows hosts libuv reports only loopback or virtual interfaces.

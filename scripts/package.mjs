@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyDwgVendor } from './vendor-dwg.mjs';
-import { mcpFiles, packagedMcp } from './install-mcp.mjs';
 import { bundleAcme } from './bundle-acme.mjs';
 import { bundledAdminAssets } from './admin-assets.mjs';
 import { APP_VERSION } from '../public/core/app-version.js';
@@ -24,15 +23,15 @@ const output = resolve(outputFlag >= 0 ? args[outputFlag + 1] || '' : join(root,
 const asPosix = value => value.split(sep).join('/');
 const skippedDirectories = new Set(['.git', '.svn', '.hg', '.cache', '.venv', '.tls', '__pycache__', 'test-data', 'test-results', 'playwright-report', 'coverage']);
 const rootFiles = new Set(['remote-admin.cmd', '.dockerignore', '.gitattributes', '.gitignore', 'AGENTS.md', 'compose.https.yaml', 'compose.yaml',
-  'Dockerfile', 'LICENSE', 'package-lock.json', 'package.json', 'README.md', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd','start.bat', 'stop.bat', 'start-lan.bat', 'setup-lan-client.bat', 'start.sh', 'THIRD_PARTY_NOTICES.md']);
+  'Dockerfile', 'LICENSE', 'package-lock.json', 'package.json', 'README.md', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd','start.bat', 'stop.bat', 'start-lan.bat', 'start.sh', 'THIRD_PARTY_NOTICES.md']);
 const sourceDirectories = new Set(['docs', 'examples', 'public', 'scripts', 'server', 'tests', 'third-party']);
 const runtimeScripts = new Set(['scripts/maintenance-accounts.mjs','scripts/controller-host.mjs','scripts/admin-assets.mjs','scripts/remote-admin.mjs','scripts/app-update.mjs','scripts/remote-admin.ps1',
   'scripts/admin/maintenance.js','scripts/server-admin.mjs','scripts/wps-admin.mjs','scripts/wps-admin.ps1','scripts/admin/management.js',
   'scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
   'scripts/lan-access.mjs','scripts/repair-lan.mjs','scripts/LanCertificateProbe.cs','scripts/connect-browser.ps1','scripts/allow-lan.ps1',
   'scripts/lan-ip.mjs','scripts/diagnose-lan.ps1','scripts/lan-target.ps1',
-  'scripts/admin/index.html','scripts/admin/admin.css','scripts/admin/admin.js','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','scripts/restore-backup.mjs', 'scripts/wps-dbsheet-snapshot.mjs','scripts/wps-preflight.mjs',
-  'scripts/lan-client.mjs', 'scripts/export-lan-client.mjs','scripts/device-launcher.mjs', 'scripts/lan-load-check.mjs','scripts/benchmark-live.mjs','scripts/benchmark-collaboration.mjs']);
+  'scripts/admin/index.html','scripts/admin/admin.css','scripts/admin/admin.js','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/restore-backup.mjs', 'scripts/wps-dbsheet-snapshot.mjs','scripts/wps-preflight.mjs',
+  'scripts/lan-https.mjs', 'scripts/export-lan-client.mjs','scripts/device-launcher.mjs', 'scripts/lan-load-check.mjs','scripts/benchmark-live.mjs','scripts/benchmark-collaboration.mjs']);
 const deploymentCertificates = /\.(?:pem|key|crt|cer|pfx|p12|p7b|jks|keystore)$/i;
 const configuredCertificateFiles = new Set([process.env.WENSHU_TLS_CERT, process.env.WENSHU_TLS_KEY].filter(Boolean).map(file => resolve(file)));
 const dataReadme = '# 项目数据\n\n首次创建共享项目后，服务端在此保存项目 JSON、备份与 assets 媒体文件。\n发行包不含任何现有项目、密码散列、登录令牌或用户数据。\n备份前停止服务并复制整个 data 目录；不要让两个服务实例同时写同一目录。\n也可使用 DATA_DIR 环境变量指定其他位置。\n';
@@ -205,10 +204,10 @@ async function validateRelease() {
     'docs/AUTOMATION_API.md', 'docs/api/openapi.json', 'docs/api/automation-schema.json', 'docs/api/action-catalog.json',
     'examples/wenshu-client.mjs', 'examples/project-edit.mjs', 'examples/Caddyfile', 'scripts/api-docs.mjs',
     'package.json', 'package-lock.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-    'scripts/maintenance-accounts.mjs','scripts/controller-host.mjs','server/release-status.js','public/core/flow-sources.js','public/automation-status.js','remote-admin.cmd','docs/REMOTE_UPDATES.md','public/smart-document-ui.js','stop.bat','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/install-mcp.mjs','public/profile.js','public/profile.css','docs/AI-INSTALL.md',...mcpFiles,
+    'scripts/maintenance-accounts.mjs','scripts/controller-host.mjs','server/release-status.js','public/core/flow-sources.js','public/automation-status.js','remote-admin.cmd','docs/REMOTE_UPDATES.md','public/smart-document-ui.js','stop.bat','scripts/windows-service.ps1','scripts/LuojianService.cs','public/profile.js','public/profile.css','docs/AI-INSTALL.md',
     'server/mcp-login.js','public/mcp-login.html','public/mcp-login.js','public/mcp-login.css',
     'start.bat', 'start.sh', 'manage-server.ps1', 'repair-lan.cmd','diagnose-lan.cmd','enable-lan-ip.cmd','setup-browser.cmd', ...runtimeScripts, 'server/windows-local-https.js', 'Dockerfile', 'compose.yaml', 'compose.https.yaml', '.dockerignore',
-    'start-lan.bat', 'setup-lan-client.bat', 'server/lan-domain.js', 'server/lan-listeners.js', 'scripts/lan-client.mjs',
+    'start-lan.bat', 'server/lan-domain.js', 'server/lan-listeners.js', 'scripts/lan-https.mjs',
      'scripts/export-lan-client.mjs','scripts/device-launcher.mjs', 'examples/lan.config.json', 'docs/LAN_DOMAIN.md',
     'server/index.js', 'server/backup.js', 'server/project-imports.js', 'server/zip-reader.js', 'public/project-import.js', 'public/wiki-project-import.js', 'public/core/bounded-cache.js', 'scripts/restore-backup.mjs', 'public/index.html', 'public/graph.html', 'public/wiki.js', 'public/wiki-preview.js', 'public/wiki-home.js', 'public/wiki-home.css', 'public/wiki-home-drafts.js', 'public/wiki-copy.js', 'public/core/home.js', 'public/wiki-access.js', 'public/wiki-render.js', 'public/wiki-import.js', 'public/wiki.css', 'public/core/wiki.js', 'public/app.js', 'public/core/graph.js',
     'public/vendor/markdown/marked.esm.js', 'public/vendor/markdown/LICENSE',
@@ -266,10 +265,9 @@ async function validateRelease() {
   await verifyDwgVendor();
   const addressRegions = await validateAddressDirectory();
   await validateGpuToolchains();
-  await packagedMcp();
   let files = await collect(root, '', true);
   if (profile === 'runtime') {
-    files = files.filter(name => !name.startsWith('tests/') && (!name.startsWith('third-party/') || mcpFiles.includes(name)) &&
+    files = files.filter(name => !name.startsWith('tests/') && !name.startsWith('third-party/') &&
       (!name.startsWith('scripts/') || runtimeScripts.has(name)) &&
       !['.gitattributes','.gitignore','AGENTS.md'].includes(name));
     // Older installers reject a new file if that path already exists outside

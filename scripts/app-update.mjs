@@ -13,6 +13,7 @@ const manifestFile = 'RELEASE_MANIFEST.json';
 const prefix = 'LuojianWorkspace/';
 const rootFiles = new Set(['LICENSE','README.md','THIRD_PARTY_NOTICES.md','package.json','package-lock.json',
   'Dockerfile','.dockerignore','compose.yaml','compose.https.yaml','manage-server.ps1','remote-admin.cmd',
+  // 旧版清单含 setup-lan-client.bat，升级清理和回退时仍需识别。
   'diagnose-lan.cmd','enable-lan-ip.cmd','repair-lan.cmd','setup-browser.cmd','setup-lan-client.bat',
   'start.bat','start-lan.bat','stop.bat','start.sh']);
 const optional = async path => lstat(path).catch(e => { if(e.code !== 'ENOENT') throw e; return null; });

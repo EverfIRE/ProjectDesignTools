@@ -2,7 +2,6 @@ start.bat text eol=crlf
 remote-admin.cmd text eol=crlf
 stop.bat text eol=crlf
 start-lan.bat text eol=crlf
-setup-lan-client.bat text eol=crlf
 start.sh text eol=lf
 /docs/api/*.json text eol=lf
 
@@ -12,4 +11,3 @@ start.sh text eol=lf
 /public/vendor/gpu-toolchains/** -text
 /public/vendor/licenses/real-china-division@0.3.0/** -text
 /third-party/sheetjs-0.20.3/** -text
-/third-party/luojian-mcp/dist/** -text
