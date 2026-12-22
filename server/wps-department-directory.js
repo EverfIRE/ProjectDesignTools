@@ -592,17 +592,24 @@ export function createWpsDepartmentDirectory({
       if (!data.items.length) return new Set();
       const roots = automatic ? await authorizedDepartmentIds(client, requestSignal) : new Set([rootDepartmentId]);
       const parents = new Map(), pending = new Set();
-      function record(item) {
+      function record(item, direct=false) {
         const { id, parent_id:parent } = item ?? {};
         if (!pathId(id) || id === '0' || id === authorizedRoots || parents.has(id) ||
             (item.company_id !== undefined && item.company_id !== companyId)) throw unavailable();
+        // A user's department summary may omit the parent. Ask for that
+        // department's own record once; a name or path never proves ancestry.
+        if (direct && !roots.has(id) && parent === undefined) {
+          pending.add(id);
+          return;
+        }
         parents.set(id, parent);
         pending.delete(id);
         if (roots.has(id) || parent === '0' || parent === undefined) return;
         if (!pathId(parent) || parent === authorizedRoots) throw unavailable();
         if (!roots.has(parent) && !parents.has(parent)) pending.add(parent);
       }
-      for (const item of data.items) record(item);
+      if (new Set(data.items.map(item=>item?.id)).size!==data.items.length) throw unavailable();
+      for (const item of data.items) record(item,true);
       // Batch shared ancestors and bound work even on malformed or cyclic trees.
       for (let count = 0; pending.size; count++) {
         if (count >= 32) throw unavailable();

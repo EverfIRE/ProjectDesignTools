@@ -292,7 +292,7 @@ function createManagement(){
       const data=await call('/wps-projects/'+target.id,input);
       if(selected!==target)return;
       showProject(data);
-      report('acl-status',data.accessRevision===target.accessRevision?'权限没有变化。':'已保存权限。成员重新加入后按新权限访问。');
+      report('acl-status',(data.accessRevision===target.accessRevision?'权限没有变化。':'已保存权限。')+'已登录的成员可点击“检查权限并加入”，无需重新扫码。');
     }catch(e){if(selected===target)report('acl-status',e.message,true);}
     finally{busy=false;buttons();void refresh();}
   };

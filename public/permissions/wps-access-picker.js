@@ -82,7 +82,7 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
     const info = directory.get(key) || {};
     const id = item.userId || item.groupId || item.id;
     const name = info.name || (item.type === 'group' ? '未命名组' : '未记录姓名');
-    const detail = !info.name || duplicate ? `${item.companyId} / ${id}` : '';
+    const detail = !info.name || duplicate || (item.type==='user'&&item.role==='deny') ? `${item.companyId} / ${id}` : '';
     return `${badge({ ...info, type:item.type })}<span class="wps-picker-label" title="${esc(detail ? name + ' · ' + detail : name)}">
       <span>${esc(name)}</span>${detail ? `<small>${esc(detail)}</small>` : ''}
     </span>`;
@@ -314,6 +314,7 @@ function bindWpsAccessPicker(form,{access,request,isCurrent,onChange}){
       status.textContent='';
       grant.role = event.target.value;
       event.target.closest('[data-wps-access-row]').dataset.role=grant.role;
+      if(grant.type==='user')showSelected(true);
       serialize();
     }
   }

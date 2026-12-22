@@ -216,6 +216,17 @@ test('WPS MCP credentials survive logout and server restart, remain scoped and a
   denied(await f.resume(grant),401,'MCP_LOGIN_REQUIRED');
 });
 
+test('WPS MCP checks a new group membership and revocation in the same browser login',async t=>{
+  const f=await setup(t),login=await f.login('outsider'),tx=await f.start();
+  denied(await tx.decide(login,'check'),403,'WPS_NOT_MEMBER');
+  f.teammates.add('outsider');
+  const checked=await tx.decide(login,'check');
+  assert.equal(checked.data.role,'editor');
+  f.teammates.delete('outsider');
+  denied(await tx.decide(login,'approve',{identityKey:checked.data.identityKey}),403,'WPS_NOT_MEMBER');
+  assert.deepEqual((await tx.poll()).data,{state:'pending'});
+});
+
 test('WPS MCP rechecks expired memberships and keeps only still-authorized personal grants',async t=>{
   let now=Date.now();
   t.mock.method(Date,'now',()=>now);

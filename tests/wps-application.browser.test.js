@@ -34,7 +34,11 @@ async function attachPage(cdp,host,browserContextId){
  const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression:`(async()=>(${expression}))()`,awaitPromise:true,returnByValue:true,userGesture:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
  const until=async condition=>{for(let i=0;i<300;i++){if(await evaluate(condition))return;await new Promise(resolve=>setTimeout(resolve,50));}assert.fail(`UI not ready: ${condition}\n${await evaluate('document.body.textContent.slice(-4000)')}`);};
  await send('Page.enable');await send('Runtime.enable');await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
- const navigate=async suffix=>{await send('Page.navigate',{url:host.url+suffix});await until('window.WenShu?.state().projectId');};
+ const navigate=async suffix=>{
+  await send('Page.navigate',{url:host.url+suffix});
+  // A protected direct link opens a join form without loading a demo project.
+  await until('window.WenShu && (WenShu.state().projectId || document.querySelector("dialog[open] [name=projectId]"))');
+ };
  const openCreate=async()=>{await evaluate(`new Promise((resolve,reject)=>{const start=Date.now();async function run(){try{resolve(await WenShu.call('ui.dialog.open',{name:'create-project'}));}catch(e){if(e.code!=='EDITOR_BUSY'||Date.now()-start>15000)return reject(e);setTimeout(run,25);}}run();})`);await until('document.querySelector("[data-project-form] [name=storage]")');};
  const approveWpsPopup=async(selector)=>{
   const button = `document.querySelector(${JSON.stringify(selector)})`;
@@ -1119,6 +1123,9 @@ test('WPS owner focus refresh updates a two-file formula task and delivers one n
  assert.equal(await reader.evaluate(`document.activeElement === ${firstRecordButton}`),true);
  assert.equal(await reader.evaluate('document.querySelector("[data-smart-notifications-count]").textContent'),'1');
 
+ // The server can notify the reader before the owner's two-file refresh
+ // finishes. A focus event during that read deliberately shares its result.
+ await h.until(linkedLabel(labels.secondary));
  deny=true;
  await h.evaluate("window.dispatchEvent(new Event('focus'))");
  await h.until(`${taskStatus}?.dataset.automationStatus === 'inactive'`);
@@ -1415,6 +1422,53 @@ test('WPS project buttons use the actual editor as their contact source and pres
  await peer.until(`WenShu.state().status==='expired' && !WenShu.state().writable`);
  assert.equal(await peer.evaluate(`!${find(button('first'))} || ${find(button('first'))}.disabled`),true);
  assert.deepEqual(await table(),combined);
+});
+
+for(const via of ['workspace','link'])test('a denied WPS login retries with new department access via '+via,{skip:!executable,timeout:60000},async t=>{
+ // One account is already in the department, the other appears on retry.
+ let joined=via==='link',checks=0;
+ const h=await setup(t,{wpsEnterpriseContacts:true,wpsDepartmentDirectory:{
+  async listAccessDirectory({kind}){
+   return {items:kind==='departments'?[{id:'old',name:'其他部门'},{id:'dev',name:'研发部'}]:[]};
+  },
+  async departmentMemberships({identity}){
+   assert.equal(identity.userId,'outsider');checks++;
+   return new Set(joined?['dev']:[]);
+  },
+ }});
+ const owner=await seed(h),id=owner.project.id;
+ const grant=async groupId=>{
+  assert.equal((await h.host.browseDirectory(id,'departments')).status,200);
+  const saved=await h.host.updateGrants(id,[],[{companyId:'company',kind:'department',groupId,role:'reader'}]);
+  assert.equal(saved.status,200);
+ };
+ await grant('old');
+ h.host.setActor('outsider');
+ if(via==='workspace'){
+  await h.navigate('/');
+  await h.until('!WenShu.state().projectOperationBusy');
+  await h.evaluate("WenShu.call('ui.dialog.open',{name:'workspace'})");
+  await h.until('document.querySelector("[data-manager-join]")');
+  await h.evaluate('document.querySelector("[data-manager-join]").click()');
+  await h.evaluate(`(()=>{const field=document.querySelector('[data-project-form] [name=projectId]');field.value=${JSON.stringify(id)};field.dispatchEvent(new Event('change'));})()`);
+ }else await h.navigate(`/?project=${id}#/page/private_page`);
+ await h.until('document.querySelector("[name=password]")?.disabled && document.querySelector("[data-wps-status]")?.textContent.includes("尚未登录")');
+ await h.signIn();
+ await h.until('document.querySelector("[data-project-error],#join-error")?.textContent.includes("未获")');
+ assert.doesNotMatch(await h.evaluate('document.body.textContent'),/V118_PRIVATE_RECORD/);
+ assert.equal(await h.evaluate('document.querySelector("[data-wps-recheck]").hidden'),true);
+ assert.equal(await h.evaluate('document.querySelector("[data-join-label]").textContent'),'检查权限并加入');
+ assert.ok(checks>0);
+ const before=checks;
+ joined=true;
+ await grant('dev');
+ // A second OAuth login would now produce a different account.
+ h.host.setActor('owner');
+ await h.evaluate('document.querySelector("[data-join-label]").closest("button").click()');
+ await h.until(`WenShu.state().projectId===${JSON.stringify(id)} && WenShu.state().status==='synced' && !document.querySelector('dialog[open]')`);
+ assert.equal(await h.evaluate('WenShu.state().role'),'reader');
+ assert.equal(await h.evaluate("fetch('/api/auth/wps/status').then(r=>r.json()).then(s=>s.identity.userId)"),'outsider');
+ assert.equal(checks,before+1);
 });
 
 test('authenticated outsiders see an explicit refusal and cannot reveal project content through the graph entry',{skip:!executable,timeout:90000},async t=>{

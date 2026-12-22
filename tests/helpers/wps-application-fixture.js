@@ -37,7 +37,9 @@ export async function hostWpsApplication({configured=true,wpsDepartmentDirectory
   const response=await fetch(url+route,{method,redirect:'manual',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`} : {}),...(cookie?{Cookie:cookie}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
   const source=await response.text();let data;try{data=JSON.parse(source);}catch{data=source;}return {status:response.status,data,headers:response.headers};
  };
- return {url,dataDir,authorityUrl,request,updateGrants:(projectId,members)=>grants.update(application,projectId,members),tickSmartNotifications:application.tickSmartNotifications,setActor(id){if(!['owner','reader','editor','outsider'].includes(id))throw Error('unknown fixture identity');actor=id;},
+ return {url,dataDir,authorityUrl,request,updateGrants:(projectId,members,groups)=>grants.update(application,projectId,members,groups),
+  browseDirectory:(projectId,kind)=>grants.request(application,'/'+projectId+'/directory?kind='+kind),
+  tickSmartNotifications:application.tickSmartNotifications,setActor(id){if(!['owner','reader','editor','outsider'].includes(id))throw Error('unknown fixture identity');actor=id;},
   async nodeLogin(id='owner'){
    actor=id;const start=await request('/api/auth/wps/start'),binding=start.headers.getSetCookie()[0].split(';')[0],state=new URL(start.headers.get('location')).searchParams.get('state');
    const accepted=await fetch(`${authorityUrl}/accept?state=${state}`,{redirect:'manual'}),target=new URL(accepted.headers.get('location'));

@@ -670,11 +670,13 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         if (error instanceof RequestError && !error.committed) throw error;
         if (error.committed) {
           room.record = record; room.storageError = true;
+          if(record.wpsAccess)accessDirectory.policyChanged(record.wpsAccess);
           await revokeProjectAccess(record.project.id, room);
         }
         throw new RequestError(503, 'STORAGE_ERROR', error.committed ? '访问设置已写入但磁盘持久化未确认，旧会话已失效；请检查磁盘并重启服务后重新加入' : '访问设置未保存，请检查数据目录和磁盘空间');
       }
       room.record = record;
+      if(record.wpsAccess)accessDirectory.policyChanged(record.wpsAccess);
       await revokeProjectAccess(record.project.id, room);
       return describe(record,responseProject);
     }, () => new RequestError(429, 'RATE_LIMITED', '项目有较多待保存操作，请稍后重试'));
@@ -715,7 +717,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     wps.assertPolicy(record.wpsAccess);
     const principal = wps.current(request);
     const {role} = accessDirectory.scope(record.wpsAccess, principal.identity);
-    if (!role) throw new RequestError(403, 'WPS_NOT_MEMBER', '此 WPS 账号未获此项目授权，请联系服务器管理员。');
+    if (!role) throw new RequestError(403, 'WPS_NOT_MEMBER', accessDirectory.denialMessage(record.wpsAccess,principal.identity));
     return { principal, role };
   }
 
@@ -809,13 +811,13 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
 
   async function joinWpsProject(projectId, room, request, response) {
     // Network reads must not block other participants' writes in the room queue.
-    const policy=room.record.wpsAccess;
+    const {wpsAccess:policy,accessRevision=0}=room.record;
     wps.assertPolicy(policy);
-    await accessDirectory.prepare(policy,wps.current(request).identity);
+    await accessDirectory.prepare(policy,wps.current(request).identity,{fresh:true});
     const work = enqueue(room, async () => {
-      getRoom(projectId);
       const previous = room.record;
-      if (accessMode(previous) !== 'wps') throw new RequestError(409, 'ACCESS_CHANGED', '项目访问设置已更改，请重新加入');
+      if (getRoom(projectId)!==room || accessMode(previous) !== 'wps' || (previous.accessRevision??0)!==accessRevision)
+        throw new RequestError(409, 'ACCESS_CHANGED', '项目访问设置已更改，请重新加入');
       const { principal } = verifiedWpsProjectMember(previous, request);
       if (sessions.size >= 10000) throw new RequestError(503, 'SERVER_BUSY', '当前会话已满，请稍后再试');
       // Do not persist group members as individual grantees or retain their names after leaving.
@@ -1721,7 +1723,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     const projectId = record.project.id;
     if (accessMode(record) === 'wps') {
       wps.assertPolicy(record.wpsAccess);
-      await accessDirectory.prepare(record.wpsAccess,wps.current(request).identity);
+      await accessDirectory.prepare(record.wpsAccess,wps.current(request).identity,{fresh:true});
       const member = verifiedWpsProjectMember(record, request);
       if (role === 'editor' && member.role !== 'editor') throw new RequestError(403, 'READ_ONLY', '此 WPS 账号只有阅读权限');
       return { actor:`${(member.principal.identity.name.trim() || 'WPS 用户').slice(0, 44)}（AI）`,

@@ -118,9 +118,10 @@ export function createMcpLogin({rooms,getRoom,mcpScope,wps,accessDirectory,bodyJ
       wps.assertPolicy(record.wpsAccess);
       const user=wps.current(request,false);
       if(!user)return;
-      await accessDirectory.prepare(record.wpsAccess,user.identity);
+      rate('mcp-wps-check:'+user.id,60);
+      await accessDirectory.prepare(record.wpsAccess,user.identity,{fresh:true});
       const scope=accessDirectory.scope(record.wpsAccess,user.identity),actual=scope.role;
-      if(!actual)fail(403,'WPS_NOT_MEMBER','此账号无权访问该工程，请联系服务器管理员。');
+      if(!actual)fail(403,'WPS_NOT_MEMBER',accessDirectory.denialMessage(record.wpsAccess,user.identity));
       if(tx.role==='editor'&&actual!=='editor')fail(403,'READ_ONLY','当前账号只有阅读权限，请以阅读身份发起授权。');
       const {appId,companyId,userId}=user.identity;
       const name=user.identity.name||'WPS 用户';

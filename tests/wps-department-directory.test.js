@@ -695,6 +695,19 @@ test('department membership follows current WPS parent IDs up to authorized root
   assert.equal(calls.length,4);
 });
 
+test('department membership fills omitted parent IDs from WPS records and skips unverified branches',async()=>{
+  const batches=[];
+  const directory=provider(async (address,init)=>{
+    if(address.endsWith('/oauth2/token'))return token();
+    if(address.endsWith('/depts'))return page([{id:'direct'},{id:'hidden',abs_path:'/'+rootDepartmentId},{id:'partial'}]);
+    assert.ok(address.endsWith('/depts/batch_read'));
+    batches.push(JSON.parse(init.body).dept_ids);
+    return batches.length===1?page([{id:'direct',parent_id:'middle'},{id:'partial'}]):page([{id:'middle',parent_id:rootDepartmentId}]);
+  });
+  assert.deepEqual(await directory.departmentMemberships({identity}),new Set(['direct','middle',rootDepartmentId]));
+  assert.deepEqual(batches,[['direct','hidden','partial'],['middle']]);
+});
+
 test('an invisible ancestor cannot grant a role or mask a separate verified department',async()=>{
   const directory=provider(async address=>{
     if(address.endsWith('/oauth2/token'))return token();

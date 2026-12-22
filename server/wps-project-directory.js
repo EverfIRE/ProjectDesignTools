@@ -96,13 +96,36 @@ export function createWpsProjectDirectory({provider,signal,now=Date.now,RequestE
   // Membership is scoped to the verified login object. No client-supplied
   // account, role, group list or saved snapshot is used as proof of access.
   const groups=new WeakMap(), departments=new WeakMap();
-  function verified(cache,identity){
+  // A saved policy must not accept a query started before that save. Other
+  // projects can keep using the same login's unexpired membership evidence.
+  const minimumGeneration=new WeakMap();
+  let generation=0;
+  function policyChanged(policy){
+    minimumGeneration.set(policy,++generation);
+  }
+  function verified(cache,identity,policy){
     const item=cache.get(identity);
-    return item?.expiresAt>now()?item.ids:undefined;
+    return item?.expiresAt>now()&&item.generation>=(minimumGeneration.get(policy)??0)?item.ids:undefined;
   }
   function role(policy,identity){return contentRole(permission(policy,identity));}
   function permission(policy,identity){
-    return wpsPermission(policy,identity,verified(groups,identity),verified(departments,identity));
+    return wpsPermission(policy,identity,verified(groups,identity,policy),verified(departments,identity,policy));
+  }
+  const organizationGrants=policy=>[...(policy.groups??[]),...(policy.pages??[]).flatMap(p=>p.groups??[])];
+  // Only describe this verified account. Do not disclose the project's roster.
+  function denialMessage(policy,identity){
+    const prefix='此 WPS 账号未获此项目授权。';
+    if(identity.companyId!==policy.owner.companyId||identity.appId!==policy.appId)
+      return prefix+'当前登录身份与工程所属企业或应用不一致，请核对 WPS 账号。';
+    if(personalPermission(policy,identity)===null)
+      return prefix+'个人权限为“不可见”，优先于部门和用户组权限。请联系管理员核对个人设置。';
+    const grants=organizationGrants(policy);
+    if(grants.length){
+      const teams=verified(groups,identity,policy),depts=verified(departments,identity,policy);
+      if(grants.every(g=>(g.kind==='department'?depts:teams)?.size===0))
+        return prefix+'WPS 未返回可核实的组织归属，请管理员核对通讯录可见范围和账号归属。';
+    }
+    return prefix+'请管理员核对已保存的个人、部门或用户组权限。';
   }
   function scope(policy,identity){
     const base=permission(policy,identity);
@@ -112,7 +135,7 @@ export function createWpsProjectDirectory({provider,signal,now=Date.now,RequestE
       return {base,pages,role:contentRole(base)};
     const personal=personalPermission(policy,identity);
     if(personal===null)return {base,pages,role:null};
-    const teams=verified(groups,identity),depts=verified(departments,identity);
+    const teams=verified(groups,identity,policy),depts=verified(departments,identity,policy);
     for(const rule of policy.pages){
       const pagePolicy={...rule,appId:policy.appId,owner:policy.owner};
       let level=personalPermission(pagePolicy,identity);
@@ -150,32 +173,37 @@ export function createWpsProjectDirectory({provider,signal,now=Date.now,RequestE
     }catch{}
     unavailable();
   }
-  async function refresh(cache,lookup,identity,renew){
-    let entry=cache.get(identity);
-    if(entry?.flight)return entry.flight;
-    if(entry?.expiresAt>now()&&(!renew||entry.checkedAt+20000>now()))return;
-    if(!entry){entry={};cache.set(identity,entry);}
+  async function refresh(cache,lookup,identity,{renew,fresh,minimum}){
+    const previous=cache.get(identity);
+    if(previous?.flight&&previous.started>=minimum)return previous.flight;
+    if(!fresh&&previous?.generation>=minimum&&previous.expiresAt>now()&&(!renew||previous.checkedAt+20000>now()))return;
+    const entry={...previous,started:generation};
+    cache.set(identity,entry);
     const timeout=AbortSignal.timeout(15000);
     const requestSignal=signal?AbortSignal.any([timeout,signal]):timeout;
     entry.flight=lookup(identity,requestSignal).then(ids=>{
       requestSignal.throwIfAborted();
       entry.ids=ids;
+      entry.generation=entry.started;
       entry.checkedAt=now();
       entry.expiresAt=entry.checkedAt+60000;
-    }).catch(error=>{cache.delete(identity);throw error;}).finally(()=>{delete entry.flight;});
+    }).catch(error=>{
+      if(cache.get(identity)===entry)cache.delete(identity);
+      throw error;
+    }).finally(()=>{delete entry.flight;});
     return entry.flight;
   }
-  async function prepare(policy,identity,{renew=false}={}) {
-    const grants=[...(policy.groups??[]),...(policy.pages??[]).flatMap(p=>p.groups??[])];
+  async function prepare(policy,identity,{renew=false,fresh=false}={}) {
+    const grants=organizationGrants(policy);
     if(!identity||!grants.length||policy.appId!==identity.appId||
       identity.companyId!==policy.owner.companyId||wpsPersonalRole(policy,identity)!==undefined)return;
     // Verify independently. A failed source cannot grant a role or invalidate a
     // verified grant of the other type for this or another project.
-    const requests=[];
-    if(grants.some(g=>g.kind!=='department'))requests.push(refresh(groups,readGroups,identity,renew));
-    if(grants.some(g=>g.kind==='department'))requests.push(refresh(departments,readDepartments,identity,renew));
+    const requests=[],options={renew,fresh,minimum:minimumGeneration.get(policy)??0};
+    if(grants.some(g=>g.kind!=='department'))requests.push(refresh(groups,readGroups,identity,options));
+    if(grants.some(g=>g.kind==='department'))requests.push(refresh(departments,readDepartments,identity,options));
     const failed=(await Promise.allSettled(requests)).find(item=>item.status==='rejected');
     if(failed&&!scope(policy,identity).role)throw failed.reason;
   }
-  return {browse,selections,role,permission,prepare,scope};
+  return {browse,selections,role,permission,prepare,scope,policyChanged,denialMessage};
 }

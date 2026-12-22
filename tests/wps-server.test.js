@@ -744,6 +744,78 @@ test('WPS access grants survive restart, honor explicit roles and combine verifi
  assert.equal((await join('direct')).data.role,'reader');
 });
 
+test('a denied WPS login can immediately join after an admin grants its department or group',async t=>{
+ const {f,owner,options,browse,grants,selectDirect,direct}=await accessDirectoryFixture(t);
+ const dept={companyId:'company',groupId:'dept',kind:'department',role:'reader'};
+ const {cookie}=await f.login('direct');
+ const retry=()=>f.request(owner.base+'/join',{cookie,body:{role:'editor'}});
+ const save=(members,groups)=>f.grants.update(f.app,owner.id,members,groups);
+ const provider=options.wpsDepartmentDirectory, list=provider.listAccessDirectory;
+ let department=false,group=false;
+ provider.departmentMemberships=async()=>new Set(department?['dept']:[]);
+ provider.listAccessDirectory=async input=>input.kind==='myGroups'&&!group?{items:[]}:list(input);
+ await browse('kind=groups');
+ await browse('kind=departments');
+ assert.equal((await save([],[grants[0],dept])).status,200);
+ const refused=await retry();
+ assert.equal(refused.data.code,'WPS_NOT_MEMBER');
+ assert.match(refused.data.message,/未返回可核实的组织归属/);
+ assert.equal(refused.data.project,undefined);
+ assert.doesNotMatch(JSON.stringify(refused.data),/设计组|研发部/);
+ // The admin changes the roster while this exact browser login is still valid.
+ group=true;
+ await browse('kind=groups');
+ assert.equal((await save([],[...grants,dept])).status,200);
+ const team=await retry();
+ assert.equal(team.data.role,'editor');
+ group=false;department=true;
+ assert.equal((await retry()).data.role,'reader');
+ assert.equal((await f.request(owner.base,{token:team.data.token})).status,401);
+ department=false;
+ assert.equal((await retry()).status,403);
+ department=true;
+ assert.equal((await retry()).data.role,'reader');
+ group=true;
+ await selectDirect();
+ assert.equal((await save([{...direct,role:'deny'}],[...grants,dept])).status,200);
+ const blocked=await retry();
+ assert.equal(blocked.status,403);
+ assert.match(blocked.data.message,/个人.*不可见/);
+ assert.equal((await save([],[...grants,dept])).status,200);
+ assert.equal((await retry()).data.role,'editor');
+ provider.departmentMemberships=provider.listAccessDirectory=async()=>{throw Error('internal error');};
+ const failed=await retry();
+ assert.equal(failed.status,503);
+ assert.equal(failed.data.code,'WPS_DIRECTORY_UNAVAILABLE');
+ assert.doesNotMatch(JSON.stringify(failed.data),/internal error/);
+});
+
+test('WPS joins never reuse a membership lookup started before the administrator saved access',{timeout:8000},async t=>{
+ const {f,owner,options,browse,grants}=await accessDirectoryFixture(t);
+ await browse('kind=groups');
+ const save=groups=>f.grants.update(f.app,owner.id,[],groups);
+ assert.equal((await save([grants[0]])).status,200);
+ const {cookie}=await f.login('direct');
+ const retry=()=>f.request(owner.base+'/join',{cookie,body:{}});
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ const provider=options.wpsDepartmentDirectory,list=provider.listAccessDirectory;
+ provider.listAccessDirectory=async input=>{
+  if(input.kind!=='myGroups')return list(input);
+  entered.resolve();await release.promise;return {items:[]};
+ };
+ const pending=retry();
+ await entered.promise;
+ try{
+  await browse('kind=groups');
+  assert.equal((await save(grants)).status,200);
+  provider.listAccessDirectory=list;
+  assert.equal((await retry()).data.role,'editor');
+ }finally{release.resolve();}
+ const stale=await pending;
+ assert.equal(stale.data.code,'ACCESS_CHANGED');
+ assert.equal(stale.data.token,undefined);
+});
+
 test('WPS group access expires when membership disappears and unavailable directories never grant access',async t=>{
  let now=Date.now();
  t.mock.method(Date,'now',()=>now);
@@ -783,6 +855,12 @@ test('WPS membership renewal disconnects an online former group editor and voids
  assert.equal(updated.status,200);
  const {cookie}=await f.login('both');
  const rejoin=()=>f.request(base+'/join',{cookie,body:{}});
+ // Keep a real lookup in flight. Sequential retries must now start a new one.
+ const list=options.wpsDepartmentDirectory.listAccessDirectory;
+ options.wpsDepartmentDirectory.listAccessDirectory=async input=>{
+  if(input.kind==='myGroups'&&!input.cursor)await new Promise(resolve=>setTimeout(resolve,60));
+  return list(input);
+ };
  const [a,b]=await Promise.all([rejoin(),rejoin()]);
  assert.equal(a.data.role,'editor');
  assert.equal(b.data.role,'editor');

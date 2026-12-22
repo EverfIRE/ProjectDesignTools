@@ -146,7 +146,7 @@ Content-Type: application/json
 
 Windows 服务管理页的本机入口使用管理密钥，同子网 HTTPS 入口使用维护账号，两者在服务器上经同一受保护通道操作。主服务的 `/api/local-admin/wps-projects` 仅供本机管理进程读取 WPS 工程列表。选择工程后，通过 `/{projectId}` 读取授权和权限版本，通过 `/{projectId}/directory` 浏览当前项目授权范围内的目录。保存时由管理页向该工程提交 `expectedAccessRevision`、完整的 `wpsMembers` 和 `wpsGroups`。新增人员、部门和用户组须从该工程的目录中选择。两份列表都清空时只保留所有者。若权限版本冲突，请重新读取名单。工程令牌、WPS 登录和 MCP 均不能代替本机管理授权。
 
-`wpsMembers` 的个人规则可以是 `reader`、`editor` 或 `deny`。只有个人规则支持 `deny`。`wpsGroups` 的用户组和部门规则只能是 `reader` 或 `editor`。部门规则带 `kind: "department"`，`groupId` 保存部门 ID，包含该部门及可核验的下级部门。原有用户组保持原格式。两种 ID 独立核验，多个规则同时匹配时取最高权限。个人设为 `deny` 的账号不再出现在工程成员候选和提醒接收人中。
+`wpsMembers` 的个人规则和 `wpsGroups` 的部门、用户组规则均支持 `deny`、`reader`、`downloader`、`editor`、`manager`。部门规则带 `kind: "department"`，`groupId` 保存部门 ID，包含该部门及可核验的下级部门。原有用户组保持原格式。个人规则优先，个人设为 `deny` 的账号不能通过组加入。无个人规则时，部门和用户组 ID 独立核验，多个规则同时匹配时取最高权限。授权后请成员[重新核对权限并加入](WPS_LOGIN.md#授权后仍无法加入)。
 
 成功响应与创建、加入相同，包含更新后的 `project`、新 `token`、`clientId`、`nickname`、`role` 和 `access`。调用方必须使用响应中的新会话，旧 Bearer 不再有效。此接口不接受普通内容操作的 `requestId` 或 `dryRun`；若响应丢失，应按新方式重新加入，再读取当前访问设置和版本。
 

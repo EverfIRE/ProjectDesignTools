@@ -37,6 +37,8 @@ export function bindJoinAccess(form,{session,autoStart=true,isCurrent,fetchImpl=
  const projectInput=field('projectId'),roleInput=field('role'),passwordInput=field('password'),nicknameInput=field('nickname');
  if(!projectInput||!passwordInput)throw new Error('加入表单缺少项目编号或密码输入框。');
  const status=form.querySelector?.('[data-access-status]');
+ const joinLabel=form.querySelector?.('[data-join-label]'),originalLabel=joinLabel?.textContent;
+ const joinError=form.querySelector?.('[data-project-error],#join-error');
  const passwordField=passwordInput.closest?.('[data-password-field]')||passwordInput.closest?.('label');
  const current=isCurrent||(()=>{const dialog=form.closest?.('dialog');return !!form.isConnected&&(!dialog||dialog.open);});
  const projectId=()=>String(projectInput.value||'').trim().toUpperCase();
@@ -45,10 +47,16 @@ export function bindJoinAccess(form,{session,autoStart=true,isCurrent,fetchImpl=
  const originals=new Map([roleInput,nicknameInput].filter(Boolean).map(input=>[input,{disabled:input.disabled,required:input.required}]));
  let wpsContainer=null;
  if(form.ownerDocument){const host=form.ownerDocument.createElement('div');host.innerHTML=wpsIdentityFields();wpsContainer=host.firstElementChild;status?.insertAdjacentElement('afterend',wpsContainer);if(!wpsContainer.isConnected)form.append(wpsContainer);}
- const identity=bindWpsIdentity(form,{container:wpsContainer,session,isCurrent:current,enabled:()=>access?.mode==='wps',getScope:projectId,fetchImpl,onAuthenticated:()=>{if(!disposed&&current()&&access?.mode==='wps')form.requestSubmit();}});
- const gate=bindWpsSubmitGate(form,{session,getScope:projectId,enabled:()=>access?.mode==='wps',isCurrent:current,ensureAuthenticated:()=>identity.ensureAuthenticated(),onError:error=>{const target=form.querySelector?.('[data-project-error],#join-error')||status;if(target)target.textContent=error.message;}});
+ const identity=bindWpsIdentity(form,{container:wpsContainer,session,isCurrent:current,enabled:()=>access?.mode==='wps',getScope:projectId,fetchImpl,hideVerifiedRecheck:!!joinLabel,onAuthenticated:()=>{if(!disposed&&current()&&access?.mode==='wps')form.requestSubmit();}});
+ const gate=bindWpsSubmitGate(form,{session,getScope:projectId,enabled:()=>access?.mode==='wps',isCurrent:current,
+  ensureAuthenticated:()=>{
+   if(joinLabel&&joinError)joinError.textContent='';
+   return identity.ensureAuthenticated();
+  },
+  onError:error=>{const target=joinError||status;if(target)target.textContent=error.message;}});
  function apply(message,kind='info'){
   const required=passwordRequired(access,roleInput?.value||'editor');
+  if(joinLabel)joinLabel.textContent=access?.mode==='wps'?'检查权限并加入':originalLabel;
   passwordInput.required=required;passwordInput.disabled=!required;
   if(passwordField)passwordField.hidden=!required;
   for(const [input,original]of originals){const wps=access?.mode==='wps';input.disabled=wps||original.disabled;input.required=wps?false:original.required;const wrapper=input.closest?.('label');if(wrapper)wrapper.hidden=wps;}
@@ -57,7 +65,7 @@ export function bindJoinAccess(form,{session,autoStart=true,isCurrent,fetchImpl=
  }
  function resetForProject(){
   const id=projectId();
-  if(id!==lastProject){passwordInput.value='';lastProject=id;}
+  if(id!==lastProject){passwordInput.value='';lastProject=id;if(joinLabel&&joinError)joinError.textContent='';}
   access=null;apply();
  }
  async function refresh(){

@@ -201,7 +201,7 @@ export function showProfileAvatar(statusNode, identity) {
 }
 
 /** Keeps login UI inside its original form without persisting identities or member lists. */
-export function bindWpsIdentity(form, { container = form.querySelector?.('[data-wps-identity]'), session, enabled = () => true, isCurrent, getScope = () => '', onAuthenticated, compact = false, fetchImpl, windowImpl = form.ownerDocument?.defaultView || globalThis.window } = {}) {
+export function bindWpsIdentity(form, { container = form.querySelector?.('[data-wps-identity]'), session, enabled = () => true, isCurrent, getScope = () => '', onAuthenticated, compact = false, hideVerifiedRecheck = compact, fetchImpl, windowImpl = form.ownerDocument?.defaultView || globalThis.window } = {}) {
   let disposed = false, serial = 0, status = null, flight = null, checking = null;
   const controller = new AbortController(), statusNode = container?.querySelector?.('[data-wps-status]'), button = container?.querySelector?.('[data-wps-login]');
   const recheck = container?.querySelector?.('[data-wps-recheck]');
@@ -211,9 +211,7 @@ export function bindWpsIdentity(form, { container = form.querySelector?.('[data-
   function display(message) {
     if (disposed || !current()) return;
     const verified = !message && status?.authenticated;
-    if (compact && container) {
-      if (recheck) recheck.hidden = !!verified;
-    }
+    if (hideVerifiedRecheck && recheck) recheck.hidden = !!status?.authenticated;
     if (statusNode) {
       const details = verified && !compact ? `\n企业 ID：${status.identity.companyId}\n用户 ID：${status.identity.userId}` : '';
       if (message) statusNode.textContent = message;

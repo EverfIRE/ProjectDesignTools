@@ -388,10 +388,12 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   await selectGrant('group','downloader');
   await selectGrant('user','deny');
   assert.match(await evaluate('byId("acl-picker").innerText'),/已禁止 1 人/);
+  assert.match(await evaluate('document.querySelector("[data-wps-access-list] [data-wps-access-row=user]").innerText'),/enterprise \/ first/);
   await click('#acl-save');
   await wait('byId("confirm").open');
   await click('#continue');
   await wait('byId("acl-status").textContent.includes("已保存权限")');
+  assert.match(await evaluate('byId("acl-status").textContent'),/检查权限并加入/);
   assert.deepEqual(permissions,{expectedAccessRevision:5,wpsMembers:[{companyId:'enterprise',userId:'first',role:'deny'}],
     wpsGroups:[{companyId:'enterprise',groupId:'rd',kind:'department',role:'manager'},
       {companyId:'enterprise',groupId:'team',role:'downloader'}]});
