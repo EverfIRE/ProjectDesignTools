@@ -1,8 +1,8 @@
-# 络简 1.28.10（原页绎 / 页成集 / 文枢 / LinkWeave）
+# 络简 1.28.11（原页绎 / 页成集 / 文枢 / LinkWeave）
 
 络简是局域网项目工作空间，支持项目首页、分层页面、Markdown 内容块、图片、GIF、视频、PDF、三维模型、可编辑图表、电子表格和公式绘图。新建本地工程存入访问者选择的电脑文件夹。服务器工程和示例工程存入运行服务的电脑。
 
-**络简 MCP**　请在 [ProjectDesign](https://github.com/EverfIRE/ProjectDesign/tree/main/plugins/luojian-mcp) 插件市场安装和更新。服务器提供连接地址、证书指纹和工程授权。[连接与迁移说明](docs/AI-INSTALL.md)
+**1.28.11**　服务器和局域网接入包不再内置 MCP 客户端。请在 [ProjectDesign](https://github.com/EverfIRE/ProjectDesign/tree/main/plugins/luojian-mcp) 插件市场安装和更新「络简 MCP」。服务器提供连接地址、证书指纹和工程授权。[连接与迁移说明](docs/AI-INSTALL.md)
 
 **1.28.9**　在「服务配置 → 统一访问地址」切换内网 IP 和域名。工作空间、分享链接、WPS 授权、MCP 连接、远程管理使用同一个主机。升级默认使用内网 IP，旧 WPS 回调不再改变入口。切换前请登记 [WPS 回调](docs/WPS_LOGIN.md#统一登录入口)，保存旧站点草稿。[切换步骤和限制](docs/LAN_DOMAIN.md)
 

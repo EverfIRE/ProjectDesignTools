@@ -1,6 +1,6 @@
 {
   "name": "linkweave",
-  "version": "1.28.10",
+  "version": "1.28.11",
   "private": true,
   "type": "module",
   "description": "络简 — 局域网项目工作空间与 Markdown 图形编辑器",

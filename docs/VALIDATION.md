@@ -1,6 +1,6 @@
 # 字段对齐候选源码验证
 
-## 络简与 ProjectDesign 的 MCP 联调
+## 络简与 ProjectDesign 的 MCP 联调（1.28.11）
 
 - 络简保留服务端连接、授权和项目操作接口。客户端源码、发行文件、安装与更新由 [ProjectDesign](https://github.com/EverfIRE/ProjectDesign/tree/main/plugins/luojian-mcp) 管理。下方历史版本记录中的内置客户端只适用于当时的安装包。
 - 独立检出络简后，Node.js 24 全量测试通过 3,203 项，按环境条件跳过 900 项，失败 0 项。其中 7 项需要外部插件。设置 `LUOJIAN_TEST_PROJECT_DESIGN` 为受信任的 ProjectDesign 仓库根目录，执行 `node --test tests/mcp-content-actions.test.js tests/mcp-browser-grants.test.js` 可联调。显式指定不存在的插件时测试失败。
