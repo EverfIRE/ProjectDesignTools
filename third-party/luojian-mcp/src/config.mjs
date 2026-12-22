@@ -2,10 +2,10 @@ import { X509Certificate } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import tls from "node:tls";
 import { pairing, downloadServerCA, localServerCA, serverAddress } from "./server-ca.mjs";
 import { desktopNickname, loadLocalNickname, nicknameSchema, personalNickname } from "./nickname.mjs";
 import { z } from "zod";
+import { Agent } from "undici";
 
 export const id = z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/);
 export const key = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
@@ -92,21 +92,20 @@ export async function loadConfig(env = process.env) {
         config.newPassword || config.newReaderPassword || config.demoKey);
       const ca = config.caFingerprint ? await downloadServerCA(config.url, config.caFingerprint)
         : await localServerCA(config.url, { address, hasCredentials });
-      // The stdio MCP process serves only one configured origin. Pin its
-      // sole issuer in memory before allowing any project request.
+      // Bind the issuer to the fetch dispatcher. Node's global TLS defaults
+      // are not consistently inherited by Undici's connection pool.
       if (ca) {
-        if (typeof tls.setDefaultCACertificates !== "function") throw Error("MCP 证书配对需要支持动态 CA 的 Node.js 版本，建议使用 Node.js 24。");
         config.issuer = ca.fingerprint256;
-        tls.setDefaultCACertificates([ca.toString()]);
+        config.dispatcher = new Agent({ connect: { ca: ca.toString() } });
       }
     } catch (error) { throw new Problem("CONFIG", error.message); }
   } else if (config.caFile) {
     try {
       const cert = await readFile(config.caFile, "utf8");
       config.issuer = new X509Certificate(cert).fingerprint256;
-      tls.setDefaultCACertificates([cert]);
+      config.dispatcher = new Agent({ connect: { ca: cert } });
     } catch {
-      throw new Problem("CONFIG", "Cannot load caFile. Check the PEM certificate and Node version, or use NODE_EXTRA_CA_CERTS.");
+      throw new Problem("CONFIG", "Cannot load caFile. Check the PEM certificate and Node version.");
     }
   }
   let nickname = personalNickname(config.nickname);

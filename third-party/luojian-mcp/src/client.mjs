@@ -48,6 +48,7 @@ export class Luojian {
     try {
       const response = await fetch(url, {
         method, headers: h, redirect: "error", cache: "no-store",
+        dispatcher: this.config.dispatcher,
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         body: binary ?? JSON.stringify(body), ...(binary && { duplex: "half" })
       });
