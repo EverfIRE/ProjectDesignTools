@@ -56,16 +56,18 @@ export async function buildClientKit({url,address,domain,publicCertificate,direc
 }
 
 export async function buildGenericMcpKit() {
-  return clientArchive({notes:[
-    '络简 MCP 1.0.4 通用接入包（浏览器授权需使用本次发布的络简服务）','',
+  const bundle=await packagedMcp();
+  const {version}=JSON.parse(bundle.get('third-party/luojian-mcp/.codex-plugin/plugin.json'));
+  return clientArchive({bundle,notes:[
+    '络简 MCP '+version+' 通用接入包（浏览器授权需使用本次发布的络简服务）','',
     '在可信内网直接填写服务器地址，例如 https://192.168.1.20。也可使用管理员提供的带指纹地址。',
     '安装 Node.js 24 后，双击 setup-lan-client.bat 并粘贴地址。AI 安装请阅读 AI-INSTALL.md。',
     '程序将自动获取并核对服务器公开证书，不修改系统信任。此包不包含任何部署地址、证书或工程凭据。'
   ].join('\r\n')});
 }
 
-async function clientArchive({notes,ip,url,servicePort,httpUrl,paired,ca}) {
-  const bundle=await packagedMcp();
+async function clientArchive({notes,ip,url,servicePort,httpUrl,paired,ca,bundle}) {
+  bundle??=await packagedMcp();
   const chunks=[];
   const zip=createZipWriter({writeFile:bytes=>chunks.push(bytes),sync:()=>{}},{maxBytes:12*1024*1024});
   const add = (name,bytes) => zip.add('Luojian-LAN-Client/'+name,bytes,undefined,{executable:name==='open-luojian.sh'});

@@ -19,7 +19,12 @@ import {knownCertificate} from '../third-party/luojian-mcp/dist/server-ca.mjs';
 
 test('generic MCP package has no certificate, target or private key and enforces independent pins',async()=>{
   const kit=await buildGenericMcpKit();
-  const {entries}=await openPortableZip(new Blob([kit]));
+  const {entries,read}=await openPortableZip(new Blob([kit]));
+  const {version}=JSON.parse(await readFile('third-party/luojian-mcp/package.json','utf8'));
+  const manifest=await read('Luojian-LAN-Client/third-party/luojian-mcp/.codex-plugin/plugin.json');
+  assert.equal(JSON.parse(await manifest.text()).version,version);
+  const notes=await read('Luojian-LAN-Client/连接说明.txt');
+  assert.ok((await notes.text()).startsWith('络简 MCP '+version+' 通用接入包'));
   for(const item of ['local-ca.crt','lan-mcp-url.txt','lan-client-url.txt'])
     assert.ok(!entries.has('Luojian-LAN-Client/'+item),item);
   assert.ok(entries.has('Luojian-LAN-Client/third-party/luojian-mcp/dist/server-ca.mjs'));
