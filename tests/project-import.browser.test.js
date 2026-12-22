@@ -90,6 +90,140 @@ test('workspace opens its server example and requires a folder before creating a
  assert.deepEqual(b.errors,[]);
 });
 
+test('workspace discovers local folders on demand and after reload without importing or reading their contents',{skip:!executable,timeout:60000},async t=>{
+ const b=await browser(t);
+ const click=selector=>b.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+ const workspace=async()=>{
+   await click('[data-action=workspace]');
+   await b.wait('document.querySelector("[data-add-search-root]")');
+ };
+ await b.wait('WenShu.state().status==="synced"');
+ // Publish test folders without registering them in the app's IndexedDB.
+ const fixture=`(async()=>{
+   const {createLocalProject}=await import('/wiki-demo.js');
+   const dir=(parent,name)=>parent.getDirectoryHandle(name,{create:true});
+   const write=async(folder,name,text)=>{
+     const writer=await (await folder.getFileHandle(name,{create:true})).createWritable();
+     await writer.write(text);await writer.close();
+   };
+   window.searchRoot=await dir(await navigator.storage.getDirectory(),'设计工程');
+   const group=await dir(searchRoot,'文档');
+   window.publish=async(folderName,id,name,revision)=>{
+     const folder=await dir(group,folderName),generation='g_'+String(revision).padStart(32,'0');
+     const text=JSON.stringify({...createLocalProject(),id,name,revision});
+     const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+     const projectSha256=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+     await write(await dir(await dir(folder,'manifest'),generation),'project.json',text);
+     await write(folder,'manifest.json',JSON.stringify({format:'wenshu-local-folder',version:2,projectId:id,name,
+       generation,projectSha256,assets:[],recordVersion:revision,savedAt:new Date().toISOString()}));
+   };
+   window.picked=[];window.readFiles=[];
+   Object.defineProperty(globalThis,'showDirectoryPicker',{configurable:true,value:async options=>{picked.push(options.mode);return searchRoot;}});
+   const original=FileSystemFileHandle.prototype.getFile;
+   FileSystemFileHandle.prototype.getFile=function(){readFiles.push(this.name);return original.call(this);};
+ })()`;
+ await b.evaluate(fixture);
+ await b.evaluate(`(async()=>{
+   await publish('原稿','local_A','插画参考',2);
+   await publish('副本','local_A','插画参考',1);
+ })()`);
+ await workspace();
+ await click('[data-add-search-root]');
+ await b.wait('document.querySelectorAll("[data-found-project=local_A] option:not(:disabled)").length===2');
+ assert.equal(await b.evaluate('document.querySelector("[data-found-project=local_A] button").disabled'),true);
+ await click('[data-location=server]');
+ assert.equal(await b.evaluate('document.querySelector("[data-local-discovery]").hidden'),true);
+ await click('[data-location=local]');
+ assert.equal(await b.evaluate('document.querySelector("[data-local-discovery]").hidden'),false);
+ assert.deepEqual(await b.evaluate('[picked,[...new Set(readFiles)],document.querySelectorAll("[data-found-project]").length]'),[['read'],['manifest.json'],1]);
+ assert.deepEqual((await b.evaluate('WenShu.call("ui.projects.list")')).local,[]);
+ await click('[data-add-search-root]');
+ await b.wait('picked.length===2 && readFiles.length>=4 && document.querySelector("[data-open-found]")');
+ assert.equal(await b.evaluate('document.querySelectorAll("[data-remove-root]").length'),1);
+ await b.evaluate(`publish('资料','local_B','外部新增',1)`);
+ await Promise.all([b.waitForPageLoad(url=>url.pathname==='/'),b.send('Page.reload')]);
+ await b.wait('window.WenShu?.state().status==="synced" && document.querySelector("[data-action=workspace]")');
+ await b.evaluate(fixture);
+ await workspace();
+ await b.wait('document.querySelectorAll("[data-found-project]").length===2');
+ assert.deepEqual(await b.evaluate('[picked,[...new Set(readFiles)]]'),[[],['manifest.json']]);
+ await b.evaluate(`publish('资料','local_C','目录已替换',3)`);
+ await click('[data-found-project=local_B] button');
+ await b.wait('document.querySelector("[data-local-search-error]")?.textContent.includes("已更换")');
+ assert.deepEqual((await b.evaluate('WenShu.call("ui.projects.list")')).local,[]);
+ await click('[data-rescan-local]');
+ await b.wait('document.querySelector("[data-found-project=local_C]")');
+ await b.evaluate(`publish('原稿','local_A','来自磁盘的新版本',4)`);
+ await b.evaluate(`{const select=document.querySelector('[data-found-project=local_A] select');
+   select.selectedIndex=[...select.options].findIndex(o=>o.textContent.includes('原稿'));
+   select.dispatchEvent(new Event('change'));}`);
+ await click('[data-found-project=local_A] button');
+ await b.wait('WenShu.state().projectId==="local_A" && !document.querySelector("#wiki-modal").open');
+ const current=await b.evaluate('WenShu.call("project.get")');
+ assert.deepEqual([current.name,current.revision],['来自磁盘的新版本',4]);
+ await workspace();
+ await b.wait('document.querySelector("[data-found-project=local_C]")');
+ assert.deepEqual(await b.evaluate('[document.querySelectorAll("[data-found-project]").length,document.querySelector("[data-local-open]").dataset.localOpen,picked]'),[1,'local_A',[]]);
+ await click('[data-remove-root]');
+ await b.wait('!document.querySelector("[data-remove-root]")&&!document.querySelector("[data-found-project]")');
+ await click('[data-modal-close]');
+ await workspace();
+ await b.wait('document.querySelector("[data-local-search-status]")?.textContent.includes("上级目录")');
+ assert.equal(await b.evaluate('document.querySelectorAll("[data-local-open]").length'),1);
+ assert.equal(await b.evaluate(`(async()=>{const dir=await (await searchRoot.getDirectoryHandle('文档')).getDirectoryHandle('资料');return (await dir.getFileHandle('manifest.json')).name;})()`),'manifest.json');
+ assert.deepEqual(b.errors,[]);
+});
+
+test('graph workspace isolates search roots, reauthorizes on click and filters results even with an unavailable root',{skip:!executable,timeout:60000},async t=>{
+ const b=await browser(t);
+ await b.wait('WenShu.state().status==="synced"');
+ const setup=await b.evaluate(`(async()=>{
+   const {createLocalProjectRepository}=await import('/local-projects.js');
+   const repo=await createLocalProjectRepository({workspaceId:WenShu.state().workspaceId});
+   const disk=await navigator.storage.getDirectory();
+   const folders=await Promise.all(['一组','二组','已移走'].map(name=>disk.getDirectoryHandle(name,{create:true})));
+   for(let i=0;i<7;i++){
+     const folder=await folders[i%2].getDirectoryHandle('目录'+i,{create:true});
+     const row=await repo.createDirectory({folder,name:'本地资料'+i});
+     await repo.remove(row.id,{expectedVersion:row.version});
+   }
+   await Promise.all(folders.map(root=>repo.addDiscoveryRoot(root)));
+   await disk.removeEntry('已移走');
+   const other=await createLocalProjectRepository({workspaceId:'ws_'+'1'.repeat(64)});
+   const counts=[(await repo.discoveryRoots()).length,(await other.discoveryRoots()).length];
+   repo.close(); other.close(); return counts;
+ })()`);
+ assert.deepEqual(setup,[3,0]);
+ await Promise.all([b.waitForPageLoad(url=>url.pathname==='/graph.html'),b.send('Page.navigate',{url:'http://127.0.0.1:'+b.app.port+'/graph.html'})]);
+ await b.wait('document.querySelector("[data-action=workspace]") && window.WenShu');
+ await b.evaluate(`{
+   window.readGranted=false;window.prompts=[];
+   const proto=FileSystemHandle.prototype, original=proto.queryPermission;
+   proto.queryPermission=function(options){
+     if(this.name==='一组' && !readGranted)return Promise.resolve('prompt');
+     return original.call(this,options);
+   };
+   proto.requestPermission=async function({mode}){
+     prompts.push([this.name,mode]);
+     if(mode==='read'){window.readGranted=true;return 'granted';}
+     return 'denied';
+   };
+   document.querySelector('[data-action=workspace]').click();
+ }`);
+ await b.wait('document.querySelector("[data-allow-root]") && document.querySelectorAll("[data-found-project]").length===3');
+ assert.deepEqual(await b.evaluate('prompts'),[]);
+ assert.match(await b.evaluate('document.querySelector("[data-search-roots]").textContent'),/找不到目录/);
+ await b.evaluate('document.querySelector("[data-allow-root]").click()');
+ await b.wait('document.querySelectorAll("[data-found-project]").length===7');
+ await b.evaluate(`{const input=document.querySelector('[data-local-search-query]');input.value='目录6';input.dispatchEvent(new Event('input'));}`);
+ assert.deepEqual(await b.evaluate(`[...document.querySelectorAll('[data-found-project] strong')].map(el=>el.textContent)`),['本地资料6']);
+ await b.evaluate('document.querySelector("[data-open-found]").click()');
+ await b.wait('document.querySelector("[data-local-search-error]")?.textContent.includes("读写权限")');
+ assert.deepEqual(await b.evaluate('prompts'),[['一组','read'],['目录6','readwrite']]);
+ assert.equal(await b.evaluate('document.querySelector("[data-open-found]").disabled'),false);
+ assert.deepEqual(b.errors,[]);
+});
+
 test('an old local URL reauthorizes its folder, shows the disk image, exports the browser backup and follows later updates',{skip:!executable,timeout:60000},async t=>{
  const b=await browser(t);
  const id=await b.evaluate(`(async()=>{

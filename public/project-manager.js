@@ -3,6 +3,7 @@ import {confirmedWpsIdentity,readWpsStatus,openWpsLogin,showProfileAvatar} from 
 import {createProjectImportTransport} from './project-import.js';
 import {createLocalProject} from './wiki-demo.js';
 import {activateLocalMedia,clearLocalMedia} from './local-media.js';
+import {mountLocalDiscovery} from './local-discovery-ui.js';
 import {prepareLocalBackup,readProjectBackup,fetchServerBackup,deleteServerProject,copyLocalToServer,migrateLocalToServer,migrateServerToLocal} from './project-transfer.js';
 import {projectURL,projectShareURL} from './project-navigation.js';
 import {accessSummary,passwordRequired,bindJoinAccess} from './project-access-ui.js';
@@ -220,6 +221,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
       <div data-discovery-results>${servers.map(p=>projectRow('server',p)).join('')}</div>
       <p class="modal-note" data-discovery-empty hidden>没有匹配的工程。</p>
      </div>
+     <section data-local-discovery aria-label="发现本地工程"></section>
      ${session.project?`<details class="workspace-tools"><summary>当前工程操作<span>${esc(active?displayName('local',active):displayName('server',session.project))}</span></summary>
       <div class="project-manager-actions">${canManageCurrent()&&session.writable?'<button class="button outline" data-manager-ai-rules>AI 写入规则</button>':''}${session.activeLocalProjectId?`<button class="button outline" data-manager-copy ${session.writable?'':'disabled'}>复制到服务器</button>`:''}<button class="button outline" data-manager-migrate ${session.writable&&canDeleteCurrent()?'':'disabled'}>${session.isShared?'迁移到本地':'迁移到服务器'}</button><button class="button outline" data-manager-download>${session.status==='expired'?'导出恢复副本':'下载完整 ZIP'}</button>${onExportMarkdown?'<button class="button outline" data-manager-export-md>导出工程 Markdown</button>':''}${onImportMarkdown&&session.writable?'<button class="button outline" data-manager-import-md>导入 Markdown</button>':''}${session.isShared&&canManageCurrent()?`<button class="button outline" data-manager-access ${session.writable?'':'disabled'}>访问设置</button>`:''}${!session.isShared?'<button class="button quiet" data-manager-folder>'+(session.isDirectoryProject?'从文件夹重新读取':'保存到本地文件夹')+'</button>':''}</div></details>`:''}
      <p data-project-error class="form-error" role="alert"></p></div>`);
@@ -274,9 +276,11 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
        row.hidden=(location!=='all'&&row.dataset.storage!==location)||
         !(row.querySelector('.project-row-main').textContent+' '+id).toLowerCase().includes(query);
       }
+      const localDiscovery=$('[data-local-discovery]');
+      localDiscovery.hidden=location==='server';
       const empty=$('[data-discovery-empty]');
       empty.hidden=rows.some(row=>!row.hidden);
-      empty.textContent=query?'没有匹配的工程。':location==='local'?'暂无本地工程。':'暂无可见工程，可通过编号加入。';
+      empty.textContent=query?'没有匹配的工程。':location==='local'?'尚未登记本地工程。':'暂无可见工程，可通过编号加入。';
      };
      for(const button of filters)button.onclick=()=>{
       location=button.dataset.location;
@@ -316,6 +320,10 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
     const folderImportButton=$('[data-manager-open-folder]');folderImportButton.onclick=()=>manager.openFolder(folderImportButton);
     for(const el of getDialog().querySelectorAll('[data-rename-local]'))el.onclick=()=>rename('local',locals.find(p=>p.id===el.dataset.renameLocal));
     for(const el of getDialog().querySelectorAll('[data-rename-server]'))el.onclick=()=>rename('server',workspace.projects.find(p=>p.id===el.dataset.renameServer));
+    const repository=session.localRepository;
+    mountLocalDiscovery($('[data-local-discovery]'),{repository,
+      isCurrent:()=>getDialog().open&&session.localRepository===repository,
+      open:(button,found)=>manager.openFolder(button,undefined,found)});
     return {cancelled:false};
    }catch(error){if(loading.isConnected)loading.textContent=errorText(error);else formError(error);return {cancelled:!loading.isConnected};}
  }
@@ -583,7 +591,7 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
   async saveFolder(){
    try{await run(async()=>{if(!globalThis.isSecureContext||!globalThis.showDirectoryPicker)throw new Error('当前环境不能直接写入文件夹。请使用“下载完整 ZIP”保存到本机。');const source=captureProjectSource(session),id=source.localId;if(!id)throw new Error('请先打开本地工程');const handle=await showDirectoryPicker({mode:'readwrite'});await guard();assertProjectSource(session,source);await session.localRepository.bindFolder(id,handle);await session.localRepository.flushFolder(id);await session.openLocalProject(id);await opened();toast('工程文件已保存至 '+handle.name);},{guarded:false});}catch(error){if(error.name!=='AbortError')formError(error);}
   },
-  async openFolder(button,expectedId){
+  async openFolder(button,expectedId,discovered){
    if(!canShow())return;
    if(!globalThis.isSecureContext||!globalThis.showDirectoryPicker){folderImportForm(expectedId);return;}
    const source=captureProjectSource(session);
@@ -592,15 +600,18 @@ export function createProjectManager({session,show,close,getDialog,onExportMarkd
     assertProjectSource(session,source,{allowRevisionChange:true});
    };
    try{await run(async()=>{
-    const handle=await showDirectoryPicker({mode:'readwrite'});
+    const handle=discovered?.handle??await showDirectoryPicker({mode:'readwrite'});
+    if(discovered&&handle.requestPermission&&await handle.requestPermission({mode:'readwrite'})!=='granted')
+      throw new Error('未获得工程目录的读写权限，请授权后再打开。');
     assertCurrent();
     await guard();
     assertCurrent();
-    const record=await source.repository.openFolder(handle,{preferredId:expectedId||source.localId,expectedId,diskOnly:true});
+    const record=await source.repository.openFolder(handle,{preferredId:expectedId||source.localId,expectedId,diskOnly:true,discoveredId:discovered?.id});
     assertCurrent();
     await openedFolder(record);
    },{guarded:false});}catch(error){
     if(error.name==='AbortError')return;
+    if(discovered)throw error;
     if(folderProblem(error,error.localId||expectedId))return;
     if(error.name==='SecurityError'||error.name==='NotAllowedError'||error.code==='LOCAL_FOLDER_PERMISSION'){
      try{assertCurrent();folderImportForm(expectedId);}catch(stale){formError(stale);}

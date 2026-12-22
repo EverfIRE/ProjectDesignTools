@@ -11,12 +11,10 @@ import {boardAssetIds} from './core/visual-board.js';
 import {AI_RULES_FILE, aiRulesFileText} from './core/ai-rules.js';
 import {collectFolderImages, pendingFolderImages} from './local-project-images.js';
 import {createBoundedCache} from './core/bounded-cache.js';
+import {LOCAL_PROJECT_ID as ID, MAX_LOCAL_ASSETS as ASSET_COUNT, readLocalManifest, sameDirectory, scanLocalProjects} from './local-project-folders.js';
 
-const ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 const ASSET_ID = /^a_[a-f0-9]{32}$/;
-const GENERATION = /^g_[a-f0-9]{32}$/;
-const SHA256 = /^[a-f0-9]{64}$/;
-const ASSET_COUNT = 60000;
+const DISCOVERY_ROOTS = 'local-discovery-roots';
 const STORES = ['projects', 'assets', 'settings', 'folders'];
 const WORKSPACE_ID = /^ws_[a-f0-9]{64}$/;
 const DATABASE_PREFIX = 'linkweave:local-projects:v1:';
@@ -36,12 +34,6 @@ function withProjectImport(work) {
   const result = importQueue.then(work);
   importQueue = result.catch(() => {});
   return result;
-}
-
-async function sameDirectory(handle, other) {
-  if (!handle || !other || typeof handle.isSameEntry !== 'function') return false;
-  try { return await handle.isSameEntry(other); }
-  catch { return false; }
 }
 
 const newestFirst = (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
@@ -655,6 +647,35 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
       throw failure(cause.code,'无法访问工程文件夹，请重新选择目录并授权。',{cause});
     }
   }
+  function discoveryRoots() {
+    return transaction(['settings'],'readonly',async ({settings}) =>
+      (await requestResult(settings.get(DISCOVERY_ROOTS)))?.roots ?? []);
+  }
+  // Serialize the read/compare/write across tabs. isSameEntry cannot be
+  // awaited inside a live IndexedDB transaction.
+  function updateDiscoveryRoots(change) {
+    return withProjectImport(async () => {
+      const roots = await change(await discoveryRoots());
+      await transaction(['settings'],'readwrite',({settings}) => {
+        if (roots.length) settings.put({key:DISCOVERY_ROOTS,roots});
+        else settings.delete(DISCOVERY_ROOTS);
+      });
+      return roots;
+    });
+  }
+  async function addDiscoveryRoot(handle) {
+    await directoryPermission(handle,'read',false);
+    return updateDiscoveryRoots(async roots => {
+      for (const root of roots) {
+        if (await sameDirectory(handle,root.handle)) {
+          root.handle = handle;
+          return roots;
+        }
+      }
+      return [...roots,{id:randomId('root_'),handle}];
+    });
+  }
+  const removeDiscoveryRoot = id => updateDiscoveryRoots(roots => roots.filter(root => root.id !== id));
   function diskError(error) {
     if (!error?.fallback) return error;
     const message=error.code==='LOCAL_FOLDER_CONFLICT'
@@ -666,19 +687,7 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
     try {
       const file = await (await handle.getFileHandle(name)).getFile();
       if (allowEmpty && !file.size) return null;
-      if (file.size > 32 * 1024 * 1024) throw new Error('manifest too large');
-      const manifest = JSON.parse(await file.text());
-      if (manifest?.format !== 'wenshu-local-folder' || ![1, 2].includes(manifest.version) || !ID.test(manifest.projectId || '') ||
-        !GENERATION.test(manifest.generation || '') || !Array.isArray(manifest.assets) || manifest.assets.length > ASSET_COUNT ||
-        !SHA256.test(manifest.projectSha256 || '')) throw new Error('invalid manifest');
-      if (manifest.version === 2 && manifest.previous !== undefined) {
-        const previous = manifest.previous;
-        if (!previous || !GENERATION.test(previous.generation) || previous.generation === manifest.generation ||
-            !Array.isArray(previous.hashes) || previous.hashes.length > ASSET_COUNT || previous.hashes.some(hash => !SHA256.test(hash)) ||
-            (previous.manifestHash !== undefined && !SHA256.test(previous.manifestHash))) {
-          throw new Error('invalid previous generation');
-        }
-      }
+      const manifest = await readLocalManifest(file);
       return { manifest, file, hash: (await digestBlob(file)).sha256 };
     } catch (cause) {
       if (optional && cause.name === 'NotFoundError') return null;
@@ -1309,6 +1318,7 @@ async function openProjectStore({ workspaceId, indexedDB, legacyStorage, automat
   function close() { if (!closed) { closed = true; db.close(); } revokeAssetURLs(); }
 
   const api = { workspaceId, create, createDirectory, read, save, readSmartNotifications, markSmartNotificationRead, remove, removeMedia, ensureDemo, importBundle, exportBundle, listPreviewAssets, listAssetMetadata, putAsset, putAssets,
+    discoveryRoots, addDiscoveryRoot, removeDiscoveryRoot,
     folderChanged, exportBrowserBackup:id=>verifyBundleSnapshot(id,{browserBackup:true, requireReferences:true}),
     readAssetBlob, resolveAssetURL, revokeAssetURLs, listLegacyProjects, recoverLegacyProject, bindFolder, flushFolder, openFolder, close };
   for (const [name, method] of Object.entries(diskMethods)) {
@@ -1363,7 +1373,7 @@ export async function createLocalProjectRepository({ workspaceId, indexedDB = gl
     }
     return current;
   }
-  async function projectGroups() {
+  async function registeredEntries() {
     const stores = [current, ...await linkedStores()];
     const lists = await Promise.all(stores.map(async store =>
       (await store.projectEntries({foldersOnly:store !== current})).map(entry => ({...entry, store}))));
@@ -1374,7 +1384,13 @@ export async function createLocalProjectRepository({ workspaceId, indexedDB = gl
       entries.set(id, entry);
       owners.set(id, entry.store);
     }
-    return groupProjects([...entries.values()]);
+    return [...entries.values()];
+  }
+  async function projectGroups() {
+    return groupProjects(await registeredEntries());
+  }
+  async function discoverLocalProjects(roots, options) {
+    return scanLocalProjects(roots,{...options,known:await registeredEntries()});
   }
   async function list({ preferredId } = {}) {
     return (await projectGroups()).map(group => {
@@ -1430,7 +1446,11 @@ export async function createLocalProjectRepository({ workspaceId, indexedDB = gl
     options = {diskOnly:true,...options};
     return current.api.openFolder(handle, { ...options, findExisting: async (snapshot, recoveryGeneration, bundle) => {
       const { preferredId } = options;
+      if (options.discoveredId && snapshot.manifest.projectId !== options.discoveredId)
+        throw failure('LOCAL_FOLDER_IDENTITY','该目录中的工程已更换，请重新扫描后再打开。');
       const entry = await findProject({id:snapshot.manifest.projectId, handle, recoveryGeneration, preferredId});
+      if (options.discoveredId && entry && !await sameDirectory(handle,entry.binding?.handle))
+        throw failure('LOCAL_FOLDER_DIFFERENT','此工程已在其他位置登记，请重新打开工作空间。');
       if (options.expectedId && (!entry || entry.record.id !== options.expectedId))
         throw failure('LOCAL_FOLDER_IDENTITY','请选择原工程文件夹，所选工程编号与链接不一致。');
       if (!entry) return null;
@@ -1468,6 +1488,6 @@ export async function createLocalProjectRepository({ workspaceId, indexedDB = gl
   }
   const projectMethods = ['save', 'readSmartNotifications', 'markSmartNotificationRead', 'remove', 'removeMedia', 'exportBundle', 'exportBrowserBackup', 'folderChanged',
     'listPreviewAssets', 'listAssetMetadata', 'putAsset', 'putAssets', 'readAssetBlob', 'resolveAssetURL', 'bindFolder', 'flushFolder'];
-  return { ...current.api, list, read, openBundle, openFolder, revokeAssetURLs, close,
+  return { ...current.api, list, read, openBundle, openFolder, discoverLocalProjects, revokeAssetURLs, close,
     ...Object.fromEntries(projectMethods.map(method => [method, async (id, ...args) => (await storeFor(id)).api[method](id, ...args)])) };
 }
