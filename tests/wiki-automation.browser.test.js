@@ -391,7 +391,37 @@ for(const shared of [false,true]) live((shared?'server':'local')+' workspace AI 
   };
   const initial=await call('project.get');
   await enter();
-  await click('[data-ai-add]');
+  const initialHeight=await evaluate("document.querySelector('[name=instructions]').clientHeight");
+  await evaluate(`{
+    const box=document.querySelector('[name=instructions]');
+    box.value='写入说明与目录要求。\\n'.repeat(360);
+    box.dispatchEvent(new Event('input',{bubbles:true}));
+    box.scrollTop=440;
+  }`);
+  assert.equal(await evaluate("document.querySelector('[name=instructions]').clientHeight"),initialHeight);
+  const paneState=()=>evaluate(`(()=>{
+    const box=document.querySelector('[name=instructions]'),dialog=box.closest('dialog');
+    const visible=node=>node.getBoundingClientRect().bottom<=dialog.getBoundingClientRect().bottom && node.clientHeight>0;
+    return [box.clientHeight>140,box.scrollTop>0,dialog.scrollTop,visible(document.querySelector('[data-ai-form] [type=submit]')),dialog.scrollHeight<=dialog.clientHeight+1];
+  })()`);
+  assert.deepEqual(await paneState(),[true,true,0,true,true]);
+  await click('[data-ai-expand]');
+  assert.equal(await evaluate("document.querySelector('[data-ai-expand]').getAttribute('aria-pressed')"),'true');
+  await click('[data-ai-section=paths]');
+  await click('[data-ai-edit]');
+  assert.deepEqual(await paneState(),[true,true,0,true,true]);
+  await click('[data-ai-section=naming]');
+  assert.deepEqual(await evaluate(`(()=>{
+    const list=document.querySelector('[data-ai-rows]'),dialog=list.closest('dialog');
+    for(let i=0; i<22; i++)document.querySelector('[data-ai-add]').click();
+    const active=document.activeElement,area=list.parentElement;
+    const result=[area.scrollTop>0,dialog.scrollTop,active.getBoundingClientRect().bottom<=area.getBoundingClientRect().bottom+1];
+    while(list.children.length>1)list.lastElementChild.querySelector('button').click();
+    return [...result,document.querySelector('[data-ai-count]').textContent];
+  })()`),[true,0,true,'1']);
+  await evaluate("document.querySelector('[data-ai-filter]').value='pdf';document.querySelector('[data-ai-filter]').dispatchEvent(new Event('change'))");
+  assert.equal(await evaluate("document.querySelector('.ai-rule-row:not(.ai-rule-columns)').hidden"),true);
+  await evaluate("document.querySelector('[data-ai-filter]').value='';document.querySelector('[data-ai-filter]').dispatchEvent(new Event('change'))");
   await evaluate(`{
     const f=document.querySelector('[data-ai-form]').elements;
     f.instructions.value='按里程碑整理，先写结论。';
@@ -483,6 +513,7 @@ for(const shared of [false,true]) live((shared?'server':'local')+' workspace AI 
   const secondCopy=await call('page.create',entry('another_copy','Rigging 验收'),{expectedRevision:firstCopy.revision});
   await enter();
   assert.equal(await evaluate("document.querySelector('[name=duplicateCheck]').value"),'block');
+  await click('[data-ai-section=checks]');
   await click('[data-ai-terms] summary');
   await evaluate(`document.querySelector('[name=duplicateTerms]').value='角色绑定，骨骼绑定，rigging'`);
   await click('[data-ai-form] [type=submit]');
@@ -508,4 +539,281 @@ for(const shared of [false,true]) live((shared?'server':'local')+' workspace AI 
   }
   assert.equal((await call('project.get')).revision,checked.revision);
   assert.deepEqual(errors,[]);
+});
+
+live('Markdown library opens a standard page, inserts a page reference, and reuses dropped files', async t=>{
+ const b=await browser(t);
+ const wait=expression=>b.evaluate(`new Promise((resolve,reject)=>{const until=Date.now()+5000;function check(){if(${expression})resolve(true);else if(Date.now()>until)reject(Error('未就绪 '+location.hash+' '+document.querySelector('#toast-region').textContent+' '+document.querySelector('#modal-content').textContent.slice(0,180)));else setTimeout(check,50);}check()})`);
+ const click=selector=>b.evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
+ const host=(await b.call('project.get')).pages.find(p=>!p.archived&&!p.kind);
+ const openHost=async()=>{
+  await b.evaluate("location.hash='/page/"+host.id+"'");
+  await wait("document.querySelector('#main-content .wiki-block')&&WenShu.state().pageId==='"+host.id+"'");
+ };
+ await openHost();
+ const file=`const t=new DataTransfer();t.items.add(new File(['# 验收说明\\n\\n标准页面正文'],'验证.md',{type:'text/markdown'}));`;
+ await b.evaluate("(()=>{"+file+"document.querySelector('#main-content').dispatchEvent(new DragEvent('drop',{dataTransfer:t,bubbles:true,cancelable:true}))})()");
+ await wait("document.querySelector('#wiki-modal[open] #confirm-import')");
+ await click('#confirm-import');
+ await wait("!document.querySelector('#wiki-modal[open]')");
+ const first=await b.call('project.get');
+ const page=first.pages.find(p=>p.markdownFile?.name==='验证.md');
+ assert.equal(page.title,'验收说明');
+ assert.equal(first.pages.find(p=>p.id===host.id).blocks.filter(x=>x.pageId===page.id).length,1);
+ assert.equal(await b.evaluate(`!!document.querySelector('[data-tree-page="${page.id}"]')`),false);
+ await click('#resource-library-button');
+ await wait("document.querySelector('#resource-library-dialog[open] [data-resource-category=markdown]')");
+ await click('[data-resource-category=markdown]');
+ if(process.env.LUOJIAN_MD_SCREENSHOT){
+  const {writeFile}=await import('node:fs/promises');
+  const capture=await b.send('Page.captureScreenshot',{format:'png'});
+  await writeFile(process.env.LUOJIAN_MD_SCREENSHOT,Buffer.from(capture.data,'base64'));
+ }
+ await click('[data-kind=markdown] [data-resource-open]');
+ await wait("document.querySelector('[data-action=show-library]')&&document.querySelector('#main-content').innerText.includes('标准页面正文')");
+ assert.equal(await b.evaluate('location.hash'),'#/page/'+page.id);
+ assert.equal(await b.evaluate("document.querySelector('.md-source-filename').textContent"),'验证.md');
+ await click('[data-action=show-library]');
+ await wait("document.querySelector('#resource-library-dialog[open]')");
+ await b.evaluate("document.querySelector('#resource-library-dialog').close()");
+ await openHost();
+ await click('#resource-library-button');
+ await wait("document.querySelector('[data-kind=markdown] [data-resource-insert]')");
+ await click('[data-kind=markdown] [data-resource-insert]');
+ await wait("!document.querySelector('#resource-library-dialog[open]')");
+ const project=await b.call('project.get');
+ assert.equal(project.pages.filter(p=>p.markdownFile).length,1);
+ assert.equal(project.pages.find(p=>p.id===host.id).blocks.filter(x=>x.type==='pageLink'&&x.pageId===page.id).length,2);
+ assert.deepEqual(b.errors,[]);
+});
+
+live('Markdown page import switches to shared references without renaming, confirms collisions, and reuses edited originals',async t=>{
+ const b=await browser(t);
+ const wait=expression=>b.evaluate(`new Promise((resolve,reject)=>{const until=Date.now()+6000;function check(){if(${expression})resolve(true);else if(Date.now()>until)reject(Error('未就绪 '+location.hash+' '+document.querySelector('#toast-region').textContent+' '+document.querySelector('#modal-content').innerText.slice(0,250)));else setTimeout(check,40);}check()})`);
+ const click=selector=>b.evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
+ const host=(await b.call('project.get')).pages.find(p=>!p.archived&&!p.kind);
+ await b.evaluate("location.hash='/page/"+host.id+"'");
+ await wait('document.querySelector(".article-main [data-action=edit-page]")');
+ await click('.article-main [data-action=edit-page]');
+ const original='# 美术交付说明\n\n提交前核对贴图与模型。';
+ const choose=async text=>{
+  await wait("document.querySelector('[data-page-import]')");
+  await click('[data-page-import]');
+  await b.evaluate(`(()=>{const input=document.querySelector('[data-page-import-form] input[type=file]'),t=new DataTransfer();
+    t.items.add(new File([${JSON.stringify(text)}],'灯光说明.md')); input.files=t.files; input.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  await wait("document.querySelector('[data-page-import-form] [type=submit]')?.disabled===false");
+  assert.equal(await b.evaluate('document.querySelector("[name=markdownMode]:checked").value'),'append');
+  await click('[name=replaceTitle]');
+  await click('[name=markdownMode][value=reference]');
+  await wait("document.querySelector('[data-reference-preview] .md-import-row')&&document.querySelector('[data-page-import-form] [type=submit]')?.disabled===false");
+  assert.equal(await b.evaluate('document.querySelector("[name=replaceTitle]").checked'),false);
+ };
+ const apply=async()=>{
+  await click('[data-page-import-form] [type=submit]');
+  await wait("!document.querySelector('#wiki-modal[open]')");
+ };
+ await choose(original);await apply();
+ const project=await b.call('project.get');
+ const doc=project.pages.find(p=>p.markdownFile?.name==='灯光说明.md');
+ const page=project.pages.find(p=>p.id===host.id);
+ assert.equal(page.title,host.title);assert.equal(page.summary,host.summary);
+ assert.deepEqual(page.blocks.slice(0,-1),host.blocks);
+ assert.equal(page.blocks.at(-1).pageId,doc.id);
+ await b.call('operations.apply',{ops:[{kind:'page:update',pageId:doc.id,patch:{title:'已修订的交付说明'}}]},{expectedRevision:project.revision});
+ await choose(original);
+ assert.match(await b.evaluate("document.querySelector('[data-reference-preview]').textContent"),/已修订的交付说明.*复用/);
+ await apply();
+ await choose('# 场景布光规范\n\n新的规范内容');
+ assert.match(await b.evaluate("document.querySelector('.md-import-warning').innerText"),/已有文档「已修订的交付说明」/);
+ assert.equal(await b.evaluate("document.querySelector('[data-page-import-form] [type=submit]').innerText"),'另建并引用');
+ if(process.env.LUOJIAN_IMPORT_SCREENSHOT){
+  const {writeFile}=await import('node:fs/promises');
+  const capture=await b.send('Page.captureScreenshot',{format:'png'});
+  await writeFile(process.env.LUOJIAN_IMPORT_SCREENSHOT,Buffer.from(capture.data,'base64'));
+ }
+ await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+ assert.equal(await b.evaluate("document.querySelector('#wiki-modal').scrollWidth<=document.querySelector('#wiki-modal').clientWidth+1"),true);
+ await click('[data-page-import-form] [data-modal-close]');
+ const final=await b.call('project.get');
+ assert.equal(final.pages.filter(p=>p.markdownFile).length,1);
+ assert.deepEqual(final.pages.find(p=>p.id===host.id).blocks.slice(-2).map(b=>b.pageId),[doc.id,doc.id]);
+ await b.send('Emulation.clearDeviceMetricsOverride');
+ await choose('# 场景布光规范\n\n新的规范内容');
+ await apply();
+ const confirmed=await b.call('project.get');
+ const prior=final.pages.find(p=>p.id===doc.id);
+ assert.deepEqual(confirmed.pages.find(p=>p.id===doc.id),prior);
+ const additional=confirmed.pages.find(p=>p.markdownFile&&p.id!==doc.id);
+ assert.equal(additional.title,'场景布光规范');
+ assert.deepEqual(confirmed.pages.find(p=>p.id===host.id).blocks.slice(-3).map(b=>b.pageId),[doc.id,doc.id,additional.id]);
+ assert.deepEqual(b.errors,[]);
+});
+
+function previewTools(b){
+ const wait=expression=>b.evaluate(`new Promise((resolve,reject)=>{const end=Date.now()+6500;function poll(){if(${expression})resolve(true);else if(Date.now()>end)reject(Error('未就绪 '+location.href+' '+document.body.innerText.slice(-430)));else setTimeout(poll,40);}poll()})`);
+ const click=selector=>b.evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
+ const capture=async key=>{
+  if(!process.env[key])return;
+  const {writeFile}=await import('node:fs/promises');
+  await b.evaluate('document.fonts.ready.then(()=>true)');
+  const shot=await b.send('Page.captureScreenshot',{format:'png'});
+  await writeFile(process.env[key],Buffer.from(shot.data,'base64'));
+ };
+ const choose=(selector,text,name)=>b.evaluate(`(()=>{const field=document.querySelector(${JSON.stringify(selector)}),t=new DataTransfer();
+   t.items.add(new File([${JSON.stringify(text)}],${JSON.stringify(name)},{type:'text/markdown'}));field.files=t.files;field.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+ return {wait,click,capture,choose};
+}
+
+live('image preview zooms at the pointer, pans, and returns to the filtered library without changing route',async t=>{
+ const b=await browser(t),{click,wait,capture}=previewTools(b);
+ await b.evaluate("location.hash='/page/guide'");
+ await wait("document.querySelector('[data-lightbox=guide_image]')");
+ await b.evaluate("document.querySelector('[data-lightbox=guide_image]').scrollIntoView({block:'center'})");
+ const host=await b.evaluate('location.href'),initialScroll=await b.evaluate("document.querySelector('#main-content').scrollTop");
+ const ready="document.querySelector('dialog.image-preview[open] img')?.naturalWidth===1200&&document.querySelector('.image-preview output').textContent!=='—'";
+ const ratio=()=>b.evaluate("document.querySelector('.image-preview output').textContent");
+ await click('[data-lightbox=guide_image]');await wait(ready);
+ assert.equal(await ratio(),'100%');
+ await capture('LUOJIAN_IMAGE_SCREENSHOT');
+ const atPointer=()=>b.evaluate(`(()=>{const r=document.querySelector('.image-preview img').getBoundingClientRect();return [(815-r.left)/r.width,(490-r.top)/r.height,r.width]})()`);
+ const start=await atPointer();
+ await b.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:815,y:490,deltaX:0,deltaY:-450});
+ await wait("document.querySelector('.image-preview img').width>2000");
+ const enlarged=await atPointer();
+ assert.ok(Math.abs(enlarged[0]-start[0])<.002&&Math.abs(enlarged[1]-start[1])<.002);
+ const pan=()=>b.evaluate("document.querySelector('.image-preview__viewport').scrollLeft");
+ const before=await pan();
+ for(const [type,x] of [['mousePressed',815],['mouseMoved',725],['mouseReleased',725]]){
+  await b.send('Input.dispatchMouseEvent',{type,x,y:490,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+ }
+ assert.ok(Math.abs(await pan()-before-90)<2);
+ await click('[data-image-fit]');assert.equal(await ratio(),'100%');
+ await b.evaluate("document.querySelector('.image-preview img').dispatchEvent(new MouseEvent('dblclick',{clientX:700,clientY:500,bubbles:true,cancelable:true}))");
+ assert.equal(await ratio(),'200%');
+ await click('[data-image-actual]');assert.equal(await ratio(),'100%');
+ await b.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+ await wait("!document.querySelector('.image-preview')");
+ assert.equal(await b.evaluate("document.querySelector('#main-content').scrollTop"),initialScroll);
+ await click('#resource-library-button');await wait("document.querySelector('[data-resource-category=image]')");
+ await click('[data-resource-category=image]');
+ const card='[data-kind=image] [data-resource-open]:has(img[src*="knowledge-overview"])';
+ await b.evaluate(`document.querySelector(${JSON.stringify(card)}).focus()`);
+ await click(card);await wait(ready);
+ assert.equal(await b.evaluate('location.href'),host);
+ assert.equal(await b.evaluate("document.querySelector('#resource-library-dialog').open"),true);
+ await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+ await wait("document.querySelector('.image-preview img').width<=391");
+ assert.equal(await b.evaluate("document.querySelector('.image-preview').scrollWidth<=390"),true);
+ await click('[data-image-actual]');assert.equal(await ratio(),'100%');
+ await click('[data-image-fit]');
+ await b.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
+ const pinch=(type,span)=>b.send('Input.dispatchTouchEvent',{type,touchPoints:span?[{x:195-span,y:410,id:1},{x:195+span,y:410,id:2}]:[]});
+ await pinch('touchStart',45);await pinch('touchMove',90);await pinch('touchEnd');
+ await wait("document.querySelector('.image-preview img').width>700");
+ await capture('LUOJIAN_IMAGE_MOBILE_SCREENSHOT');
+ await click('[data-image-close]');await wait("!document.querySelector('.image-preview')");
+ assert.equal(await b.evaluate("document.querySelector('[data-resource-category=image]').getAttribute('aria-pressed')"),'true');
+ assert.equal(await b.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(card)})`),true);
+ await click(card);await wait(ready);await click('[data-image-details]');
+ await wait("document.querySelector('[data-resource-page] [data-lightbox]')");
+ await click('[data-resource-page] [data-lightbox]');await wait(ready);
+ await click('[data-image-close]');
+ assert.deepEqual(b.errors,[]);
+});
+
+live('Markdown from graph import opens a reusable document unless a diagram tag is present',async t=>{
+ const b=await browser(t),{click,wait,capture,choose}=previewTools(b);
+ const initial=await b.call('project.get');
+ const graph='/graph.html?local='+initial.id;
+ const source='# 版本验收说明\n\n## 核对范围\n\n- 页面引用\n- 图片细节';
+ await b.navigate(graph);
+ await choose('#import-file',source,'版本验收说明.md');
+ await wait("document.querySelector('#confirm-markdown-document')");
+ assert.equal(await b.evaluate("!!document.querySelector('#confirm-mindmap-import')"),false);
+ await capture('LUOJIAN_GRAPH_MD_SCREENSHOT');
+ await click('[data-import-as-graph]');
+ await wait("document.querySelector('#confirm-mindmap-import')");
+ await click('#modal-body [data-action=close-modal]');
+ await choose('#import-file',source,'版本验收说明.md');
+ await wait("document.querySelector('#confirm-markdown-document')");
+ await click('#confirm-markdown-document');
+ await new Promise(resolve=>setTimeout(resolve,200));
+ await wait("window.WenShu?.state()?.surface==='wiki'&&document.querySelector('.md-source-filename')");
+ const project=await b.call('project.get'),doc=project.pages.find(p=>p.markdownFile);
+ assert.equal(project.documents.length,initial.documents.length);
+ assert.equal(doc.title,'版本验收说明');
+ assert.equal(await b.evaluate('location.hash'),'#/page/'+doc.id);
+ await click('.article-main [data-action=edit-page]');
+ await wait("document.querySelector('[data-page-import]')");
+ await b.navigate(graph);
+ await choose('#import-file',source,'版本验收说明.md');
+ await wait("document.querySelector('#confirm-markdown-document')?.textContent==='打开已有文档'");
+ await click('#modal-body [data-action=close-modal]');
+ await choose('#import-file','# 任务\n\n正文先保留\n\n```mermaid\nflowchart LR\n A-->B\n```','图文混排.md');
+ await wait("document.querySelector('#confirm-markdown-document')");
+ assert.equal(await b.evaluate("document.querySelector('#confirm-markdown-document').textContent"),'导入并打开图表');
+ await capture('LUOJIAN_GRAPH_MIXED_SCREENSHOT');
+ await click('#confirm-markdown-document');
+ await wait("!document.querySelector('#modal').open&&WenShu.state().surface==='graph'");
+ const merged=(await b.call('project.get')).pages.find(p=>p.markdownFile?.name==='图文混排.md');
+ assert.ok(merged.blocks.some(block=>block.content?.includes('正文先保留')));
+ assert.ok(merged.blocks.some(block=>block.type==='diagram'));
+ assert.equal(await b.evaluate('WenShu.state().documentId'),merged.blocks.find(block=>block.type==='diagram').docId);
+ assert.deepEqual(b.errors,[]);
+});
+
+live('Markdown in workspace and library routes plain files to pages and pure Mermaid to a canvas',async t=>{
+ const b=await browser(t),{click,wait,choose}=previewTools(b);
+ const initial=await b.call('project.get'),source='# 灯光说明\n\n- 核对朝向\n- 查看光照';
+ await choose('#markdown-file',source,'说明.md');
+ await wait("document.querySelector('#confirm-import')");
+ assert.equal(await b.evaluate("!!document.querySelector('[data-as-ordinary-page]')"),true);
+ await click('#confirm-import');
+ await wait("document.querySelector('.md-source-filename')?.textContent==='说明.md'");
+ const doc=(await b.call('project.get')).pages.find(p=>p.markdownFile);
+ assert.equal(doc.title,'灯光说明');
+ await choose('#import-file',source,'说明.md');
+ await wait("document.querySelector('#confirm-import')?.textContent==='打开已有文档'");
+ await click('#confirm-import');
+ await wait("!document.querySelector('#wiki-modal[open]')");
+ const file='# 提审流程\n\n~~~mmd\nflowchart LR\nA-->B\n~~~';
+ await choose('#import-file',file,'提审流程.md');
+ await wait("document.querySelector('#confirm-import')?.textContent==='导入并打开图表'");
+ await click('#confirm-import');
+ await new Promise(resolve=>setTimeout(resolve,300));
+ await wait("window.WenShu?.state().surface==='graph'&&document.querySelector('#doc-title')?.textContent==='提审流程'");
+ const result=await b.call('project.get');
+ assert.equal(result.documents.length,initial.documents.length+1);
+ assert.equal(result.pages.length,initial.pages.length+1);
+ const chart=result.documents.find(d=>d.markdownFile);
+ assert.equal(chart.graph.edges.length,1);
+ assert.equal(chart.markdownFile.name,'提审流程.md');
+ await choose('#import-file',file,'提审流程.md');
+ await wait("document.querySelector('#confirm-markdown-document')?.textContent==='打开已有图表'");
+ await click('#confirm-markdown-document');
+ assert.equal((await b.call('project.get')).revision,result.revision);
+ assert.deepEqual(b.errors,[]);
+});
+
+live('image preview also works from the home page and graph library and closes when its source disappears',async t=>{
+ const b=await browser(t),{click,wait}=previewTools(b);
+ const project=await b.call('project.get');
+ await b.call('home.module.add',{id:'photo',type:'content',block:{type:'image',id:'picture',url:'/assets/knowledge-overview.png',caption:'首页图片'}},{expectedRevision:project.revision});
+ await wait("document.querySelector('[data-home-lightbox=picture]')");
+ await b.evaluate("document.querySelector('[data-home-lightbox=picture]').focus()");
+ await b.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+ await wait("document.querySelector('.image-preview[open] img')?.naturalWidth>0");
+ await b.call('home.module.remove',{moduleId:'photo'},{expectedRevision:(await b.call('project.get')).revision});
+ await wait("!document.querySelector('dialog.image-preview')");
+ await b.navigate('/graph.html?local='+project.id);
+ await click('#resource-library-button');
+ await wait("document.querySelector('[data-resource-category=image]')");
+ await click('[data-resource-category=image]');
+ await click('[data-kind=image] [data-resource-open]');
+ await wait("document.querySelector('.image-preview[open] img')?.naturalWidth>0");
+ await click('[data-image-in]');
+ await click('[data-image-close]');
+ assert.equal(await b.evaluate('WenShu.state().surface'),'graph');
+ assert.equal(await b.evaluate("document.querySelector('#resource-library-dialog').open"),true);
+ assert.deepEqual(b.errors,[]);
 });

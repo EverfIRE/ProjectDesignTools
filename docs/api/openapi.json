@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "络简 API",
-    "version": "1.28.15",
+    "version": "1.28.19",
     "description": "HTTP mutations require exact expectedRevision and a requestId scoped to the authenticated project session. Successful retries return the current snapshot and the original action result. Dry runs do not save or reserve IDs. The browser interface and legacy WebSocket protocol remain available."
   },
   "servers": [
@@ -277699,6 +277699,24 @@
             "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
             "maxLength": 64
           },
+          "markdownFile": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "sha256": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "additionalProperties": false
+          },
           "name": {
             "type": "string",
             "maxLength": 120,
@@ -277776,6 +277794,24 @@
             "additionalProperties": false,
             "readOnly": true,
             "description": "长期归档目录信息，size 为原始字节数，bytes 为压缩字节数。完整备份还包含校验值和压缩数据。"
+          },
+          "markdownFile": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "sha256": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "additionalProperties": false
           },
           "title": {
             "type": "string",
@@ -277964,6 +278000,24 @@
             "additionalProperties": false,
             "readOnly": true,
             "description": "长期归档目录信息，size 为原始字节数，bytes 为压缩字节数。完整备份还包含校验值和压缩数据。"
+          },
+          "markdownFile": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "sha256": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "additionalProperties": false
           },
           "title": {
             "type": "string",
@@ -365425,6 +365479,24 @@
                       "maxLength": 32
                     },
                     "maxItems": 12
+                  },
+                  "markdownFile": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "maxLength": 256
+                      },
+                      "sha256": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "sha256"
+                    ],
+                    "additionalProperties": false
                   },
                   "kind": {
                     "enum": [
@@ -627255,6 +627327,22 @@
               "args": {
                 "type": "object",
                 "properties": {
+                  "asResource": {
+                    "type": "boolean"
+                  },
+                  "confirmSameName": {
+                    "type": "boolean"
+                  },
+                  "targetPageId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+                    "maxLength": 64
+                  },
+                  "afterId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+                    "maxLength": 64
+                  },
                   "source": {
                     "type": "string",
                     "maxLength": 8388608
@@ -627262,11 +627350,6 @@
                   "filename": {
                     "type": "string",
                     "maxLength": 256
-                  },
-                  "targetPageId": {
-                    "type": "string",
-                    "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
-                    "maxLength": 64
                   },
                   "replaceTitle": {
                     "type": "boolean"
@@ -627304,6 +627387,22 @@
                   {
                     "type": "object",
                     "properties": {
+                      "asResource": {
+                        "type": "boolean"
+                      },
+                      "confirmSameName": {
+                        "type": "boolean"
+                      },
+                      "targetPageId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+                        "maxLength": 64
+                      },
+                      "afterId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+                        "maxLength": 64
+                      },
                       "source": {
                         "type": "string",
                         "maxLength": 8388608
@@ -627311,11 +627410,6 @@
                       "filename": {
                         "type": "string",
                         "maxLength": 256
-                      },
-                      "targetPageId": {
-                        "type": "string",
-                        "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
-                        "maxLength": 64
                       },
                       "replaceTitle": {
                         "type": "boolean"
@@ -627332,6 +627426,22 @@
                   {
                     "type": "object",
                     "properties": {
+                      "asResource": {
+                        "type": "boolean"
+                      },
+                      "confirmSameName": {
+                        "type": "boolean"
+                      },
+                      "targetPageId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+                        "maxLength": 64
+                      },
+                      "afterId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+                        "maxLength": 64
+                      },
                       "files": {
                         "type": "array",
                         "items": {

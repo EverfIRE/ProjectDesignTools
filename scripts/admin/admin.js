@@ -372,6 +372,9 @@ function selectAddress(){
   lanTarget=item?{item,revision:lanRevision}:null;
   byId('lan-selected').hidden=byId('lan-enroll').hidden=!item;
   set('lan-direct',item?.url||'');
+  byId('lan-subnet').hidden=remoteConsole||!item;
+  byId('lan-subnet-local').hidden=!remoteConsole||!item;
+  set('lan-subnet-message','');
   if(item)byId('lan-direct').href=item.url;else byId('lan-direct').removeAttribute('href');
   set('lan-mcp-url',item?item.url+(lanPlan.publicCertificate?'':'/#sha256='+lanPlan.fingerprint):'');
   set('lan-mcp-hint',lanPlan.publicCertificate?'MCP 使用系统受信任的公开证书。':'MCP 使用此地址核对服务器证书。请勿将带指纹的地址用作 WPS 回调。');
@@ -409,6 +412,30 @@ async function refreshLan(){
   finally{if(revision===lanRevision)byId('lan-refresh').disabled=false;}
 }
 byId('lan-address').onchange=selectAddress;
+for(const action of ['check','allow','revoke'])byId('lan-subnet-'+action).onclick=async()=>{
+  const target=lanTarget;
+  if(!target||remoteConsole)return;
+  const {address,url}=target.item,port=new URL(url).port||'443';
+  const subnet=byId('lan-subnet-value').value.trim().replace(/\.\*$/,'.0/24');
+  const message=value=>{if(lanTarget===target)set('lan-subnet-message',value);};
+  if(!subnet.endsWith('.0/24'))return message('请填写内网网段，例如 172.21.32.0/24。');
+  const targetText=subnet+' 访问 '+address+' 的 HTTPS 端口 '+port;
+  const text=action==='allow'?'允许 '+targetText+'？':'撤销允许 '+targetText+' 的专用规则？';
+  if(action!=='check'&&!confirm(text+'需要在服务器上确认 Windows 管理员授权。'))return;
+  const buttons=byId('lan-subnet').querySelectorAll('button,input');
+  buttons.forEach(el=>el.disabled=true);
+  message('等待服务器确认防火墙规则…');
+  try{
+    const res=await fetch('/lan-subnet',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+      body:JSON.stringify({action,address,url,subnet})});
+    const result=await res.json();
+    if(res.status===401)return logout(result.error);
+    if(!res.ok||result.subnet!==subnet||result.action!==action)throw Error(result.error||'请更新本机管理工具后重试。');
+    if(action==='check')return message(result.message||'未能取得规则状态。');
+    message(action==='allow'?'已核实 '+subnet+' 的放行规则。请在该网段打开 '+url+' 验证。若仍超时，请网管检查跨网段路由和 TCP '+port+' 访问策略。':'已确认撤销 '+subnet+' 的专用规则，其他防火墙规则保持不变。');
+  }catch(error){message(error.message);}
+  finally{buttons.forEach(el=>el.disabled=false);}
+};
 byId('lan-refresh').onclick=refreshLan;
 byId('lan-download').onclick=async()=>{
   if(!lanPlan||!lanTarget?.item)return;

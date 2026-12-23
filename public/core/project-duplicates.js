@@ -101,6 +101,7 @@ function indexProject(project,canonical){
   }
   const originals=new Map((project.resources??[]).map(item=>[item.id,item.name]));
   for(const record of collectProjectResources(project,{includeSynopsis:true})){
+    if(record.kind==='markdown')continue; // The canonical page was already indexed above.
     const tags=record.locations.flatMap(location=>pages.get(location.pageId)?.tags??[]);
     add(record.kind,record.id,originals.get(record.resourceId)||record.title,tags,record.synopsis,Boolean(record.media));
   }

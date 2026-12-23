@@ -33,6 +33,7 @@ export function renderResourcePage(project,id,{editable=false}={}){
  const current=findResourcePage(project,id);
  if(!current)return '<section class="resource-page resource-page--missing"><h1>未找到资料</h1><p>资料已不存在，或来源页面已移入回收站。</p><button class="button outline" data-action="home">返回项目首页</button></section>';
  const {record,source,block}=current,label=kinds.get(record.kind)||'资料';
+ if(record.kind==='markdown')return '<section class="resource-page"><button class="button primary" data-open-page="'+esc(record.pageId)+'">'+esc(record.title)+'</button></section>';
  if(record.kind==='visualBoard'){
   const pages=record.locations.filter(location=>location.pageKind==='board');
   const lines=record.preview.elements.map(item=>item.text||item.title).filter(Boolean);

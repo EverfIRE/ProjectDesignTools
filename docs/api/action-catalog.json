@@ -1,6 +1,6 @@
 {
   "apiVersion": "v1",
-  "version": "1.28.15",
+  "version": "1.28.19",
   "actions": [
     {
       "name": "project.rename",
@@ -85002,6 +85002,24 @@
               "maxLength": 32
             },
             "maxItems": 12
+          },
+          "markdownFile": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "sha256": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "additionalProperties": false
           },
           "kind": {
             "enum": [
@@ -345770,13 +345788,29 @@
     {
       "name": "import.markdown",
       "title": "导入 Markdown 到当前项目",
-      "description": "提供 source 或 files 二选一。单文件可用 targetPageId 追加到正文或白板，导入表格页会替换该页引用的表格。指定目标页时可用 replaceTitle 替换页面名，默认保留原名。批量导入会重连引用。仅 includeHome 为 true 时替换首页。",
+      "description": "提供 source 或 files 二选一。asResource:true 将普通 .md 导入项目资料，按明确的图表标记生成图表，普通文档生成资料页。返回 pageIds、createdPageIds、documentIds、createdDocumentIds 和引用块 blockIds。指定 targetPageId 按文件顺序插入页面引用，可用 afterId 指定在哪个块后插入。同名不同内容需人工确认后传 confirmSameName:true 另建。普通导入时，单文件可用 targetPageId 追加到正文或白板，导入表格页会替换该页引用的表格。指定目标页时可用 replaceTitle 替换页面名，默认保留原名。批量导入会重连引用。仅 includeHome 为 true 时替换首页。",
       "scope": "project",
       "mutation": true,
       "requiresRevision": true,
       "parameters": {
         "type": "object",
         "properties": {
+          "asResource": {
+            "type": "boolean"
+          },
+          "confirmSameName": {
+            "type": "boolean"
+          },
+          "targetPageId": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          },
+          "afterId": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          },
           "source": {
             "type": "string",
             "maxLength": 8388608
@@ -345784,11 +345818,6 @@
           "filename": {
             "type": "string",
             "maxLength": 256
-          },
-          "targetPageId": {
-            "type": "string",
-            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
-            "maxLength": 64
           },
           "replaceTitle": {
             "type": "boolean"
@@ -345826,6 +345855,22 @@
           {
             "type": "object",
             "properties": {
+              "asResource": {
+                "type": "boolean"
+              },
+              "confirmSameName": {
+                "type": "boolean"
+              },
+              "targetPageId": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+                "maxLength": 64
+              },
+              "afterId": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+                "maxLength": 64
+              },
               "source": {
                 "type": "string",
                 "maxLength": 8388608
@@ -345833,11 +345878,6 @@
               "filename": {
                 "type": "string",
                 "maxLength": 256
-              },
-              "targetPageId": {
-                "type": "string",
-                "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
-                "maxLength": 64
               },
               "replaceTitle": {
                 "type": "boolean"
@@ -345854,6 +345894,22 @@
           {
             "type": "object",
             "properties": {
+              "asResource": {
+                "type": "boolean"
+              },
+              "confirmSameName": {
+                "type": "boolean"
+              },
+              "targetPageId": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+                "maxLength": 64
+              },
+              "afterId": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+                "maxLength": 64
+              },
               "files": {
                 "type": "array",
                 "items": {

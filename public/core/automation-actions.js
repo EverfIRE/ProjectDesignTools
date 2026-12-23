@@ -21,6 +21,7 @@ import { createNode, nodeEditPatch, makeId, emptyGraph, createTemplate, parseMer
 import { EDGE_LINE_TYPES, EDGE_BEND_LIMIT, EDGE_WAYPOINT_LIMIT, GROUP_FRAME_LIMIT, GRAPH_FONTS, NODE_MARKER_SIDES, NODE_MARKER_SHAPES, NOTE_STYLES } from './graph-appearance.js';
 import { templateBlocks } from './template-blocks.js';
 import { applyHomeEdit } from './home-edit.js';
+import {planMarkdownResources} from './markdown-resource.js';
 import { importMarkdown, importMarkdownGroup, prepareProjectImport } from './wiki-import.js';
 import { parseMindmapText } from './mindmap.js';
 import { prepareMindmapImport } from './mindmap-operations.js';
@@ -83,7 +84,7 @@ definitions.at(-1).parameters.allOf=[renderContentCondition()];
 define('resource.update','修改共享资料',{resourceId:ID,patch:contentObject(resourceProperties)},['resourceId','patch']);
 define('resource.remove','删除未被引用的资料',{resourceId:ID},['resourceId'],'页面（含归档）或首页仍有引用时拒绝删除。');
 define('resource.duplicate','复制为独立资料',{resourceId:ID,id:ID,name:text(120)},['resourceId']);
-define('page.create','创建页面',{id:ID,...pageProperties,kind:enumeration('document','spreadsheet','smartTable','board'),resourceId:ID,parentId:nullableID,order:number(-1e9,1e9),template:enumeration('blank','guide','decision','howto'),blocks:array(blockSchema,250)},['title']);
+define('page.create','创建页面',{id:ID,...pageProperties,markdownFile:object({name:text(256),sha256:text(64)},['name','sha256']),kind:enumeration('document','spreadsheet','smartTable','board'),resourceId:ID,parentId:nullableID,order:number(-1e9,1e9),template:enumeration('blank','guide','decision','howto'),blocks:array(blockSchema,250)},['title']);
 define('board.edit','批量编辑白板元素及连线',{resourceId:ID,pageId:ID,operations:BOARD_OPERATIONS_SCHEMA},['operations'],
   '指定 resourceId 或未归档白板 pageId。用 element:add 新增带 ID 的元素，element:update 修改指定属性，element:remove 删除元素及相连的线，删除分组保留成员。坐标为绝对位置。');
 definitions.at(-1).parameters.oneOf=[{required:['resourceId']},{required:['pageId']}];
@@ -161,10 +162,11 @@ define('group.create','创建节点分组',{documentId:ID,id:ID,...groupProperti
 define('group.update','修改节点分组',{documentId:ID,groupId:ID,patch:object(groupProperties)},['documentId','groupId','patch']);
 define('group.remove','取消节点分组',{documentId:ID,groupId:ID},['documentId','groupId']);
 const markdownSource=text(8*1024*1024);
-const singleMarkdown={source:markdownSource,filename:text(256),targetPageId:ID,replaceTitle:boolean,includeHome:boolean};
-const multiMarkdown={files:{...array(object({name:text(256),text:markdownSource},['name','text']),500),minItems:1},includeHome:boolean};
+const fileOptions={asResource:boolean,confirmSameName:boolean,targetPageId:ID,afterId:ID};
+const singleMarkdown={...fileOptions,source:markdownSource,filename:text(256),replaceTitle:boolean,includeHome:boolean};
+const multiMarkdown={...fileOptions,files:{...array(object({name:text(256),text:markdownSource},['name','text']),500),minItems:1},includeHome:boolean};
 define('import.markdown','导入 Markdown 到当前项目',{...singleMarkdown,...multiMarkdown},[],
-  '提供 source 或 files 二选一。单文件可用 targetPageId 追加到正文或白板，导入表格页会替换该页引用的表格。指定目标页时可用 replaceTitle 替换页面名，默认保留原名。批量导入会重连引用。仅 includeHome 为 true 时替换首页。');
+  '提供 source 或 files 二选一。asResource:true 将普通 .md 导入项目资料，按明确的图表标记生成图表，普通文档生成资料页。返回 pageIds、createdPageIds、documentIds、createdDocumentIds 和引用块 blockIds。指定 targetPageId 按文件顺序插入页面引用，可用 afterId 指定在哪个块后插入。同名不同内容需人工确认后传 confirmSameName:true 另建。普通导入时，单文件可用 targetPageId 追加到正文或白板，导入表格页会替换该页引用的表格。指定目标页时可用 replaceTitle 替换页面名，默认保留原名。批量导入会重连引用。仅 includeHome 为 true 时替换首页。');
 definitions.at(-1).parameters.anyOf=[object(singleMarkdown,['source']),object(multiMarkdown,['files'])];
 define('import.json','导入项目 JSON 到当前项目',{data:{anyOf:[{type:'object'},{type:'string',maxLength:8*1024*1024}]},includeHome:boolean},['data'],'追加页面和图表并重映射 ID；只有 includeHome:true 才替换首页。媒体文件本体请使用完整 ZIP 导入。');
 const mindmapTarget={targetDocumentId:ID,position:object({x:nodeProperties.x,y:nodeProperties.y},['x','y']),pageTitle:text(160)};
@@ -363,6 +365,7 @@ function planAction(project,action,args,context,batched=false) {
     case 'resource.remove':{const current=resource();ops.push({kind:'resource:remove',resourceId:current.id,expected:structuredClone(current)});result.resourceId=current.id;break;}
     case 'resource.duplicate':{const current=resource(),value=createResource(current.type,{...current,id:a.id??makeId('resource'),name:a.name??`${current.name.slice(0,115)} 副本`,createdAt:undefined,updatedAt:undefined,updatedBy:''});ops.push({kind:'resource:add',resource:value});result.resourceId=value.id;break;}
     case 'page.create':{
+      if(a.markdownFile&&a.kind&&a.kind!=='document')invalid('仅普通页面可作为 Markdown 资料');
       if(['spreadsheet','smartTable','board'].includes(a.kind)){
         if(a.template&&a.template!=='blank')invalid('类型页面不支持普通页面模板');
         const planned=createTypedPageOperations(a.kind,a.title,without(a,['template']),project);
@@ -396,7 +399,7 @@ function planAction(project,action,args,context,batched=false) {
     case 'page.duplicate':{
       if(page().vault)invalid('请先取消文档归档');
       const original=page(),value=createPage(a.title??`${original.title.slice(0,155)} 副本`,{
-        ...original,id:a.id??makeId('page'),parentId:a.parentId===undefined?original.parentId:a.parentId,archived:false,
+        ...original,markdownFile:undefined,id:a.id??makeId('page'),parentId:a.parentId===undefined?original.parentId:a.parentId,archived:false,
         createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),updatedBy:'',
         blocks:original.blocks.map(b=>({...b,id:makeId('block')}))
       });
@@ -469,7 +472,7 @@ function planAction(project,action,args,context,batched=false) {
     case 'document.update':ops.push({kind:'doc:update',docId:doc().id,patch:{name:a.name}});break;
     case 'document.remove':ops.push({kind:'doc:remove',docId:doc().id});break;
     case 'document.duplicate':{
-      const original=doc(),value={...structuredClone(original),id:a.id??makeId('doc'),name:a.name??`${original.name.slice(0,115)} 副本`};
+      const original=doc(),value={...structuredClone(original),markdownFile:undefined,id:a.id??makeId('doc'),name:a.name??`${original.name.slice(0,115)} 副本`};
       ops.push({kind:'doc:add',document:value});result.documentId=value.id;break;
     }
     case 'graph.replace':replaceGraph(a.graph);break;
@@ -560,6 +563,22 @@ function planAction(project,action,args,context,batched=false) {
       ops.push(...imported.ops);Object.assign(result,imported.result);break;
     }
     case 'import.markdown':{
+      if(a.asResource){
+        if(a.replaceTitle||a.includeHome)invalid('作为资料导入时请勿替换标题或首页');
+        if(a.afterId&&!a.targetPageId)invalid('指定 afterId 时需要 targetPageId');
+        const plan=planMarkdownResources(a.files??[{name:a.filename??'文档.md',text:a.source}],project,{targetPageId:a.targetPageId,afterId:a.afterId});
+        if(!plan.references)invalid('络简快照请使用普通导入');
+        if(plan.conflicts.length&&!a.confirmSameName)invalid('存在同名不同内容或已归档的资料，请确认是否另建。','EXISTING_TARGET');
+        ops.push(...plan.ops);
+        result.pageIds=plan.references.filter(p=>!p.graph).map(p=>p.id);
+        result.documentIds=plan.documentIds;
+        result.createdDocumentIds=plan.documents.map(doc=>doc.id);
+        result.createdPageIds=plan.pages.map(p=>p.id);
+        result.blockIds=plan.ops.filter(op=>op.kind==='block:add').map(op=>op.block.id);
+        result.warnings=plan.warnings;
+        break;
+      }
+      if(a.afterId||a.files&&a.targetPageId)invalid('批量插入页面引用或指定位置时需要 asResource:true');
       if(a.targetPageId&&a.includeHome)invalid('向已有页面导入时不能替换首页');
       const imported=a.files ? importMarkdownGroup(a.files,project)
         : importMarkdown(a.source,a.filename??'导入页面.md',project,{targetPageId:a.targetPageId,replaceTitle:a.replaceTitle});

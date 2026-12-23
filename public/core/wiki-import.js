@@ -16,7 +16,7 @@ import { renderMarkdown, safeUrl } from './wiki-render.js';
 import { parseStandaloneResourceFile } from './resource-import.js';
 
 const ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
-const PAGE_KEYS = new Set(['id', 'kind', 'resourceId', 'docId', 'title', 'summary', 'icon', 'cover', 'parentId', 'order', 'tags', 'archived', 'createdAt', 'updatedAt', 'updatedBy']);
+const PAGE_KEYS = new Set(['id', 'markdownFile', 'kind', 'resourceId', 'docId', 'title', 'summary', 'icon', 'cover', 'parentId', 'order', 'tags', 'archived', 'createdAt', 'updatedAt', 'updatedBy']);
 const BLOCK_KEYS = new Set(['id', 'type', 'span', 'height', 'caption', 'url', 'assetId', 'alt', 'docId', 'pageId', 'tone', 'language', 'level', 'workbook', 'smartTable', 'plot', 'unconfigured']);
 const EXTENSION_BLOCK_KEYS = new Set([...BLOCK_KEYS, 'resourceId']);
 const normalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
@@ -430,6 +430,28 @@ function isMermaid(entry) {
   return entry.token.type === 'code' && /^mermaid\s*$/i.test(entry.token.lang ?? '') && extractMermaidBlocks(entry.token.raw).length === 1;
 }
 
+// Match declarations, not words in prose, filenames, list items or code samples.
+const mermaidKinds='sequenceDiagram classDiagram stateDiagram stateDiagram-v2 erDiagram gantt pie journey mindmap timeline gitGraph quadrantChart requirementDiagram C4Context C4Container C4Component C4Dynamic C4Deployment xychart-beta block-beta packet-beta architecture-beta sankey-beta kanban treemap-beta'.split(' ');
+function declaredDiagram(source){
+  const first=source.trimStart().split('\n',1)[0].trim();
+  return /^(?:flowchart|graph)\s+(?:LR|RL|TB|BT|TD)(?:\s*(?:;|$)|\s+\S+\s*[-=.]+>)/.test(first)
+    || (mermaidKinds.includes(first)&&source.trim().includes('\n'))
+    || /^pie\s+(?:showData\b|title\s+)/.test(first);
+}
+function fencedDiagram({token}){
+  if(token.type!=='code'||!token.text.trim())return;
+  const opening=/^ {0,3}(`{3,}|~{3,})/.exec(token.raw);
+  const closing=/\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/.exec(token.raw);
+  if(!opening||!closing||!closing[1].startsWith(opening[1]))return;
+  const label=(token.lang||'').trim().toLowerCase();
+  if(['mermaid','mmd','diagram','{mermaid}','{.mermaid}'].includes(label))return token.text;
+  const kind=mermaidKinds.find(value=>value.toLowerCase()===label);
+  const flow=/^(?:graph|flowchart)(?:\s+(lr|rl|tb|bt|td))?$/.exec(label);
+  if(!kind&&!flow)return;
+  if(declaredDiagram(token.text))return token.text;
+  return (kind||'flowchart '+(flow[1]||'TD').toUpperCase())+'\n'+token.text;
+}
+
 function remapDiagramRouters(document,mapDocument){
   return {...document,graph:{...document.graph,nodes:document.graph.nodes.map(node=>node.nameRouter?.docId
     ? {...node,nameRouter:{...node.nameRouter,docId:mapDocument(node.nameRouter.docId)}}
@@ -659,7 +681,7 @@ export function importMarkdown(input, filename = '未命名页面.md', currentPr
     if (!heading || heading.start < start || heading.end > end) return source.slice(start, end);
     return source.slice(start, heading.start) + source.slice(heading.end, end);
   };
-  if (!events.length) importExternalMarkdown(plainBody, page.blocks, fresh, diagrams, {topTokens,isMermaid,warnings});
+  if (!events.length) importExternalMarkdown(plainBody, page.blocks, fresh, diagrams, {topTokens,fencedDiagram,declaredDiagram});
   else {
     let preamble = withoutHeading(0, events[0].start).replace(/^\n+|\n+$/g, '');
     if (pageMetadata?.summary && preamble === exportedText(pageMetadata.summary)) preamble = '';

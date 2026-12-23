@@ -54,9 +54,9 @@ for (const name of [
   'graph.router.create','graph.collection.create','graph.collection.remove',
   'plot.example.create','webgl.example.create','resource.duplicate','import.mindmap','import.graphs',
 ]) permit(name);
-const markdown = select(native.get('import.markdown').parameters, ['source','filename','targetPageId','replaceTitle']);
+const markdown = select(native.get('import.markdown').parameters, ['source','filename','targetPageId','replaceTitle','asResource','afterId','confirmSameName']);
 permit('import.markdown', { ...markdown, required:['source'] });
-aiActions.get('import.markdown').description = '导入普通 Markdown，指定 targetPageId 可追加到普通页面，同时传 replaceTitle 为 true 可使用导入标题改名。工程快照请在工作空间导入。';
+aiActions.get('import.markdown').description = '单份普通 Markdown。asResource:true 配合 filename 导入或复用资料，指定 targetPageId 可插入页面引用，afterId 可指定在哪个块后插入。同名冲突须经用户确认才能用 confirmSameName:true 另建。不作为资料时可追加正文并用 replaceTitle 改名。工程快照请在工作空间导入。';
 const resourceCreate = select(native.get('resource.create').parameters, ['id','type','name','workbook','plot','content','language','extension','board']);
 resourceCreate.properties.type = { enum:['spreadsheet','plot','webgl','extension','visualBoard'] };
 permit('resource.create', resourceCreate);

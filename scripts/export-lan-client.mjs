@@ -8,6 +8,7 @@ import { createZipWriter } from '../server/zip.js';
 import { publicHttpsOrigin } from '../server/local-tls.js';
 import {X509Certificate} from 'node:crypto';
 import { isLanIPv4,validateLanDomain } from '../server/lan-domain.js';
+import {clientCheck} from './lan-check.mjs';
 import { deviceLaunchers } from './device-launcher.mjs';
 import { checkPublicCA, checkServer } from './lan-https.mjs';
 
@@ -33,7 +34,7 @@ export async function buildClientKit({url,address,domain,publicCertificate,direc
     const {version,leaf}=await checkServer(url,null,ip);
     const fingerprint=new X509Certificate(leaf).fingerprint256;
     const notes=['络简域名接入',url,'请直接用浏览器打开上方地址。遇到证书告警请暂停登录。',
-      mcpInstructions].join('\r\n');
+      'Windows 连接失败时双击 diagnose-lan.cmd，检测报告仅发给管理员。',mcpInstructions].join('\r\n');
     return {version,fingerprint,bytes:await clientArchive({notes,url,paired:url})};
   }
   const {ca,fingerprint}=checkPublicCA(await readFile(path.resolve(directory,'.tls','local-ca.crt')));
@@ -56,8 +57,9 @@ async function clientArchive({notes,ip,url,servicePort,httpUrl,paired,ca}) {
   const zip=createZipWriter({writeFile:bytes=>chunks.push(bytes),sync:()=>{}},{maxBytes:12*1024*1024});
   const add = (name,bytes) => zip.add('Luojian-LAN-Client/'+name,bytes,undefined,{executable:name==='open-luojian.sh'});
   for (const name of ['docs/LAN_DOMAIN.md','docs/WINDOWS_SERVICE.md']) await add(name,await readFile(path.join(root,name)));
+  await add('diagnose-lan.cmd',clientCheck(url));
   if(ip){
-    for(const name of ['setup-browser.cmd','diagnose-lan.cmd','scripts/diagnose-lan.ps1','scripts/lan-target.ps1','scripts/connect-browser.ps1','scripts/LanCertificateProbe.cs'])
+    for(const name of ['setup-browser.cmd','scripts/diagnose-lan.ps1','scripts/lan-target.ps1','scripts/connect-browser.ps1','scripts/LanCertificateProbe.cs'])
       await add(name,await readFile(path.join(root,name)));
     await add('lan-client-address.txt',ip+'\n');
     const nic=Object.values(networkInterfaces()).flat().find(item=>item.address===ip);

@@ -1055,3 +1055,47 @@ test('OAuth AI and remote MCP expose the same rules, reject violating previews a
   }
   assert.equal((await mcp('project_context')).pages.items.length,2);
 });
+
+test('delegated Markdown imports reuse one file page with position, read scope and transfer restrictions intact',async t=>{
+ const directory=await mkdtemp(join(tmpdir(),'luojian-ai-md-'));
+ const {app,call}=await start(directory);
+ t.after(async()=>{await app.close();await rm(directory,{recursive:true,force:true});});
+ const {project}=(await call('/api/projects',{body:{name:'资料权限核对',accessMode:'open'}})).body;
+ const url=origin+'/?project='+project.id;
+ const editor=(await requestGrant(call,url,'project:edit')).body.access_token;
+ const reader=(await requestGrant(call,url,'project:read')).body.access_token;
+ const api=async(method,args,status=200,bearer=editor)=>{
+  const response=await call('/api/ai/v1',{bearer,body:{method,arguments:args}});
+  assert.equal(response.status,status,JSON.stringify(response.body).slice(0,450));
+  return response.body;
+ };
+ const schema=(await api('action_catalog',{action:'import.markdown'})).actions[0].parameters;
+ assert.equal(schema.properties.asResource.type,'boolean');
+ assert.equal(schema.properties.afterId.type,'string');
+ assert.equal(schema.properties.confirmSameName.type,'boolean');
+ await api('apply_changes',{expectedRevision:0,requestId:'make_entry',action:'page.create',args:{id:'entry',title:'入口',
+   blocks:[{id:'start',type:'markdown',content:'开头'},{id:'end',type:'markdown',content:'结尾'}]}});
+ const args={asResource:true,filename:'预览.md',source:'# 灯光核对\n\n检查亮度。',targetPageId:'entry',afterId:'start'};
+ const request={action:'import.markdown',expectedRevision:1,args};
+ await api('preview_changes',request,403,reader);
+ await api('preview_changes',{...request,args:{...args,source:'<!-- linkweave:transfer {} -->'}},403);
+ await api('preview_changes',{...request,args:{...args,includeHome:true}},400);
+ const plan=await api('preview_changes',request);
+ const pageId=plan.result.pageIds[0];
+ assert.deepEqual(plan.result.createdPageIds,[pageId]);
+ assert.equal((await api('read_page',{pageId:'entry'})).blocks.items.length,2);
+ const receipt=await api('apply_changes',{requestId:'save_md',planId:plan.planId});
+ assert.deepEqual(receipt.result.pageIds,[pageId]);
+ const host=await api('read_page',{pageId:'entry'});
+ assert.deepEqual(host.blocks.items.map(b=>b.id),['start',...plan.result.blockIds,'end']);
+ assert.equal(host.blocks.items[1].pageId,pageId);
+ const file=await api('read_page',{pageId},200,reader);
+ assert.equal(file.page.markdownFile.name,'预览.md');
+ assert.equal(file.page.title,'灯光核对');
+ assert.equal((await api('search_pages',{query:'预览.md'})).items[0].page.id,pageId);
+ const again=await api('preview_changes',{...request,expectedRevision:2});
+ assert.deepEqual(again.result.createdPageIds,[]);
+ assert.deepEqual(again.result.pageIds,[pageId]);
+ await api('preview_changes',{...request,expectedRevision:2,args:{...args,source:'同名但内容不同'}},400);
+ assert.equal((await api('project_context',{})).pages.items.length,2);
+});

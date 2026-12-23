@@ -1,6 +1,7 @@
 import {libraryPresence} from './peer-activity.js';
 import {mountResourceLibrary} from './resource-library.js';
-import {isResourceShortcut,resourceDeletionSnapshot} from './resource-actions.js';
+import {isResourceShortcut,resourceDeletionSnapshot,resolveResource} from './resource-actions.js';
+import {showImagePreview,refreshImagePreview} from './image-preview.js';
 import {pagePlacementSignature} from './core/block-placement.js';
 import {RESOURCE_DRAG_MIME,resourceDragRegistry} from './resource-drag.js';
 import {isEmbeddedMedia} from './core/embedded-media.js';
@@ -40,14 +41,16 @@ export function mountResourceAccess({session,getProject,getContext=()=>({}),onOp
    for(const bar of document.querySelectorAll('.resource-modal-bar'))if(!bar.contains(button))bar.remove();
   }finally{relocating=false;}
  }
- function canInsert(){
+ function canInsert(record){
   const context=getContext();
+  if(record?.kind==='markdown'&&record.pageId===context.pageId)return false;
   return !!onInsert&&!openInNewTab&&contextMatches()&&context.editable===true&&context.surface==='wiki'&&['read','edit'].includes(context.mode)&&!!context.pageId&&context.pageId===sourceContext?.pageId;
  }
  function canManageProject(){return getContext().editable===true&&(typeof getCanManage!=='function'||getCanManage()===true);}
  function canManage(){return contextMatches()&&canManageProject();}
- function canDrag(){
+ function canDrag(record){
   const context=getContext();
+  if(record?.kind==='markdown'&&record.pageId===context.pageId)return false;
   return typeof onDragToPage==='function'&&!openInNewTab&&contextMatches()&&context.editable===true&&context.surface==='wiki'&&!!context.pageId&&context.pageId===sourceContext?.pageId&&!activeDialog()&&!document.querySelector('#modal.open');
  }
  function dragContextValid(current){
@@ -61,7 +64,7 @@ export function mountResourceAccess({session,getProject,getContext=()=>({}),onOp
   current.controller?.finishDrag();relocate();
  }
  function startDrag(resource,event){
-  if(!canDrag())throw new Error('请关闭其他编辑窗口，并在有编辑权限的页面中拖入资料。');
+  if(!canDrag(resource))throw new Error('请关闭其他编辑窗口，并在有编辑权限的页面中拖入资料。');
   if(drag)resourceDragRegistry.end(drag.token);
   const context={...getContext()},page=getPlacementPage?.()||getProject()?.pages?.find(page=>page.id===context.pageId&&!page.archived);
   if(!page)throw new Error('当前页面已不存在，请重新打开页面。');
@@ -104,6 +107,7 @@ export function mountResourceAccess({session,getProject,getContext=()=>({}),onOp
   if(!dialog.open)return;
   savedView=controller?.getState?.()||null;savedProjectId=sourceProjectId;
   dialog.close();relocate();
+  refreshImagePreview();
   const focus=previousFocus;previousFocus=null;
   const range=previousRange;previousRange=null;
   if(focus?.isConnected){
@@ -160,6 +164,14 @@ export function mountResourceAccess({session,getProject,getContext=()=>({}),onOp
   controller=mountResourceLibrary(container,{
    getProject,onResults:()=>presence?.draw(),onClose:close,getCanInsert:canInsert,getCanDrag:canDrag,getCanManage:canManage,openInNewTab,initialState:savedProjectId===sourceProjectId?savedView:undefined,
    isContextCurrent:()=>dialog.open&&opening===generation&&contextMatches(),
+   onPreviewImage:(record,onDetails)=>{
+    const url=record.media.url;
+    const isCurrent=()=>{
+     if(!dialog.open||opening!==generation||!contextMatches())return false;
+     try{return resolveResource(getProject(),record).block.url===url;}catch{return false;}
+    };
+    showImagePreview({url,title:record.title,alt:record.media.alt,isCurrent,onDetails});
+   },
    onRemove:typeof onRemove==='function'&&!openInNewTab?resource=>remove(resource,{
     isCurrent:()=>dialog.open&&opening===generation&&contextMatches(),parent:dialog,
    }):undefined,
@@ -230,6 +242,7 @@ export function mountResourceAccess({session,getProject,getContext=()=>({}),onOp
  });
  observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open']});
  function refresh(){
+  refreshImagePreview();
   button.disabled=!getProject();
   if(drag&&!dragContextValid(drag))resourceDragRegistry.end(drag.token);
   if(dialog.open){if(!contextMatches())close();else controller?.update();}

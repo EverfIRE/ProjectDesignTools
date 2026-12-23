@@ -28,8 +28,8 @@ const sourceDirectories = new Set(['docs', 'examples', 'public', 'scripts', 'ser
 const runtimeScripts = new Set(['scripts/maintenance-accounts.mjs','scripts/controller-host.mjs','scripts/admin-assets.mjs','scripts/remote-admin.mjs','scripts/app-update.mjs','scripts/remote-admin.ps1',
   'scripts/admin/maintenance.js','scripts/server-admin.mjs','scripts/wps-admin.mjs','scripts/wps-admin.ps1','scripts/admin/management.js',
   'scripts/configure-service.ps1','scripts/configure-wps.ps1','scripts/service-storage.ps1','scripts/service-runtime.ps1',
-  'scripts/lan-access.mjs','scripts/repair-lan.mjs','scripts/LanCertificateProbe.cs','scripts/connect-browser.ps1','scripts/allow-lan.ps1',
-  'scripts/lan-ip.mjs','scripts/diagnose-lan.ps1','scripts/lan-target.ps1',
+  'scripts/lan-check.mjs','scripts/lan-policy.mjs','scripts/lan-access.mjs','scripts/repair-lan.mjs','scripts/LanCertificateProbe.cs','scripts/connect-browser.ps1','scripts/allow-lan.ps1',
+  'scripts/lan-ip.mjs','scripts/diagnose-lan.ps1','scripts/lan-target.ps1','scripts/lan-subnet.ps1',
   'scripts/admin/index.html','scripts/admin/admin.css','scripts/admin/admin.js','scripts/windows-service.ps1','scripts/LuojianService.cs','scripts/restore-backup.mjs', 'scripts/wps-dbsheet-snapshot.mjs','scripts/wps-preflight.mjs',
   'scripts/lan-https.mjs', 'scripts/export-lan-client.mjs','scripts/device-launcher.mjs', 'scripts/lan-load-check.mjs','scripts/benchmark-live.mjs','scripts/benchmark-collaboration.mjs']);
 const deploymentCertificates = /\.(?:pem|key|crt|cer|pfx|p12|p7b|jks|keystore)$/i;
@@ -104,7 +104,8 @@ async function validateRelease() {
     'public/project-ai-checks.js','public/project-ai-rules-ui.js','public/project-ai-rules.css','public/project-ai-write.js',
     'server/browser-sessions.js','scripts/admin-assets.mjs','server/duckdns.js','server/duckdns-provider.js','server/acme.cjs',
     'public/computer-name.js','server/local-profile.js','server/device-profile.js','public/core/board-automation.js',
-    'public/core/markdown-transfer.js','public/core/external-markdown.js','docs/MARKDOWN.md',
+    'public/core/markdown-transfer.js','public/core/external-markdown.js','public/core/markdown-resource.js','public/markdown-files.js','docs/MARKDOWN.md',
+    'public/image-preview.js','public/image-preview.css','public/document-preview-zoom.js',
     'examples/AI_RULES.json','examples/smart-tasks.wenshu-smart-table.json','examples/views-demo.wenshu-sheet.json','docs/V1.20_GUIDE.md','docs/WPS_DBSHEET_SNAPSHOT.md','docs/V1.19_GUIDE.md','docs/V1.18_GUIDE.md','docs/V1.17_GUIDE.md','docs/V1.16_GUIDE.md',
     'public/wps-login.js','public/wps-login.css','public/wps-auth-complete.html','public/wps-auth-complete.js','public/core/workspace-origin.js',
     'public/permissions/wps-permissions.js','public/permissions/wps-access-picker.js','public/permissions/wps-access-picker.css','scripts/admin/management.js','scripts/wps-admin.ps1','scripts/wps-admin.mjs','server/runtime-activity.js','server/wps-admin-access.js','server/wps-project-directory.js',

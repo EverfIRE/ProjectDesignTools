@@ -35,8 +35,8 @@ import {ProjectSession} from './session.js';
 import {createDemoProject,createLocalProject} from './wiki-demo.js';
 import {prepareProjectImport} from './wiki-import.js';
 import {resourceToMarkdown,projectToMarkdown} from './wiki-render.js';
-import {isTransfer} from './core/markdown-transfer.js';
-import {readMarkdownFiles,prepareMarkdownFiles,importSummary} from './markdown-files.js';
+import {planMarkdownResources} from './core/markdown-resource.js';
+import {readMarkdownFiles,prepareMarkdownFiles,importSummary,markdownImportList,isMarkdownSnapshot} from './markdown-files.js';
 import {settleSourceDrafts} from './drafts.js';
 import {icon,hydrateIcons} from './icons.js';
 import {createGraphAutomation} from './graph-automation.js';
@@ -1088,6 +1088,72 @@ function showMindmapImport(parsed){
   }catch(error){confirm.disabled=false;toast(error.message,'error');}
  };
 }
+function offerMarkdownDocument(files,entries,origin,selected){
+ const snapshot=session.project;
+ const single=entries.length===1;
+ const canCreate=()=>session.room?.access?.mode!=='wps'||session.room.access.permission==='manager';
+ let plan,problem='';
+ try{
+  plan=planMarkdownResources(entries,snapshot);
+  if(plan.pages.length&&!canCreate())problem='新增 Markdown 资料需要项目管理权限。';
+ }catch(error){problem=error.message;}
+ const graph=plan?.firstDocumentId,withText=graph&&!plan.references[0].graph;
+ const action=plan?.conflicts.length?'另建并打开':graph?(plan.ops.length?'导入并打开图表':'打开已有图表'):plan?.pages.length?'导入并打开':'打开已有文档';
+ const offerMindmap=single&&plan&&!graph;
+ openModal(graph?'导入图表':'导入 Markdown 文档',graph?(withText?'图表可单独编辑，正文和图表引用保留在项目资料中。':'保存到项目资料，导入后打开图表。'):'保存到项目资料，可在标准页面中编辑和引用。',
+  `<section class="graph-markdown-import" data-resource-library-disabled>
+    ${plan?markdownImportList(plan):''}
+    ${(plan?.warnings??[]).map(text=>'<p class="modal-note">'+esc(text)+'</p>').join('')}
+    <p class="form-error" role="alert" ${problem?'':'hidden'}>${esc(problem)}</p>
+    <div class="modal-actions">
+     ${offerMindmap?'<button type="button" class="button quiet" data-import-as-graph>转为脑图…</button>':''}
+     <button type="button" class="button quiet" data-action="close-modal">取消</button>
+     <button type="button" class="button primary" id="confirm-markdown-document" ${problem?'disabled':''}>${action}</button>
+    </div>
+  </section>`);
+ const button=$('#confirm-markdown-document'),choice=$('[data-import-as-graph]');
+ const current=()=>button.isConnected&&$('#modal').open&&matchesResourceSession(session,origin)&&selected===activeDocId;
+ const ready=()=>{
+  if(!current()||!session.writable||session.project.revision!==snapshot.revision){
+   toast('工程、图表或编辑权限已改变，请重新导入。','error');return false;
+  }
+  return true;
+ };
+ if(choice)choice.onclick=()=>{
+  if(!ready())return;
+  closeModal();void importFile(files[0],{asMindmap:true});
+ };
+ button.onclick=async()=>{
+  if(button.disabled||!ready())return;
+  if(plan.pages.length&&!canCreate()){toast('新增 Markdown 资料需要项目管理权限。','error');return;}
+  button.disabled=true;if(choice)choice.disabled=true;
+  const pageId=plan.references[0].id;
+  const openPage=()=>{
+   if(!current())return;
+   closeModal();
+   if(graph){
+    const doc=session.project.documents.find(d=>d.id===graph);
+    if(!doc){toast('图表已移除或无权访问。','error');return;}
+    switchDoc(doc.id);setView(doc.mode==='text'?'preview':'canvas');
+    if(doc.mode==='graph')canvas.fit();
+    return;
+   }
+   void leaveGraph({pageId},{},()=>matchesResourceSession(session,origin)&&selected===activeDocId&&
+    session.project.pages.some(p=>p.id===pageId&&!p.archived)).catch(error=>toast(error.message,'error'));
+  };
+  try{
+   if(!plan.ops.length)return openPage();
+   await submitGraphImport(origin,plan.ops,{record:false,onSaved:openPage});
+   if(current())closeModal();
+  }catch(error){
+   if(current()){
+    button.disabled=false;if(choice)choice.disabled=false;
+    const errorBox=button.closest('section').querySelector('[role=alert]');
+    errorBox.textContent=error.message;errorBox.hidden=false;
+   }
+  }
+ };
+}
 async function importGraphFiles(files){
  if(!files.length)return;
  if(files.length===1&&!/\.(md|markdown)$/i.test(files[0].name))return importFile(files[0]);
@@ -1096,7 +1162,7 @@ async function importGraphFiles(files){
   if(!session.writable)throw Error('当前会话没有编辑权限。');
   const entries=await readMarkdownFiles(files);
   if(!matchesResourceSession(session,origin)||!session.writable||selected!==activeDocId)throw Error('工程、图表或编辑权限已改变，请重新导入。');
-  if(entries.length===1&&!isTransfer(entries[0].text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n')))return importFile(files[0],entries[0].text);
+  if(!entries.some(isMarkdownSnapshot))return offerMarkdownDocument(files,entries,origin,selected);
   const plan=prepareMarkdownFiles(entries,session.project);
   openModal('导入 Markdown',`将新增 ${importSummary(plan)}。`,
    `${plan.warnings.map(text=>`<p class="modal-note">${esc(text)}</p>`).join('')}
@@ -1121,9 +1187,9 @@ async function importGraphFiles(files){
   };
  }catch(error){toast('导入失败：'+error.message,'error');}
 }
-async function importFile(file,decodedText){
+async function importFile(file,{asMindmap=false}={}){
  const origin=captureResourceSession(session);
- if(file&&/\.(xmind|mm|opml|txt)$/i.test(file.name)){
+ if(file&&(asMindmap||/\.(xmind|mm|opml|txt)$/i.test(file.name))){
   try{
    if(!session.writable)throw new Error('当前会话不允许导入图表');
    if(file.size>MINDMAP_LIMITS.archiveBytes)throw new Error('脑图文件不能超过 16 MiB');
@@ -1133,8 +1199,12 @@ async function importFile(file,decodedText){
   }catch(error){toast(`导入失败：${error.message}`,'error');}return;
  }
  if(!file)return;if(file.size>8*1024*1024){toast('单个导入文件最大 8 MB。','error');return;}
- try{const text=decodedText??await file.text();if(!matchesResourceSession(session,origin)||!session.writable)throw new Error('工程或编辑权限已改变，请重新导入。');const baseName=file.name.replace(/\.(md|markdown|mmd|mermaid|json)$/i,'');let documents=[];
- if((/\.(md|markdown)$/i.test(file.name)&&!extractMermaidBlocks(text).length&&!/^\s*(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|journey|mindmap|timeline)\b/.test(text))||(/\.json$/i.test(file.name)&&/"rootTopic"\s*:/.test(text))){showMindmapImport(await parseMindmapFile(new TextEncoder().encode(text),{filename:file.name}));return;}
+ try{const text=await file.text();if(!matchesResourceSession(session,origin)||!session.writable)throw new Error('工程或编辑权限已改变，请重新导入。');const baseName=file.name.replace(/\.(md|markdown|mmd|mermaid|json)$/i,'');let documents=[];
+ if(/\.json$/i.test(file.name)&&/"rootTopic"\s*:/.test(text)){
+  const parsed=await parseMindmapFile(new TextEncoder().encode(text),{filename:file.name});
+  if(!matchesResourceSession(session,origin)||!session.writable)throw Error('工程或编辑权限已改变，请重新导入。');
+  showMindmapImport(parsed);return;
+ }
  if(file.name.toLowerCase().endsWith('.json')){
   const value=JSON.parse(text);
   if(value.project||value.documents||value.pages){
@@ -1180,7 +1250,7 @@ const actions={
  'copy-code':()=>copyText(`\`\`\`mermaid\n${sourceFor(doc(),$('#include-layout').checked)}\n\`\`\``,'Markdown 图表代码块已复制'),
  'apply-code':applyCode,'reset-code':()=>{if(!codeDrafts[activeDocId])return;confirmDialog('重置源码草稿','画布当前已保存的内容将重新填入编辑框。',()=>{delete codeDrafts[activeDocId];persistDrafts();renderCode();},'重置草稿');},
  layout:button=>openMenu(button,[{id:'layered',icon:'layout',label:'按关系分层',run:()=>applyLayout('layered')},{id:'circle',icon:'circle',label:'环形排列',run:()=>applyLayout('circle')},{id:'grid',icon:'grid',label:'整齐网格',run:()=>applyLayout('grid')},'divider',...Object.entries({LR:'从左到右',TB:'从上到下',RL:'从右到左',BT:'从下到上'}).map(([direction,label])=>({id:direction,label:`${graph().direction===direction?'✓ ':''}${label}`,icon:'arrow',run:()=>{if(commit([{kind:'graph:direction',docId:activeDocId,direction}]))applyLayout('layered');}})),'divider',{id:'complete',icon:'nodes',label:'所选节点全部互连',run:completeSelection}]),
- 'doc-menu':button=>openMenu(button,[{id:'rename',icon:'file',label:'重命名图表',run:editTitle},{id:'duplicate',icon:'copy',label:'复制图表',run:()=>{const d={...copy(doc()),id:makeId('doc'),name:`${doc().name} · 副本`};commit([{kind:'doc:add',document:d}]);switchDoc(d.id);}},...(session.writable?[{id:'import',icon:'upload',label:'导入 Markdown…',run:()=>$('#import-file').click()}]:[]),{id:'export',icon:'download',label:'导出图表',run:exportModal},'divider',{id:'delete',icon:'trash',label:'删除当前图表',danger:true,run:()=>{if(session.project.documents.length<=1)return toast('项目至少保留一张图表。','warning');confirmDialog('删除这张图表？',`“${doc().name}”将从项目中删除。建议先导出备份。`,()=>commit([{kind:'doc:remove',docId:activeDocId}]),'删除图表');}}].filter(item=>session.writable||item.id==='export'))
+ 'doc-menu':button=>openMenu(button,[{id:'rename',icon:'file',label:'重命名图表',run:editTitle},{id:'duplicate',icon:'copy',label:'复制图表',run:()=>{const d={...copy(doc()),markdownFile:undefined,id:makeId('doc'),name:`${doc().name} · 副本`};commit([{kind:'doc:add',document:d}]);switchDoc(d.id);}},...(session.writable?[{id:'import',icon:'upload',label:'导入 Markdown…',run:()=>$('#import-file').click()}]:[]),{id:'export',icon:'download',label:'导出图表',run:exportModal},'divider',{id:'delete',icon:'trash',label:'删除当前图表',danger:true,run:()=>{if(session.project.documents.length<=1)return toast('项目至少保留一张图表。','warning');confirmDialog('删除这张图表？',`“${doc().name}”将从项目中删除。建议先导出备份。`,()=>commit([{kind:'doc:remove',docId:activeDocId}]),'删除图表');}}].filter(item=>session.writable||item.id==='export'))
 };
 
 function graphContextLink(source){

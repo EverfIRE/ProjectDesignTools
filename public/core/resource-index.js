@@ -1,4 +1,5 @@
 /** Read-only discovery of saved project resources. No rendering or formula/code execution. */
+import {createWikiLinkExtractor} from './wiki-links.js';
 import { BOARD_TEXT_FIELDS } from './visual-board.js';
 import { isSmartRichText, plainSmartRichText } from './smart-document-rich-text.js';
 import { embeddedMedia, isEmbeddedMedia, projectOwnedMediaId } from './embedded-media.js';
@@ -245,8 +246,8 @@ export function collectProjectResources(project, {targetId,includeSynopsis=false
     if (!matches(`doc:${document.id}`)) continue;
     const data = graphData(document);
     const resource = register({ id: `doc:${document.id}`, kind: 'graph', title: compact(document.name) || '未命名图表', projectId,
-      pageId: '', blockId: '', docId: text(document.id), resourceId: '', homeModuleId: '', location: '图表页面', locations: [],
-      updatedAt: validDate(document.updatedAt), preview: data.preview, summary: data.summary }, data.search,document);
+      pageId: '', blockId: '', docId: text(document.id), resourceId: '', homeModuleId: '', location: document.markdownFile?.name||'图表页面', locations: [],
+      updatedAt: validDate(document.updatedAt), preview: data.preview, summary: data.summary }, [...data.search,document.markdownFile?.name||''],document);
     documents.set(document.id, resource);
     documentDates.set(document.id, resource.updatedAt);
   }
@@ -262,9 +263,31 @@ export function collectProjectResources(project, {targetId,includeSynopsis=false
       updatedAt: validDate(resource.updatedAt), preview: data.preview, summary: data.summary}, data.search,resource);
     resources.set(resource.id, record); resourceDates.set(resource.id, record.updatedAt);
   }
+  // A Markdown file has one canonical document, independent of its references.
+  const markdown=new Map();
+  for(const page of pages){
+    if(page.archived||!page.markdownFile||!matches('markdown:'+page.id))continue;
+    const {name}=page.markdownFile;
+    const body=list(page.blocks).flatMap(block=>[block.content,block.caption,block.alt]).filter(Boolean);
+    const summary=compact(page.summary,160);
+    const excerpt=body.slice(0,6).map(value=>text(value).slice(0,220).trim()).join('\n').slice(0,360);
+    const entry=register({id:'markdown:'+page.id,kind:'markdown',projectId,pageId:page.id,blockId:'',docId:'',resourceId:'',
+      homeModuleId:'',title:page.title,location:name,locations:[],updatedAt:validDate(page.updatedAt),summary,
+      preview:{source:excerpt}},[name,...list(page.tags),page.summary,...body],page,[page.summary,...body]);
+    markdown.set(page.id,entry);
+  }
+  const inlinePages=markdown.size?createWikiLinkExtractor(pages):null;
   function addBlock(block, location, title = '') {
     if (!block || block.unconfigured || !text(block.id)) return;
     if (scanMedia) addMedia(block,location);
+    const targets=block.type==='pageLink'?[block.pageId]:inlinePages&&['markdown','callout','heading'].includes(block.type)?inlinePages(block.content):[];
+    for(const id of targets){
+      const record=markdown.get(id);
+      if(!record)continue;
+      record.locations.push({...location,blockId:block.id,caption:block.caption||''});
+      sourceText.get(record.id).push(location.label);
+    }
+    if(block.type==='markdown')return;
     const kind = ['diagram', 'mermaid'].includes(block.type) ? 'graph' : block.type;
     if (!labels.has(kind) || isEmbeddedMedia(kind)) return;
     const source = { ...location, blockId: text(block.id), caption: text(block.caption) };

@@ -105,6 +105,16 @@
       <dl><dt>MCP 连接地址</dt><dd id="lan-mcp-url"></dd></dl>
       <div class="buttons"><button type="button" id="copy-mcp"><span data-icon="copy"></span>复制 MCP 连接地址</button></div>
       <p id="lan-mcp-hint"></p>
+      <p id="lan-subnet-local" hidden>跨网段访问需在服务器本机打开管理工具，进入「局域网接入」检查或放行工作空间 HTTPS。</p>
+      <details id="lan-subnet" hidden>
+        <summary>跨网段访问 · HTTPS</summary>
+        <p>为上方工作空间单独设置 Windows 防火墙规则。仅限专用或域网络，管理端和 HTTP 的访问范围保持不变。</p>
+        <label for="lan-subnet-value">同事所在的内网网段</label>
+        <input id="lan-subnet-value" placeholder="172.21.32.0/24" maxlength="18" autocomplete="off">
+        <div class="buttons"><button type="button" id="lan-subnet-check">检查规则</button><button type="button" id="lan-subnet-allow" class="primary">允许访问</button>
+          <button type="button" id="lan-subnet-revoke">撤销此规则</button></div>
+        <p id="lan-subnet-message" role="status"></p>
+      </details>
     </div>
   </div>
 </div>

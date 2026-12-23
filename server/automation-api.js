@@ -98,12 +98,12 @@ export function getAutomationSchema() {
   entities.Node = full(entities.Node, ['id', 'label', 'x', 'y', 'width', 'height', 'shape', 'color']);
   entities.Edge = full(entities.Edge, ['id', 'source', 'target', 'label', 'direction', 'style']);
   entities.Group = full(entities.Group, ['id', 'label', 'color', 'nodeIds']);
-  entities.Document = object({ id: ID, name: { ...str(120), minLength: 1 }, mode: { enum: ['graph', 'text'] }, source: str(500000), graph: ref('Graph') }, ['id', 'name', 'mode', 'graph']);
+  entities.Document = object({ id: ID, markdownFile:object({name:str(256),sha256:str(64)}), name: { ...str(120), minLength: 1 }, mode: { enum: ['graph', 'text'] }, source: str(500000), graph: ref('Graph') }, ['id', 'name', 'mode', 'graph']);
   const vault=object({format:{const:'deflate-v1'},at:{type:'string',format:'date-time'},size:revision,bytes:revision,
     checksum:str(64),data:str(12*1024*1024)},['format','at','size','bytes']);
   vault.readOnly=true;
   vault.description='长期归档目录信息，size 为原始字节数，bytes 为压缩字节数。完整备份还包含校验值和压缩数据。';
-  entities.Page = object({ id: ID, vault, ...entities.PagePatch.properties, kind: { enum: ['document', 'spreadsheet', 'smartTable', 'board', 'graph'] }, resourceId: ID, docId: ID, parentId: nullableId, order: { type: 'number', minimum: -1e9, maximum: 1e9 }, archived: bool, createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' }, updatedBy: str(48), blocks: array(ref('Block'), 250) }, ['id', 'title', 'parentId', 'order', 'archived', 'createdAt', 'updatedAt', 'blocks']);
+  entities.Page = object({ id: ID, vault, markdownFile:object({name:str(256),sha256:str(64)}), ...entities.PagePatch.properties, kind: { enum: ['document', 'spreadsheet', 'smartTable', 'board', 'graph'] }, resourceId: ID, docId: ID, parentId: nullableId, order: { type: 'number', minimum: -1e9, maximum: 1e9 }, archived: bool, createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' }, updatedBy: str(48), blocks: array(ref('Block'), 250) }, ['id', 'title', 'parentId', 'order', 'archived', 'createdAt', 'updatedAt', 'blocks']);
   entities.ParagraphAuthors = {
     type:'object',
     description:'按字段和段落顺序记录最后修改人的昵称，例如 title、summary、block:<id>:content、module:<id>:content。空字符串或缺少记录表示未知。修改内容时由服务端按当前身份自动记录。',

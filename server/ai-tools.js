@@ -49,7 +49,9 @@ const tools = [
   }, ['requestId']) },
 ];
 const editTools = new Set(['action_catalog','preview_changes','apply_changes','operation_result']);
-const pageInfo = ({ id, title, summary, kind, parentId, resourceId, docId }) => ({ id, title, summary, kind, parentId, resourceId, docId });
+const pageInfo = ({ id, title, summary, kind, parentId, resourceId, docId, markdownFile }) => ({
+  id, title, summary, kind, parentId, resourceId, docId, ...(markdownFile && {markdownFile:{name:markdownFile.name}}),
+});
 const diagramInfo = ({ id, name, mode }) => ({ id, name, mode });
 const resourceInfo = ({ id, type, name }) => ({ id, type, name });
 function blockInfo(block) {

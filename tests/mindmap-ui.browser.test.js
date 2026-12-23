@@ -42,8 +42,11 @@ test('real canvas clipboard pastes hierarchy, preserves existing pins, supports 
  assert.equal(copied.prevented,true);assert.match(copied.text,/flowchart/);assert.ok(copied.types.includes('application/x-wenshu-graph+json'));
  assert.equal(await b.paste({'application/x-wenshu-graph+json':copied.payload,'text/plain':copied.text}),true);
  assert.equal((await b.call('graph.get')).graph.nodes.length,n+8);
+ // The server demo acknowledges pasted nodes asynchronously. Undo requires a saved revision.
+ await b.wait('WenShu.state().pending===0&&WenShu.state().status==="synced"');
  let revision=(await b.evaluate('window.WenShu.state()')).revision;await b.call('ui.history.undo',{}, {expectedRevision:revision});
  assert.equal((await b.call('graph.get')).graph.nodes.length,n+4);
+ await b.wait('WenShu.state().pending===0&&WenShu.state().status==="synced"');
  revision=(await b.evaluate('window.WenShu.state()')).revision;await b.call('ui.history.undo',{}, {expectedRevision:revision});
  assert.deepEqual((await b.call('graph.get')).graph,before.graph);
  assert.deepEqual(b.errors,[]);

@@ -11,6 +11,7 @@ import {promisify} from 'node:util';
 import {duckName} from '../server/duckdns-provider.js';
 import {verifyListener,tlsReason} from '../server/duckdns-tls.js';
 import {accessSettings,isLanIPv4} from '../server/lan-domain.js';
+import {policyCommand,policyMessage} from './lan-policy.mjs';
 import {diagnoseLan,deploymentKit,serviceAdapters} from './lan-access.mjs';
 import {checkAccountInput} from './maintenance-accounts.mjs';
 import {invokePowerShell,WpsAdminError,validateWpsSettings,validateDirectoryCheck,readWpsSettings,saveWpsSettings} from './wps-admin.mjs';
@@ -170,6 +171,18 @@ async function checkDestination(source,target) {
     if(!entry.isDirectory()||entry.isSymbolicLink()||(await readdir(target)).length)throw Error('目标必须是空目录或新目录，不能覆盖已有文件。');
   }catch(error){if(error.code!=='ENOENT')throw error;}
 }
+async function changeHttpsSubnet({action,address,port,subnet}){
+  if(action==='check'){
+    const {stdout}=await run(powershell,['-NoProfile','-NonInteractive','-Command',policyCommand({address,port,subnet})],
+      {windowsHide:true,timeout:30000}).catch(error=>({stdout:error.stdout||''}));
+    return policyMessage(stdout);
+  }
+  try {
+    await run(powershell,['-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',
+      path.join(root,'scripts','lan-subnet.ps1'),'-Action',action,'-Address',address,'-Port',String(port),'-Subnet',subnet],{windowsHide:true});
+  } catch { throw Error('未能确认防火墙规则。请检查 Windows 管理员授权、专用或域网络、服务监听及公司组策略。'); }
+}
+
 export async function control(action,settings) {
   const options=action==='configure'?['configure-service.ps1','-Settings',Buffer.from(JSON.stringify(settings)).toString('base64')]:
     ['windows-service.ps1','-Action',action];
@@ -262,7 +275,7 @@ export function createManagementHttpsCheck({verify=verifyListener,now=Date.now}=
 export function createConsoleApi({status=readStatus,checkManagementHttps=createManagementHttpsCheck(),apply=control,diagnose=diagnoseLan,createKit=deploymentKit,
     readWps=readWpsSettings,saveWps=saveWpsSettings,checkDirectory=diagnoseDirectory,projects=projectAccess,
     lock={busy:false},updater=installedUpdates(status,apply),restart,installed=installedVersion,
-    localAccounts,verifyController=verifyControllerRelease}={}){
+    localAccounts,subnetChange=changeHttpsSubnet,verifyController=verifyControllerRelease}={}){
   const adminEvents=[];
   function record(action,status,projectId,code){
     const level=status>=500?'error':status>=400||code==='WPS_DIRECTORY_CHECK_FAILED'?'warn':'info';
@@ -307,7 +320,8 @@ export function createConsoleApi({status=readStatus,checkManagementHttps=createM
       const writeProject=scope&&!scope[1]&&req.url!=='/wps-projects';
       const account=!remote&&localAccounts&&['/accounts/read','/account','/remove'].includes(req.url);
       const upload=req.url==='/update',rollback=req.url==='/rollback',reload=req.url==='/controller/reload';
-      if(req.method!=='POST'||!account&&!writeProject&&!upload&&!rollback&&!reload&&!['/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
+      const subnetRequest=!remote&&req.url==='/lan-subnet';
+      if(req.method!=='POST'||!account&&!subnetRequest&&!writeProject&&!upload&&!rollback&&!reload&&!['/control','/lan-kit','/wps','/wps/read','/wps/check-directory','/mcp-grants/revoke','/recycle/restore','/server-projects/delete'].includes(req.url))return json(res,404,{error:'找不到此操作。'});
       if(req.headers.origin!==origin||req.headers['content-type']!==(upload?'application/octet-stream':'application/json'))return json(res,403,{error:'请求来源不匹配。'});
       if(lock.busy)return json(res,409,{error:'已有服务操作正在进行。'});
       const mode=req.headers['x-luojian-update-mode'];
@@ -336,6 +350,23 @@ export function createConsoleApi({status=readStatus,checkManagementHttps=createM
         await audit(label,'begin');
         if(!await valid())return json(res,401,{error:'登录已过期，请重新登录。'});
         res.once('finish',()=>{audit(label,res.statusCode<400?'ok':'failed').catch(()=>{});});
+        if(subnetRequest){
+          const {subnet}=data;
+          if(Object.keys(data).length!==4||!['allow','revoke','check'].includes(action)||typeof address!=='string'||!isLanIPv4(address)||
+             typeof subnet!=='string'||!subnet.endsWith('.0/24')||!isLanIPv4(subnet.slice(0,-3)))
+            return json(res,400,{error:'请填写内网网段，例如 10.128.32.0/24。'});
+          const plan=await diagnose(await status());
+          if(!plan.options.some(item=>item.address===address&&item.url===url))
+            return json(res,409,{error:'当前工作空间入口已变化，请重新检测后操作。'});
+          const endpoint=new URL(url),servicePort=Number(endpoint.port||443);
+          if(endpoint.protocol!=='https:'||[80,3211,3212,3213].includes(servicePort))
+            return json(res,400,{error:'仅支持工作空间 HTTPS 端口。'});
+          if(!await valid())return json(res,401,{error:'登录已过期，请重新登录。'});
+          const message=await subnetChange({action,address,port:servicePort,subnet});
+          if(action==='check')return json(res,200,{action,address,port:servicePort,subnet,message});
+          record(action==='allow'?'允许跨网段访问':'撤销跨网段访问',200);
+          return json(res,200,{action,address,port:servicePort,subnet});
+        }
         if(upload||rollback||reload){
           operationInProgress=reload?'reload':rollback?'rollback':'update';
           let result;

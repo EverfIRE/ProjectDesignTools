@@ -65,6 +65,35 @@ test('creating with a directory persists its first version and auto-saves subseq
   assert.deepEqual(result,{created:true,first:'Selected folder',next:'Auto-saved folder',conflict:'LOCAL_FOLDER_OCCUPIED',records:1});
 });
 
+test('a Markdown resource reopens from the directory with its edited content and original page reference', {skip:!executable,timeout:60000},async t=>{
+  const evaluate=await localProjectBrowser(t);
+  const result=await evaluate(`(async()=>{
+    const {createLocalProjectRepository}=await import('/local-projects.js');
+    const {createPage}=await import('/core/wiki.js');
+    const {applyOperations}=await import('/core/operations.js');
+    const {planMarkdownResources}=await import('/core/markdown-resource.js');
+    const {collectProjectResources}=await import('/core/resource-index.js');
+    const folder=await (await navigator.storage.getDirectory()).getDirectoryHandle('markdown',{create:true});
+    const repo=await createLocalProjectRepository({workspaceId:'ws_'+'6'.repeat(64)});
+    const created=await repo.createDirectory({name:'本地文档',folder});
+    const base=applyOperations(created.project,[{kind:'page:add',page:createPage('入口',{id:'entry'})}]);
+    const file={name:'说明.md',text:'# 说明\\n\\n导入的文字'};
+    const plan=planMarkdownResources([file],base,{targetPageId:'entry'});
+    const [page]=plan.pages;
+    const edited=applyOperations(base,[...plan.ops,{kind:'block:update',pageId:page.id,id:page.blocks[0].id,patch:{content:'编辑后保存'}}]);
+    await repo.save(created.id,edited,{expectedVersion:created.version});
+    const other=await createLocalProjectRepository({workspaceId:'ws_'+'7'.repeat(64)});
+    const copy=await other.openFolder(folder,{diskOnly:true});
+    const {project}=await other.read(copy.id);
+    const entries=collectProjectResources(project).filter(r=>r.kind==='markdown');
+    const redo=planMarkdownResources([file],project);
+    return {count:entries.length,name:entries[0].location,links:entries[0].locations.length,
+      same:entries[0].pageId===page.id&&redo.references[0].id===page.id,
+      saved:project.pages.find(p=>p.id===page.id).blocks[0].content,ops:redo.ops.length};
+  })()`);
+  assert.deepEqual(result,{count:1,name:'说明.md',links:1,same:true,saved:'编辑后保存',ops:0});
+});
+
 test('a bound directory reuses the same attachment bytes for twenty saves', {skip:!executable,timeout:60000},async t=>{
   const evaluate = await localProjectBrowser(t);
   const result = await evaluate(`(async()=>{

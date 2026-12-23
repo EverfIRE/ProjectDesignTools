@@ -40,6 +40,11 @@ function inlineResourceLocation(project,{pageId,homeModuleId,blockId}){
 /** Resolve against the live project; the library's cached record is not a data authority. */
 export function resolveResource(project,resource){
  if(!project||resource?.projectId!==project.id)throw new Error('当前工程已改变，请重新选择资料。');
+ if(resource.kind==='markdown'){
+  const page=project.pages?.find(p=>p.id===resource.pageId&&resource.id==='markdown:'+p.id&&p.markdownFile&&!p.archived);
+  if(!page)throw new Error('Markdown 资料已归档、移除或无权查看。');
+  return {page};
+ }
  if(isEmbeddedMedia(resource.kind)){
   const record=collectProjectResources(project,{targetId:resource.id}).find(item=>item.kind===resource.kind);
   if(!record)throw new Error('所选媒体已不在工程页面中。');
@@ -76,6 +81,7 @@ function resourceSourcePage(project,record,kind,id){
 
 export function resourceURL(session,resource){
  const source=resolveResource(session.project,resource);
+ if(resource.kind==='markdown')return projectURL(session,{pageId:source.page.id});
  if(source.document)return projectURL(session,{graph:true,docId:source.document.id,pageId:source.page?.id});
  if(['spreadsheet','smartTable','board'].includes(source.page?.kind)&&source.resource)return projectURL(session,{pageId:source.page.id});
  const id=source.mediaId||(source.resource?`resource:${source.resource.id}`:
@@ -84,6 +90,7 @@ export function resourceURL(session,resource){
 }
 
 function resolveDeletionSource(project,record){
+ if(record.kind==='markdown')throw new Error('请打开文档，在页面选项中管理原件。');
  const source=resolveResource(project,record);
  if(source.mediaRecord&&source.mediaRecord.media.url!==record.media?.url)throw new Error('资料已改变，请重新选择要删除的资料。');
  return source;
@@ -146,10 +153,11 @@ export function resourceDeletionOperations(project,record){
 export function prepareResourceEmbedding(project,record,{mode='reference'}={}){
  if(!['reference','copy'].includes(mode))throw new Error('资料插入方式不受支持。');
  const source=resolveResource(project,record);
+ if(record.kind==='markdown')return {block:createBlock('pageLink',{pageId:source.page.id}),operations:[]};
  if(source.resource?.type==='visualBoard')throw new Error('请新建白板页面并引用这份白板。');
  if(source.document){
   if(mode==='copy'){
-   const document={...structuredClone(source.document),id:makeId('doc'),name:`${source.document.name.slice(0,115)} 副本`};
+   const document={...structuredClone(source.document),markdownFile:undefined,id:makeId('doc'),name:`${source.document.name.slice(0,115)} 副本`};
    return {block:createBlock('diagram',{docId:document.id}),operations:[{kind:'doc:add',document}]};
   }
   return {block:createBlock('diagram',{docId:source.document.id}),operations:[]};
@@ -184,6 +192,7 @@ export function resourceInsertOperations(project,resource,{pageId,afterId=null,w
  const page=project?.pages?.find(item=>item.id===pageId&&!item.archived);
  if(!page)throw new Error('目标页面已不存在，请重新选择。');
  if(afterId&&!page.blocks.some(item=>item.id===afterId))throw new Error('插入位置已改变，请重新选择。');
+ if(resource.kind==='markdown'&&resource.pageId===pageId)throw new Error('无法将 Markdown 文档引用到自身。');
  const {block,operations}=prepareResourceEmbedding(project,resource,{mode});
  return [...operations,{kind:'block:add',pageId,block,...(afterId?{afterId}:{})}];
 }

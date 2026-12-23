@@ -46,6 +46,11 @@ test('mock Windows networking verifies both 443 bindings and suppresses misleadi
   await mkdir(path.join(dir, 'scripts'));
   await mkdir(path.join(dir, 'LuojianWorkspaceService'));
   await writeFile(path.join(dir,'scripts','allow-lan.ps1'), allow);
+  const subnetScript=await load('lan-subnet.ps1');
+  await writeFile(path.join(dir,'scripts','lan-subnet.ps1'),subnetScript);
+  // Exercise the elevated path only against the local in-memory mock.
+  await writeFile(path.join(dir,'scripts','subnet-mock.ps1'),subnetScript.replace(
+    /^if \(!\$WhatIfPreference -and !\(\[Security\.Principal\..+\{$/m,'if ($false) {'));
   await writeFile(path.join(dir,'scripts','diagnose-lan.ps1'), diagnostic);
   // Do not load a live configuration, invoke a real network probe or edit firewall policy.
   await writeFile(path.join(dir,'scripts','lan-target.ps1'), "$uri=[Uri]'https://192.168.1.12:3210'\n$root=Split-Path -Parent $PSScriptRoot\n");
@@ -58,6 +63,7 @@ test('mock Windows networking verifies both 443 bindings and suppresses misleadi
     $addr='192.168.10.12'
     $folder=Join-Path $PWD.Path 'LuojianWorkspaceService'
     function Get-NetIPAddress { [pscustomobject]@{InterfaceIndex=5;PrefixLength=24} }
+    function Get-NetFirewallProfile {[pscustomobject]@{AllowLocalFirewallRules='True';AllowInboundRules='True'}}
     function Get-NetConnectionProfile { [pscustomobject]@{NetworkCategory=$networkType} }
     function Get-NetTCPConnection {
       param($State,$LocalPort)
@@ -98,6 +104,46 @@ test('mock Windows networking verifies both 443 bindings and suppresses misleadi
       $accepted=$true
       try {& .\scripts\allow-lan.ps1 -Address $addr -Port 443 -WhatIf} catch {$accepted=$false; if ($expected) {throw}}
       if ($accepted -ne $expected) {throw "Wrong listener decision for $case"}
+    }
+    $parentId=9;$binding='0.0.0.0';$networkType='Private'
+    foreach ($scope in '10.128.32.0/24','192.168.9.0/24','0.0.0.0/0','10.1.1.1/24','10.0.0.0/8','8.8.8.0/24','10.1.256.0/24','Any') {
+      $accepted=$true
+      try {& .\scripts\lan-subnet.ps1 -Action allow -Address $addr -Subnet $scope -Port 443 -WhatIf} catch {$accepted=$false}
+      if ($accepted -ne ($scope -in @('10.128.32.0/24','192.168.9.0/24'))) {throw "Wrong source decision for $scope"}
+    }
+    $global:storedRule=$null
+    function Get-NetFirewallRule {
+      [CmdletBinding()]param($Name,$PolicyStore)
+      if (!$global:storedRule) {Write-Error -Category ObjectNotFound -Message 'Mock rule not found'}
+      if ($Name -ne $global:storedRule.Name) {throw 'Unexpected rule lookup'}
+      return $global:storedRule
+    }
+    function New-NetFirewallRule {
+      param($Name,$DisplayName,$Program,$Direction,$Action,$Enabled,$Profile,$Protocol,$LocalPort,$LocalAddress,$RemoteAddress,$PolicyStore)
+      if ($global:storedRule -or $RemoteAddress -ne '10.128.32.0/24' -or $LocalAddress -ne $addr -or
+          $LocalPort -ne 443 -or $PolicyStore -ne 'PersistentStore') {throw 'Invalid firewall change'}
+      $global:storedRule=[pscustomobject]@{Name=$Name;Program=$Program;Direction=$Direction;Action=$Action;Enabled=$Enabled;
+        Profile=($Profile -join ',');Protocol=$Protocol;LocalPort=$LocalPort;LocalAddress=$LocalAddress;RemoteAddress=$RemoteAddress}
+    }
+    function Get-NetFirewallAddressFilter {process {$_}}
+    function Get-NetFirewallPortFilter {process {$_}}
+    function Get-NetFirewallApplicationFilter {process {$_}}
+    function Remove-NetFirewallRule {
+      param($Name,$PolicyStore,$Confirm)
+      if ($Name -ne $global:storedRule.Name -or $PolicyStore -ne 'PersistentStore') {throw 'Unrelated rule'}
+      $global:storedRule=$null
+    }
+    foreach ($op in 'allow','allow','revoke','revoke') {
+      & .\scripts\subnet-mock.ps1 -Action $op -Address $addr -Subnet '10.128.32.0/24' -Port 443
+      if (($op -eq 'allow') -ne ($null -ne $global:storedRule)) {throw 'Failed to apply or remove rule'}
+    }
+    $diagnosis=Get-Content .\scripts\diagnose-lan.ps1 -Raw
+    $fn=[regex]::Match($diagnosis,'(?s)function Test-LuojianSharedPrefix.*?\n\}').Value
+    . ([scriptblock]::Create($fn))
+    $client=[byte[]]@(10,128,32,101)
+    $service=[byte[]]@(10,128,33,180)
+    if (!(Test-LuojianSharedPrefix $client $service 22) -or (Test-LuojianSharedPrefix $client $service 24)) {
+        throw 'Incorrect subnet comparison'
     }
     Write-Output 'PASS all 443 scenarios'
   `;

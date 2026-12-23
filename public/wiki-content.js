@@ -59,7 +59,8 @@ export function renderBlock(block,project,{editable=false,prefix='page',editCapt
   case 'image':case 'video':{
    const image=block.type==='image';
    const src=renderedMediaURL(safeUrl(block.url,{image:true}));
-   const player=image?`<img${inertMedia?' inert':''} src="${esc(src)}" alt="${esc(block.alt||block.caption||'页面图片')}" loading="lazy" data-lightbox="${esc(block.id)}">`:inlineVideo(block,inertMedia);
+   const previewAttrs=inertMedia?' inert':editCaption?'':' role="button" tabindex="0" aria-haspopup="dialog"';
+   const player=image?`<img${previewAttrs} src="${esc(src)}" alt="${esc(block.alt||block.caption||'页面图片')}" loading="lazy" data-lightbox="${esc(block.id)}">`:inlineVideo(block,inertMedia);
    html=src?`<figure class="media-figure">${player}${caption}</figure>`
     :`<div class="media-placeholder">${icon(block.type,28)}<strong>${editable?'添加'+(image?'图片或 GIF':'视频'):'尚未添加媒体'}</strong>${editable?`<button class="button outline small" data-media-block="${esc(block.id)}">上传或选择媒体</button>`:''}</div>`;
    break;

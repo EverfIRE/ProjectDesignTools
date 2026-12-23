@@ -14,6 +14,7 @@ const creatableKinds = new Set(CREATABLE_RESOURCE_TYPES.map(type => type.kind));
 const controllers = new WeakMap();
 const PAGE_SIZE = 40;
 const paths = {
+  markdown:'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 17v-5l4 4 4-4v5"/>',
   cube:'<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>',
  pdf:'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h5"/>',
  image: '<rect x="2" y="3" width="20" height="18" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m3 18 5-4 4 3 5-6 5 6"/>',
@@ -88,6 +89,7 @@ function previewHTML(resource) {
     ? `<canvas class="resource-library__board" data-resource-board="${esc(resource.id)}" width="560" height="320"></canvas>`
     : `<span class="resource-library__media-symbol">${icon('visualBoard', 36)}</span>`;
   if (['spreadsheet','smartTable'].includes(resource.kind)) return `<span class="resource-library__sheet"><span class="resource-library__sheet-name">${esc(preview.sheetName)}</span><span class="resource-library__sheet-grid"><span class="resource-library__cell resource-library__cell--head"></span>${(preview.columns || []).map(column => `<span class="resource-library__cell resource-library__cell--head">${esc(column)}</span>`).join('')}${(preview.rows || []).map((row, index) => `<span class="resource-library__cell resource-library__cell--head">${(preview.rowStart || 1) + index}</span>${row.map(cell => `<span class="resource-library__cell">${esc(cell)}</span>`).join('')}`).join('')}</span></span>`;
+  if(resource.kind==='markdown')return '<span class="resource-library__document"><strong>'+esc(resource.title)+'</strong>'+esc(preview.source||'')+'</span>';
   if (resource.kind === 'image') return `<img class="resource-library__media" src="${esc(renderedMediaURL(preview.url))}" alt="" loading="lazy">`;
   if (resource.kind === 'model') return `<span class="resource-library__media-symbol">${icon('cube',37)}</span>`;
   if (resource.kind === 'pdf') return '<span class="resource-library__media-symbol">'+icon('pdf',37)+'</span>';
@@ -99,18 +101,19 @@ function previewHTML(resource) {
 
 function itemHTML(resource, options) {
   const kind = types.has(resource.kind) ? resource.kind : 'graph', type = types.get(kind), date = dateText(resource.updatedAt);
-  const references = resource.locations?.length > 1 ? ` · 另 ${resource.locations.length - 1} 处引用` : '';
+  const previewImage=kind==='image'&&options.onPreviewImage;
+  const references = kind==='markdown' ? (resource.locations?.length?' · '+resource.locations.length+' 处页面引用':'') : resource.locations?.length > 1 ? ` · 另 ${resource.locations.length - 1} 处引用` : '';
   const canInsert = canEmbed(resource) && (typeof options.canInsert === 'function' ? options.canInsert(resource) : options.canInsert);
   const canDrag = canEmbed(resource) && !options.busy && (typeof options.canDrag === 'function' ? options.canDrag(resource) : options.canDrag);
   return `<li class="resource-library__item" data-resource-item="${esc(resource.id)}" data-kind="${kind}" draggable="${canDrag ? 'true' : 'false'}"${canDrag ? ' title="拖出资料窗口，放到当前页面"' : ''}>
-    <button type="button" class="resource-library__open" data-resource-open="${esc(resource.id)}" aria-label="${esc(options.openLabel || (options.openInNewTab ? '在新标签页打开' : '打开'))} ${esc(resource.title)}"${disabled(options.busy)}>
+    <button type="button" class="resource-library__open" data-resource-open="${esc(resource.id)}" aria-label="${esc(previewImage?'预览图片':options.openLabel || (options.openInNewTab ? '在新标签页打开' : '打开'))} ${esc(resource.title)}"${disabled(options.busy)}>
       <span class="resource-library__preview" aria-hidden="true">${previewHTML(resource)}</span>
       <span class="resource-library__kind-icon">${icon(kind, 21)}</span>
       <span class="resource-library__description"><strong class="resource-library__title">${esc(resource.title)}</strong><span class="resource-library__location" title="${esc(resource.location + references)}">${esc(resource.location)}${esc(references)}</span><span class="resource-library__summary">${esc(resource.summary)}</span></span>
-      <span class="resource-library__open-icon">${icon(options.openInNewTab ? 'external' : 'arrow', 17)}</span>
+      <span class="resource-library__open-icon">${icon(previewImage?'search':options.openInNewTab ? 'external' : 'arrow', 17)}</span>
     </button>
     <span class="resource-library__item-meta"><span class="resource-library__badge">${esc(type.label)}</span>${date ? `<time datetime="${esc(resource.updatedAt)}" title="来源更新：${esc(date)}">${esc(date)}</time>` : ''}</span>
-    ${canInsert ? `<button type="button" class="resource-library__insert" data-resource-insert="${esc(resource.id)}" aria-label="插入 ${esc(resource.title)}"${disabled(options.busy)}>${icon('insert', 15)}<span>插入</span></button>` : ''}
+    ${canInsert ? `<button type="button" class="resource-library__insert" data-resource-insert="${esc(resource.id)}" aria-label="插入 ${esc(resource.title)}"${disabled(options.busy)}>${icon('insert', 15)}<span>${kind==='markdown'?'引用页面':'插入'}</span></button>` : ''}
   </li>`;
 }
 
@@ -164,7 +167,7 @@ export function mountResourceLibrary(container, options = {}) {
   const getProject = typeof options.getProject === 'function' ? options.getProject : () => options.project;
   let project, records = [], state = normalizeState(options.initialState || options.state), busy = false, destroyed = false, timer = null, message = '', failure = false, unavailable = false, dragging = false, suppressClickUntil = 0;
   const canInsert = resource => canEmbed(resource) && typeof options.onInsert === 'function' && (typeof options.getCanInsert !== 'function' || options.getCanInsert(resource) === true);
-  const canRemove = resource => typeof options.onRemove === 'function' && canManage() && !!resource;
+  const canRemove = resource => resource?.kind!=='markdown' && typeof options.onRemove === 'function' && canManage() && !!resource;
   const canDrag = resource => canEmbed(resource) && typeof options.onDragStart === 'function' && (typeof options.getCanDrag !== 'function' || options.getCanDrag(resource) === true);
   const canManage = () => [options.onCreate, options.onImport, options.onRemove].some(action => typeof action === 'function') && (typeof options.getCanManage !== 'function' || options.getCanManage() === true);
   const newTab = () => typeof options.openInNewTab === 'function' ? !!options.openInNewTab() : !!options.openInNewTab;
@@ -228,7 +231,7 @@ export function mountResourceLibrary(container, options = {}) {
     try { const recovering = unavailable; readProject(); if (recovering) report(''); paint(); }
     catch (error) { project = null; records = []; unavailable = true; report(`资料读取失败：${error.message || '请重新打开资料列表。'}`, true); paint(); }
   }
-  async function act(action, id) {
+  async function act(action, id, details=false) {
     if (busy || destroyed || dragging) return;
     const verb = {insert: '插入', open: '打开', remove: '删除'}[action];
     const previouslyListed = records.find(record => record.id === id);
@@ -238,6 +241,10 @@ export function mountResourceLibrary(container, options = {}) {
       if (String(currentProject?.id || '') !== previouslyListed.projectId) throw new Error('工作空间已切换，请重新选择资料。');
       const resource = collectProjectResources(currentProject,{targetId:id}).find(record => !options.filterRecord || options.filterRecord(record));
       if (!resource) { update(); throw new Error('此资料已被删除或移入回收站，请重新选择资料。'); }
+      if(action==='open'&&!details&&resource.kind==='image'&&options.onPreviewImage){
+        options.onPreviewImage(resource,()=>act('open',id,true));
+        return;
+      }
       const callback = {insert: options.onInsert, open: options.onOpen, remove: options.onRemove}[action];
       if (typeof callback !== 'function') throw new Error('此操作暂不可用，请重新打开资料。');
       if (action === 'insert' && !canEmbed(resource)) throw new Error('请在新建白板页面时引用已有白板。');
@@ -253,8 +260,9 @@ export function mountResourceLibrary(container, options = {}) {
     } catch (error) {
       if (!destroyed) report(`${verb}失败：${error.message || '请重试。'}`, true);
     } finally {
+      const repaint=busy;
       busy = false;
-      if (!destroyed) {
+      if (repaint&&!destroyed) {
         paint();
         if (action === 'remove' && options.isContextCurrent?.() && !container.contains(container.ownerDocument.activeElement)) {
           const card = [...container.querySelectorAll('[data-resource-open]')].find(button => button.dataset.resourceOpen === id);
@@ -356,7 +364,7 @@ export function mountResourceLibrary(container, options = {}) {
       const record = id && records.find(item => item.id === id);
       const items = [];
       if (record) {
-        items.push({id:'open-resource', label:newTab() ? '在新标签页打开' : '打开资料', run:() => act('open', id)});
+        items.push({id:'open-resource', label:record.kind==='image'&&options.onPreviewImage?'预览图片':newTab() ? '在新标签页打开' : '打开资料', run:() => act('open', id)});
         if (canInsert(record)) items.push({id:'insert-resource', label:'插入当前页面', run:() => act('insert', id)});
       }
       if (canManage()) {

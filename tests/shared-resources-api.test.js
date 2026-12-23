@@ -84,3 +84,53 @@ test('native resource add/update/remove execute over HTTP and a protected deleti
  const refused=await send('protected_delete',3,[{kind:'resource:add',resource},{kind:'resource:remove',resourceId:'table'}]);assert.equal(refused.status,400);assert.match(refused.data.message,/引用/);
  const current=(await h.api('')).data.project;assert.equal(current.revision,3);assert.equal(current.resources.length,1);
 });
+
+test('Markdown file page and link commit atomically, respect read-only access and survive a repeat import',async t=>{
+ const h=await harness(t);
+ const args={source:'# 阅读规范\n\n有效正文',filename:'规范.md',asResource:true,targetPageId:'page'};
+ const body={action:'import.markdown',args,expectedRevision:0,requestId:'markdown_library'};
+ const denied=await h.api('/actions',{token:h.reader.token,body});
+ assert.equal(denied.status,403);
+ const created=await h.api('/actions',{body});
+ assert.equal(created.status,200,JSON.stringify(created.data).slice(0,600));
+ const file=created.data.project.pages.find(p=>p.markdownFile);
+ assert.equal(file.markdownFile.name,'规范.md');
+ assert.equal(file.updatedBy,'编辑者');
+ const links=created.data.project.pages[0].blocks.filter(b=>b.type==='pageLink');
+ assert.deepEqual(links.map(b=>b.pageId),[file.id]);
+ const viewer=await h.api('/pages/'+file.id,{token:h.reader.token});
+ assert.equal(viewer.data.page.title,'阅读规范');
+ const again=await h.api('/actions',{body:{...body,requestId:'markdown_again',expectedRevision:1}});
+ assert.equal(again.status,200);
+ assert.equal(again.data.project.pages.filter(p=>p.markdownFile).length,1);
+ assert.deepEqual(again.data.project.pages[0].blocks.filter(b=>b.type==='pageLink').map(b=>b.pageId),[file.id,file.id]);
+ const conflict=await h.api('/actions',{body:{...body,args:{...args,source:'另一份'},requestId:'markdown_collision',expectedRevision:2}});
+ assert.ok(conflict.status>=400);assert.equal(conflict.data.code,'EXISTING_TARGET');
+ assert.equal((await h.api('/pages')).data.pages.filter(p=>p.markdownFile).length,1);
+});
+
+test('batch Markdown references follow their anchor and a repeated library-only import keeps the revision',async t=>{
+ const h=await harness(t);
+ const files=[{name:'步骤.md',text:'# 步骤\n\n先检查'},{name:'验收.md',text:'# 验收\n\n再验收'}];
+ const submit=(requestId,expectedRevision,args)=>h.api('/actions',{body:{
+  action:'import.markdown',args:{asResource:true,files,...args},requestId,expectedRevision,
+ }});
+ const initial=await submit('batch',0,{targetPageId:'page',afterId:'block'});
+ assert.equal(initial.status,200);
+ const {pageIds,blockIds,createdPageIds}=initial.data.result;
+ assert.deepEqual(createdPageIds,pageIds);
+ assert.equal(pageIds.length,2);
+ const repeat=await submit('same_files',1,{});
+ assert.equal(repeat.status,200);
+ assert.equal(repeat.data.applied,false);
+ assert.equal(repeat.data.revision,1);
+ assert.deepEqual(repeat.data.result.pageIds,pageIds);
+ assert.deepEqual(repeat.data.result.createdPageIds,[]);
+ assert.deepEqual(repeat.data.result.blockIds,[]);
+ const placed=await submit('place',1,{targetPageId:'page',afterId:'block',files:files.slice().reverse()});
+ assert.equal(placed.status,200);
+ const blocks=placed.data.project.pages.find(p=>p.id==='page').blocks;
+ assert.deepEqual(blocks.map(b=>b.id),['block',...placed.data.result.blockIds,...blockIds]);
+ assert.deepEqual(blocks.slice(1).map(b=>b.pageId),[...pageIds.slice().reverse(),...pageIds]);
+ assert.equal(placed.data.project.pages.length,3);
+});

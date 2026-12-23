@@ -122,3 +122,37 @@
   .resource-library .resource-library__filters button{padding:5px 8px;gap:5px}
   .resource-library .resource-library__filters button svg{display:none}
 }
+
+.resource-library__document{display:block;height:calc(100% - 24px);margin:12px 18px 0;padding:16px 17px;font-size:12px;line-height:1.65;background:var(--w-panel,#fff);color:var(--w-text,#36483c);border:1px solid var(--w-border,#e4ebdd);border-bottom:0;border-radius:5px 5px 0 0;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;mask-image:linear-gradient(black 78%,transparent)}
+.resource-library__document strong{display:block;line-height:1.45;margin-bottom:9px;font-size:15px;color:var(--w-heading-text,#27372b)}
+.resource-library__item[data-kind="markdown"] .resource-library__insert{white-space:nowrap}
+/* Scope the import choices to the wiki dialog, including small touch screens. */
+.md-import-options{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:12px 0;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
+.md-import-options label{position:relative;cursor:pointer}
+.md-import-options input{position:absolute;opacity:0;width:1px;height:1px}
+.md-import-options span{display:block;padding:9px 4px;border-radius:7px;text-align:center;color:var(--ink);font-size:13px;line-height:1.4}
+.md-import-options input:checked+span{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.md-import-options input:focus-visible+span{outline:2px solid var(--accent)}
+.md-import-options input:disabled+span{cursor:wait;opacity:.65}
+.markdown-file-list{list-style:none;padding:0;margin:0;max-height:min(43dvh,26rem);overflow:auto;overscroll-behavior:contain;border-radius:10px;border:1px solid var(--line)}
+.md-import-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;padding:14px;line-height:1.5}
+.md-import-row+.md-import-row{border-top:1px solid var(--line)}
+.md-import-row strong,.md-import-row small{display:block;overflow-wrap:anywhere}
+.md-import-row small{color:var(--muted);margin-top:3px;font-size:12px}
+.md-import-state{display:block;padding:3px 8px;background:var(--accent-soft);color:var(--accent);border-radius:6px;font-size:12px;white-space:nowrap}
+.md-import-state.conflict,.md-import-row .md-import-warning{color:color-mix(in srgb,var(--ink) 45%,#cc7716)}
+.md-import-state.conflict{background:color-mix(in srgb,#f3a339 15%,var(--paper))}
+.md-import-row .md-import-warning{margin-top:7px}
+.graph-markdown-import{padding-top:14px}
+.graph-markdown-import .form-error[hidden]{display:none}
+.graph-markdown-import .modal-actions{flex-wrap:wrap}
+.graph-markdown-import [data-import-as-graph]{margin-right:auto}
+.resource-library__item[data-kind=image] .resource-library__open{cursor:zoom-in}
+.article-meta .md-source-filename{max-width:min(25vw,20rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-page-import-form] input[type=file]{max-width:100%}
+[data-page-import-form] [data-page-import-status]:not(:empty){margin-top:10px;color:var(--muted);font-size:13px}
+[data-page-import-form] [data-page-import-status],[data-page-import-form] [data-page-import-title] small{overflow-wrap:anywhere}
+@media(max-width:520px){
+ .md-import-row{padding:11px;gap:7px}
+ .article-meta .md-source-filename{max-width:40vw}
+}

@@ -9,6 +9,7 @@ const definitions = [
   {kind:'extension',label:'扩展资料',payload:['extension']},
   {kind:'image',label:'图片'},
   {kind:'video',label:'视频'},
+  {kind:'markdown',label:'Markdown 文档'},
   {kind:'pdf',label:'PDF 文档'},
   {kind:'model',label:'三维模型'},
 ];

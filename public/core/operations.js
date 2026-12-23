@@ -183,9 +183,18 @@ function graph(value) {
   return clean;
 }
 
+function markdownFile(value){
+  record(value,'Markdown 资料');
+  const {name,sha256}=value;
+  requireValue(typeof name==='string'&&name.length<=256&&/^[^\\/:*?"<>|\u0000-\u001f]+\.(md|markdown|mdown)$/i.test(name)&&
+      typeof sha256==='string'&&/^[a-f0-9]{64}$/.test(sha256),'Markdown 资料需要有效文件名和来源摘要');
+  return {name,sha256};
+}
+
 function document(value) {
   record(value, '画布');
   return {
+    ...(value.markdownFile!==undefined?{markdownFile:markdownFile(value.markdownFile)}:{}),
     id: identifier(value.id, '画布 ID'), name: documentFields.name(value.name),
     graph: graph(value.graph), mode: documentFields.mode(value.mode),
     source: documentFields.source(value.source ?? ''),
@@ -341,6 +350,10 @@ function page(value, resources) {
   if (Object.hasOwn(value, 'kind')) clean.kind = choice(value.kind, PAGE_KINDS, '页面类型');
   if (Object.hasOwn(value, 'resourceId')) clean.resourceId = identifier(value.resourceId, '资料 ID');
   if (Object.hasOwn(value, 'docId')) clean.docId = identifier(value.docId, '画布 ID');
+  if(value.markdownFile!==undefined){
+    requireValue((!clean.kind||clean.kind==='document')&&!clean.docId&&!clean.resourceId,'Markdown 资料页需要普通页面');
+    clean.markdownFile=markdownFile(value.markdownFile);
+  }
   clean.parentId = parentReference(value.parentId === undefined ? null : value.parentId);
   clean.order = number(value.order === undefined ? 0 : value.order, '页面排序', -LIMITS.pageOrder, LIMITS.pageOrder);
   clean.archived = boolean(value.archived === undefined ? false : value.archived, '页面归档状态');

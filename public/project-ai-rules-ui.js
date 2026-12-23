@@ -21,7 +21,10 @@ function addPlacement(target,entry={kind:'document',path:'',prefix:''}) {
   row.querySelector('select').value=entry.kind;
   const [path,prefix]=row.querySelectorAll('input');
   path.value=entry.path;prefix.value=entry.prefix;
-  row.querySelector('button').onclick=()=>row.remove();
+  row.querySelector('button').onclick=()=>{
+    row.remove();
+    target.dispatchEvent(new Event('input',{bubbles:true}));
+  };
   target.append(row);
 }
 
@@ -29,24 +32,46 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
   const source=session.authoritative;
   let saved=source.aiRules??null;
   show('AI 写入规则',source.name,`<section class="ai-rules" data-resource-library-disabled>
-    <div class="ai-rule-bar">
-      <div class="ai-rule-tabs"><button type="button" aria-pressed="true" data-ai-edit>写入要求</button><button type="button" aria-pressed="false" data-ai-results>检查结果</button></div>
+    <div class="ai-rule-bar ai-rule-toolbar">
+      <nav class="ai-rule-tabs" aria-label="规则设置">
+        <button type="button" aria-pressed="true" data-ai-edit data-ai-section="text">写入说明</button>
+        <button type="button" aria-pressed="false" data-ai-section="paths">页面目录</button>
+        <button type="button" aria-pressed="false" data-ai-section="naming">分类与命名 <span data-ai-count></span></button>
+        <button type="button" aria-pressed="false" data-ai-section="checks">检查设置</button>
+        <button type="button" aria-pressed="false" data-ai-section="results" data-ai-results>检查结果</button>
+      </nav>
       <div data-ai-files><button class="button quiet small" data-ai-import>导入规则</button><input type="file" accept=".json,application/json" hidden data-ai-input>
       <button class="button outline small" data-ai-export>导出规则</button></div>
     </div>
     <form data-ai-form>
-      <label class="ai-rule-field">给 AI 的写入说明<textarea name="instructions" rows="3" maxlength="6000" placeholder="例如，按任务归档，正文先写结论，再列验收记录。"></textarea></label>
-      <div class="ai-rule-pair">
-        <label class="ai-rule-field">允许的顶层页面<textarea name="rootTitles" rows="3" placeholder="每行一个，留空不限"></textarea></label>
-        <label class="ai-rule-field">必备目录<textarea name="requiredPaths" rows="3" placeholder="每行一条路径，如 设计/交付"></textarea></label>
-      </div>
-      <div class="ai-rule-bar"><strong>分类与命名</strong><button type="button" class="button outline small" data-ai-add>＋ 添加要求</button></div>
-      <div data-ai-rows></div>
-      <div class="ai-rule-bar ai-rule-options">
-        <label>最多层级 <input type="number" name="maxDepth" min="1" max="32" placeholder="不限"></label>
-        <label><input type="checkbox" name="uniqueTitles"> 同级标题不重复</label>
-        <label><input type="checkbox" name="requireSummary"> 内容页需摘要</label>
-      </div>
+      <section data-ai-pane="text">
+        <div class="ai-rule-bar"><label for="ai-rule-instructions">给 AI 的写入说明</label>
+          <div><span data-ai-length class="ai-rule-note"></span>
+          <button class="button outline small" type="button" data-ai-expand aria-pressed="false">放大编辑</button></div>
+        </div>
+        <textarea id="ai-rule-instructions" name="instructions" maxlength="6000" placeholder="例如，按任务归档，正文先写结论，再列验收记录。"></textarea>
+      </section>
+      <section data-ai-pane="paths" hidden>
+        <div class="ai-rule-bar ai-rule-options">
+          <label>最多层级 <input type="number" name="maxDepth" min="1" max="32" placeholder="不限"></label>
+          <label><input type="checkbox" name="uniqueTitles"> 同级标题不重复</label>
+          <label><input type="checkbox" name="requireSummary"> 内容页需摘要</label>
+        </div>
+        <div class="ai-rule-pair">
+          <label class="ai-rule-field">允许的顶层页面<span class="ai-rule-note">每行一个，留空不限</span><textarea name="rootTitles" placeholder="例如，工作记录"></textarea></label>
+          <label class="ai-rule-field">必备目录<span class="ai-rule-note">每行一条路径，缺失时列入检查结果</span><textarea name="requiredPaths" placeholder="例如，设计/交付"></textarea></label>
+        </div>
+      </section>
+      <section data-ai-pane="naming" hidden>
+        <div class="ai-rule-bar"><label>筛选类型 <select data-ai-filter><option value="">全部类型</option>${kinds}</select></label>
+          <button type="button" class="button outline small" data-ai-add>＋ 添加要求</button></div>
+        <div class="ai-rule-scroll">
+          <div class="ai-rule-row ai-rule-columns" aria-hidden="true"><span>内容类型</span><span>归入目录</span><span>名称前缀</span><span></span></div>
+          <div data-ai-rows></div>
+          <p class="ai-rule-note" data-ai-empty></p>
+        </div>
+      </section>
+      <section data-ai-pane="checks" hidden>
       <div class="ai-rule-bar"><label>相似内容检查
         <select name="duplicateCheck">
           <option value="block">拦截 AI 写入高度重复的内容</option>
@@ -63,6 +88,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
       <details class="ai-rule-note"><summary>${AI_RULES_FILE} 生效范围</summary>
         写入说明供 AI 参考。目录、分类和命名要求用于拦截不合规的自动化写入，人工修改只列入检查结果。目录按页面标题逐级匹配，包含子目录。同一类型的多条要求满足任一条即可，通用要求与具体类型同时生效。附件和独立资料按引用它们的页面归档。必备目录缺失会列入报告。
       </details>
+      </section>
       <div class="ai-rule-bar ai-rule-footer"><button type="button" class="button quiet" data-ai-disable>停用规则</button>
        <div><button type="button" class="button outline" data-ai-cancel>取消</button> <button class="button primary" type="submit">保存规则</button></div>
       </div>
@@ -87,6 +113,37 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     if(!host.isConnected||!getDialog().open)throw Error('窗口已关闭。');
     if(JSON.stringify(session.authoritative.aiRules??null)!==JSON.stringify(saved))throw Error('项目规则已被修改，请先导出草稿，再重新打开。');
   }
+  const filter=$('[data-ai-filter]'),expand=$('[data-ai-expand]');
+  let changed=false;
+  function refreshRows(){
+    let visible=0;
+    for(const row of rows.children){
+      row.hidden=!!filter.value&&filter.value!==row.firstElementChild.value;
+      if(!row.hidden)visible++;
+    }
+    $('[data-ai-count]').textContent=rows.childElementCount;
+    $('[data-ai-empty]').textContent=visible?'':filter.value?'该类型暂无要求。':'尚未设置分类与命名要求。';
+    $('[data-ai-empty]').hidden=!!visible;
+    $('[data-ai-add]').disabled=busy||rows.childElementCount>=64;
+  }
+  function markDraft(){
+    changed=true;
+    notify('有未保存修改');
+    $('[data-ai-length]').textContent=fields.instructions.value.length+' / 6000';
+  }
+  form.addEventListener('input',event=>{
+    if(event.target===filter)return;
+    if(event.target===rows||rows.contains(event.target)&&event.target.tagName==='SELECT')refreshRows();
+    markDraft();
+  });
+  filter.onchange=refreshRows;
+  function enlarge(value){
+    host.toggleAttribute('data-expanded',value);
+    expand.setAttribute('aria-pressed',String(value));
+    expand.textContent=value?'还原窗口':'放大编辑';
+  }
+  expand.onclick=()=>{enlarge(!host.hasAttribute('data-expanded'));fields.instructions.focus({preventScroll:true});};
+  fields.maxDepth.addEventListener('invalid',()=>tab('paths'));
   function populate(rules){
     for(const key of ['rootTitles','requiredPaths'])fields[key].value=rules[key].join('\n');
     fields.instructions.value=rules.instructions;
@@ -100,6 +157,10 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     fields.uniqueTitles.checked=rules.uniqueTitles;
     rows.replaceChildren();
     for(const entry of rules.placements)addPlacement(rows,entry);
+    filter.value='';
+    refreshRows();
+    fields.instructions.scrollTop=0;
+    $('[data-ai-length]').textContent=fields.instructions.value.length+' / 6000';
     $('[data-ai-disable]').hidden=!saved;
   }
   function collect(){
@@ -115,7 +176,14 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
       duplicateTerms:lines('duplicateTerms').map(line=>line.split(/[,，]/))});
   }
   populate(saved??normalizeAiRules({version:1,intervalMinutes:1440,duplicateCheck:'block'}));
-  $('[data-ai-add]').onclick=()=>{addPlacement(rows);rows.lastChild.querySelector('select').focus();};
+  $('[data-ai-add]').onclick=()=>{
+    if(rows.childElementCount>=64)return;
+    tab('naming');
+    addPlacement(rows,{kind:filter.value||'document',path:'',prefix:''});
+    refreshRows();markDraft();
+    rows.lastChild.scrollIntoView({block:'nearest'});
+    rows.lastChild.querySelector('select').focus({preventScroll:true});
+  };
   $('[data-ai-cancel]').onclick=close;
   $('[data-ai-export]').onclick=()=>{try{download(AI_RULES_FILE,collect());}catch(error){notify(error.message,true);}};
   $('[data-ai-import]').onclick=()=>$('[data-ai-input]').click();
@@ -127,7 +195,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
       const rules=normalizeAiRules(JSON.parse(await file.text()));
       guard();
       if(busy)return;
-      populate(rules);notify('规则已载入，保存后生效。');
+      populate(rules);tab('text');changed=true;notify('规则已载入，保存后生效。');
     }catch(error){notify(error instanceof SyntaxError?'请导入有效的 JSON 规则文件。':error.message,true);}
   };
   async function save(disable){
@@ -137,7 +205,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
       guard();
       if(!session.writable||session.pending.length||session.inflight||session.status==='local-unsaved')throw Error('请等待工程保存完成，并确认有管理权限。');
       const rules=disable?null:collect();
-      if(JSON.stringify(saved)===JSON.stringify(rules)){notify('规则没有变化。');return;}
+      if(JSON.stringify(saved)===JSON.stringify(rules)){changed=false;notify('规则没有变化。');return;}
       if(disable&&!confirm('停用后，本工程将移除 AI 写入规则并停止定期检查。已有内容不变。'))return;
       busy=started=true;
       host.querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=true);
@@ -146,13 +214,21 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
       if(result.status!=='saved')throw Error('仍在等待保存确认，请稍后重新打开核对。');
       assertCurrent();
       if(!host.isConnected)return;
-      saved=rules;
+      saved=rules;changed=false;
       $('[data-ai-disable]').hidden=!saved;
       notify(disable?'已停用规则。':'规则已保存。');
       if(!session.isShared){checks.clear();void checks.tick().catch(error=>notify(error.message,true));}
-    }catch(error){notify(error.message,true);}
+    }catch(error){
+      if(error.code==='INVALID_AI_RULES'){
+        const section=/同义词|检查/.test(error.message)?'checks':/层级|顶层|必备/.test(error.message)?'paths':/说明/.test(error.message)?'text':'naming';
+        tab(section);
+        if(section==='checks')$('[data-ai-terms]').open=true;
+        if(section==='naming'){filter.value='';refreshRows();}
+      }
+      notify(error.message,true);
+    }
     finally{
-      if(started){busy=false;host.querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=false);}
+      if(started){busy=false;host.querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=false);refreshRows();}
     }
   }
   form.onsubmit=e=>{e.preventDefault();void save(false);};
@@ -219,7 +295,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
       guard();
       if(!saved)return;
       time.textContent=execute?'正在检查…':'正在读取…';
-      notify('');
+      notify(changed?'有未保存修改，检查仅使用已保存的规则。':'');
       let result;
       if(session.isShared){
         const response=await fetch('/api/projects/'+encodeURIComponent(source.id)+'/ai-check',{
@@ -235,15 +311,17 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     }catch(error){if(token===runId){time.textContent='';notify(error.message,true);}}
     finally{if(token===runId)run.disabled=!saved;}
   }
-  function tab(results){
+  function tab(section){
     ++runId;
+    const results=section==='results';
+    if(section!=='text')enlarge(false);
     form.hidden=results;panel.hidden=!results;$('[data-ai-files]').hidden=results;
-    $('[data-ai-edit]').setAttribute('aria-pressed',String(!results));
-    $('[data-ai-results]').setAttribute('aria-pressed',String(results));notify('');
+    for(const item of host.querySelectorAll('[data-ai-pane]'))item.hidden=item.dataset.aiPane!==section;
+    for(const button of host.querySelectorAll('[data-ai-section]'))button.setAttribute('aria-pressed',String(button.dataset.aiSection===section));
+    notify(changed?'有未保存修改':'');
     if(results)void load(false);
   }
-  $('[data-ai-results]').onclick=()=>tab(true);
-  $('[data-ai-edit]').onclick=()=>tab(false);
+  for(const button of host.querySelectorAll('[data-ai-section]'))button.onclick=()=>tab(button.dataset.aiSection);
   run.onclick=()=>load(true);
   output.onclick=()=>{try{guard();if(report)download('AI_CHECK.json',report);}catch(error){notify(error.message,true);}};
 }

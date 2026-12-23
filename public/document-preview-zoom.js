@@ -112,9 +112,11 @@ export function bindDocumentPreviewZoom(frame, viewport, { canRead = () => true,
 const imageZoomStep = 1.1;
 const imageZoomMaximum = 5;
 
-export function bindAttachmentImageZoom(stage, viewport, image, { isSideways, canRead, position, onChange }) {
+export function bindAttachmentImageZoom(stage, viewport, image, { isSideways, canRead, position, onChange, interactive = false }) {
   let mode = 'auto', manualScale, scale = 1;
   let drag;
+  const maximum = interactive ? 8 : imageZoomMaximum;
+  const step = interactive ? 1.25 : imageZoomStep;
   const win = viewport.ownerDocument.defaultView;
   const events = new win.AbortController();
   const listener = { signal:events.signal };
@@ -158,14 +160,14 @@ export function bindAttachmentImageZoom(stage, viewport, image, { isSideways, ca
     image.toggleAttribute('data-image-pannable', viewport.scrollWidth > viewport.clientWidth || viewport.scrollHeight > viewport.clientHeight);
     onChange({
       percent: Math.round(scale * 100), sizeAction: nextSize(size),
-      canZoomIn: scale < imageZoomMaximum, canZoomOut: scale > size.minimum,
+      canZoomIn: scale < maximum, canZoomOut: scale > size.minimum,
     });
   }
 
   function zoomTo(target, pointer) {
     const size = dimensions();
     if (!size || !canRead()) return;
-    const next = target > scale ? Math.max(scale, Math.min(imageZoomMaximum, target)) : Math.max(size.minimum, target);
+    const next = target > scale ? Math.max(scale, Math.min(maximum, target)) : Math.max(size.minimum, target);
     if (next === scale) return;
     manualScale = next;
     refresh(false, pointer);
@@ -173,11 +175,12 @@ export function bindAttachmentImageZoom(stage, viewport, image, { isSideways, ca
   }
 
   image.addEventListener('wheel', event => {
-    if (!event.deltaY || event.ctrlKey || event.metaKey || event.shiftKey || !canRead()) return;
+    if (!event.deltaY || (event.ctrlKey && !interactive) || event.metaKey || event.shiftKey || !canRead()) return;
     event.preventDefault();
     const unit = event.deltaMode === win.WheelEvent.DOM_DELTA_LINE ? 16
       : event.deltaMode === win.WheelEvent.DOM_DELTA_PAGE ? viewport.clientHeight : 1;
-    zoomTo(scale * Math.exp(-event.deltaY * unit / 1000), event);
+    const sensitivity = interactive ? (event.ctrlKey ? 100 : 550) : 1000;
+    zoomTo(scale * Math.exp(-event.deltaY * unit / sensitivity), event);
   }, { ...listener, passive:false });
 
   image.addEventListener('pointerdown', event => {
@@ -204,23 +207,60 @@ export function bindAttachmentImageZoom(stage, viewport, image, { isSideways, ca
   }
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) image.addEventListener(type, finishDrag, listener);
 
+  function setSize(next) {
+    if (!dimensions() || !canRead()) return;
+    mode = next;
+    manualScale = undefined;
+    refresh(true);
+    position();
+  }
+  if (interactive) {
+    image.addEventListener('dblclick', event => {
+      const size = dimensions();
+      if (!size || !canRead()) return;
+      event.preventDefault();
+      if (scale > size.minimum) setSize('auto');
+      else zoomTo(Math.max(1, size.minimum * 2), event);
+    }, listener);
+    // Keep the content under the midpoint of a two-finger gesture in view.
+    const touches = new Map();
+    const gesture = () => {
+      const [a, b = a] = touches.values();
+      return { clientX:(a.x+b.x)/2, clientY:(a.y+b.y)/2, distance:Math.hypot(a.x-b.x, a.y-b.y) };
+    };
+    image.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse' || touches.size >= 2 || !canRead()) return;
+      image.setPointerCapture(event.pointerId);
+      touches.set(event.pointerId, {x:event.clientX, y:event.clientY});
+    }, listener);
+    image.addEventListener('pointermove', event => {
+      if (!touches.has(event.pointerId) || !canRead()) return;
+      const before = gesture();
+      touches.set(event.pointerId, {x:event.clientX, y:event.clientY});
+      const after = gesture();
+      if (before.distance && after.distance) zoomTo(scale * after.distance / before.distance, before);
+      viewport.scrollBy({left:before.clientX-after.clientX, top:before.clientY-after.clientY, behavior:'instant'});
+    }, listener);
+    for (const name of ['pointerup','pointercancel','lostpointercapture']) {
+      image.addEventListener(name, event => touches.delete(event.pointerId), listener);
+    }
+  }
+
   const observer = new win.ResizeObserver(() => refresh());
   observer.observe(viewport);
   refresh(true);
 
   return {
     refresh,
+    fit: () => setSize('auto'),
+    actual: () => setSize('actual'),
     toggleSize() {
       const size = dimensions();
-      if (!size || !canRead()) return;
-      mode = nextSize(size);
-      manualScale = undefined;
-      refresh(true);
-      position();
+      if (size) setSize(nextSize(size));
     },
     zoomByStep(direction) {
-      if (direction === 1) zoomTo(scale * imageZoomStep);
-      else if (direction === -1) zoomTo(scale / imageZoomStep);
+      if (direction === 1) zoomTo(scale * step);
+      else if (direction === -1) zoomTo(scale / step);
     },
     dispose() {
       events.abort();

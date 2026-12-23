@@ -33,6 +33,7 @@
 - 首次双击 `start.bat` 会申请管理员权限，安装并启动系统服务 `LuojianWorkspace`。服务随 Windows 启动，关闭快捷启动窗口或注销用户后仍在运行。
 - 双击 `stop.bat` 通知服务结束网络连接、等待写入完成并释放目录锁。停止后依然保留开机自启，停用开机启动可用 Windows 服务管理器。
 - 双击 `start-lan.bat` 启动局域网服务，按[局域网说明](LAN_DOMAIN.md)核对 HTTPS 内网 IP 和端口。
+- 工作空间 HTTPS 可以在服务器本机单独[允许指定网段访问](LAN_DOMAIN.md#指定网段访问-https)，并在同一入口撤销。
 - 同一可信子网的普通浏览器访问可在服务运行时使用 `enable-lan-ip.cmd`。管理员确认后保留 HTTPS，同时在选定的内网 IPv4 提供未加密的 HTTP 服务。先尝试 80，再尝试 3212。`diagnose-lan.cmd` 可生成本机网络检查报告，详见[同子网 IP 直连](LAN_DOMAIN.md)。
 - 服务由 Windows 服务控制管理器管理，宿主以 `NT AUTHORITY\LocalService` 运行，安装时向服务 SID 授予运行所需的程序与依赖读取、执行权限，向数据与日志目录授予修改权限。程序目录只应允许受信任的管理员部署代码。请使用固定本地磁盘，避免登录用户独有的映射盘和临时目录。
 

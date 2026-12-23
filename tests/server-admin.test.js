@@ -151,3 +151,17 @@ test('switching the server address also changes WPS readback and rejects stale c
     assert.match((await stale.json()).error,/入口已改变/);
   }
 });
+
+test('local subnet management targets only the active workspace HTTPS endpoint and one private /24',async t=>{
+  const actions=[],address='10.128.33.180',url='https://'+address;
+  const admin=await createAdmin({port:0,key,status:async()=>({state:'running',settings}),
+    diagnose:async()=>({options:[{address,url}]}),subnetChange:async data=>actions.push(data)});
+  t.after(()=>admin.close());
+  const origin='http://127.0.0.1:'+admin.address().port;
+  const post=patch=>fetch(origin+'/lan-subnet',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+key,'Content-Type':'application/json'},
+    body:JSON.stringify({address,url,action:'allow',subnet:'10.128.32.0/24',...patch})});
+  for(const patch of [{address:'10.128.33.1'},{url:url+':3213'},{subnet:'8.8.8.0/24'},{subnet:'10.128.32.1/24'},{subnet:'10.0.0.0/8'},{port:80}])
+    assert.ok((await post(patch)).status>=400);
+  for(const action of ['check','allow','revoke'])assert.equal((await post({action})).status,200);
+  assert.deepEqual(actions,['check','allow','revoke'].map(action=>({address,port:443,action,subnet:'10.128.32.0/24'})));
+});

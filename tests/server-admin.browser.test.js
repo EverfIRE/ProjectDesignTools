@@ -455,6 +455,25 @@ for(const remote of [false,true])test((remote?'HTTPS':'Local')+' management cons
   assert.equal(await evaluate("byId('visit').href"),'https://192.168.10.14/');
   assert.equal(await evaluate("!!document.querySelector('#duck-form,#domain-direct,[name=enabled]')"),false);
   assert.equal(await evaluate("byId('lan-download').disabled"),false);
+  assert.equal(await evaluate("byId('lan-subnet').hidden"),remote);
+  assert.equal(await evaluate("byId('lan-subnet-local').hidden"),!remote);
+  if(!remote)assert.deepEqual(await evaluate(`(async()=>{
+    const original=window.fetch,ask=window.confirm,requests=[];
+    try{
+      window.confirm=()=>true;
+      window.fetch=async(url,init)=>{
+        if(url!=='/lan-subnet')return original(url,init);
+        const data=JSON.parse(init.body);
+        requests.push([data.action,data.address,data.subnet]);
+        return Response.json(data);
+      };
+      byId('lan-subnet-value').value='10.128.32.*';
+      await byId('lan-subnet-check').onclick();
+      await byId('lan-subnet-allow').onclick();
+      await byId('lan-subnet-revoke').onclick();
+      return requests;
+    }finally{window.fetch=original;window.confirm=ask;}
+  })()`),[['check','192.168.10.14','10.128.32.0/24'],['allow','192.168.10.14','10.128.32.0/24'],['revoke','192.168.10.14','10.128.32.0/24']]);
   await screenshot('lan');
   assert.deepEqual(await evaluate(`(async()=>{
     const original=window.fetch;

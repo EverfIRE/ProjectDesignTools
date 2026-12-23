@@ -1075,6 +1075,60 @@ test('five WPS levels gate project exports, page grants, structural edits and ve
  assert.equal((await join('direct')).data.project.pages.length,1);
 });
 
+test('WPS page access to a host does not disclose the linked Markdown resource or allow editing it',async t=>{
+ const {f,owner,join,grants}=await accessDirectoryFixture(t);
+ const base='/api/v1/projects/'+owner.id;
+ const host={id:'entry',title:'入口',blocks:[],createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
+ const ops=(session,items)=>f.request(base+'/operations',{token:session.token,body:{
+  requestId:crypto.randomUUID(),expectedRevision:session.project.revision,ops:items,
+ }});
+ const seeded=await ops((await join('owner')).data,[{kind:'page:add',page:host}]);
+ assert.equal(seeded.status,200);
+ const saved=await f.request(base+'/actions',{token:owner.token,body:{
+  requestId:'wps_resource',expectedRevision:seeded.data.project.revision,action:'import.markdown',
+  args:{asResource:true,filename:'仅内部.md',source:'# 内部标题\n\n未共享的正文',targetPageId:host.id},
+ }});
+ assert.equal(saved.status,200,JSON.stringify(saved.data).slice(0,200));
+ const file=saved.data.project.pages.find(p=>p.markdownFile);
+ assert.equal(file.updatedBy,'已验证owner');
+ const share=async pageId=>{
+  const root=(await join('owner')).data;
+  const path=owner.base+'/wps-permissions/pages/'+pageId;
+  await f.request(path+'/directory?kind=groups',root);
+  const {accessRevision}= (await f.request(path,root)).data;
+  const result=await f.request(path,{method:'PUT',token:root.token,body:{
+   expectedAccessRevision:accessRevision,wpsMembers:[],wpsGroups:[{...grants[0],role:'editor'}],
+  }});
+  assert.equal(result.status,200);
+ };
+ await share(host.id);
+ const member=(await join('designOnly')).data;
+ assert.deepEqual(member.project.pages.map(p=>p.id),[host.id]);
+ assert.doesNotMatch(JSON.stringify(member.project),/内部标题|仅内部\.md|未共享的正文/);
+ assert.equal((await f.request(base+'/pages/'+file.id,member)).status,404);
+ const edit=[{kind:'block:update',pageId:file.id,id:file.blocks[0].id,patch:{content:'组员修改'}}];
+ assert.equal((await ops(member,edit)).status,403);
+ await share(file.id);
+ const editor=(await join('designOnly')).data;
+ const link=args=>f.request(base+'/actions',{token:editor.token,body:{
+  requestId:crypto.randomUUID(),expectedRevision:editor.project.revision,action:'import.markdown',
+  args:{asResource:true,targetPageId:host.id,...args},
+ }});
+ const denied=await link({filename:'新文件.md',source:'# 需要管理权限'});
+ assert.equal(denied.status,403);
+ const linked=await link({filename:'仅内部.md',source:'# 内部标题\n\n未共享的正文'});
+ assert.equal(linked.status,200);
+ assert.deepEqual(linked.data.result.pageIds,[file.id]);
+ assert.deepEqual(linked.data.result.createdPageIds,[]);
+ assert.equal(linked.data.project.pages.find(p=>p.id===host.id).blocks.at(-1).pageId,file.id);
+ const updated=await ops({...editor,project:linked.data.project},edit);
+ assert.equal(updated.status,200,JSON.stringify(updated.data).slice(0,200));
+ const latest=(await join('owner')).data.project.pages.find(p=>p.id===file.id);
+ assert.equal(latest.blocks[0].content,'组员修改');
+ assert.equal(latest.updatedBy,'已验证designOnly');
+ assert.deepEqual(latest.markdownFile,file.markdownFile);
+});
+
 test('page-only group members see just the shared page, and page managers do not own the project',async t=>{
  const {f,owner,join,grants}=await accessDirectoryFixture(t);
  const path=owner.base+'/wps-permissions/pages/shared';

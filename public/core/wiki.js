@@ -32,6 +32,7 @@ export function createPage(title = '新页面', options = {}) {
   const createdAt = options.createdAt ?? new Date().toISOString();
   return {
     id: options.id ?? makeId('page'), title, summary: options.summary ?? '',
+    ...(options.markdownFile !== undefined ? {markdownFile:structuredClone(options.markdownFile)} : {}),
     ...(options.kind !== undefined ? {kind: options.kind} : {}),
     ...(options.resourceId !== undefined ? {resourceId: options.resourceId} : {}),
     ...(options.docId !== undefined ? {docId: options.docId} : {}),
@@ -49,6 +50,11 @@ const pagesOf = project => project?.pages ?? [];
 
 export function listChildren(project, parentId = null, { archived = false } = {}) {
   return pagesOf(project).filter(page => page.parentId === parentId && page.archived === archived).sort(compareOrder);
+}
+
+// The sidebar omits file pages without hiding their ordinary descendants.
+export function sidebarChildren(project,parentId=null){
+  return listChildren(project,parentId).flatMap(page=>page.markdownFile?sidebarChildren(project,page.id):[page]);
 }
 
 export function getBreadcrumbs(project, pageId) {
@@ -103,20 +109,22 @@ function searchText(page, summary, blocks = page.blocks ?? []) {
   const tags = page.tags ?? [];
   let key = searchKeys.get(page);
   const cached = searchCache.get(key);
-  if (cached && cached.sourceTitle === page.title && cached.sourceSummary === summary &&
+  const filename=page.markdownFile?.name;
+  if (cached && cached.sourceTitle === page.title && cached.sourceSummary === summary && cached.filename===filename &&
       tags.length === cached.sourceTags.length && tags.every((tag, index) => tag === cached.sourceTags[index]) &&
       blocks.length === cached.sourceBlocks.length && blocks.every((block, index) => {
         const previous = cached.sourceBlocks[index];
         return block.content === previous[0] && block.caption === previous[1] && block.alt === previous[2] && JSON.stringify(block.workbook) === previous[3] && JSON.stringify(block.plot) === previous[4] && JSON.stringify(block.smartTable) === previous[5];
       })) return cached;
-  const fullText = extractPageText({ ...page, summary, blocks });
+  const pageText = extractPageText({ ...page, summary, blocks });
+  const fullText = filename ? filename+'\n'+pageText : pageText;
   const entry = {
-    sourceTitle: page.title, sourceSummary: summary, sourceTags: [...tags],
+    sourceTitle: page.title, sourceSummary: summary, sourceTags: [...tags],filename,
     sourceBlocks: blocks.map(block => [block.content, block.caption, block.alt, JSON.stringify(block.workbook), JSON.stringify(block.plot), JSON.stringify(block.smartTable)]),
     title: normalize(page.title), tags: tags.map(normalize), summary: normalize(summary),
     normalized: normalize(fullText), fullText,
   };
-  entry.weight = textWeight([entry.sourceTitle, entry.sourceSummary, ...entry.sourceTags, ...entry.sourceBlocks.flat(),
+  entry.weight = textWeight([entry.sourceTitle, entry.sourceSummary, filename, ...entry.sourceTags, ...entry.sourceBlocks.flat(),
     entry.title, ...entry.tags, entry.summary, entry.normalized, entry.fullText]);
   if (!key) { key = {}; searchKeys.set(page, key); }
   return searchCache.set(key, entry, entry.weight);

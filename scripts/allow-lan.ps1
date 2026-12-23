@@ -3,6 +3,7 @@
 [CmdletBinding(SupportsShouldProcess=$true)]
 param([Parameter(Mandatory=$true)][string]$Address,
       [Parameter(Mandatory=$true,ParameterSetName='Https')][ValidateRange(1,65535)][int]$Port,
+      [Parameter(ParameterSetName='Https')][switch]$VerifyHttps,
       [Parameter(Mandatory=$true,ParameterSetName='Http')][switch]$HttpEntry)
 $ErrorActionPreference='Stop'
 if ($PSVersionTable.PSVersion.Major -eq 5) { $env:PSModulePath="$PSHOME\Modules" }
@@ -41,6 +42,7 @@ if ($node.ParentProcessId -ne $svc.ProcessId -or $node.Name -ine 'node.exe' -or
     ($node.ExecutablePath -ine $settings.Node -and !($WhatIfPreference -and !$node.ExecutablePath))) {
     throw 'The listener is not the configured service child.'
 }
+if ($VerifyHttps) {return $settings.Node}
 $ruleName="LuojianWorkspace-LAN-$Address-$Port"
 $rule=$null
 try { $rule=Get-NetFirewallRule -Name $ruleName -ErrorAction Stop }

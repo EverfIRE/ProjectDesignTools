@@ -6,11 +6,15 @@ const alertTones = {NOTE:'info',TIP:'success',IMPORTANT:'info',WARNING:'warning'
 // quotes, literal fences and their indentation belong to the Markdown parser.
 // Reference definitions are scoped to a single rendering pass, so avoid
 // splitting sections if a definition might be referenced across the boundary.
-export function importExternalMarkdown(source, blocks, fresh, diagrams, {topTokens,isMermaid}) {
+export function importExternalMarkdown(source, blocks, fresh, diagrams, {topTokens,fencedDiagram,declaredDiagram}) {
   const tokens = topTokens(source);
   const canGroup = !/^ {0,3}\[[^\]\n]+\]:/m.test(source) &&
     tokens.filter(({token}) => ['heading','blockquote','hr'].includes(token.type)).length < 100;
   const add = (type,props) => blocks.push(createBlock(type,{id:fresh('block'),...props}));
+  if(declaredDiagram(source)&&!tokens.some(({token})=>['code','heading','blockquote','list'].includes(token.type))){
+    add('diagram',{docId:diagrams.create(source.trim())});
+    return;
+  }
   let cursor = 0;
   function flush(end) {
     const content = source.slice(cursor,end).replace(/^\n+|\n+$/g,'');
@@ -19,9 +23,10 @@ export function importExternalMarkdown(source, blocks, fresh, diagrams, {topToke
   }
   for (const entry of tokens) {
     const {token,start,end} = entry;
-    if (isMermaid(entry)) {
+    const diagram=fencedDiagram(entry);
+    if (diagram) {
       flush(start);
-      add('diagram',{docId:diagrams.create(token.text)});
+      add('diagram',{docId:diagrams.create(diagram)});
       cursor = end;
     } else if (canGroup && token.type === 'heading' && token.depth <= 3) {
       flush(start);

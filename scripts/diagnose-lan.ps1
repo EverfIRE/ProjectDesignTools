@@ -145,21 +145,40 @@ try {
         if (!$source) {$source=$other.Source}
     }
 }catch{Record-Luojian 'PROBE_ERROR' '本机无法完成 TLS 检测，请检查 PowerShell 策略和工具完整性。'}
-if (!$Server -and $prefixLength -gt 0 -and $prefixLength -le 32) {
+function Test-LuojianSharedPrefix([byte[]]$From,[byte[]]$To,[int]$Prefix) {
+    for ($i=0;$i -lt $Prefix;$i++) {
+        $index=$i -shr 3
+        if ((($From[$index] -bxor $To[$index]) -band (128 -shr ($i % 8))) -ne 0) {return $false}
+    }
+    return $true
+}
+if (!$Server) {
     try {
+        $sourceType='TCP'
         if (!$source) {
+            $sourceType='本机路由推算'
             $route=[Net.Sockets.UdpClient]::new()
             try {$route.Connect($ip,$uri.Port);$source=$route.Client.LocalEndPoint.Address.ToString()}finally{$route.Dispose()}
         }
         $peer=[Net.IPAddress]::Parse($source).GetAddressBytes()
         $target=$ip.GetAddressBytes()
-        $same=$true
-        for ($i=0;$i -lt $prefixLength;$i++) {
-            $index=$i -shr 3
-            if ((($peer[$index] -bxor $target[$index]) -band (128 -shr ($i % 8))) -ne 0) {$same=$false; break}
-        }
-        if ($same) {Record-Luojian 'SUBNET_MATCH' "按服务器 /$prefixLength 掩码属于同一子网。"}
-        else {Record-Luojian 'SUBNET_DIFFERENT' "按服务器 /$prefixLength 掩码属于不同子网。IP 直连仅限同一子网，请检查路由和 VPN。"}
+        Record-Luojian 'CLIENT_SOURCE' "$sourceType  $source → $Address  TCP $($uri.Port)"
+        $fromClient=$null
+        try {
+            $active=@(Get-NetIPAddress -AddressFamily IPv4 -IPAddress $source -ErrorAction Stop)
+            if ($active.Count -ne 1 -or $active[0].PrefixLength -notin (1..32)) {throw 'Ambiguous client interface'}
+            $localPrefix=[int]$active[0].PrefixLength
+            $fromClient=Test-LuojianSharedPrefix $peer $target $localPrefix
+            Record-Luojian 'CLIENT_ADAPTER' "$($active[0].InterfaceAlias)  $source/$localPrefix"
+        } catch {Record-Luojian 'CLIENT_ADAPTER_UNKNOWN' '未能确认本机出口网卡与掩码。'}
+        if ($prefixLength -gt 0 -and $prefixLength -le 32) {
+            $same=Test-LuojianSharedPrefix $peer $target $prefixLength
+            if ($same) {Record-Luojian 'SUBNET_MATCH' "按服务器 /$prefixLength 掩码属于同一子网。"}
+            else {Record-Luojian 'SUBNET_DIFFERENT' "按服务器 /$prefixLength 掩码属于不同子网。HTTP 仅限同一子网。HTTPS 请在服务器本机管理页的局域网接入中授权来源网段，并核对双向路由和访问策略。"}
+            if ($null -ne $fromClient -and $fromClient -ne $same) {
+                Record-Luojian 'ROUTE_ASYMMETRY' '客户端与服务器对是否同一子网判断不一致。请网管核对两端掩码、网关和回程路由。'
+            }
+        } else {Record-Luojian 'SUBNET_UNKNOWN' '接入包未记录服务器掩码，请在服务器核对网卡。'}
     }catch{Record-Luojian 'SUBNET_UNKNOWN' '无法确认到服务器的本机路由。'}
 }
 try{
@@ -174,7 +193,7 @@ try{
     else {Record-Luojian 'PROXY_USED' '系统代理会接管IP 地址。请核对代理对该站点的处理。'}
     if ($direct -and !$proxy.IsBypassed($direct)) {Record-Luojian 'PROXY_IP' '系统代理会接管 IP 链接，请核对组织代理策略。'}
 }catch{Record-Luojian 'PROXY_UNKNOWN' '无法读取系统代理状态。'}
-if ($Server) {Record-Luojian 'LIMIT' '服务器自身检查不代表其他设备可达。请在同子网设备使用服务管理页提供的完整访问地址复测。'}
+if ($Server) {Record-Luojian 'LIMIT' '服务器自身检查不代表其他设备可达。请在目标网段的设备使用服务管理页提供的完整 HTTPS 地址复测。'}
 $null=[IO.Directory]::CreateDirectory($ReportDirectory)
 $file=Join-Path $ReportDirectory ("Luojian-LAN-$role-"+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.txt')
 $stream=[IO.File]::Open($file,'CreateNew','Write','None')

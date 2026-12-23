@@ -1,4 +1,4 @@
-import {createBlock, listChildren} from './wiki.js';
+import {createBlock, listChildren, sidebarChildren} from './wiki.js';
 import {stableWpsCloudOriginalLink} from './smart-document-wps-source.js';
 import {workspaceHttpsOrigin} from './workspace-origin.js';
 
@@ -75,7 +75,7 @@ export function graphEmbedOperations(session, payload, pageId, {beforeId=null}={
 
 export function pageTreeRows(project, collapsed=new Set()) {
   const rows=[];
-  const visit=(parentId,depth)=>{for(const page of listChildren(project,parentId)){const children=listChildren(project,page.id);rows.push({page,depth,hasChildren:children.length>0,open:!collapsed.has(page.id)});if(!collapsed.has(page.id))visit(page.id,depth+1);}};
+  const visit=(parentId,depth)=>{for(const page of sidebarChildren(project,parentId)){const children=sidebarChildren(project,page.id);rows.push({page,depth,hasChildren:children.length>0,open:!collapsed.has(page.id)});if(!collapsed.has(page.id))visit(page.id,depth+1);}};
   visit(null,0);return rows;
 }
 

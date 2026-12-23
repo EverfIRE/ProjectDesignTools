@@ -165,7 +165,7 @@ export function previewStamp(value){
 
 // Only explicitly portable fields belong in comments. Never serialize a
 // controller, cached draft, permissions, or the original binary spreadsheet.
-const pageKeys=['id','kind','title','summary','parentId','tags','icon','cover','archived','docId','resourceId','order','createdAt','updatedAt','updatedBy'];
+const pageKeys=['id','markdownFile','kind','title','summary','parentId','tags','icon','cover','archived','docId','resourceId','order','createdAt','updatedAt','updatedBy'];
 const blockKeys=['id','type','modelNotes','height','span','caption','content','docId','resourceId','viewId','url','assetId','alt','pageId','tone','language','level','unconfigured'];
 const fields=(object,keys)=>Object.fromEntries(keys.filter(key=>Object.hasOwn(object,key)).map(key=>[key,object[key]]));
 function omitOriginal(item){
