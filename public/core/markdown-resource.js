@@ -9,7 +9,7 @@ const clean=text=>text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
 
 // The hash identifies the imported file, never a second editable copy.
 // Re-opening the same source keeps the project's more recent changes.
-export function planMarkdownResources(files,project,{targetPageId,afterId}={}){
+export function planMarkdownResources(files,project,{targetPageId,afterId,layoutGeneratedGraphs=false}={}){
   if(!Array.isArray(files)||!files.length||files.length>LIMITS.pages)throw Error('请选择 1 到 500 个 Markdown 文件。');
   if(files.some(file=>typeof file?.text!=='string'||typeof file.name!=='string'||!file.name.trim()))
     throw Error('请提供 Markdown 文件名和文本内容。');
@@ -47,7 +47,7 @@ export function planMarkdownResources(files,project,{targetPageId,afterId}={}){
     const existing=same.find(p=>!p.archived&&p.markdownFile.sha256===sha256);
     if(existing){remember(existing);continue;}
     if(same.length)conflicts.add(name);
-    const plan=importMarkdown(source,name,current);
+    const plan=importMarkdown(source,name,current,{layoutGeneratedGraphs});
     const pageOp=plan.ops.find(op=>op.kind==='page:add');
     if(!pageOp||pageOp.page.kind&&pageOp.page.kind!=='document')
       throw Error('专用页面请使用页面导入。');

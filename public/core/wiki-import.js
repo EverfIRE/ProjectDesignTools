@@ -6,6 +6,7 @@ import { Marked } from '../vendor/markdown/marked.esm.js';
 import { mathSyntax } from './markdown-math.js';
 import { createPage, createBlock } from './wiki.js';
 import { emptyGraph, makeId, parseMermaid, extractMermaidBlocks } from './graph.js';
+import {prepareGeneratedGraph} from './generated-graph-layout.js';
 import { applyOperations, validateProject, LIMITS } from './operations.js';
 import { createResource, externalWorkbookViews, normalizeResource, resourceReferenceBlock, RESOURCE_PAYLOAD_FIELDS } from './resources.js';
 import { createTypedPageOperations } from './typed-pages.js';
@@ -459,7 +460,7 @@ function remapDiagramRouters(document,mapDocument){
     : node)}};
 }
 
-function diagramFactory(title, fresh, warnings) {
+function diagramFactory(title, fresh, warnings, layoutGeneratedGraphs) {
   const documents = [], docMap = new Map(), byOld = new Map();
   return {
     documents, docMap,
@@ -468,6 +469,8 @@ function diagramFactory(title, fresh, warnings) {
       if (prior && prior.source === source) return prior.document.id;
       if (prior) warnings.add(`图表引用 ${oldId} 的多个内容不同，已分别导入，避免覆盖任一版本。`);
       const parsed = parseMermaid(source);
+      if(layoutGeneratedGraphs&&parsed.graph&&!parsed.hasLayout)
+        parsed.graph=prepareGeneratedGraph(parsed.graph,null,{full:true}).graph;
       const document = {
         id: fresh('doc'), name: (caption || `${title} · 图表 ${documents.length + 1}`).slice(0, 120),
         mode: parsed.graph ? 'graph' : 'text', source: parsed.graph ? '' : source, graph: parsed.graph ?? emptyGraph(),
@@ -599,7 +602,7 @@ function pageTitlePlan(current,target,suggestedTitle,replaceTitle,plan){
 }
 
 /** Prepare a Markdown article, or import its content into an existing page. */
-export function importMarkdown(input, filename = '未命名页面.md', currentProject, {targetPageId,replaceTitle=false} = {}) {
+export function importMarkdown(input, filename = '未命名页面.md', currentProject, {targetPageId,replaceTitle=false,layoutGeneratedGraphs=false} = {}) {
   if (typeof input !== 'string') throw new Error('Markdown 导入内容必须是文本');
   if (new TextEncoder().encode(input).byteLength > LIMITS.projectBytes) throw new Error('Markdown 文件不能超过 8 MB');
   const current = validateProject(currentProject);
@@ -670,7 +673,7 @@ export function importMarkdown(input, filename = '未命名页面.md', currentPr
     if(target.kind==='board')return finish(appendBoard(current,target,markdownNotes(plainBody),[]));
     return finish(markdownTable(current,target,plainBody,tokens.filter(t=>t!==heading),warnings));
   }
-  const diagrams = diagramFactory(title, fresh, warnings);
+  const diagrams = diagramFactory(title, fresh, warnings, layoutGeneratedGraphs);
   const extensionSnapshots = new Map();
   for (const event of events) {
     if (event.kind !== 'source' || event.metadata.kind !== 'extension') continue;
@@ -938,7 +941,7 @@ function prepareMarkdownTransfer(inputs,current,target,replaceTitle=false){
 }
 
 /** One append plan. Never rebind IDs by guessing across unrelated projects. */
-export function importMarkdownGroup(files,currentProject){
+export function importMarkdownGroup(files,currentProject,{layoutGeneratedGraphs=false}={}){
   if(!Array.isArray(files)||!files.length||files.length>LIMITS.pages)throw new Error('请选择 1 到 500 个 Markdown 文件。');
   let bytes=0;
   const groups=new Map(),plain=[];
@@ -964,7 +967,7 @@ export function importMarkdownGroup(files,currentProject){
     if(plan.homeOperation)homes.push(plan.homeOperation);
   }
   for(const sources of groups.values())add(prepareMarkdownTransfer(sources,current));
-  for(const file of plain)add(importMarkdown(file.text,file.name,current));
+  for(const file of plain)add(importMarkdown(file.text,file.name,current,{layoutGeneratedGraphs}));
   const homeOperation=homes.length===1?homes[0]:undefined;
   if(homes.length>1)warnings.add('文件包含多个项目首页，已跳过首页替换。请分别导入以选择首页。');
   applyOperations(currentProject,ops);

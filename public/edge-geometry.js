@@ -43,14 +43,17 @@ function roundedRoute(points){
   for(let i=1;i<compact.length-1;i++){const a=compact[i-1],b=compact[i],c=compact[i+1],ab=Math.hypot(b.x-a.x,b.y-a.y),bc=Math.hypot(c.x-b.x,c.y-b.y),radius=Math.min(6,ab/2,bc/2),before=mixPoint(b,a,radius/ab),after=mixPoint(b,c,radius/bc);d+=` L ${before.x} ${before.y} Q ${b.x} ${b.y} ${after.x} ${after.y}`;}
   const end=compact.at(-1);return{d:`${d} L ${end.x} ${end.y}`,points:compact};
 }
-/** Keep ordinary XMind curves intact; detour only when a topic blocks the path. */
-function avoidMindmapTopics(geometry,route,nodes,a,b){
+/** Keep simple routes intact; recalculate detours as nodes move. */
+function avoidNodeObstacles(geometry,route,nodes,a,b,{relation=false}={}){
   const all=nodes instanceof Map?[...nodes.values()]:nodes;
   const candidates=all.filter(n=>n.id!==a.id&&n.id!==b.id&&boxesOverlap(geometry.bounds,box(n)));
   if(!candidates.length)return geometry;
-  const original=route.curve?flattenCubic(route.curve):route.points;
+  const original=route.points??flattenCubic(route.curve);
   if(!candidates.some(n=>original.slice(1).some((p,i)=>segmentHitsBox(original[i],p,box(n)))))return geometry;
-  const obstacles=all.map(n=>({id:n.id,x:n.x-8,y:n.y-8,w:(n.width||180)+16,h:(n.height||72)+16}));
+  const area=geometry.bounds, margin=Math.max(96,Math.min(220,(area.w+area.h)*.2));
+  const nearby=relation?all.filter(n=>boxesOverlap({x:area.x-margin,y:area.y-margin,w:area.w+2*margin,h:area.h+2*margin},box(n))):all;
+  if(relation&&nearby.length>100)return geometry;
+  const obstacles=nearby.map(n=>({id:n.id,x:n.x-8,y:n.y-8,w:(n.width||180)+16,h:(n.height||72)+16}));
   const start=geometry.start,end=geometry.end,s=offsetPoint(start,PORTS[geometry.sourcePort],12),t=offsetPoint(end,PORTS[geometry.targetPort],12);
   if(obstacles.some(r=>insideBox(s,r)||insideBox(t,r)))return geometry;
   const clear=points=>points.slice(1).every((p,i)=>!obstacles.some(r=>segmentHitsBox(points[i],p,r)));
@@ -59,18 +62,26 @@ function avoidMindmapTopics(geometry,route,nodes,a,b){
   const ys=rank([s.y,t.y,...obstacles.flatMap(r=>[r.y,r.y+r.h])],s.y,t.y),xs=rank([s.x,t.x,...obstacles.flatMap(r=>[r.x,r.x+r.w])],s.x,t.x);
   // Bound work for manually positioned large graphs. The outer lanes remain
   // candidates even when many nearby rows/columns fill the short-list.
-  const lanes=values=>[...new Set([...values.slice(0,64),Math.min(...values),Math.max(...values)])];
-  const yLanes=lanes(ys),xLanes=lanes(xs);let best=null,bestLength=Infinity;
-  const consider=middle=>{const distance=length(middle);if(distance>=bestLength||!clear(middle))return;best=middle;bestLength=distance;};
+  const lanes=values=>[...new Set([...values.slice(0,relation?28:64),Math.min(...values),Math.max(...values)])];
+  const yLanes=lanes(ys),xLanes=lanes(xs);let best=null,bestLength=relation?Math.hypot(s.x-t.x,s.y-t.y)*1.8+margin:Infinity;
+  const consider=middle=>{const distance=length(middle);if(relation&&middle.some(p=>p.x<area.x-margin||p.x>area.x+area.w+margin||p.y<area.y-margin||p.y>area.y+area.h+margin))return;if(distance>=bestLength||!clear(middle))return;best=middle;bestLength=distance;};
   for(const y of yLanes)consider([s,{x:s.x,y},{x:t.x,y},t]);
   for(const x of xLanes)consider([s,{x,y:s.y},{x,y:t.y},t]);
-  if(!best)for(const y of yLanes)for(const x of xLanes.slice(0,16)){
+  if(!best)for(const y of yLanes)for(const x of xLanes.slice(0,relation?8:16)){
     consider([s,{x,y:s.y},{x,y},{x:t.x,y},t]);
     consider([s,{x:s.x,y},{x,y},{x,y:t.y},t]);
   }
   if(!best)return geometry;
   const detour=roundedRoute([start,...best,end]);
-  return{...geometry,curve:null,d:detour.d,label:detour.points[Math.floor(detour.points.length/2)],bounds:pointBounds(detour.points)};
+  return{...geometry,curve:null,curves:null,...(relation?{points:detour.points}:{}),
+    d:detour.d,label:relation?routeMidpoint(detour.points):detour.points[Math.floor(detour.points.length/2)],bounds:pointBounds(detour.points)};
+}
+
+function routeMidpoint(points){
+  const lengths=points.slice(1).map((p,i)=>Math.hypot(p.x-points[i].x,p.y-points[i].y));
+  let middle=lengths.reduce((a,b)=>a+b,0)/2;
+  for(const [i,length] of lengths.entries()){if(middle<=length)return mixPoint(points[i],points[i+1],length?middle/length:0);middle-=length;}
+  return points.at(-1);
 }
 
 function mindmapEdgeGeometry(edge,a,b,nodes){
@@ -83,7 +94,7 @@ function mindmapEdgeGeometry(edge,a,b,nodes){
     const d=Math.abs(dy)<.01?`M ${start.x} ${start.y} L ${end.x} ${end.y}`:
       `M ${start.x} ${start.y} L ${middle-sign*r} ${start.y} Q ${middle} ${start.y} ${middle} ${start.y+vertical*r} L ${middle} ${end.y-vertical*r} Q ${middle} ${end.y} ${middle+sign*r} ${end.y} L ${end.x} ${end.y}`;
     const points=[start,{x:middle,y:start.y},{x:middle,y:end.y},end];
-    return avoidMindmapTopics({start,end,sourcePort,targetPort,d,label:{x:middle,y:(start.y+end.y)/2},bounds:pointBounds(points)},{points},nodes,a,b);
+    return avoidNodeObstacles({start,end,sourcePort,targetPort,d,label:{x:middle,y:(start.y+end.y)/2},bounds:pointBounds(points)},{points},nodes,a,b);
   }
   const bend=Math.max(20,Math.min(180,Math.abs(dx)*.56)),c1=offsetPoint(start,PORTS[sourcePort],bend),c2=offsetPoint(end,PORTS[targetPort],bend);
   let curve=[start,c1,c2,end];
@@ -95,7 +106,7 @@ function mindmapEdgeGeometry(edge,a,b,nodes){
       sourcePort=Math.abs(p.y-boundary.y)<.02?'top':Math.abs(p.y-boundary.y-boundary.h)<.02?'bottom':p.x<origin.x?'left':'right';
     }
   }
-  return avoidMindmapTopics({start:curve[0],end,sourcePort,targetPort,d:cubicPath(...curve),curve,label:cubicMiddle(...curve),bounds:pointBounds(curve)},{curve},nodes,a,b);
+  return avoidNodeObstacles({start:curve[0],end,sourcePort,targetPort,d:cubicPath(...curve),curve,label:cubicMiddle(...curve),bounds:pointBounds(curve)},{curve},nodes,a,b);
 }
 
 function automaticEdgeGeometry(edge,nodes,index) {
@@ -124,7 +135,7 @@ function automaticEdgeGeometry(edge,nodes,index) {
   let start,end,c1,c2;
   const sourcePort=explicitPort(edge.sourcePort)?edge.sourcePort:vertical?(dy>=0?'bottom':'top'):(dx>=0?'right':'left');
   const targetPort=explicitPort(edge.targetPort)?edge.targetPort:vertical?(dy>=0?'top':'bottom'):(dx>=0?'left':'right');
-  const lane=index*18;
+  const lane=(edge.avoidObstacles?Math.min(index,4):index)*18;
   if(vertical) {
     const sign=dy>=0?1:-1;
     start={x:ac.x,y:ac.y+sign*ah/2}; end={x:bc.x,y:bc.y-sign*bh/2};
@@ -155,7 +166,12 @@ function waypointCurves(points,sourcePort,targetPort){
 }
 
 export function edgeGeometry(edge,nodes,index=0) {
-  return routeGeometry(edge,automaticEdgeGeometry(edge,nodes,index));
+  const geometry=routeGeometry(edge,automaticEdgeGeometry(edge,nodes,index));
+  if(!geometry || !edge.avoidObstacles || edge.routing || edge.source===edge.target || edge.lineType==='straight' ||
+     edge.bend || edge.waypoints?.length || edge.curveControls) return geometry;
+  const count=nodes instanceof Map?nodes.size:nodes.length;
+  if(count<3||count>240)return geometry;
+  return avoidNodeObstacles(geometry,geometry,nodes,nodeAt(nodes,edge.source),nodeAt(nodes,edge.target),{relation:true});
 }
 
 export function routeGeometry(edge,base){
@@ -204,7 +220,7 @@ export function routeGeometry(edge,base){
     label:bend,bounds:pointBounds([start,c1,before,bend,after,c2,end])};
 }
 
-export {box, center, clamp, pointBounds, PORTS, explicitPort, portPoint, offsetPoint, nearestPort, cubicPath, flattenCubic, splitCubic};
+export {box, center, clamp, pointBounds, PORTS, explicitPort, portPoint, offsetPoint, nearestPort, cubicPath, flattenCubic, splitCubic, segmentHitsBox};
 
 function curveHalves(geometry){
   if(geometry.curves?.length===2)return geometry.curves;

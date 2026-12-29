@@ -51,7 +51,7 @@ async function fixtureApp(t, catalog) {
     headers:{ Authorization:`Bearer ${secret}`, ...(data && { 'Content-Type':'application/json' }) },
     ...(data && { body:JSON.stringify(data) }),
   });
-  return { dataDir, request, admin, tick:()=>app.tickPluginRules(), restart:async () => { await app.close(); await start(); } };
+  return { dataDir, request, admin, get app(){return app;}, tick:()=>app.tickPluginRules(), restart:async () => { await app.close(); await start(); } };
 }
 
 test('only catalog administrators can install and approved exact bytes are served in a sandbox', async t => {
@@ -156,6 +156,34 @@ test('restart disables an installation whose persisted catalog can no longer be 
   assert.equal((await admin('enable', { id:pluginId })).status, 409);
   assert.equal((await admin('install', plugin)).status, 200);
   assert.equal((await (await request('/api/plugins')).json()).plugins[0].version, '1.0.0');
+});
+
+test('a background plugin cannot use a batch to introduce forbidden tags',async t=>{
+  const {saveRulesFromWorkspace}=await import('./helpers/ai-rules-fixture.js');
+  const source=fixture();
+  source.manifests[0].rules=[{id:'log',trigger:{kind:'project.changed'},actions:[
+    {kind:'content',action:'page.create',args:{title:'允许的记录'}},
+    {kind:'content',action:'page.create',args:{title:'额外记录',tags:['不在项目中']}},
+  ]}];
+  source.publish();
+  const {app,request,admin,tick}=await fixtureApp(t,source);
+  assert.equal((await admin('install',{id:pluginId,version:'1.0.0'})).status,200);
+  assert.equal((await admin('enable',{id:pluginId})).status,200);
+  const headers={'Content-Type':'application/json'};
+  const post=(url,body)=>request(url,{method:'POST',headers,body:JSON.stringify(body)});
+  const owner=await (await post('/api/projects',{name:'规则工程',password:'test-password',nickname:'创建者',pages:[]})).json();
+  const base='/api/v1/projects/'+owner.project.id;
+  headers.Authorization='Bearer '+owner.token;
+  await saveRulesFromWorkspace(app,owner,{version:1,writeLimits:{tagMode:'existing'}});
+  assert.equal((await post(base+'/plugin-rules',{pluginId,ruleId:'log',enabled:true})).status,200);
+  assert.equal((await post(base+'/actions',{requestId:'trigger_once',expectedRevision:1,action:'project.rename',args:{name:'触发规则'}})).status,200);
+  await tick();
+  const {jobs}=await (await request(base+'/plugin-rules',{headers})).json();
+  assert.equal(jobs[0].phase,'failed');
+  assert.match(jobs[0].error,/AI 写入规则/);
+  const {project}=await (await request(base,{headers})).json();
+  assert.equal(project.revision,2);
+  assert.deepEqual(project.pages,[]);
 });
 
 test('committed plugin jobs survive a restart and disabled rule never runs again', async t => {

@@ -21,8 +21,8 @@ async function harness(t, options = {}, initialPages) {
   const app = await createApp({ dataDir, publicDir, ...options });
   t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }); });
   const url = `http://127.0.0.1:${app.port}`;
-  const request = async (route, { body, token, method = body === undefined ? 'GET' : 'POST' } = {}) => {
-    const response = await fetch(`${url}${route}`, { method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const request = async (route, { body, token, method = body === undefined ? 'GET' : 'POST', headers = {} } = {}) => {
+    const response = await fetch(`${url}${route}`, { method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: response.status, headers: response.headers, data: response.headers.get('content-type')?.includes('json') ? await response.json() : await response.text() };
   };
   const page = createPage('API 入门', { id: 'p_api', tags: ['指南'], blocks: [createBlock('markdown', { id: 'b_intro', content: '自动化编辑说明' })] });
@@ -47,6 +47,28 @@ async function harness(t, options = {}, initialPages) {
 }
 
 const rename = name => [{ kind: 'project:rename', name }];
+
+test('tag API searches and counts active pages and enforces project limits for native operations',async t=>{
+  const {saveRulesFromWorkspace}=await import('./helpers/ai-rules-fixture.js');
+  const {app,session,api,mutate}=await harness(t,{},[
+    createPage('说明',{tags:['GPU','ＧＰＵ']}),createPage('说明二',{tags:['gpu','模型']}),createPage('空白'),
+    createPage('已归档',{tags:['其他'],archived:true})]);
+  const first=await api('/tags?limit=1');
+  assert.deepEqual(first.data.items,[{name:'GPU',count:2}]);
+  assert.equal(first.data.nextOffset,1);
+  assert.equal(first.data.untagged,1);
+  assert.deepEqual((await api('/tags?offset=1')).data.items,[{name:'模型',count:1}]);
+  assert.equal((await api('/tags?query=ＧＰＵ')).data.total,1);
+  assert.equal((await api('/tags?limit=101')).status,400);
+  assert.equal((await api('/search?untagged=true')).data.results[0].page.title,'空白');
+  await saveRulesFromWorkspace(app,session,{version:1,writeLimits:{maxTags:1}});
+  for(const dryRun of [true,false]){
+    const rejected=await mutate({requestId:'too_many',expectedRevision:1,dryRun,ops:[
+      {kind:'page:add',page:createPage('不符合规则',{tags:['GPU','模型']})}]});
+    assert.equal(rejected.data.code,'AI_RULE_VIOLATION');
+  }
+  assert.equal((await api()).data.project.revision,1);
+});
 
 test('compact WebSocket peers get a revision delta and legacy peers still get a complete snapshot', async t => {
  const h=await harness(t);
@@ -619,4 +641,92 @@ test('archived pages expose only directory metadata and reappear after explicit 
   const restore=await h.action({action:'page.unstore',args:{pageId:'p_api'},expectedRevision:1,requestId:'restore_api'});
   assert.equal(restore.status,200,JSON.stringify(restore.data));
   assert.equal(restore.data.project.pages[0].blocks[0].content,'自动化编辑说明');
+});
+
+test('MCP actions and native writes persist repaired routes while ordinary graph writes keep manual layout', async t=>{
+ const h=await harness(t);
+ const headers={'X-Luojian-Client':'mcp'};
+ const mcp=(route,body)=>h.api(route,{headers,body});
+ const initial={
+  direction:'LR',groups:[],
+  nodes:[createNode('第一个节点',70,100,{id:'one'}),createNode('第二个节点',70,100,{id:'two'})],
+  edges:[{id:'initial_route',source:'one',target:'two',label:'下一步',direction:'forward',style:'dashed',lineType:'polyline',bend:{x:9000,y:-12000}}],
+ };
+ const create=(id)=>({id,name:'流程图 '+id,graph:initial});
+ const doc=(response,id)=>response.data.project.documents.find(d=>d.id===id).graph;
+ const ordinary=await h.action({action:'document.create',args:create('manual'),requestId:'keep_manual',expectedRevision:0});
+ assert.equal(ordinary.status,200,JSON.stringify(ordinary.data));
+ assert.deepEqual(doc(ordinary,'manual'),initial);
+ const input={action:'document.create',args:create('generated'),requestId:'layout_generated',expectedRevision:1};
+ const preview=await mcp('/actions',{...input,dryRun:true});
+ assert.equal(preview.status,200,JSON.stringify(preview.data));
+ assert.deepEqual(preview.data.result.graphLayout,[{documentId:'generated',resetRoutes:1}]);
+ const committed=await mcp('/actions',input);
+ assert.equal(committed.status,200,JSON.stringify(committed.data));
+ assert.deepEqual(doc(committed,'generated'),doc(preview,'generated'));
+ assert.ok(doc(committed,'generated').nodes[0].x<doc(committed,'generated').nodes[1].x);
+ assert.equal(doc(committed,'generated').edges[0].avoidObstacles,true);
+ assert.equal(doc(committed,'generated').edges[0].bend,undefined);
+ assert.deepEqual(doc(committed,'manual'),initial);
+ const raw=await mcp('/operations',{requestId:'raw_edge',expectedRevision:2,ops:[
+  {kind:'edge:add',docId:'generated',edge:{...initial.edges[0],id:'raw_route',bend:{x:6000,y:6000}}},
+ ]});
+ assert.equal(raw.status,200,JSON.stringify(raw.data));
+ const saved=doc(raw,'generated').edges.find(e=>e.id==='raw_route');
+ assert.deepEqual([saved.bend??null,saved.avoidObstacles,saved.label],[null,true,'下一步']);
+ assert.deepEqual(doc(raw,'manual'),initial);
+ const preserved=await mcp('/actions',{requestId:'preserve_graph',expectedRevision:3,action:'graph.replace',
+  args:{documentId:'generated',graph:initial,preserveLayout:true}});
+ assert.equal(preserved.status,200,JSON.stringify(preserved.data));
+ assert.deepEqual(doc(preserved,'generated'),initial);
+ const bulk=await mcp('/actions',{requestId:'generated_batch',expectedRevision:4,action:'project.batch',args:{steps:[
+  {action:'document.create',args:{id:'fresh',name:'新增流程图',template:'blank'}},
+  {action:'node.create',args:{documentId:'fresh',id:'first_node',label:'准备'}},
+  {action:'node.create',args:{documentId:'fresh',id:'second_node',label:'检查'}},
+  {action:'edge.create',args:{documentId:'fresh',source:'first_node',target:'second_node',lineType:'polyline',waypoints:[{x:-4000,y:8000}]}},
+ ]}});
+ assert.equal(bulk.status,200,JSON.stringify(bulk.data));
+ const fresh=doc(bulk,'fresh');
+ assert.ok(fresh.nodes[0].x<fresh.nodes[1].x);
+ assert.deepEqual([fresh.edges[0].waypoints??null,fresh.edges[0].avoidObstacles],[null,true]);
+ const markdown=await mcp('/actions',{requestId:'generated_markdown',expectedRevision:5,action:'import.markdown',
+  args:{filename:'构建检查.md',source:'# 构建检查\n\n```mermaid\nflowchart LR\n A[准备] --> B[检查]\n```'}});
+ assert.equal(markdown.status,200,JSON.stringify(markdown.data));
+ const imported=markdown.data.project.documents.find(d=>d.name.includes('构建检查'));
+ assert.equal(imported.graph.edges[0].avoidObstacles,true);
+ assert.deepEqual(doc(markdown,'manual'),initial);
+});
+
+test('a project writing standard binds automation previews to session, revision, client mode and payload',async t=>{
+  const {saveRulesFromWorkspace}=await import('./helpers/ai-rules-fixture.js');
+  const {app,request,api,session,projectId,action,mutate}=await harness(t);
+  const instructions='使用项目约定的写法，先列证据再写判断。';
+  await saveRulesFromWorkspace(app,session,{version:1,instructions});
+  const guide=(await api('/layout')).data.editingGuide;
+  assert.equal(guide.aiRules.instructions,instructions);
+  assert.equal(guide.previewRequired,true);
+  assert.match(guide.priority,/优先/);
+  assert.equal(guide.layout,undefined);
+  assert.equal(guide.tags,undefined);
+  const args={title:'任务结论',summary:'已复测',tags:['甲','乙','丙','丁'],blocks:[{type:'markdown',content:'## 证据\n记录\n## 判断\n通过'}]};
+  const body={requestId:'same_body',expectedRevision:1,action:'page.create',args};
+  assert.equal((await action(body)).data.code,'AI_PREVIEW_REQUIRED');
+  const preview=(await action({...body,dryRun:true})).data;
+  assert.equal(preview.editingGuide.review.total,1);
+  assert.deepEqual(preview.editingGuide.review.items[0].headings,['证据','判断']);
+  assert.equal(preview.editingGuide.review.items[0].summary,'已复测');
+  const peer=await request('/api/projects/'+projectId+'/join',{body:{password,role:'editor',nickname:'另一位编辑'}});
+  assert.equal((await api('/actions',{token:peer.data.token,body})).data.code,'AI_PREVIEW_REQUIRED');
+  assert.equal((await api('/actions',{headers:{'X-Luojian-Client':'mcp'},body})).data.code,'AI_PREVIEW_REQUIRED');
+  assert.equal((await action({...body,args:{...args,summary:'未复测'}})).data.code,'AI_PREVIEW_REQUIRED');
+  assert.equal((await action(body)).data.revision,2);
+  assert.equal((await action(body)).data.deduplicated,true);
+  const op={requestId:'rename_review',expectedRevision:2,ops:rename('新版规范')};
+  assert.equal((await mutate({...op,dryRun:true})).data.editingGuide.review.items[0].kind,'project');
+  await saveRulesFromWorkspace(app,session,{version:1,instructions:'新规范'});
+  assert.equal((await mutate(op)).data.code,'STALE_REVISION');
+  assert.equal((await mutate({...op,expectedRevision:3})).data.code,'AI_PREVIEW_REQUIRED');
+  const updated={...op,expectedRevision:3};
+  assert.equal((await mutate({...updated,dryRun:true})).data.editingGuide.aiRules.instructions,'新规范');
+  assert.equal((await mutate(updated)).data.revision,4);
 });

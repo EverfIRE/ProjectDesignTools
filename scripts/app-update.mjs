@@ -127,6 +127,8 @@ export function createUpdater({root, dataDir, control, status, healthy = tag=>wa
   async function checkIdle(force = false,rollbackTarget) {
     const current = await status();
     if (current.state !== 'running' || !current.runtime) throw Error('请先启动服务并确认运行状态');
+    if(rollbackTarget&&current.runtime.needsAiWriteLimits&&version(rollbackTarget)<version('1.28.22'))
+      throw Error('回退版本不支持 AI 标签与正文限制，请先备份工程、导出规则并清除新增的写入限制。');
     if(rollbackTarget&&current.runtime.needsDocumentArchive&&version(rollbackTarget)<version('1.28.3'))
       throw Error('回退版本不支持文档归档，请先取消归档并备份工程。');
     if(rollbackTarget&&current.runtime.needsPagePermissions&&version(rollbackTarget)<version('1.26.6'))

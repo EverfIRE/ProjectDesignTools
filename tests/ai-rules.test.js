@@ -184,3 +184,125 @@ test('local schedules persist independently, skip unsaved projects and recheck o
  assert.equal(reopened.last().checkedAt,last+900000);
  assert.equal(reopened.last().issues[0].code,'summary');
 });
+
+test('write limits are optional, deterministic, validated and rejected by incompatible servers',async()=>{
+ const {incompatibleWrite}=await import('../public/core/project-capabilities.js');
+ const limits=writeLimits=>normalizeAiRules({...rules,writeLimits});
+ assert.deepEqual(limits({maxTags:0,tagMode:'open'}),rules);
+ const configured=limits({maxTags:3,tagMode:'list',allowedTags:[' 角色 ','GPU'],blockedTerms:['测试占位'],requiredHeadings:['结论']});
+ assert.deepEqual(normalizeAiRules(configured),configured);
+ assert.deepEqual(configured.writeLimits.allowedTags,['角色','GPU']);
+ assert.match(incompatibleWrite({version:'1.28.21',features:['aiRules','duplicateCheck']},[{kind:'project:ai-rules',rules:configured}]),/标签与正文/);
+ for(const value of [null,[],{maxTags:13},{maxTags:2.5},{tagMode:'list'},{tagMode:'invalid'},{allowedTags:['测试']},
+  {tagMode:'list',allowedTags:['ＧＰＵ','Gpu']},{tagMode:'list',allowedTags:['长'.repeat(33)]},
+  {blockedTerms:['']},{blockedTerms:['A','a']},{blockedTerms:['a\nb']},{requiredHeadings:['  ']},
+  {eval:'bad'},{requirePaths:1}]){
+   assert.throws(()=>limits(value),{code:'INVALID_AI_RULES'});
+ }
+ assert.throws(()=>normalizeAiRules({version:1,writeLimits:{requirePaths:true}}),/必备目录/);
+});
+
+test('AI cannot introduce tags within a batch, from archived pages or outside its readable scope',()=>{
+ const before=make();
+ before.aiRules=normalizeAiRules({version:1,writeLimits:{tagMode:'existing',maxTags:2}});
+ before.pages[0].tags=['GPU','模型'];
+ before.pages[1].tags=['隐藏'];
+ before.pages.push(createPage('旧页',{id:'old',archived:true,tags:['过期']}));
+ const scope=visibleProject(before,{base:'deny',pages:{root:'editor'}});
+ const after=structuredClone(before);
+ const page=createPage('新文档',{id:'new_page',tags:['Ｇｐｕ','模型']});
+ after.pages.push(page);
+ const check=()=>enforceAiWrite(before,after,[],scope);
+ assert.doesNotThrow(check);
+ for(const tags of [['隐藏'],['过期'],['新标签'],['GPU','gpu'],['GPU','模型','隐藏'],[' ']]){
+   page.tags=tags;
+   assert.throws(check,{code:'AI_RULE_VIOLATION'});
+ }
+ page.tags=['新增'];after.pages[0].tags=['新增'];
+ assert.throws(check,/复用写入前/);
+ page.tags=[];after.pages[0].tags=['GPU'];
+ assert.doesNotThrow(check);
+});
+
+test('tag limits preserve original labels on body-only edits, reports still include historical violations',()=>{
+ const before=make();
+ before.aiRules=normalizeAiRules({version:1,writeLimits:{maxTags:1,tagMode:'list',allowedTags:['GPU']}});
+ before.pages[2].tags=['老标签','历史标签'];
+ const after=structuredClone(before);
+ after.pages[2].summary='更新摘要';
+ assert.doesNotThrow(()=>enforceAiWrite(before,after));
+ assert.deepEqual(issues(after).map(v=>v.code),['tags.limit','tags.allowed']);
+ after.pages[2].tags=['未经允许'];
+ assert.throws(()=>enforceAiWrite(before,after),/指定清单/);
+ after.pages[2].tags=['ｇＰＵ'];
+ assert.doesNotThrow(()=>enforceAiWrite(before,after));
+});
+
+test('AI headings use real Markdown sections, structural pages cannot hide blocked text, strict paths allow batch repair',()=>{
+ const before=make();
+ before.aiRules=normalizeAiRules({version:1,rootTitles:['开发'],requiredPaths:['开发/交付','开发/验收'],
+   writeLimits:{requiredHeadings:['结论','交付记录'],blockedTerms:['TODO','.*'],requirePaths:true}});
+ const after=structuredClone(before);
+ after.pages[2].blocks=[createBlock('heading',{content:'结论'}),createBlock('markdown',{content:'## **交付记录**\n已提交。'})];
+ const check=()=>enforceAiWrite(before,after);
+ assert.throws(check,/同一批操作.*开发\/验收/);
+ after.pages.push(createPage('验收',{parentId:'root',id:'accept'}));
+ assert.doesNotThrow(check);
+ for(const text of ['交付记录','> ## 交付记录','~~~\n## 交付记录\n~~~','$$\n## 交付记录\n$$']){
+   after.pages[2].blocks[1].content=text;
+   assert.throws(check,/补齐正文章节标题/);
+ }
+ after.pages[2].blocks[1].content='交付记录\n---\n已提交。';
+ assert.doesNotThrow(check);
+ for(const field of ['title','summary','tags','blocks']){
+   const draft=structuredClone(after);
+   draft.pages[0][field]=field==='tags'?['TｏDO']:field==='blocks'?[createBlock('image',{caption:'TOdo'})]:'ｔｏＤＯ';
+   assert.ok(issues(draft).some(issue=>issue.code==='content.term'));
+   assert.throws(()=>enforceAiWrite(before,draft),{code:'AI_RULE_VIOLATION'});
+ }
+ after.pages[0].blocks=[createBlock('markdown',{content:'目录也有正文'})];
+ assert.throws(check,/补齐正文章节标题/);
+ after.pages[0].blocks=[];
+ after.pages.push(createPage('纯图表',{parentId:'root',blocks:[createBlock('diagram')]}),
+  createPage('表格',{parentId:'root',kind:'smartTable'}));
+ assert.doesNotThrow(check);
+});
+
+test('navigation-only directories can be created but authored prose must meet the summary and body rules first',()=>{
+ const before=make();
+ before.aiRules=normalizeAiRules({...rules,writeLimits:{maxTags:1,requiredHeadings:['交付物']}});
+ const after=structuredClone(before);
+ after.pages[0].blocks=[createBlock('markdown',{content:'本周提交了原型。'})];
+ after.pages[0].tags=['甲','乙'];
+ assert.throws(()=>enforceAiWrite(before,after,[attachment]),/缺少页面摘要/);
+ after.pages[0].summary='本周交付';
+ assert.throws(()=>enforceAiWrite(before,after,[attachment]),/补齐正文章节/);
+ after.pages[0].blocks[0].content='## 交付物\n本周提交了原型。';
+ assert.throws(()=>enforceAiWrite(before,after,[attachment]),/最多 1 个标签/);
+ after.pages[0].tags=[];
+ assert.doesNotThrow(()=>enforceAiWrite(before,after,[attachment]));
+});
+
+test('long writing standards stay first, preview summaries are bounded and restricted views omit private rules',async()=>{
+ const {editingGuide}=await import('../public/core/editing-guide.js');
+ const before=make();
+ const instructions='规范'.repeat(2998)+'最后一条';
+ before.aiRules=normalizeAiRules({version:1,instructions});
+ const after=structuredClone(before);
+ for(let i=0;i<14;i++){
+   after.pages.push(createPage('方案'+i,{id:'plan_'+i,parentId:root.id,
+     blocks:[createBlock('markdown',{content:'## API\n说明\n## 依据\n## API\n结果'})]}));
+ }
+ const guide=editingGuide(after,before);
+ assert.deepEqual(Object.keys(guide).slice(0,2),['priority','aiRules']);
+ assert.equal(guide.aiRules.instructions,instructions);
+ assert.equal(guide.review.total,14);
+ assert.equal(guide.review.omitted,4);
+ assert.equal(guide.review.items.length,10);
+ assert.deepEqual(guide.review.items[0].headings,['API','依据','API']);
+ const scope={base:'deny',pages:{task:'editor'}};
+ const limited=editingGuide(visibleProject(after,scope),visibleProject(before,scope));
+ assert.equal(limited.aiRules,undefined);
+ assert.equal(limited.review,undefined);
+ assert.doesNotMatch(JSON.stringify(limited),/最后一条|方案0/);
+});

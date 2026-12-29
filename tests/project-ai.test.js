@@ -101,7 +101,9 @@ test('HTTPS project OAuth, protocol isolation, frozen preview, durable receipt a
     assert.equal((await mcp(token, 'initialize')).status, 401);
     assert.equal((await call(`/api/projects/${projectId}`, { bearer:token })).status, 401);
     const { access_token:mcpToken } = (await requestGrant(call, link, 'project:read', { password:'reader-secret', resource:origin + '/mcp' })).body;
-    assert.equal((await mcp(mcpToken, 'initialize', { protocolVersion:'2025-06-18', capabilities:{}, clientInfo:{ name:'test', version:'1' } })).body.result.protocolVersion, '2025-06-18');
+    const initialized=(await mcp(mcpToken,'initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'test',version:'1'}})).body.result;
+    assert.equal(initialized.protocolVersion,'2025-06-18');
+    assert.match(initialized.instructions,/editingGuide.aiRules.*优先/);
     const tools = await mcp(mcpToken, 'tools/list', {});
     assert.ok(tools.body.result.tools.some(tool => tool.name === 'project_context'));
     assert.ok(tools.body.result.tools.every(tool => tool.name !== 'apply_changes'));
@@ -285,6 +287,18 @@ test('an independent MCP editor creates and modifies a page with a canonical wor
     const page=await call(`/api/v1/projects/${project.id}/pages/mcp_page`,{bearer:owner});
     assert.equal(page.body.page.blocks[0].resourceId,'mcp_sheet');
     assert.equal(page.body.page.summary,'通过远程 MCP 保存');
+    const preview=await invoke('preview_changes',{expectedRevision:1,action:'document.create',
+      args:{id:'mcp_flow',name:'依赖流程',source:'flowchart TD; start[开始] --> build[构建]; build --> check[检查];'}});
+    assert.deepEqual(preview.result.graphLayout,[{documentId:'mcp_flow',resetRoutes:0}]);
+    const staged=await call(`/api/v1/projects/${project.id}/documents`,{bearer:owner});
+    assert.equal(staged.body.documents.some(d=>d.id==='mcp_flow'),false);
+    const applied=await invoke('apply_changes',{requestId:'mcp_flow_plan',planId:preview.planId});
+    assert.equal(applied.revision,2);
+    const saved=await call(`/api/v1/projects/${project.id}/documents`,{bearer:owner});
+    const flow=saved.body.documents.find(d=>d.id==='mcp_flow').graph;
+    assert.ok(flow.nodes[0].y<flow.nodes[1].y&&flow.nodes[1].y<flow.nodes[2].y);
+    assert.ok(flow.edges.every(e=>e.avoidObstacles===true));
+
   } finally {
     await app?.close();
     await rm(directory,{recursive:true,force:true});
@@ -740,7 +754,7 @@ test('MCP editing can discover, preview and read back home, graph and page layou
     step('edge.create',{documentId:'flow',id:'edge',source:'a',target:'b'}),
     step('graph.direction',{documentId:'flow',direction:'TB'}),
     step('group.create',{documentId:'flow',id:'g',nodeIds:['a','b']}),
-    step('edge.update',{documentId:'flow',edgeId:'edge',patch:{label:'通过',stroke:'#001122',lineType:'polyline',waypoints:[{x:50,y:50},{x:110,y:90}]}}),
+    step('edge.update',{documentId:'flow',edgeId:'edge',patch:{label:'通过',stroke:'#001122',lineType:'polyline',waypoints:[{x:22,y:30},{x:22,y:-30}]}}),
     step('edge.reverse',{documentId:'flow',edgeId:'edge'}),
   ]}});
   assert.equal((await invoke('read_home',{},reader)).revision,0);
@@ -771,7 +785,7 @@ test('MCP editing can discover, preview and read back home, graph and page layou
   assert.equal(flow.graph.groups[0].id,'g');
   assert.equal(flow.graph.edges[0].source,'b');
   assert.equal(flow.graph.edges[0].stroke,'#001122');
-  assert.deepEqual(flow.graph.edges[0].waypoints[0],{x:110,y:90});
+  assert.deepEqual(flow.graph.edges[0].waypoints[0],{x:22,y:-30});
   const edit = {expectedRevision:1,action:'home.block.update',args:{moduleId:'my_module',patch:{content:'替换内容'}}};
   const stale = await invoke('preview_changes',edit);
   const saved = await invoke('apply_changes',{...edit,requestId:'home_update'});
@@ -1018,6 +1032,8 @@ test('OAuth AI and remote MCP expose the same rules, reject violating previews a
     const {editingGuide}=await invoke('project_context');
     assert.equal(editingGuide.rulesFile,'AI_RULES.json');
     assert.deepEqual(editingGuide.aiRules,projectRules);
+    assert.equal(editingGuide.previewRequired,true);
+    assert.equal((await invoke('apply_changes',{...approved,requestId:'without_preview'})).code,'AI_PREVIEW_REQUIRED');
     assert.equal((await invoke('preview_changes',misplaced)).code,'AI_RULE_VIOLATION');
     assert.equal((await invoke('apply_changes',{...misplaced,requestId:'rejected_batch'})).code,'AI_RULE_VIOLATION');
     const tamper={action:'operations.apply',args:{ops:[{kind:'project:ai-rules',rules:null,expectedRevision:1}]},expectedRevision:1,requestId:'remove_rules'};
@@ -1029,6 +1045,8 @@ test('OAuth AI and remote MCP expose the same rules, reject violating previews a
   const plan=await mcp('preview_changes',approved);
   assert.ok(plan.planId,JSON.stringify(plan));
   assert.deepEqual(plan.editingGuide.aiRules,projectRules);
+  assert.deepEqual(plan.editingGuide.review.items.map(row=>row.path),['设计','设计 / 文档-草图']);
+  assert.equal((await api('apply_changes',{requestId:'borrow_plan',planId:plan.planId})).code,'AI_PLAN_EXPIRED');
   const updated={...projectRules,placements:[{kind:'document',path:'设计',prefix:'新版-'}]};
   assert.equal(await saveRulesFromWorkspace(app,owner,updated),2);
   assert.equal((await mcp('apply_changes',{requestId:'stale_rules',planId:plan.planId})).code,'STALE_REVISION');
@@ -1054,6 +1072,26 @@ test('OAuth AI and remote MCP expose the same rules, reject violating previews a
     assert.equal((await invoke('project_context')).revision,4);
   }
   assert.equal((await mcp('project_context')).pages.items.length,2);
+  const writeLimits={maxTags:2,tagMode:'list',allowedTags:['角色','美术'],requiredHeadings:['结论'],blockedTerms:['占位'],requirePaths:true};
+  assert.equal(await saveRulesFromWorkspace(app,owner,{...updated,writeLimits}),5);
+  for(const invoke of [mcp,api]){
+    const context=await invoke('project_context');
+    assert.deepEqual(context.editingGuide.aiRules.writeLimits,writeLimits);
+    assert.deepEqual(context.editingGuide.current.suggestedTags,writeLimits.allowedTags);
+    assert.equal((await invoke('list_tags',{})).untagged,2);
+    assert.equal((await invoke('search_pages',{query:'',untagged:true})).items.length,2);
+    const doc=draft('art3','新版-模型交付');
+    for(const [tags,content,pattern] of [[['临时'],'## 结论',/指定清单/],[['角色'],'结论',/章节/],[['美术'],'## 结论\n占位',/禁用词/]]){
+      doc.args.tags=tags;
+      doc.args.blocks[0].content=content;
+      const batch={expectedRevision:5,...doc};
+      for(const result of [await invoke('preview_changes',batch),await invoke('apply_changes',{...batch,requestId:'enforce_limits'})]){
+        assert.equal(result.code,'AI_RULE_VIOLATION');
+        assert.match(result.message,pattern);
+      }
+    }
+    assert.equal((await invoke('project_context')).revision,5);
+  }
 });
 
 test('delegated Markdown imports reuse one file page with position, read scope and transfer restrictions intact',async t=>{

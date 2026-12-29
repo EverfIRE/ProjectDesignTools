@@ -36,7 +36,7 @@ const SHAPES = new Set(NODE_SHAPES);
 const DIRECTIONS = new Set(['LR', 'RL', 'TB', 'BT']);
 const PORTS = new Set(['auto', 'top', 'right', 'bottom', 'left']);
 const OPTIONAL_NODE_FIELDS = ['appearance','nameRouter','autoSize','note'];
-const OPTIONAL_EDGE_FIELDS = ['sourcePort', 'targetPort', 'routing', 'stroke', 'lineType', 'bend', 'waypoints', 'curveControls'];
+const OPTIONAL_EDGE_FIELDS = ['sourcePort', 'targetPort', 'routing', 'avoidObstacles', 'stroke', 'lineType', 'bend', 'waypoints', 'curveControls'];
 const BLOCK_TYPES = new Set(['markdown', 'heading', 'callout', 'image', 'video', 'pdf', 'model', 'diagram', 'pageLink', 'divider', 'code', 'spreadsheet', 'smartTable', 'plot', 'webgl','extension']);
 const COVERS = new Set(['sage', 'blue', 'amber', 'rose', 'violet', 'slate']);
 const SPANS = new Set(Array.from({length: 12}, (_, index) => index + 1));
@@ -110,6 +110,7 @@ const nodeFields = {
 };
 const edgeFields = {
   routing: v => choice(v, MINDMAP_ROUTINGS, '脑图连线布局'), stroke: v => graphPaint(v),
+  avoidObstacles: v => {requireValue(typeof v==='boolean','自动避让设置必须为布尔值');return v;},
   lineType: v => choice(v, EDGE_LINE_TYPES, '连线形状'), bend: normalizeEdgeBend, waypoints: normalizeEdgeWaypoints, curveControls: normalizeCurveControls,
   source: v => identifier(v, '连线起点'), target: v => identifier(v, '连线终点'),
   sourcePort: v => choice(v, PORTS, '连线起点连接点'), targetPort: v => choice(v, PORTS, '连线终点连接点'),

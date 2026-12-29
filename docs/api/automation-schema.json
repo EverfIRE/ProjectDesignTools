@@ -127551,6 +127551,9 @@
                   "mindmap-branch"
                 ]
               },
+              "avoidObstacles": {
+                "type": "boolean"
+              },
               "stroke": {
                 "type": "string",
                 "maxLength": 7,
@@ -170390,6 +170393,9 @@
             "mindmap-curve",
             "mindmap-branch"
           ]
+        },
+        "avoidObstacles": {
+          "type": "boolean"
         },
         "stroke": {
           "type": "string",
@@ -255544,6 +255550,9 @@
             "mindmap-curve",
             "mindmap-branch"
           ]
+        },
+        "avoidObstacles": {
+          "type": "boolean"
         },
         "stroke": {
           "type": "string",
@@ -602142,6 +602151,9 @@
                               "mindmap-branch"
                             ]
                           },
+                          "avoidObstacles": {
+                            "type": "boolean"
+                          },
                           "stroke": {
                             "type": "string",
                             "maxLength": 7,
@@ -602375,6 +602387,9 @@
                     "groups"
                   ],
                   "additionalProperties": false
+                },
+                "preserveLayout": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -602963,6 +602978,9 @@
                               "mindmap-branch"
                             ]
                           },
+                          "avoidObstacles": {
+                            "type": "boolean"
+                          },
                           "stroke": {
                             "type": "string",
                             "maxLength": 7,
@@ -603196,6 +603214,9 @@
                     "groups"
                   ],
                   "additionalProperties": false
+                },
+                "preserveLayout": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -604592,6 +604613,9 @@
                     "mindmap-branch"
                   ]
                 },
+                "avoidObstacles": {
+                  "type": "boolean"
+                },
                 "stroke": {
                   "type": "string",
                   "maxLength": 7,
@@ -604818,6 +604842,9 @@
                         "mindmap-curve",
                         "mindmap-branch"
                       ]
+                    },
+                    "avoidObstacles": {
+                      "type": "boolean"
                     },
                     "stroke": {
                       "type": "string",
@@ -606121,6 +606148,9 @@
                                     "mindmap-curve",
                                     "mindmap-branch"
                                   ]
+                                },
+                                "avoidObstacles": {
+                                  "type": "boolean"
                                 },
                                 "stroke": {
                                   "type": "string",
@@ -628139,7 +628169,7 @@
         },
         "editingGuide": {
           "type": "object",
-          "description": "预演后的层级、排版、引用检查建议与相似内容候选 duplicateCheck"
+          "description": "项目写入规范 aiRules 优先。previewRequired 为真时，须先用相同会话、修订和内容 dryRun，核对 review 后在 5 分钟内提交。"
         }
       },
       "required": [
@@ -628515,7 +628545,64 @@
         },
         "aiRules": {
           "type": "object",
-          "description": "项目级 AI_RULES.json 组织规范，仅在工作空间中由项目管理者维护。"
+          "description": "项目级 AI_RULES.json 组织规范，仅在工作空间中由项目管理者维护。",
+          "properties": {
+            "writeLimits": {
+              "readOnly": true,
+              "type": "object",
+              "properties": {
+                "maxTags": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 12,
+                  "description": "0 沿用系统上限"
+                },
+                "tagMode": {
+                  "enum": [
+                    "open",
+                    "existing",
+                    "list"
+                  ]
+                },
+                "allowedTags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 32
+                  },
+                  "maxItems": 64
+                },
+                "requiredHeadings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "maxItems": 64
+                },
+                "blockedTerms": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "maxItems": 64
+                },
+                "requirePaths": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "maxTags",
+                "tagMode",
+                "allowedTags",
+                "requiredHeadings",
+                "blockedTerms",
+                "requirePaths"
+              ],
+              "additionalProperties": false
+            }
+          }
         },
         "name": {
           "type": "string",

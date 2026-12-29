@@ -16,6 +16,7 @@ import { renderContentCondition, RESOURCE_KINDS } from '../public/core/resources
 import { SMART_PERSON_INFO_PARTS } from '../public/core/smart-document-person-info.js';
 import { WPS_PERSON_INFO_BATCH_LIMIT } from './wps-department-directory.js';
 import { getBreadcrumbs, searchPages, backlinks } from '../public/core/wiki.js';
+import {listPageTags} from '../public/core/page-tags.js';
 import { serializeMermaid, analyzeGraph } from '../public/core/graph.js';
 import { pageToMarkdown, projectToMarkdown, resourceToMarkdown } from '../public/core/wiki-markdown.js';
 import { PROJECT_ASSET_MIME_EXTENSIONS, PROJECT_ASSET_MAX_FILE_BYTES } from '../public/core/project-asset-types.js';
@@ -124,7 +125,7 @@ export function getAutomationSchema() {
   const envelope = { requestId: REQUEST_ID, expectedRevision: revision, dryRun: { ...bool, default: false } };
   entities.OperationRequest = object({ ...envelope, ops: { ...array(ref('Operation'), LIMITS.operations), minItems: 1 } }, ['requestId', 'expectedRevision', 'ops']);
   entities.ActionRequest = { oneOf: getActionCatalog().map(item => object({ ...envelope, action: { const: item.name }, args: item.parameters }, ['requestId', 'expectedRevision', 'action', ...(item.parameters.required?.length ? ['args'] : [])])) };
-  entities.MutationResponse = object({ projectId: ID, revision, requestId: REQUEST_ID, applied: bool, deduplicated: bool, dryRun: bool, result: { type: 'object' }, project: { type: 'object' }, editingGuide: {type:'object',description:'预演后的层级、排版、引用检查建议与相似内容候选 duplicateCheck'} },
+  entities.MutationResponse = object({ projectId: ID, revision, requestId: REQUEST_ID, applied: bool, deduplicated: bool, dryRun: bool, result: { type: 'object' }, project: { type: 'object' }, editingGuide: {type:'object',description:'项目写入规范 aiRules 优先。previewRequired 为真时，须先用相同会话、修订和内容 dryRun，核对 review 后在 5 分钟内提交。'} },
     ['projectId','revision','requestId','applied','deduplicated','dryRun','result','project']);
   entities.Error = object({ error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' }, revision }, ['error', 'message', 'code']);
   entities.RenderRequest = object({ target: { oneOf: [object({ kind: { const: 'home' } }), object({ kind: { enum: ['page', 'document'] }, id: ID })] }, viewport: object({ width: { type: 'integer', minimum: 320, maximum: 1920, default: 1280 }, height: { type: 'integer', minimum: 240, maximum: 1440, default: 900 }, deviceScaleFactor: { type: 'integer', minimum: 1, maximum: 2, default: 1 } }, []), fullPage: { ...bool, default: true }, format: { const: 'png' }, expectedRevision: revision }, ['target']);
@@ -149,6 +150,11 @@ export function getAutomationSchema() {
   entities.ProjectAccess = object({ discoverable:bool, mode: { enum: accessMode.enum }, hasEditorPassword: bool, hasReaderPassword: bool,canManageAccess:{...bool,description:'允许管理项目成员权限'},canDeleteProject:{...bool,description:'普通服务器工程的创建者可删除，WPS 工程仅限服务器管理员'},isOwner:bool,canDownload:{...bool,description:'可下载整个项目'},permission:{enum:['deny','reader','downloader','editor','manager']},pagePermissions:{type:'object',additionalProperties:{enum:['deny','reader','downloader','editor','manager']}} },['mode','hasEditorPassword','hasReaderPassword']);
   entities.Project = { ...object({ id: ID, aiRules:{type:'object',description:'项目级 AI_RULES.json 组织规范，仅在工作空间中由项目管理者维护。'}, name: str(120), revision, createdAt: timestamp, updatedAt: timestamp, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: array(ref('Document'), LIMITS.documents), resources: array(ref('Resource'), LIMITS.resources) }, ['id','name','revision','createdAt','updatedAt','home','pages','documents']), additionalProperties: true };
   entities.MutationResponse.properties.project = ref('Project');
+  entities.Project.properties.aiRules.properties={writeLimits:{readOnly:true,...object({
+    maxTags:{type:'integer',minimum:0,maximum:12,description:'0 沿用系统上限'},
+    tagMode:{enum:['open','existing','list']},allowedTags:array(str(32),64),
+    requiredHeadings:array(str(120),64),blockedTerms:array(str(80),64),requirePaths:bool,
+  })}};
   entities.CreateProjectRequest = { ...object({ ...credentials, home: ref('Home'), pages: array(ref('Page'), LIMITS.pages), documents: { ...array(ref('Document'), LIMITS.documents), minItems: 1 }, resources: array(ref('Resource'), LIMITS.resources) }, ['name']), allOf: passwordUnlessOpen };
   entities.JoinProjectRequest = object({ password: { ...password, minLength: 1, description: 'Required for protected access and public-read editor access. Omit for passwordless roles.' }, nickname: credentials.nickname, role: { enum: ['editor', 'reader'], description: 'When omitted, public-read uses reader and other modes use editor. Explicit reader always remains read-only.' } }, []);
   entities.UpdateProjectAccessRequest = object({ discoverable:bool, expectedRevision: revision, accessMode: { enum: accessMode.enum }, password: { anyOf: [password, { const: '' }], writeOnly: true, description: 'Omit or leave empty to preserve an existing editor password. WPS requires a verified identity and has no password.' }, readerPassword: { ...credentials.readerPassword, description: 'Only protected mode has an optional reader password.' } }, ['expectedRevision', 'accessMode']);
@@ -237,7 +243,6 @@ export function createAutomationAPI({ releaseStatus=createReleaseStatus(),getRoo
       method(request, 'POST');
       const input = mutationInput(await bodyJSON(request), suffix === '/actions');
       const result = await mutate(session, input, {compact,request,automation:true});
-      if (input.dryRun) result.editingGuide = editingGuide(result.project,project);
       json(response, 200, result); return true;
     }
     if (['/render/layout', '/render/screenshot', '/render/screenshot.png'].includes(suffix)) {
@@ -280,14 +285,14 @@ export function createAutomationAPI({ releaseStatus=createReleaseStatus(),getRoo
     let result;
     if (!suffix || suffix === '/') result = { editingGuide:editingGuide(project), project:projected() };
     else if(suffix==='/version-status')result={release:await releaseStatus.read()};
-    else if(suffix==='/archives'){
+    else if(suffix==='/archives'||suffix==='/tags'){
       const args={};
       for(const [key,value] of url.searchParams){
         if(!['query','offset','limit'].includes(key)||Object.hasOwn(args,key)||(key!=='query'&&!/^\d{1,16}$/.test(value)))
-          fail(400,'INVALID_INPUT','归档查询参数无效');
+          fail(400,'INVALID_INPUT',suffix==='/tags'?'标签查询参数无效':'归档查询参数无效');
         args[key]=key==='query'?value:Number(value);
       }
-      try{result=listArchives(project,args);}
+      try{result=suffix==='/tags'?listPageTags(project,args):listArchives(project,args);}
       catch(error){fail(400,'INVALID_INPUT',error.message);}
     }
     else if (suffix === '/home') result = { home:projectScope({home:project.home}).home };
@@ -303,9 +308,11 @@ export function createAutomationAPI({ releaseStatus=createReleaseStatus(),getRoo
     else if (suffix === '/search') {
       const query = url.searchParams.get('q') ?? '', tag = url.searchParams.get('tag') ?? '';
       if (query.length > 1000 || tag.length > 1000) fail(400, 'INVALID_INPUT', '搜索文本不能超过 1000 个字符');
-      const results = searchPages(project,query,{tag});
+      const untagged=url.searchParams.get('untagged')??'false';
+      if(!['false','true'].includes(untagged))fail(400,'INVALID_INPUT','untagged 应为 true 或 false');
+      const results = searchPages(project,query,{tag:untagged==='true'?'':tag,untagged:untagged==='true'});
       const pages = projectScope({pages:results.map(item=>item.page)}).pages;
-      result = {query,tag,results:results.map((item,index)=>({...item,page:pages[index]}))};
+      result = {query,tag,...(untagged==='true'&&{tag:'',untagged:true}),results:results.map((item,index)=>({...item,page:pages[index]}))};
     } else if (suffix === '/export.json') result = { format: 'linkweave-project', version: 2, project:projected() };
     else if (suffix === '/layout') result = { release:await releaseStatus.read(), editingGuide:editingGuide(project), home: projectScope({home:project.home}).home, pages: project.pages.map(page => ({ id: page.id, title: page.title, kind: page.kind, resourceId: page.resourceId, docId: page.docId, parentId: page.parentId, order: page.order, archived: page.archived, ...(page.vault&&{vault:page.vault}), blocks: page.blocks.map(({ id, type, span, height, docId, pageId, resourceId, level }) => ({ id, type, span, height, docId, pageId, resourceId, level })) })), documents: project.documents.map(document => ({ id: document.id, name: document.name, mode: document.mode, graph: document.graph })) };
     else {

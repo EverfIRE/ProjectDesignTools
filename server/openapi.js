@@ -390,6 +390,7 @@ export function buildOpenAPI(schema, version) {
     ['/documents/{documentId}', 'Read graph document', { document: ref('Document') }],
     ['/documents/{documentId}/analyze', 'Analyze graph relationships', { documentId: id, analysis: { type: 'object' } }],
     ['/search', 'Search active pages', { results: { type: 'array', items: { type: 'object' } } }],
+    ['/tags', 'List visible page tags by usage', {items:{type:'array',items:object({name:text,count:integer})},untagged:integer,total:integer,nextOffset:{anyOf:[integer,{type:'null'}]}}],
     ['/layout', 'Read authored layout, block spans, graph coordinates and release status', { release, home: ref('Home'), pages: { type: 'array', items: { type: 'object' } }, documents: { type: 'array', items: { type: 'object' } } }],
     ['/export.json', 'Export project JSON', { format: { const: 'linkweave-project' }, version: { const: 2 }, project: ref('Project') }],
   ];
@@ -401,10 +402,11 @@ export function buildOpenAPI(schema, version) {
     }
     add(`${base}${suffix}`, 'get', summary, { responseSchema });
   }
-  paths[`${base}/archives`].get.parameters.push(query('query',{...text,maxLength:160}),query('offset',integer),
+  for(const name of ['archives','tags'])paths[`${base}/${name}`].get.parameters.push(query('query',{...text,maxLength:160}),query('offset',integer),
     query('limit',{type:'integer',minimum:1,maximum:100,default:30}));
   paths[`${base}/pages`].get.parameters.push(query('archived', { enum: ['false', 'true', 'all'], default: 'false' }), query('parentId', text, 'Parent ID, or literal null for root pages'));
   paths[`${base}/search`].get.parameters.push(...['q', 'tag'].map(name => query(name, { ...text, maxLength: 1000 })));
+  paths[`${base}/search`].get.parameters.push(query('untagged',{type:'boolean'},'Only pages without tags. Overrides tag.'));
   add(`${base}/pages/{pageId}/markdown`, 'get', 'Export page Markdown', { responseType: 'text/markdown', responseSchema: text });
   add(`${base}/markdown`, 'get', 'Export project Markdown with layout and resource references', { responseType: 'text/markdown', responseSchema: text });
   add(`${base}/resources/{resourceId}/markdown`, 'get', 'Export resource Markdown', { responseType: 'text/markdown', responseSchema: text });

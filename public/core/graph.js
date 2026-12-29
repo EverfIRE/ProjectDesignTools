@@ -17,7 +17,7 @@ const validId = value => typeof value === 'string' && ID.test(value);
 const DIRECTIONS = new Set(['LR', 'RL', 'TB', 'BT']);
 const PORTS = new Set(['auto', 'top', 'right', 'bottom', 'left']);
 const PORT_FIELDS = ['sourcePort', 'targetPort'];
-const EDGE_PRESENTATION = [...PORT_FIELDS, 'routing', 'stroke', 'lineType', 'bend', 'waypoints', 'curveControls'];
+const EDGE_PRESENTATION = [...PORT_FIELDS, 'routing', 'avoidObstacles', 'stroke', 'lineType', 'bend', 'waypoints', 'curveControls'];
 export function normalizeNameRouter(value) {
   if (value === null) return null;
   if (!value || typeof value !== 'object' || ![Object.prototype,null].includes(Object.getPrototypeOf(value))) fail('别名节点配置无效。');
@@ -65,6 +65,7 @@ function validPresentation(node) {
 }
 function validEdgePresentation(edge) {
   if (Object.hasOwn(edge, 'routing') && !MINDMAP_ROUTINGS.has(edge.routing)) fail('脑图连线布局无效。');
+  if (Object.hasOwn(edge, 'avoidObstacles') && typeof edge.avoidObstacles !== 'boolean') fail('自动避让设置无效。');
   if (Object.hasOwn(edge, 'stroke')) graphPaint(edge.stroke);
   if (Object.hasOwn(edge, 'lineType') && !EDGE_LINE_TYPES.has(edge.lineType)) fail('连线形状无效。');
   if (Object.hasOwn(edge, 'bend')) normalizeEdgeBend(edge.bend);

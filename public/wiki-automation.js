@@ -7,6 +7,7 @@ import {compileAction,getActionCatalog,querySmartTable,SMART_TABLE_QUERY_SCHEMA}
 import {commitAutomation} from './automation-session.js';
 import {applyOperations,LIMITS} from './core/operations.js';
 import {searchPages} from './core/wiki.js';
+import {listPageTags,TAG_QUERY_SCHEMA} from './core/page-tags.js';
 
 const object=(properties={},required=[])=>({type:'object',properties,required,additionalProperties:false});
 const id={type:'string',minLength:1,maxLength:64};
@@ -26,13 +27,14 @@ const localActions={
  'project.get':['读取当前项目快照',object()],
  'version.status':['检查版本与更新状态',object()],
  'archive.list':['查询归档目录',ARCHIVE_QUERY_SCHEMA],
+ 'tag.list':['查询可见页面的标签和使用次数',TAG_QUERY_SCHEMA],
  'smartTable.query':['按视图分页查询智能表格',SMART_TABLE_QUERY_SCHEMA],
  'page.get':['读取页面',object({pageId:id})],
- 'page.search':['搜索页面',object({query:{type:'string'},tag:{type:'string'}},['query'])],
+ 'page.search':['搜索页面',object({query:{type:'string'},tag:{type:'string'},untagged:{type:'boolean'}},['query'])],
  'operations.apply':['提交原子操作批次',object({ops:{type:'array',minItems:1,maxItems:LIMITS.operations,items:{type:'object'},description:'Native operations; see /api/v1/schema.json#/$defs/Operation'}},['ops'])],
  'ui.navigate':['打开页面或资料列表',object({route:{enum:['home','page','search','bookmarks','recent','archives','trash','plots','webgl']},pageId:id},['route'])],
  'ui.mode.set':['切换阅读或编辑模式',object({mode:{enum:['read','edit']}},['mode'])],
- 'ui.search.set':['设置搜索条件',object({query:{type:'string'},tag:{type:'string'}},['query'])],
+ 'ui.search.set':['设置搜索条件',object({query:{type:'string'},tag:{type:'string'},untagged:{type:'boolean'}},['query'])],
  'ui.bookmarks.get':['读取本机收藏',object()],
  'ui.bookmarks.set':['收藏或取消收藏页面',object({pageId:id,bookmarked:{type:'boolean'}},['pageId','bookmarked'])],
  'ui.recent.get':['读取最近阅读',object()],
@@ -120,7 +122,7 @@ export function createWikiAutomation(adapter){
    mutation(options);
    const built=action==='operations.apply'?{ops:args.ops,result:{}}:compileAction(session.project,action,args,{actor:session.nickname,actorContact:smartProjectActorContact(session)});
    const proposed=applyOperations(session.project,built.ops,{actor:session.nickname});
-   await checkBrowserAiWrite(session,proposed,built.ops);
+   await checkBrowserAiWrite(session,proposed,built.ops,{action,args,dryRun:options.dryRun});
    if(options.dryRun===true)return {dryRun:true,editingGuide:editingGuide(proposed,session.project),revision:session.project.revision,ops:built.ops,result:built.result,project:archiveDirectory(proposed,session.project)};
    if(!built.ops.length||JSON.stringify(proposed)===JSON.stringify(session.project))return {status:'unchanged',revision:session.project.revision,result:built.result};
    return {...await commitAutomation({session,ops:built.ops,commit:adapter.commit,enforceAiRules:true}),result:built.result};
@@ -133,8 +135,9 @@ export function createWikiAutomation(adapter){
   if(action==='version.status')return readVersionStatus(session);
   if(action==='archive.list')return listArchives(session.project,args);
   if(action==='project.get')return structuredClone(archiveDirectory(session.project));
+  if(action==='tag.list')return listPageTags(session.project,args);
   if(action==='page.get')return structuredClone(page(args.pageId));
-  if(action==='page.search')return structuredClone(searchPages(session.project,args.query,{tag:args.tag}));
+  if(action==='page.search')return structuredClone(searchPages(session.project,args.query,{tag:args.untagged?'':args.tag,untagged:args.untagged}));
   if(revisionActions.has(action))mutation(options,{allowDrafts:action.startsWith('ui.drafts.'),allowHome:action.startsWith('ui.home.')||action.startsWith('ui.history.')});
   else uiChange(action,args);
   const handler=adapter.handlers[action];

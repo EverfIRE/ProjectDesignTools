@@ -2,6 +2,7 @@ import {createReleaseStatus} from './release-status.js';
 import {archiveDirectory,packPage,unpackPage} from '../public/core/document-archive.js';
 import {createAiChecks} from './ai-rules.js';
 import {aiRuleViolations,auditsFiles,enforceAiWrite,allowedAiFilename} from '../public/core/ai-audit.js';
+import {editingGuide} from '../public/core/editing-guide.js';
 import {createMcpLogin,retainMcpGrants,mcpActor} from './mcp-login.js';
 import {atLeast,permissionFor,visibleProject,assetAllowed,checkPageChanges,savePageVersions,restoreChanges} from './page-permissions.js';
 import {createWpsAdminAccess} from './wps-admin-access.js';
@@ -61,7 +62,7 @@ import {VIDEO_PLAYER_ORIGINS} from '../public/core/board-video.js';
 import {boardAssetError, boardAssetIds} from '../public/core/visual-board.js';
 import { createProjectImports } from './project-imports.js';
 import { restoreValidatedBackup } from './restore.js';
-import { compileAction } from './automation-actions.js';
+import { compileAction, planGeneratedGraphOperations } from './automation-actions.js';
 import { createProjectCommitter } from './project-commit.js';
 import { assertExtensionContent } from '../public/core/extension-resource.js';
 import { createAutomationAPI } from './automation-api.js';
@@ -403,6 +404,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     if(isLocalMonitorAuthorized(request))releaseStatus.observe(request.headers['x-luojian-controller']);
     let inbound=received,outbound=sent,clients=0,queued=0,uploads=0,projects=0,listed=0;
     const needsDocumentArchive=[...rooms.values()].some(room=>room.record.project.pages.some(p=>p.vault));
+    const needsAiWriteLimits=[...rooms.values()].some(room=>room.record.project.aiRules?.writeLimits);
     for (const socket of connections) {inbound+=socket.bytesRead;outbound+=socket.bytesWritten;}
     for (const [id,room] of rooms) {
       clients+=room.clients.size;queued+=room.queued;uploads+=room.uploads?.size||0;
@@ -410,7 +412,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }
     const needsPagePermissions=[...rooms.values()].some(({record:{wpsAccess:p}})=>p&&(p.pages?.length||
       p.members.some(m=>['manager','downloader'].includes(m.role))||p.groups?.some(g=>!['reader','editor'].includes(g.role))));
-    return json(response,200,{...(needsDocumentArchive&&{needsDocumentArchive:true}),...(needsPagePermissions&&{needsPagePermissions:true}),version:VERSION,pid:process.pid,startedAt,at:Date.now(),rss:process.memoryUsage.rss(),
+    return json(response,200,{...(needsAiWriteLimits&&{needsAiWriteLimits:true}),...(needsDocumentArchive&&{needsDocumentArchive:true}),...(needsPagePermissions&&{needsPagePermissions:true}),version:VERSION,pid:process.pid,startedAt,at:Date.now(),rss:process.memoryUsage.rss(),
       clients,maxClients,maxRoomClients,connections:connections.size,queued,uploads,projects,listed,inbound,outbound,publicUrl:publicOrigin||null,lanPorts,lanHttp,access:entryStatus(),
       ...(isLocalMonitorAuthorized(request)&&{savedDomain:stored?.domain,savedAddress:stored?.address,activity:activity.snapshot(wps),wps:wpsSummary(wpsEnv,wps,wpsEnterpriseContacts&&wpsDepartmentDirectory)}),
       listenHost:server.address().address,listenPort:server.address().port,mcpCaFingerprint:serverTls?.caFingerprint});
@@ -1376,6 +1378,20 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
     }
   }
 
+  async function checkAutomatedWrite(before,after,session){
+    if(!before.aiRules)return;
+    const assets=auditsFiles(before.aiRules)
+      ?await media.list(after.id,{ids:new Set([...projectMediaIds(before),...projectMediaIds(after)])}):[];
+    const visible=session?scopedProject(session,before):before;
+    try{enforceAiWrite(before,after,assets,visible);}
+    catch(error){
+      if(error.code!=='AI_RULE_VIOLATION')throw error;
+      // Background job messages can be read by users with a partial page grant.
+      const message=session&&visible===before?error.message:'不符合项目 AI 写入规则，请联系项目管理者核对。';
+      throw new RequestError(400,error.code,message);
+    }
+  }
+
   /** Both transports compile, validate, persist and broadcast inside this one project queue. */
   async function mutate(session, input, { socket, request, automation = false, legacy = false, resume = false, compile, beforeCommit, delegated, compact = false } = {}) {
     const authenticate = delegated?.authorize ?? (() => sessionFor(session.token, session.projectId, session.clientId));
@@ -1442,8 +1458,10 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         if (preparationError) throw preparationError;
         ({ ops, result = {} } = prepared ?? (compile ? await compile(scopedProject(session,previous.project))
           : input.action !== undefined ? compileAction(scopedProject(session,previous.project), input.action, input.args, {
-              actor:session.nickname,...(session.wpsIdentity?{actorContact:{id:smartAutomationContactId(session.wpsIdentity),name:session.wpsIdentity.name||session.nickname}}:{}),
-            }) : { ops: input.ops }));
+              actor:session.nickname,layoutGeneratedGraphs:!!mcpActor(session,request),
+              ...(session.wpsIdentity?{actorContact:{id:smartAutomationContactId(session.wpsIdentity),name:session.wpsIdentity.name||session.nickname}}:{}),
+            }) : mcpActor(session,request) ? planGeneratedGraphOperations(scopedProject(session,previous.project),input.ops,{actor:session.nickname})
+              : { ops: input.ops }));
         if (!Array.isArray(ops) || (!ops.length && input.action === undefined) || ops.length > LIMITS.operations) throw new RequestError(400, 'INVALID_OPERATION', '操作批次为空或过大');
         const replacesContent = ops.some(op => op?.kind === 'graph:replace' || (op?.kind === 'doc:update' && op.patch && (Object.hasOwn(op.patch, 'source') || Object.hasOwn(op.patch, 'mode'))));
         if (legacy && replacesContent && input.expectedRevision !== previous.project.revision) throw new RequestError(409, 'STALE_REVISION', '其他协作者已修改此项目，请检查最新内容后重新应用源码或整图替换');
@@ -1461,16 +1479,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
         if(automated||!socket)throw new RequestError(403,'AI_RULES_FORBIDDEN','只能在工作空间中管理项目 AI 写入规则。');
         requireRuleManager(session);
       }
-      if(automated&&previous.project.aiRules){
-        const assets=auditsFiles(previous.project.aiRules)
-          ?await media.list(project.id,{ids:new Set([...projectMediaIds(previous.project),...projectMediaIds(project)])}):[];
-        try{enforceAiWrite(previous.project,project,assets);}
-        catch(error){
-          if(error.code!=='AI_RULE_VIOLATION')throw error;
-          const message=scopedProject(session,previous.project)===previous.project?error.message:'不符合项目 AI 写入规则，请联系项目管理者核对。';
-          throw new RequestError(400,error.code,message);
-        }
-      }
+      if(automated&&previous.project.aiRules)await checkAutomatedWrite(previous.project,project,session);
       const assertExtensionAvailability = await verifyExtensionChanges(previous.project, project);
       await verifyNoteMedia(previous.project, project);
       if (ops.some(op => op.kind === 'resource:board-edit' || op.resource?.board || op.patch?.board)) {
@@ -1484,9 +1493,30 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           if (introduced.some(id=>!assets.has(id))) throw new RequestError(400,'ASSET_NOT_FOUND','内容引用了本工程没有的附件');
         }
       }
-      if (input.dryRun) return delegated
-        ? aiMutationResponse(scopedProject(session,project), input, { revision:previous.project.revision, applied:false, result, before:scopedProject(session,previous.project) })
-        : mutationResponse(session,room, input, { project, result },compact || Boolean(socket));
+      // OAuth plans freeze the actual operations. REST compares the caller's
+      // original input, because compilation may allocate new entity IDs.
+      // The browser checks UI automation locally before emitting interactive ops.
+      const needsReview=previous.project.aiRules?.instructions&&
+        (delegated||mcpActor(session,request)||(!socket&&automation));
+      const previewKey=(mcpActor(session,request)?'mcp:':'api:')+digest;
+      if(input.dryRun){
+        const before=scopedProject(session,previous.project);
+        if(delegated)return aiMutationResponse(scopedProject(session,project),input,{
+          revision:previous.project.revision,applied:false,result,before});
+        const response=mutationResponse(session,room,input,{project,result},compact||Boolean(socket));
+        response.editingGuide=editingGuide(scopedProject(session,project),before);
+        if(needsReview){
+          const previews=session.writePreviews??=createBoundedCache({maxEntries:32,maxWeight:32});
+          previews.set(previewKey,Date.now()+5*60_000);
+        }
+        return response;
+      }
+      if(needsReview&&(delegated?!delegated.planId:
+          input.expectedRevision!==previous.project.revision||!(session.writePreviews?.get(previewKey)>Date.now()))){
+        throw new RequestError(409,'AI_PREVIEW_REQUIRED',delegated
+          ?'请先读取 project_context 中的项目规范，调用 preview_changes 逐条复核，再用返回的 planId 提交。'
+          :'请先读取最新项目规范，以相同会话、修订和内容预演（dryRun=true），核对 editingGuide 后在 5 分钟内提交。');
+      }
       const remember = contactReminder => {
         receipts.set(key, { digest, result, ...(contactReminder ? {contactReminder} : {}) });
         while (receipts.size > DEDUPE_LIMIT) receipts.delete(receipts.keys().next().value);
@@ -1885,6 +1915,7 @@ export async function createApp({ dataDir = DEFAULT_DATA_DIR, port = 0, host = '
           try {
             const {ops} = actions.length ? compileAction(previous.project,'project.batch',{steps:actions},{actor}) : {ops:[]};
             project = ops.length ? applyOperations(previous.project,ops,{actor,compact:true}) : previous.project;
+            if(ops.length)await checkAutomatedWrite(previous.project,project);
             assertExtensionAvailability = await verifyExtensionChanges(previous.project,project);
           } catch (error) { await finish('failed',String(error.message).slice(0,240)); return null; }
           if (project !== previous.project && JSON.stringify(compactProject(project)) === JSON.stringify(compactProject(previous.project))) {

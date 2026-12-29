@@ -507,6 +507,29 @@ for(const shared of [false,true]) live((shared?'server':'local')+' workspace AI 
   await click('[data-ai-section=paths]');
   await click('[data-ai-edit]');
   assert.deepEqual(await paneState(),[true,true,0,true,true]);
+  await click('[data-ai-limits]');
+  assert.equal(await evaluate("document.querySelector('[name=maxTags]').value"),'');
+  assert.equal(await evaluate("document.querySelector('[name=tagMode]').value"),'open');
+  await evaluate(`{
+    const f=document.querySelector('[data-ai-form]').elements;
+    f.maxTags.value='3';f.tagMode.value='list';f.tagMode.dispatchEvent(new Event('change'));
+  }`);
+  await click('[data-ai-form] [type=submit]');
+  await wait("document.querySelector('[data-ai-message]').textContent.includes('至少填写')");
+  await evaluate(`{
+    const f=document.querySelector('[data-ai-form]').elements;
+    f.allowedTags.value='设计\\n验收';f.requiredHeadings.value='结论';f.blockedTerms.value='暂未完成';
+    f.allowedTags.dispatchEvent(new Event('input',{bubbles:true}));
+  }`);
+  const snap=async name=>{
+    if(!process.env.LUOJIAN_TAG_SHOTS||shared)return;
+    const {writeFile}=await import('node:fs/promises');
+    const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+    await writeFile(path.join(tmpdir(),'luojian-tags-'+name+'.png'),Buffer.from(shot.data,'base64'));
+  };
+  await snap('rules');
+  await click('[data-ai-edit]');
+  await snap('standard');
   await click('[data-ai-section=naming]');
   assert.deepEqual(await evaluate(`(()=>{
     const list=document.querySelector('[data-ai-rows]'),dialog=list.closest('dialog');
@@ -533,6 +556,7 @@ for(const shared of [false,true]) live((shared?'server':'local')+' workspace AI 
   await wait("document.querySelector('[data-ai-message]')?.textContent.includes('规则已保存')");
   const project=await call('project.get');
   assert.equal(project.aiRules.placements[0].prefix,'任务-');
+  assert.deepEqual(project.aiRules.writeLimits,{maxTags:3,tagMode:'list',allowedTags:['设计','验收'],requiredHeadings:['结论'],blockedTerms:['暂未完成'],requirePaths:false});
   assert.deepEqual(project.pages,initial.pages);
   await click('[data-ai-results]');
   await wait("document.querySelector('[data-ai-run]:enabled')");
@@ -542,7 +566,16 @@ for(const shared of [false,true]) live((shared?'server':'local')+' workspace AI 
   await click('#wiki-modal [data-modal-close]');
   const invalid=await evaluate(`WenShu.call('page.create',{id:'unfiled',title:'未归档'},{expectedRevision:WenShu.state().revision}).then(()=>null,e=>e.code)`);
   assert.equal(invalid,'AI_RULE_VIOLATION');
+  for(const dryRun of [true,false]){
+    const result=await evaluate(`WenShu.call('page.create',{id:'development',title:'开发',tags:['新建']},{expectedRevision:WenShu.state().revision,dryRun:${dryRun}}).then(()=>null,e=>e.code+' '+e.message)`);
+    assert.match(result,/AI_RULE_VIOLATION.*指定清单/);
+  }
   assert.equal((await call('project.get')).revision,project.revision);
+  const direct=title=>evaluate(`WenShu.call('page.create',{id:'development',title:${JSON.stringify(title)}},{expectedRevision:WenShu.state().revision}).then(()=>null,e=>e.code)`);
+  assert.equal(await direct('开发'),'AI_PREVIEW_REQUIRED');
+  const preview=await call('page.create',{id:'development',title:'开发'},{expectedRevision:project.revision,dryRun:true});
+  assert.equal(preview.editingGuide.review.items[0].path,'开发');
+  assert.equal(await direct('设计'),'AI_PREVIEW_REQUIRED');
   const accepts=await call('page.create',{id:'development',title:'开发'},{expectedRevision:project.revision});
   assert.equal(accepts.status,'saved');
   const rejectedDraft=await evaluate(`WenShu.call('ui.drafts.set',{pageId:'development',field:'title',value:'不允许的顶层页面'},{expectedRevision:WenShu.state().revision}).then(()=>null,e=>e.code)`);
@@ -574,6 +607,17 @@ for(const shared of [false,true]) live((shared?'server':'local')+' workspace AI 
   assert.equal(await evaluate("document.querySelector('[data-ai-form]').elements.instructions.value"),project.aiRules.instructions);
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   assert.equal(await evaluate("document.querySelector('.ai-rules').scrollWidth<=document.querySelector('.ai-rules').clientWidth+1"),true);
+  await click('[data-ai-section=limits]');
+  await snap('rules-mobile');
+  assert.equal(await evaluate(`(()=>{
+    const pane=document.querySelector('[data-ai-pane=limits]'),save=document.querySelector('[data-ai-form] [type=submit]');
+    const [a,b]=pane.querySelectorAll('.ai-rule-pair textarea');
+    pane.scrollTop=1000;
+    return a.getBoundingClientRect().bottom<=b.closest('label').getBoundingClientRect().top&&
+      b.getBoundingClientRect().bottom<=pane.lastElementChild.getBoundingClientRect().top&&
+      pane.scrollWidth<=pane.clientWidth+1&&pane.closest('dialog').scrollTop===0&&save.getBoundingClientRect().bottom<=innerHeight;
+  })()`),true);
+  await snap('rules-mobile-end');
   await tab.cdp.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:tab.dataDir,eventsEnabled:true});
   const downloaded=new Promise(resolve=>{
     const stop=tab.cdp.on('Browser.downloadProgress',({state})=>{

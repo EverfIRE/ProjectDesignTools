@@ -6,6 +6,7 @@ import { aiActions, contentTypes, isObject, objectSchema as object, validateAiAc
 import { parseProjectLink } from '../public/core/project-link.js';
 import { projectShareURL } from '../public/core/project-navigation.js';
 import { searchPages } from '../public/core/wiki.js';
+import {listPageTags,TAG_QUERY_SCHEMA} from '../public/core/page-tags.js';
 import { serializeMermaid } from '../public/core/graph.js';
 import { AI_EDIT, AI_PLAN_ID, AI_REQUEST_ID, AI_RESULT_BYTES, aiDigest, aiId, aiMutationResponse } from './ai-state.js';
 import { createBoundedCache } from '../public/core/bounded-cache.js';
@@ -29,9 +30,10 @@ for (const schema of [tableQuery,...(tableQuery.anyOf ?? [])]) schema.properties
 const tools = [
   { name:'version_status',description:'只读检查服务、安装文件、管理工具版本和更新状态。升级与回退需管理员操作',inputSchema:object({}) },
   { name:'list_archives',description:'按标题搜索和分页读取文档归档目录。用 page.unstore 取消归档后读取正文',inputSchema:ARCHIVE_QUERY_SCHEMA },
-  { name:'project_context', description:'编辑前读取项目层级、归档目录、共享资料索引与排版建议 editingGuide', inputSchema:object({ offset:revision }) },
+  { name:'project_context', description:'起草前完整读取 editingGuide.aiRules。项目内容规范优先于模板、历史写法和通用建议。再核对页面层级与资料索引。', inputSchema:object({ offset:revision }) },
   { name:'resolve_link', description:'在已授权项目中查找项目链接指向的内容', inputSchema:object({ link:string(4096) }, ['link']) },
-  { name:'search_pages', description:'在当前项目搜索活动页面', inputSchema:object({ query:string(200), offset:revision }, ['query']) },
+  { name:'list_tags',description:'按名称搜索并分页读取可见标签、使用页数和未标记页数，写入前优先复用',inputSchema:TAG_QUERY_SCHEMA },
+  { name:'search_pages', description:'搜索活动页面，按标签或未标记筛选时可将 query 留空', inputSchema:object({ query:string(200), tag:string(32), untagged:{type:'boolean'}, offset:revision }, ['query']) },
   { name:'read_home', description:'分页读取项目首页模块与布局。format=json 分段读取完整首页或指定 moduleId 的模块', inputSchema:object({ moduleId:identifier, offset:revision, format:readFormat }) },
   { name:'read_page', description:'分页读取活动页面，提供 blockId 可分段读取文字。format=json 分段读取整页或单个内容块的结构和样式', inputSchema:object({ pageId:identifier, blockId:identifier, offset:revision, format:readFormat }, ['pageId']) },
   { name:'read_diagram', description:'分段读取 Mermaid 源码。format=json 获取包含节点、连线、样式与分组 ID 的完整文档', inputSchema:object({ documentId:identifier, offset:revision, format:{enum:['source','json']} }, ['documentId']) },
@@ -41,8 +43,8 @@ const tools = [
   { name:'query_smart_table', description:'读取当前项目内智能表格的视图和记录', inputSchema:tableQuery },
   { name:'action_catalog', description:'列出可用内容操作，可指定 action 获取完整参数定义', inputSchema:object({ action:{ enum:[...aiActions.keys()] },
     detail:{ enum:['compact','full'] } }) },
-  { name:'preview_changes', description:'预演一次内容变更并冻结计划', inputSchema:object(actionInput, ['expectedRevision','action','args']) },
-  { name:'apply_changes', description:'提交预演计划或直接提交一次内容变更', inputSchema:object({ requestId:{ ...string(128), pattern:AI_REQUEST_ID.source },
+  { name:'preview_changes', description:'预演并冻结改动。逐条对照 editingGuide.aiRules 和 review 核对本批内容，有偏差先改稿再预演。', inputSchema:object(actionInput, ['expectedRevision','action','args']) },
+  { name:'apply_changes', description:'核对项目规范后提交 planId。设置项目规范原文时必须使用预演计划。', inputSchema:object({ requestId:{ ...string(128), pattern:AI_REQUEST_ID.source },
     planId:{ ...string(35), pattern:AI_PLAN_ID.source }, ...actionInput }, ['requestId']) },
   { name:'operation_result', description:'按原请求 ID 核对已保存的写入结果', inputSchema:object({
     requestId:{ ...string(128), pattern:AI_REQUEST_ID.source },
@@ -211,7 +213,7 @@ export function createAiTools({ releaseStatus=createReleaseStatus(),origin, muta
       if (fromPlan) return plan.prepared;
       const args = input.args;
       const {nickname,subjectId,wpsIdentity}=auth.session;
-      const nativePlan = await prepareAction(project, action, args, { actor:nickname, guardAi:true,
+      const nativePlan = await prepareAction(project, action, args, { actor:nickname, guardAi:true, layoutGeneratedGraphs:true,
         ...(wpsIdentity&&subjectId&&{actorContact:{id:subjectId,name:wpsIdentity.name||nickname}}) });
       const prepared = { ...nativePlan, result:mutationResult(project, args, nativePlan.result ?? {}) };
       if (Buffer.byteLength(JSON.stringify(prepared.result ?? {})) > AI_RESULT_BYTES) fail(413, 'AI_RESULT_TOO_LARGE', '操作回执超出大小限制');
@@ -261,6 +263,11 @@ export function createAiTools({ releaseStatus=createReleaseStatus(),origin, muta
         try{result=listArchives(project,input);}
         catch(error){fail(400,'AI_INVALID_INPUT',error.message);}
         break;
+      case 'list_tags':
+        check(input,Object.keys(TAG_QUERY_SCHEMA.properties));
+        try{result=listPageTags(project,input);}
+        catch(error){fail(400,'AI_INVALID_INPUT',error.message);}
+        break;
       case 'project_context': {
         check(input, ['offset']);
         const start = offset(input.offset);
@@ -283,9 +290,11 @@ export function createAiTools({ releaseStatus=createReleaseStatus(),origin, muta
         break;
       }
       case 'search_pages': {
-        check(input, ['query','offset']);
-        if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 200) fail(400, 'AI_INVALID_INPUT', '请输入 1–200 个字符的查询');
-        result = paginate(searchPages(project, input.query).map(({ page, excerpt, score }) => ({ page:pageInfo(page), excerpt, score })), offset(input.offset));
+        check(input, ['query','offset','tag','untagged']);
+        const {query,tag='',untagged=false}=input;
+        if(typeof tag!=='string'||tag.length>32||typeof untagged!=='boolean'||typeof query!=='string'||query.length>200||
+          (!query.trim()&&!tag.trim()&&!untagged))fail(400,'AI_INVALID_INPUT','请提供有效的搜索词或标签筛选条件');
+        result = paginate(searchPages(project,query,{tag:untagged?'':tag,untagged}).map(({ page, excerpt, score }) => ({ page:pageInfo(page), excerpt, score })), offset(input.offset));
         break;
       }
       case 'read_home': {

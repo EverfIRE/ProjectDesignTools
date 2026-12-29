@@ -1,3 +1,4 @@
+import {homeTags} from './wiki-tags.js';
 import {modelFileMime,projectAssetMime} from './core/project-asset-types.js';
 import {RESOURCE_PAYLOAD_FIELDS} from './core/resources.js';
 import {renderBlockSourcePicker} from './block-source-picker.js';
@@ -66,12 +67,7 @@ function renderModuleBody(item, project, editCaption = false, exclude, pageLinks
       const recent = [...pages].sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) || a.id.localeCompare(b.id)).slice(0, limit);
       return recent.length ? `<div class="home-recent-list">${recent.map(page => `<button type="button" class="home-recent-row" data-open-page="${esc(page.id)}"><span class="home-recent-symbol">${renderPageIcon(page.icon)}</span><span><strong>${esc(page.title)}</strong><small><time datetime="${esc(page.updatedAt)}">${dateLabel(page.updatedAt)}</time><span>·</span>${esc(page.updatedBy || '未记录')}</small></span>${icon('chevron', 13)}</button>`).join('')}</div>` : '<p class="home-empty">暂无更新</p>';
     }
-    case 'tags': {
-      const counts = new Map();
-      for(const page of pages)for(const tag of new Set(page.tags||[]))counts.set(tag,(counts.get(tag)||0)+1);
-      const tags = [...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)).slice(0,limit);
-      return tags.length ? `<div class="home-tags">${tags.map(tag => `<button type="button" class="tag" data-filter-tag="${esc(tag)}">${esc(tag)} <span>${counts.get(tag)}</span></button>`).join('')}</div>` : '<p class="home-empty">暂无标签</p>';
-    }
+    case 'tags': return homeTags(pages,limit);
     case 'graphs': {
       const documents = (project.documents || []).slice(0, limit);
       return documents.length ? `<div class="home-graph-list">${documents.map(doc => `<a class="home-graph-link" href="/graph.html?doc=${encodeURIComponent(doc.id)}" data-graph-link="${esc(doc.id)}">${icon('nodes', 19)}<strong>${esc(doc.name)}</strong>${icon('external', 13)}</a>`).join('')}</div>` : '<p class="home-empty">暂无图表</p>';

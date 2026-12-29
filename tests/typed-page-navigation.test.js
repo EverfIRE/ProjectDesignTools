@@ -14,7 +14,7 @@ function section(start,end){
  assert.ok(a>=0&&b>a,`missing wiki handler: ${start}`);return wiki.slice(a,b);
 }
 const routing=section('function editCurrentPage(','function render(');
-const renderer=section('function render({force=false}={}){',' if(!project()){')+'}\n';
+const renderer=section('function render({force=',' if(!project()){')+'}\n';
 const pageMenu=section('function canExportRenderPage(','function exportPage(');
 const resizing=section('async function resizeCanvasComponent(','function mountCanvasResize(');
 const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};};

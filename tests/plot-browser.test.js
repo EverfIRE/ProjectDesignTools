@@ -58,6 +58,8 @@ test('plot browser: responsive charts, isolated reader drafts, explicit saves an
   const resetSize=await evaluate(`(()=>{const svg=document.querySelector('#reader .formula-plot__svg');return {chart:svg.viewBox.baseVal.width,canvas:svg.parentElement.clientWidth};})()`);
   assert.ok(Math.abs(resetSize.chart-resetSize.canvas)<2,'reset charts must keep responding to viewport changes');
   await evaluate('openEditor()');
+  // Read the baseline path after the canvas ResizeObserver has updated the new dialog.
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   const original=await evaluate('editor.getPlot()');
   await evaluate(`window.field=selector=>editor.dialog.querySelector(selector);
     window.edit=(selector,text,composing=false)=>{

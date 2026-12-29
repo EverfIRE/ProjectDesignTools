@@ -287,7 +287,9 @@ live('an actual browser timeout closes the process and removes its temporary pro
 live('actual rendering supports a server bound only to an assigned numeric LAN address', async t => {
   let interfaces;
   try { interfaces = networkInterfaces(); } catch { t.skip('OS interface enumeration is unavailable'); return; }
-  const address = Object.values(interfaces).flat().find(address => address?.family === 'IPv4' && !address.internal)?.address;
+  // A VPN may list its virtual adapter before the machine's LAN interface.
+  const candidates=Object.values(interfaces).flat().filter(item=>item?.family==='IPv4'&&!item.internal);
+  const address=(candidates.find(item=>/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(item.address))??candidates[0])?.address;
   if (!address) { t.skip('No IPv4 LAN interface is available'); return; }
   const h = await harness(t, { host: address });
   assert.equal((await h.renderer.status()).available, true);

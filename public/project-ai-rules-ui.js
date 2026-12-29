@@ -1,5 +1,6 @@
 import {AI_RULE_KINDS, AI_RULES_FILE, AI_INTERVALS, aiRulesFileText, normalizeAiRules} from './core/ai-rules.js';
 import {commitAutomation} from './automation-session.js';
+import {pageTagIndex,tagKey} from './core/page-tags.js';
 import {esc} from './wiki-ui.js';
 
 function download(name,value) {
@@ -30,13 +31,15 @@ function addPlacement(target,entry={kind:'document',path:'',prefix:''}) {
 
 export function openProjectAiRules({session,show,close,getDialog,assertCurrent,checks}){
   const source=session.authoritative;
+  const existing=pageTagIndex(source.pages).tags.filter(t=>!/[\r\n\t]/.test(t.name));
   let saved=source.aiRules??null;
   show('AI 写入规则',source.name,`<section class="ai-rules" data-resource-library-disabled>
     <div class="ai-rule-bar ai-rule-toolbar">
       <nav class="ai-rule-tabs" aria-label="规则设置">
-        <button type="button" aria-pressed="true" data-ai-edit data-ai-section="text">写入说明</button>
+        <button type="button" aria-pressed="true" data-ai-edit data-ai-section="text">项目规范</button>
         <button type="button" aria-pressed="false" data-ai-section="paths">页面目录</button>
         <button type="button" aria-pressed="false" data-ai-section="naming">分类与命名 <span data-ai-count></span></button>
+        <button type="button" aria-pressed="false" data-ai-section="limits">正文与标签</button>
         <button type="button" aria-pressed="false" data-ai-section="checks">检查设置</button>
         <button type="button" aria-pressed="false" data-ai-section="results" data-ai-results>检查结果</button>
       </nav>
@@ -45,11 +48,12 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     </div>
     <form data-ai-form>
       <section data-ai-pane="text">
-        <div class="ai-rule-bar"><label for="ai-rule-instructions">给 AI 的写入说明</label>
+        <div class="ai-rule-bar"><label for="ai-rule-instructions">项目写入规范</label>
           <div><span data-ai-length class="ai-rule-note"></span>
           <button class="button outline small" type="button" data-ai-expand aria-pressed="false">放大编辑</button></div>
         </div>
         <textarea id="ai-rule-instructions" name="instructions" maxlength="6000" placeholder="例如，按任务归档，正文先写结论，再列验收记录。"></textarea>
+        <div class="ai-rule-bar ai-rule-note"><span>项目规范优先于通用模板和历史写法。填写后，AI 须先预演，再对照原文复核。</span><button type="button" class="button quiet small" data-ai-limits></button></div>
       </section>
       <section data-ai-pane="paths" hidden>
         <div class="ai-rule-bar ai-rule-options">
@@ -61,6 +65,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
           <label class="ai-rule-field">允许的顶层页面<span class="ai-rule-note">每行一个，留空不限</span><textarea name="rootTitles" placeholder="例如，工作记录"></textarea></label>
           <label class="ai-rule-field">必备目录<span class="ai-rule-note">每行一条路径，缺失时列入检查结果</span><textarea name="requiredPaths" placeholder="例如，设计/交付"></textarea></label>
         </div>
+        <label class="ai-strict-paths"><input type="checkbox" name="requirePaths"> 缺少必备目录时拦截 AI 写入，可在同一批操作中补齐</label>
       </section>
       <section data-ai-pane="naming" hidden>
         <div class="ai-rule-bar"><label>筛选类型 <select data-ai-filter><option value="">全部类型</option>${kinds}</select></label>
@@ -70,6 +75,26 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
           <div data-ai-rows></div>
           <p class="ai-rule-note" data-ai-empty></p>
         </div>
+      </section>
+      <section data-ai-pane="limits" hidden>
+        <div class="ai-rule-pair">
+          <label class="ai-rule-field">必备章节<span class="ai-rule-note">每行一个标题，正文页使用标题块或 Markdown 标题</span><textarea name="requiredHeadings" rows="5" placeholder="结论&#10;验收记录"></textarea></label>
+          <label class="ai-rule-field">禁用词<span class="ai-rule-note">每行一个，检查标题、摘要、标签、正文和图注</span><textarea name="blockedTerms" rows="5" placeholder="例如，待补充"></textarea></label>
+        </div>
+        <div class="ai-rule-bar ai-rule-options">
+          <label>每页最多 <input type="number" name="maxTags" min="1" max="12" placeholder="不限"> 个标签</label>
+          <label>标签来源 <select name="tagMode">
+            <option value="open">允许新增</option>
+            <option value="existing">只复用项目已有标签</option>
+            <option value="list">仅限指定清单</option>
+          </select></label>
+        </div>
+        <div data-ai-allowed hidden>
+          <label class="ai-rule-field">允许的标签<span class="ai-rule-note">每行一个，最多 64 个</span><textarea name="allowedTags" rows="3" placeholder="例如，角色设计"></textarea></label>
+          <div data-ai-tag-picks class="tag-suggestions"></div>
+        </div>
+        <span class="ai-rule-note" data-ai-tag-note></span>
+        <span class="ai-rule-note">保存后拦截不符合规则的自动化写入。人工修改只记录在检查结果中。</span>
       </section>
       <section data-ai-pane="checks" hidden>
       <div class="ai-rule-bar"><label>相似内容检查
@@ -86,7 +111,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
       <div class="ai-rule-bar"><label>自动检查 <select name="intervalMinutes">${intervals}</select></label>
         <span class="ai-rule-note">${session.isShared?'由服务器定期检查':'仅在本机打开工程时检查'}，不会自动修改内容</span></div>
       <details class="ai-rule-note"><summary>${AI_RULES_FILE} 生效范围</summary>
-        写入说明供 AI 参考。目录、分类和命名要求用于拦截不合规的自动化写入，人工修改只列入检查结果。目录按页面标题逐级匹配，包含子目录。同一类型的多条要求满足任一条即可，通用要求与具体类型同时生效。附件和独立资料按引用它们的页面归档。必备目录缺失会列入报告。
+        AI 负责核对文风、顺序和内容要求。程序检查已配置的具体条件。目录、分类和命名要求用于拦截不合规的自动化写入，人工修改只列入检查结果。目录按页面标题逐级匹配，包含子目录。同一类型的多条要求满足任一条即可，通用要求与具体类型同时生效。附件和独立资料按引用它们的页面归档。必备目录缺失会列入报告。
       </details>
       </section>
       <div class="ai-rule-bar ai-rule-footer"><button type="button" class="button quiet" data-ai-disable>停用规则</button>
@@ -114,6 +139,24 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     if(JSON.stringify(session.authoritative.aiRules??null)!==JSON.stringify(saved))throw Error('项目规则已被修改，请先导出草稿，再重新打开。');
   }
   const filter=$('[data-ai-filter]'),expand=$('[data-ai-expand]');
+  const lines=key=>fields[key].value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  function refreshLimits(){
+    const mode=fields.tagMode.value;
+    $('[data-ai-allowed]').hidden=mode!=='list';
+    const used=new Set(lines('allowedTags').map(tagKey));
+    $('[data-ai-tag-picks]').innerHTML=mode!=='list'?'':existing.filter(t=>!used.has(t.key)).slice(0,6)
+      .map(t=>`<button type="button" data-pick="${esc(t.name)}" title="${esc(t.name)}">＋ <span class="tag-name">${esc(t.name)}</span></button>`).join('');
+    $('[data-ai-tag-note]').textContent=(mode==='existing'?'仅限本次写入前可见的项目标签，可留空。':'')+'仅改正文时保留原标签。大小写、全半角不同的同名标签不能重复添加。';
+    $('[data-ai-limits]').textContent='设置正文检查 ›';
+  }
+  $('[data-ai-limits]').onclick=()=>tab('limits');
+  $('[data-ai-tag-picks]').onclick=event=>{
+    const button=event.target.closest('[data-pick]');
+    if(!button)return;
+    fields.allowedTags.value=[...lines('allowedTags'),button.dataset.pick].join('\n');
+    refreshLimits();markDraft();
+  };
+  fields.tagMode.onchange=refreshLimits;
   let changed=false;
   function refreshRows(){
     let visible=0;
@@ -133,6 +176,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
   }
   form.addEventListener('input',event=>{
     if(event.target===filter)return;
+    if(event.target.closest('[data-ai-pane=limits]'))refreshLimits();
     if(event.target===rows||rows.contains(event.target)&&event.target.tagName==='SELECT')refreshRows();
     markDraft();
   });
@@ -144,6 +188,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
   }
   expand.onclick=()=>{enlarge(!host.hasAttribute('data-expanded'));fields.instructions.focus({preventScroll:true});};
   fields.maxDepth.addEventListener('invalid',()=>tab('paths'));
+  fields.maxTags.addEventListener('invalid',()=>tab('limits'));
   function populate(rules){
     for(const key of ['rootTitles','requiredPaths'])fields[key].value=rules[key].join('\n');
     fields.instructions.value=rules.instructions;
@@ -154,6 +199,12 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     fields.duplicateCheck.onchange=()=>{$('[data-ai-terms]').hidden=fields.duplicateCheck.value==='off';};
     fields.duplicateCheck.onchange();
     fields.requireSummary.checked=rules.requireSummary;
+    const limits=rules.writeLimits;
+    fields.requirePaths.checked=limits?.requirePaths??false;
+    fields.maxTags.value=limits?.maxTags||'';
+    fields.tagMode.value=limits?.tagMode??'open';
+    for(const key of ['allowedTags','requiredHeadings','blockedTerms'])fields[key].value=(limits?.[key]??[]).join('\n');
+    refreshLimits();
     fields.uniqueTitles.checked=rules.uniqueTitles;
     rows.replaceChildren();
     for(const entry of rules.placements)addPlacement(rows,entry);
@@ -164,7 +215,6 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     $('[data-ai-disable]').hidden=!saved;
   }
   function collect(){
-    const lines=key=>fields[key].value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
     const placements=Array.from(rows.children,row=>{
       const [kind,path,prefix]=row.children;
       return {kind:kind.value,path:path.value.trim(),prefix:prefix.value.trim()};
@@ -172,6 +222,9 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
     return normalizeAiRules({version:1,instructions:fields.instructions.value,rootTitles:lines('rootTitles'),
       requiredPaths:lines('requiredPaths'),placements,maxDepth:Number(fields.maxDepth.value),uniqueTitles:fields.uniqueTitles.checked,
       requireSummary:fields.requireSummary.checked,intervalMinutes:Number(fields.intervalMinutes.value),
+      writeLimits:{maxTags:Number(fields.maxTags.value),tagMode:fields.tagMode.value,
+        allowedTags:fields.tagMode.value==='list'?lines('allowedTags'):[],requiredHeadings:lines('requiredHeadings'),
+        blockedTerms:lines('blockedTerms'),requirePaths:fields.requirePaths.checked},
       duplicateCheck:fields.duplicateCheck.value==='report'&&saved&&!saved.duplicateCheck?undefined:fields.duplicateCheck.value,
       duplicateTerms:lines('duplicateTerms').map(line=>line.split(/[,，]/))});
   }
@@ -220,7 +273,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
       if(!session.isShared){checks.clear();void checks.tick().catch(error=>notify(error.message,true));}
     }catch(error){
       if(error.code==='INVALID_AI_RULES'){
-        const section=/同义词|检查/.test(error.message)?'checks':/层级|顶层|必备/.test(error.message)?'paths':/说明/.test(error.message)?'text':'naming';
+        const section=/标签|章节|禁用词/.test(error.message)?'limits':/层级|顶层|必备目录/.test(error.message)?'paths':/同义词|检查/.test(error.message)?'checks':/规范|说明/.test(error.message)?'text':'naming';
         tab(section);
         if(section==='checks')$('[data-ai-terms]').open=true;
         if(section==='naming'){filter.value='';refreshRows();}
@@ -248,7 +301,7 @@ export function openProjectAiRules({session,show,close,getDialog,assertCurrent,c
         (session.isShared?'':'，需保持工程打开');
       time.append(next);
     }
-    if(!result.total){list.textContent='检查时未发现不符合规则的内容。';return;}
+    if(!result.total){list.textContent='已配置的自动检查项未发现问题。';return;}
     if(result.issues.length<result.total)notify('最近记录保留前 300 项，点击「立即检查」可查看和导出全部。');
     let shown=0;
     const more=document.createElement('button');more.className='button outline small';more.textContent='显示更多';

@@ -8,10 +8,10 @@ export const projectRules=normalizeAiRules({
 });
 
 // Only a workspace editor can change policy. Use the real collaboration path
-// over the isolated fixture's TLS connection, including the revision guard.
+// over the isolated fixture's connection, including the revision guard.
 export async function saveRulesFromWorkspace(app,owner,rules=projectRules) {
-  const origin='https://127.0.0.1:'+app.port;
-  const socket=new WebSocket('wss://127.0.0.1:'+app.port+'/ws',{origin,ca:await readFile(app.caPath)});
+  const origin=app.protocol+'://127.0.0.1:'+app.port;
+  const socket=new WebSocket(origin.replace(/^http/,'ws')+'/ws',{origin,...(app.caPath&&{ca:await readFile(app.caPath)})});
   return new Promise((resolve,reject)=>{
     const timeout=setTimeout(()=>finish(new Error('Timed out saving project rules')),6000);
     function finish(error,revision){

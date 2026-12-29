@@ -1,7 +1,8 @@
+import {articleTags} from './wiki-tags.js';
 import {renderBlockSourcePicker} from './block-source-picker.js';
 import {renderPageIcon,renderPageIconInput,pageIconText} from './page-icon.js';
 import {esc,icon,dateText} from './wiki-ui.js';
-import {renderBlock,typeInfo} from './wiki-content.js';
+import {diagramEditLink,renderBlock,typeInfo} from './wiki-content.js';
 import {draftKey} from './wiki-drafts.js';
 import {backlinks} from './core/wiki.js';
 import {displayPageSummary} from './wiki-copy.js';
@@ -45,17 +46,25 @@ export function renderArticleEditorPanel(page,project,{selection,drafts,lastRemo
  const editorViews=`<div data-component-overview ${hasSelection?'hidden':''}>${renderComponentPalette({projectId:project.id,pageId:page.id})}</div>${hasSelection?`<div data-component-detail><button type="button" class="editor-back" data-action="clear-block-selection" aria-label="返回所有组件">${icon('arrow',14)} 所有组件</button>${selectedBlockId?renderInspector(page,project,selectedBlockId,drafts):`<section class="editor-inspector"><h3>已选中 ${selection.size} 个组件</h3><button class="button danger small" data-action="remove-selection">删除所选</button></section>`}</div>`:renderInspector(page,project,'',drafts)}`;
  return `<aside class="article-toc component-rail" aria-label="组件与页面属性" data-editor-panel="${esc(project.id+':'+page.id)}" data-editor-block="${esc(selectedBlockId||(hasSelection?'multiple':''))}" data-expanded="${hasSelection}"><button type="button" class="editor-panel-toggle" aria-expanded="${hasSelection}" aria-controls="wiki-editor-panel-content"><span>${hasSelection?'收起编辑面板':'展开编辑面板'}</span>${icon('down',14)}</button><div class="editor-panel-content" id="wiki-editor-panel-content">${draftConflictBanner(page,drafts)}${lastRemoved?'<div class="edit-help"><button class="text-link" data-action="undo-block">撤销删除</button></div>':''}${editorViews}</div></aside>`;
 }
-export function renderArticle(page,project,{editing=false,selectedBlockId='',selectedBlockIds=selectedBlockId?[selectedBlockId]:[],drafts={},peers=[],bookmarked=false,lastRemoved=false,editAction='edit',pageLinks=[]}={}){
+export function renderArticle(page,project,{editing=false,selectedBlockId='',selectedBlockIds=selectedBlockId?[selectedBlockId]:[],drafts={},peers=[],bookmarked=false,lastRemoved=false,editAction='edit',pageLinks=[],retainedHeadings=null}={}){
  const preview=editing?projectPageDrafts(page,drafts):page;
  const selection=new Set(editing?selectedBlockIds.filter(id=>preview.blocks.some(block=>block.id===id)):[]);
- const headings=[];
+ const headings=retainedHeadings??[];
+ const documents=retainedHeadings&&new Map(project.documents.map(doc=>[doc.id,doc]));
  const blocks=preview.blocks.map(block=>{
   const inline=editing&&isInlineTextBlock(block,project);
-  const result=renderBlock(block,project,{prefix:page.id,editCaption:editing,editable:editing&&['markdown','callout','diagram','pdf','model'].includes(block.type),pageLinks});headings.push(...result.headings);
+  const doc=documents&&documents.get(block.docId);
+  const placeholder=(['markdown','callout'].includes(block.type)&&!block.content)||
+   (['pdf','model'].includes(block.type)&&!block.url)||
+   (block.type==='diagram'&&doc?.mode!=='graph'&&!doc?.source&&!block.content);
+  const result=!retainedHeadings||placeholder
+   ?renderBlock(block,project,{prefix:page.id,editCaption:editing,editable:editing&&['markdown','callout','diagram','pdf','model'].includes(block.type),pageLinks})
+   :null;
+  if(!retainedHeadings)headings.push(...result.headings);
   const selected=selection.has(block.id);const people=peers.filter(p=>p.pageId===page.id&&p.blockId===block.id);
-  return `<section class="wiki-block ${selected?'selected':''}" data-block="${esc(block.id)}" data-span="${block.span}" ${componentSizeAttributes(block)} ${inline?'data-inline-text':''} ${editing?`tabindex="0" data-component-selected="${selected}"`:''} aria-label="${typeInfo(block.type).name}内容块">${editing?tools(block,inline):''}${people.length?`<span class="block-peer">${esc(people.map(p=>p.nickname).join('、'))} 正在查看</span>`:''}<div class="block-content component-size-content">${result.html}</div>${editing?renderResizeHandles({id:block.id,label:typeInfo(block.type).name,span:block.span,height:block.height}):''}</section>`;
+  return `<section class="wiki-block ${selected?'selected':''}" data-block="${esc(block.id)}" data-span="${block.span}" ${componentSizeAttributes(block)} ${inline?'data-inline-text':''} ${editing?`tabindex="0" data-component-selected="${selected}"`:''} aria-label="${typeInfo(block.type).name}内容块">${editing?tools(block,inline):''}${people.length?`<span class="block-peer">${esc(people.map(p=>p.nickname).join('、'))} 正在查看</span>`:''}<div class="block-content component-size-content"${result?'':' data-retain-preview'}>${result?.html??''}</div>${editing?renderResizeHandles({id:block.id,label:typeInfo(block.type).name,span:block.span,height:block.height}):''}</section>`;
  }).join('');
- const related=backlinks(project,page.id),readingSummary=displayPageSummary(preview);
+ const related=retainedHeadings?[]:backlinks(project,page.id),readingSummary=displayPageSummary(preview);
  const updatedBy=typeof page.updatedBy==='string'&&page.updatedBy.trim()?page.updatedBy:'未记录';
  const readingRail=!editing?`<aside class="article-toc" aria-label="页面目录与导航"><div class="toc-heading">本页目录</div><nav class="toc-list" aria-label="本页目录">${headings.map(h=>`<a class="level-${h.level}" href="#${esc(h.id)}" data-scroll-heading="${esc(h.id)}">${esc(h.text)}</a>`).join('')}</nav><div class="toc-panel"><div class="toc-heading">项目导航</div><a href="#/home">${icon('home',13)} 项目首页</a><button data-action="search">${icon('search',13)} 搜索资料</button><button data-action="copy-page-link">${icon('link',13)} 复制页面链接</button></div></aside>`:'';
  const editorRail=editing?renderArticleEditorPanel(page,project,{selection,drafts,lastRemoved}):'';
@@ -64,12 +73,76 @@ export function renderArticle(page,project,{editing=false,selectedBlockId='',sel
   <div class="article-actions">${editing?`<button type="button" class="button outline small article-edit-button" data-page-import>${icon('upload',13)} 导入文件</button><button class="button outline small article-edit-button" data-mode="read" title="完成编辑。Ctrl+S 提交当前草稿">${icon('check',13)} 完成编辑</button>`:`<button class="button outline small article-edit-button" data-action="edit-page" title="${editAction==='authenticate'?'输入编辑密码后可修改此页':'修改页面内容'}">${icon(editAction==='authenticate'?'lock':'edit',13)} 编辑此页</button>`}
   <button class="icon-btn ${bookmarked?'starred':''}" data-action="bookmark" title="${bookmarked?'取消收藏':'收藏页面'}" aria-label="${bookmarked?'取消收藏':'收藏页面'}">${icon('star',16)}</button><button class="icon-btn" data-action="copy-page-link" title="复制页面链接" aria-label="复制页面链接">${icon('link',16)}</button><button class="icon-btn" data-action="page-menu" title="页面选项" aria-label="页面选项">${icon('more',17)}</button></div></div>
   <span class="article-icon">${renderPageIcon(preview.icon)}</span><h1 class="article-title"${editing?' data-inline-page-field="title" tabindex="0" title="双击或按 Enter 编辑标题"':''}>${esc(preview.title)}</h1>${readingSummary?`<p class="article-summary"${editing?' data-inline-page-field="summary" tabindex="0" title="双击或按 Enter 编辑摘要"':''}>${esc(readingSummary)}</p>`:''}
-  <div class="article-tags">${page.tags.map(tag=>`<button class="tag" data-filter-tag="${esc(tag)}">${icon('tag',10)}${esc(tag)}</button>`).join('')}</div></header>
+  ${articleTags(page)}</header>
   ${!editing?draftConflictBanner(page,drafts):''}<div class="block-grid" id="block-grid">${blocks||'<div class="article-empty">暂无内容</div>'}${editing?`<div class="insert-block"><button type="button" data-action="append-paragraph" title="新建正文（Ctrl / ⌘ + Enter）">${icon('plus',15)} 新建正文</button><button type="button" data-action="add-block">插入其他组件</button></div>`:''}</div>
   <footer class="article-bottom"><h3>${icon('link',13)} 提到这份资料的页面</h3><div class="backlink-list">${related.length?related.map(p=>`<a class="tag" href="#/page/${esc(p.id)}" data-wiki-page="${esc(p.id)}">${renderPageIcon(p.icon)} ${esc(p.title)}</a>`).join(''):'<p class="outline-empty">其他页面链接到这里后，会显示在这里。</p>'}</div></footer>
  </article>${editing?editorRail:readingRail}</div>`;
  return {html,headings};
 }
+
+/** Switch the editor controls while keeping live previews connected and usable. */
+export function updateArticleMode(root,page,project,options,headings){
+ const layout=root.querySelector('.article-layout'),article=layout?.querySelector('.article-main');
+ const grid=article?.querySelector('#block-grid');
+ if(!grid||layout.classList.contains('editing')===options.editing)return false;
+ const old=[...grid.querySelectorAll(':scope > .wiki-block')];
+ if(old.length!==page.blocks.length||old.some((section,i)=>section.dataset.block!==page.blocks[i].id||
+  !section.querySelector(':scope > .block-content')||section.querySelector('.inline-block-editor,.wiki-inline-caption')))return false;
+ const template=root.ownerDocument.createElement('template');
+ template.innerHTML=renderArticle(page,project,{...options,retainedHeadings:headings}).html;
+ const next=template.content,sections=next.querySelectorAll('#block-grid > .wiki-block');
+ const rail=layout.querySelector(':scope > .article-toc'),header=article.querySelector(':scope > .article-header');
+ if(!rail||!header||sections.length!==old.length)return false;
+ const viewportTop=root.getBoundingClientRect().top;
+ const anchor=root.scrollTop>0?old.find(section=>section.getBoundingClientRect().bottom>viewportTop+8):null;
+ const anchorTop=anchor?.getBoundingClientRect().top;
+ const restoreFocus=header.contains(root.ownerDocument.activeElement)&&
+  root.ownerDocument.activeElement.matches('[data-action="edit-page"],[data-mode="read"]');
+ const updateAttribute=(element,name,value)=>value===null?element.removeAttribute(name):element.setAttribute(name,value);
+ layout.classList.toggle('editing',options.editing);layout.classList.toggle('reading',!options.editing);
+ header.replaceWith(next.querySelector('.article-header'));
+ rail.replaceWith(next.querySelector('.article-toc'));
+ article.querySelector(':scope > .draft-banner')?.remove();
+ const banner=next.querySelector('.article-main > .draft-banner');if(banner)grid.before(banner);
+ grid.querySelector(':scope > .insert-block')?.remove();
+ const insert=next.querySelector('#block-grid > .insert-block');if(insert)grid.append(insert);
+ for(const [i,section] of old.entries()){
+  const fresh=sections[i],block=page.blocks[i];
+  const rendered=fresh.querySelector(':scope > .block-content');
+  const body=section.querySelector(':scope > .block-content');
+  for(const name of ['data-inline-text','tabindex','data-component-selected'])updateAttribute(section,name,fresh.getAttribute(name));
+  section.classList.toggle('selected',fresh.classList.contains('selected'));
+  for(const control of section.querySelectorAll(':scope > .block-tools,:scope > .component-resize-handles'))control.remove();
+  const tools=fresh.querySelector(':scope > .block-tools'),handles=fresh.querySelector(':scope > .component-resize-handles');
+  if(tools)section.prepend(tools);if(handles)section.append(handles);
+  if(!rendered.hasAttribute('data-retain-preview')){
+   body.replaceWith(rendered);continue;
+  }
+  if(!['image','video','model','pdf','diagram'].includes(block.type))continue;
+  const caption=body.querySelector('.media-figure > figcaption');
+  if(caption){
+   caption.toggleAttribute('data-inline-caption',options.editing);
+   updateAttribute(caption,'tabindex',options.editing?'0':null);
+   updateAttribute(caption,'title',options.editing?'双击或按 Enter 编辑说明文字':null);
+  }
+  if(block.type==='image'){
+   const image=body.querySelector('img[data-lightbox]');
+   if(image)for(const [name,value] of [['role','button'],['tabindex','0'],['aria-haspopup','dialog']])
+    updateAttribute(image,name,options.editing?null:value);
+  }
+  if(block.type==='diagram'){
+   const card=body.querySelector('[data-diagram-doc]'),actions=card?.querySelector('.diagram-actions');
+   if(!actions)continue;
+   card.title=options.editing?'双击画布或标题栏打开关系图':'双击画布、标题栏或说明区打开关系图';
+   actions.querySelector('[data-graph-link]')?.remove();
+   if(options.editing)actions.insertAdjacentHTML('beforeend',diagramEditLink(card.dataset.diagramDoc));
+  }
+ }
+ if(anchor)root.scrollTop+=anchor.getBoundingClientRect().top-anchorTop;
+ if(restoreFocus)article.querySelector('[data-action="edit-page"],[data-mode="read"]')?.focus({preventScroll:true});
+ return true;
+}
+
 export function renderInspector(page,project,selectedBlockId,drafts={}){
  const b=page.blocks.find(b=>b.id===selectedBlockId);
  if(!b)return pageFields(page,drafts);

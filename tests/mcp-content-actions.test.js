@@ -417,6 +417,17 @@ test('stdio MCP reads project AI_RULES.json, cannot relax it, and checks actions
     assert.match(error.message,/original.*高度重复/);
   }
   assert.equal((await call('read_project',{projectId})).revision,3);
+  assert.equal(await saveRulesFromWorkspace(app,owner,{...projectRules,writeLimits:{maxTags:1,tagMode:'existing'}}),4);
+  const scoped=await call('read_project',{projectId,view:'overview'});
+  assert.equal(scoped.editingGuide.aiRules.writeLimits.tagMode,'existing');
+  const tagged=createPage('文档-测试',{id:'tag_new',parentId:'folder',tags:['新标签']});
+  for(const tool of ['preview_changes','apply_changes']){
+    const op={projectId,expectedRevision:4,requestId:'blocked_tag',ops:[{kind:'page:add',page:tagged}]};
+    const error=await call(tool,op,true);
+    assert.equal(error.code,'AI_RULE_VIOLATION');
+    assert.match(error.message,/复用写入前/);
+  }
+  assert.equal((await call('read_project',{projectId})).revision,4);
   for(const route of ['actions','operations','assets']){
     assert.ok(requests.some(req=>req.source==='mcp'&&req.url.startsWith('/api/v1/projects/'+projectId+'/'+route)),route);
   }

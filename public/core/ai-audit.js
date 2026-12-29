@@ -2,6 +2,9 @@ import {duplicateMatches} from './project-duplicates.js';
 import {AI_RULE_KINDS} from './ai-rules.js';
 import {projectMediaIds} from './embedded-media.js';
 import {isModelMime} from './project-asset-types.js';
+import {tagKey} from './page-tags.js';
+import {Marked} from '../vendor/markdown/marked.esm.js';
+import {mathSyntax} from './markdown-math.js';
 
 const fileKinds = new Set(['file','pdf','image','model','video']);
 export const auditsFiles = rules => rules.placements.some(item=>fileKinds.has(item.kind));
@@ -39,9 +42,52 @@ function collectLocations(project,pages,paths) {
   return {files,resources};
 }
 
+const parser=new Marked({gfm:true,async:false,extensions:mathSyntax});
+function headingText(tokens){
+  return tokens.map(token=>token.tokens?headingText(token.tokens):token.text??'').join('');
+}
+export function* pageHeadings(blocks){
+  for(const block of blocks){
+    if(block.type==='heading')yield block.content;
+    if(block.type!=='markdown'||!block.content)continue;
+    // Only real section headings count, never examples inside quotes or code.
+    for(const token of parser.lexer(block.content)){
+      if(token.type==='heading')yield headingText(token.tokens);
+    }
+  }
+}
+
+// A report examines the whole project. A write checks only affected pages
+// against the vocabulary visible *before* this batch. Never trim authored tags.
+function* checkLimits(page,item,limits,directory,allowed,original){
+  const tags=page.tags??[];
+  if(limits.blockedTerms.length){
+    const fields=[page.title,page.summary,...tags,...page.blocks.flatMap(b=>[b.content,b.caption,b.alt])];
+    const text=fields.filter(Boolean).map(tagKey).join('\n');
+    const blocked=limits.blockedTerms.find(term=>text.includes(tagKey(term)));
+    if(blocked)yield {...item,code:'content.term',reason:'页面含有禁用词「'+blocked+'」'};
+  }
+  if(limits.requiredHeadings.length&&(!page.kind||page.kind==='document')&&!directory&&
+      (!page.blocks.length||!page.blocks.every(b=>b.type==='diagram'))){
+    const headings=new Set(Array.from(pageHeadings(page.blocks),tagKey));
+    const missing=limits.requiredHeadings.filter(title=>!headings.has(tagKey(title)));
+    if(missing.length)yield {...item,code:'content.headings',reason:'请补齐正文章节标题「'+missing.join('、')+'」'};
+  }
+  if(!original||original.archived||JSON.stringify(tags)!==JSON.stringify(original.tags)){
+    const keys=tags.map(tagKey);
+    if(limits.maxTags&&tags.length>limits.maxTags)
+      yield {...item,code:'tags.limit',reason:'每页最多 '+limits.maxTags+' 个标签，当前有 '+tags.length+' 个'};
+    if(keys.includes('')||new Set(keys).size!==keys.length)
+      yield {...item,code:'tags.duplicate',reason:'标签不能为空或重复，全半角和大小写视为相同'};
+    const rejected=allowed&&tags.filter((_,i)=>!allowed.has(keys[i]));
+    if(rejected?.length)yield {...item,code:'tags.allowed',reason:'标签「'+rejected.join('、')+'」不可用，请'+
+      (limits.tagMode==='list'?'从指定清单中选择':'复用写入前可见的项目标签，或留空')};
+  }
+}
+
 // Compare arrays of titles, not strings. A page named "设计/交付" is a single
 // page and cannot satisfy the requirement for two distinct nested levels.
-export function* aiRuleViolations(project,assets=[]) {
+export function* aiRuleViolations(project,assets=[],write) {
   const rules=project.aiRules;
   if(!rules)return;
   const pages=(project.pages??[]).filter(page=>!page.archived);
@@ -80,6 +126,8 @@ export function* aiRuleViolations(project,assets=[]) {
       yield {...target,code:'placement.'+kind,reason:AI_RULE_KINDS[kind]+'应'+example+(options.length>3?' 等':'')};
     }
   }
+  const limits=rules.writeLimits;
+  const allowed=limits?.tagMode==='list'?new Set(limits.allowedTags.map(tagKey)):write?.existing;
   for(const page of pages){
     const parts=paths.get(page.id);
     const item={kind:'page',id:page.id,pageId:page.id,path:parts.join(' / ')};
@@ -90,8 +138,13 @@ export function* aiRuleViolations(project,assets=[]) {
     // The structural pages themselves must be creatable before adding content.
     // Graph pages are normalized to documents with embedded diagram blocks.
     const diagram=page.blocks.some(block=>block.type==='diagram');
-    if(!diagram&&directories.has(keyFor(parts))&&(!page.kind||page.kind==='document'))continue;
-    if(rules.requireSummary&&!page.summary?.trim())yield {...item,code:'summary',reason:'缺少页面摘要'};
+    const directory=!diagram&&directories.has(keyFor(parts))&&(!page.kind||page.kind==='document');
+    const navigationOnly=directory&&!page.blocks.some(b=>b.type!=='divider'&&b.type!=='pageLink'&&
+      (b.type!=='markdown'||b.content?.trim()));
+    if(!navigationOnly&&rules.requireSummary&&!page.summary?.trim())yield {...item,code:'summary',reason:'缺少页面摘要'};
+    if(limits&&(!write||write.pages.has(page.id)))
+      yield* checkLimits(page,item,limits,navigationOnly,allowed,write?.originals?.get(page.id));
+    if(directory)continue;
     const kinds=['page'];
     if(diagram)kinds.push('graph');
     if(!diagram||page.blocks.some(block=>block.type!=='diagram'))kinds.push(page.kind||'document');
@@ -156,22 +209,32 @@ function changedTargets(before,after) {
 
 // A pre-existing unrelated finding must not block an AI repair elsewhere.
 // Check the final state of an atomic batch, including the descendants of a move.
-export function enforceAiWrite(before,after,assets=[]) {
+export function enforceAiWrite(before,after,assets=[],visibleBefore=before) {
   const deny=message=>{throw Object.assign(Error(message),{code:'AI_RULE_VIOLATION'});};
   if(JSON.stringify(before.aiRules)!==JSON.stringify(after.aiRules))deny('自动化不能更改项目的 AI 写入规则。');
   if(!before.aiRules)return;
+  const identity=issue=>keyFor([issue.kind,issue.id,issue.code,issue.path]);
+  const old=new Set(Array.from(aiRuleViolations(before,assets,{pages:new Set()}),identity));
+  const changed=changedTargets(before,after);
+  const limits=before.aiRules.writeLimits;
+  const write={pages:changed.page};
+  if(limits){
+    write.originals=new Map(before.pages.map(p=>[p.id,p]));
+    if(limits.tagMode==='existing'){
+      write.existing=new Set(visibleBefore.pages.filter(p=>!p.archived&&!p.vault).flatMap(p=>(p.tags??[]).map(tagKey)));
+    }
+  }
+  for(const issue of aiRuleViolations(after,assets,write)){
+    if(issue.code==='missing'&&limits?.requirePaths)
+      deny('不符合项目 AI 写入规则。请在同一批操作中补齐必备目录「'+issue.path+'」。');
+    if(!old.has(identity(issue))||changed[issue.kind]?.has(issue.id)){
+      deny('不符合项目 AI 写入规则。'+issue.path.slice(-160)+' · '+issue.reason.slice(0,260));
+    }
+  }
   if(before.aiRules.duplicateCheck==='block'){
     const [match]=duplicateMatches(after,{before,blocking:true});
     if(match)deny('本次写入与已有'+(match.kind==='page'?'页面':'资料')+'（'+match.matchId+'）相似。'+
       match.reason+'。请先读取原件，选择续写或引用。');
-  }
-  const identity=issue=>keyFor([issue.kind,issue.id,issue.code,issue.path]);
-  const old=new Set(Array.from(aiRuleViolations(before,assets),identity));
-  const changed=changedTargets(before,after);
-  for(const issue of aiRuleViolations(after,assets)){
-    if(!old.has(identity(issue))||changed[issue.kind]?.has(issue.id)){
-      deny('不符合项目 AI 写入规则。'+issue.path.slice(-160)+' · '+issue.reason.slice(0,260));
-    }
   }
 }
 

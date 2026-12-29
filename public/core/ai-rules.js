@@ -1,3 +1,5 @@
+import {tagKey} from './page-tags.js';
+
 // Only named declarative checks are executable. Instructions are project data,
 // never code, permissions, regular expressions or paths on the host machine.
 export const AI_RULES_FILE = 'AI_RULES.json';
@@ -32,8 +34,33 @@ function list(value,field,convert) {
   requireRule(new Set(items.map(item=>JSON.stringify(item))).size===items.length,field+'中有重复项');
   return items;
 }
+function normalizeWriteLimits(value) {
+  if(value===undefined)return;
+  keys(value,['maxTags','tagMode','allowedTags','requiredHeadings','blockedTerms','requirePaths']);
+  const {maxTags=0,tagMode='open',requirePaths=false}=value;
+  requireRule(Number.isInteger(maxTags)&&maxTags>=0&&maxTags<=12,'标签上限应为 0 至 12 的整数');
+  requireRule(['open','existing','list'].includes(tagMode),'标签来源无效');
+  requireRule(typeof requirePaths==='boolean','必备目录开关必须是布尔值');
+  function entries(key,label,max){
+    const seen=new Set();
+    return list(value[key]===undefined?[]:value[key],label,item=>{
+      const name=text(item,max,label),id=tagKey(name);
+      requireRule(id&&!/[\r\n\t]/.test(item)&&!seen.has(id),label+'不能留空、换行或重复');
+      seen.add(id);
+      return name;
+    });
+  }
+  const allowedTags=entries('allowedTags','允许的标签',32);
+  requireRule(tagMode==='list'?allowedTags.length>0:!allowedTags.length,
+    tagMode==='list'?'请至少填写一个允许的标签':'只有指定清单模式可以填写允许的标签');
+  const requiredHeadings=entries('requiredHeadings','必备章节',120);
+  const blockedTerms=entries('blockedTerms','禁用词',80);
+  // Removing all limits restores the previous on-disk format.
+  if(maxTags||tagMode!=='open'||requiredHeadings.length||blockedTerms.length||requirePaths)
+    return {maxTags,tagMode,allowedTags,requiredHeadings,blockedTerms,requirePaths};
+}
 export function normalizeAiRules(value) {
-  keys(value,['version','instructions','rootTitles','requiredPaths','placements','maxDepth','uniqueTitles','requireSummary','intervalMinutes','duplicateCheck','duplicateTerms']);
+  keys(value,['version','instructions','rootTitles','requiredPaths','placements','maxDepth','uniqueTitles','requireSummary','intervalMinutes','duplicateCheck','duplicateTerms','writeLimits']);
   requireRule(value.version===1,'仅支持 version 为 1 的规则文件');
   const {instructions='', rootTitles=[], requiredPaths=[], placements=[], maxDepth=0,
     uniqueTitles=false, requireSummary=false, intervalMinutes=0} = value;
@@ -53,8 +80,9 @@ export function normalizeAiRules(value) {
       return term;
     });
   });
+  const writeLimits=normalizeWriteLimits(value.writeLimits);
   const rules = {
-    version:1, instructions:text(instructions,6000,'写入说明'),
+    version:1, instructions:text(instructions,6000,'项目规范'),
     rootTitles:list(rootTitles,'顶层页面',entry=>{
       const title=directory(entry);
       requireRule(!title.includes('/'),'顶层页面只能有一级');
@@ -72,7 +100,9 @@ export function normalizeAiRules(value) {
     maxDepth,uniqueTitles,requireSummary,intervalMinutes,
     ...(duplicateCheck!==undefined&&{duplicateCheck}),
     ...(groups.length&&{duplicateTerms:groups}),
+    ...(writeLimits&&{writeLimits}),
   };
+  requireRule(!writeLimits?.requirePaths||rules.requiredPaths.length,'启用严格目录检查前请填写必备目录');
   for (const path of [...rules.requiredPaths,...rules.placements.map(r=>r.path).filter(Boolean)]) {
     const parts=path.split('/');
     requireRule(!rules.rootTitles.length||rules.rootTitles.includes(parts[0]),'目录「'+path+'」不在允许的顶层页面内');

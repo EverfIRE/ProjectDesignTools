@@ -1,3 +1,4 @@
+import {tagKey} from './page-tags.js';
 import {createWorkbook,workbookText} from './spreadsheet.js';
 import {defaultPlot} from './plot.js';
 import {createSmartDocument} from './smart-document.js';
@@ -142,13 +143,18 @@ function searchExcerpt(page, entry, terms) {
   return excerpt(entry.text, terms, entry.normalizedExcerpt);
 }
 
-export function searchPages(project, query, { tag, summaryForPage } = {}) {
+export function searchPages(project, query, { tag, untagged=false, summaryForPage, excerptOnEmpty=true } = {}) {
   const terms = [...new Set(normalize(query).split(/\s+/).filter(Boolean))];
-  const wantedTag = normalize(tag), phrase = normalize(query), result = [];
+  const wantedTag = tagKey(tag), phrase = normalize(query), result = [];
   const resources = new Map((project?.resources ?? []).map(resource=>[resource.id,resource]));
   for (const page of pagesOf(project)) {
-    if (page.archived) continue;
-    if (wantedTag && !(page.tags ?? []).some(tag => normalize(tag) === wantedTag)) continue;
+    if (page.archived||page.vault) continue;
+    if (untagged && page.tags?.some(name=>tagKey(name))) continue;
+    if (wantedTag && !(page.tags ?? []).some(tag => tagKey(tag) === wantedTag)) continue;
+    if (!terms.length&&!excerptOnEmpty) {
+      result.push({page,score:0,excerpt:''});
+      continue;
+    }
     const canonical = ['spreadsheet','smartTable'].includes(page.kind) ? resources.get(page.resourceId) : null;
     const searchable = canonical ? [canonical] : page.blocks?.map(block => {
       const resource = resources.get(block.resourceId);

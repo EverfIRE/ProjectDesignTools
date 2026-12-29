@@ -12,7 +12,7 @@ import {EXTENSION_RESOURCE_SCHEMA} from './extension-resource.js';
 import {VISUAL_BOARD_SCHEMA} from './visual-board.js';
 import {BOARD_OPERATIONS_SCHEMA, checkBoardInput, planBoardAction} from './board-automation.js';
 /** High-level automation actions compile to the very same immutable operations as the UI. */
-import { applyOperations, comparePageOrder, createOperationDraft } from './operations.js';
+import { applyOperations, comparePageOrder, createOperationDraft, LIMITS } from './operations.js';
 import { trashDeletionPages } from './trash.js';
 import { createPage, createBlock } from './wiki.js';
 import { createTypedPageOperations, resolveTypedPage } from './typed-pages.js';
@@ -25,6 +25,7 @@ import {planMarkdownResources} from './markdown-resource.js';
 import { importMarkdown, importMarkdownGroup, prepareProjectImport } from './wiki-import.js';
 import { parseMindmapText } from './mindmap.js';
 import { prepareMindmapImport } from './mindmap-operations.js';
+import { editsEdgeRoute, prepareGeneratedGraph } from './generated-graph-layout.js';
 
 const ID={type:'string',pattern:'^[A-Za-z_][A-Za-z0-9_-]{0,63}$',maxLength:64};
 const text=(maxLength=100000)=>({type:'string',maxLength});
@@ -66,7 +67,7 @@ const noteSchema={anyOf:[object({style:enumeration(...NOTE_STYLES),anchor:object
 const nodeProperties={nameRouter:nameRouterSchema,label:text(2048),x:number(-100000,100000),y:number(-100000,100000),width:number(16,4096),height:number(16,4096),shape:enumeration(...NODE_SHAPES),color,appearance:appearanceSchema,autoSize:boolean,note:noteSchema};
 const bendCoordinate=number(-EDGE_BEND_LIMIT,EDGE_BEND_LIMIT);
 const edgePoint=object({x:bendCoordinate,y:bendCoordinate},['x','y']);
-const edgeProperties={source:ID,target:ID,sourcePort:port,targetPort:port,label:text(2048),direction:enumeration('forward','both','none'),style:enumeration('solid','dashed','thick'),routing:enumeration('mindmap-curve','mindmap-branch'),stroke:graphPaintSchema,
+const edgeProperties={source:ID,target:ID,sourcePort:port,targetPort:port,label:text(2048),direction:enumeration('forward','both','none'),style:enumeration('solid','dashed','thick'),routing:enumeration('mindmap-curve','mindmap-branch'),avoidObstacles:boolean,stroke:graphPaintSchema,
   lineType:enumeration(...EDGE_LINE_TYPES),bend:{anyOf:[edgePoint,{type:'null'}]},waypoints:array(edgePoint,EDGE_WAYPOINT_LIMIT),curveControls:{anyOf:[{...array(edgePoint,2),minItems:2},{...array(edgePoint,5),minItems:5},{type:'null'}]}};
 const groupCoordinate=number(-GROUP_FRAME_LIMIT,GROUP_FRAME_LIMIT);
 const groupProperties={collection:boolean,parentId:{anyOf:[ID,{type:'null'}]},label:text(2048),color,nodeIds:array(ID,2000),frame:object({x:groupCoordinate,y:groupCoordinate,width:number(48,GROUP_FRAME_LIMIT),height:number(40,GROUP_FRAME_LIMIT)},['x','y','width','height'])};
@@ -137,11 +138,13 @@ define('home.module.update','修改首页模块',{moduleId:ID,patch:object(homeM
 define('home.module.move','调整首页模块顺序',{moduleId:ID,toIndex:integer(0,39)},['moduleId','toIndex']);
 define('home.module.remove','删除可选首页模块',{moduleId:ID},['moduleId']);
 define('home.block.update','修改首页内容块',{moduleId:ID,patch:contentObject(Object.fromEntries(Object.entries(blockProperties).filter(([key])=>!['type','span','height'].includes(key))))},['moduleId','patch']);
-define('document.create','创建图表文档',{id:ID,name:{...text(120),minLength:1},template:enumeration('blank','welcome','dag','complete'),source:text(500000),graph:graphSchema},['name']);
+define('document.create','创建图表文档',{id:ID,name:{...text(120),minLength:1},template:enumeration('blank','welcome','dag','complete'),source:text(500000),graph:graphSchema,preserveLayout:boolean},['name'],
+  'AI 写入时自动整理新流程图，可用 preserveLayout:true 保留原排版。');
 define('document.update','修改图表文档名称',{documentId:ID,name:{...text(120),minLength:1}},['documentId','name']);
 define('document.remove','删除图表文档',{documentId:ID},['documentId'],'不能删除最后一个图表文档；既有页面引用保留，显示缺失目标。');
 define('document.duplicate','复制图表文档',{documentId:ID,id:ID,name:text(120)},['documentId']);
-define('graph.replace','替换图形数据',{documentId:ID,graph:graphSchema},['documentId','graph']);
+define('graph.replace','替换图形数据',{documentId:ID,graph:graphSchema,preserveLayout:boolean},['documentId','graph'],
+  'AI 写入默认整理节点布局，传 preserveLayout:true 保留提供的坐标。');
 define('graph.source.apply','应用 Mermaid 源码',{documentId:ID,source:text(500000),preserveLayout:boolean},['documentId','source'],'能转换的流程图进入图形模式，默认保留匹配节点手工坐标与 pin；其他语法完整保留在源码模式。');
 define('graph.layout','自动排列图表',{documentId:ID,mode:enumeration('layered','circle','grid')},['documentId','mode']);
 define('graph.direction','修改图表方向',{documentId:ID,direction:enumeration('LR','RL','TB','BT')},['documentId','direction']);
@@ -272,9 +275,97 @@ const without=(value,fields)=>Object.fromEntries(Object.entries(value).filter(([
 
 /** Pure planning: validates input and resulting snapshot but never saves or changes the input. */
 export function compileAction(project,action,args={},context={}) {
+  if (context.layoutGeneratedGraphs) context={...context,graphChanges:new Map()};
   const planned = planAction(project, action, args, context);
-  if (action !== 'project.batch') applyOperations(project, planned.ops, {...context,compact:true});
+  if (action !== 'project.batch') {
+    if (context.graphChanges?.size) {
+      const draft=createOperationDraft(project,{...context,compact:true});
+      draft.apply(planned.ops);
+      finishGeneratedGraphs(project,draft,planned.ops,planned.result,context.graphChanges);
+      draft.finish();
+    } else applyOperations(project, planned.ops, {...context,compact:true});
+  }
   return planned;
+}
+
+/** Native MCP writes use the same layout pass as named actions. */
+export function planGeneratedGraphOperations(project,input,context={}) {
+  const changes=new Map();
+  for(const op of input){
+    const id=op?.kind==='doc:add'?op.document?.id:op?.docId;
+    if(!id)continue;
+    let change=changes.get(id);
+    if(!change)change={edges:new Set()};
+    switch(op.kind){
+      case 'doc:add':
+        if(op.document.mode!=='graph'||op.document.markdownFile||op.document.source&&parseMermaid(op.document.source).hasLayout)continue;
+        Object.assign(change,{full:true,allRoutes:true});break;
+      case 'graph:replace':Object.assign(change,{full:true,allRoutes:true,layout:false});break;
+      case 'node:add':change.newNodes=true;break;
+      case 'node:update':case 'nodes:move':change.positions=true;break;
+      case 'edge:add':change.edges.add(op.edge?.id);break;
+      case 'edge:update':
+        if(!op.patch||!editsEdgeRoute(op.patch))continue;
+        change.edges.add(op.id);break;
+      default:continue;
+    }
+    changes.set(id,change);
+  }
+  if(!changes.size)return {ops:input,result:{}};
+  const draft=createOperationDraft(project,{...context,compact:true}),ops=input.map(op=>({...op})),result={};
+  draft.apply(ops);
+  finishGeneratedGraphs(project,draft,ops,result,changes);
+  draft.finish();
+  return {ops,result};
+}
+
+function graphLayoutOperations(id,previous,next) {
+  if(previous.groups.some((group,i)=>group!==next.groups[i]))return [{kind:'graph:replace',docId:id,graph:next}];
+  const ops=[],positions=[];
+  for (const [i,node] of next.nodes.entries()){
+    const prior=previous.nodes[i];
+    if(prior===node)continue;
+    if(prior.x!==node.x||prior.y!==node.y)positions.push({id:node.id,x:node.x,y:node.y});
+    if(prior.width!==node.width||prior.height!==node.height){
+      if(node.autoSize===true)return [{kind:'graph:replace',docId:id,graph:next}];
+      ops.push({kind:'node:update',docId:id,id:node.id,patch:{width:node.width,height:node.height}});
+    }
+  }
+  if(positions.length)ops.push({kind:'nodes:move',docId:id,positions});
+  for(const [i,edge] of next.edges.entries()){
+    const prior=previous.edges[i];if(prior===edge)continue;
+    const patch={};
+    for(const key of ['avoidObstacles','sourcePort','targetPort','bend','waypoints','curveControls'])
+      if(prior[key]!==edge[key])patch[key]=edge[key]??(key==='waypoints'?[]:null);
+    if(Object.keys(patch).length)ops.push({kind:'edge:update',docId:id,id:edge.id,patch});
+  }
+  return ops;
+}
+
+function finishGeneratedGraphs(project,draft,ops,result,changes) {
+  const summaries=[];
+  for (const [id,change] of changes??[]) {
+    const current=draft.project.documents.find(doc=>doc.id===id);
+    if(current?.mode!=='graph')continue;
+    const old=project.documents.find(doc=>doc.id===id&&doc.mode==='graph');
+    const {graph,resetRoutes}=prepareGeneratedGraph(current.graph,old?.graph,change);
+    if(['nodes','edges','groups'].every(key=>graph[key].every((item,i)=>item===current.graph[key][i])))continue;
+    const latest=ops.findLast(op=>op.document?.id===id||op.docId===id&&op.kind!=='doc:update');
+    // When no later action changes the graph, carry the arranged graph in
+    // the original operation instead of sending two full copies.
+    if(latest?.kind==='doc:add'||latest?.kind==='graph:replace'){
+      if(latest.kind==='doc:add')latest.document={...latest.document,graph};
+      else latest.graph=graph;
+      current.graph=graph;
+    }else{
+      const delta=graphLayoutOperations(id,current.graph,graph);
+      const replacement={kind:'graph:replace',docId:id,graph};
+      const additions=ops.length+delta.length<=LIMITS.operations&&JSON.stringify(delta).length<JSON.stringify(replacement).length?delta:[replacement];
+      draft.apply(additions);ops.push(...additions);
+    }
+    summaries.push({documentId:id,resetRoutes});
+  }
+  if(summaries.length)result.graphLayout=summaries;
 }
 
 function planAction(project,action,args,context,batched=false) {
@@ -286,6 +377,14 @@ function planAction(project,action,args,context,batched=false) {
   const page=()=>find(project.pages,a.pageId,'页面');
   const block=()=>find(page().blocks,a.blockId,'内容块');
   const doc=()=>find(project.documents,a.documentId,'图表文档');
+  function graphChange(id,patch,edgeId) {
+    const changes=context.graphChanges;
+    if(!changes)return;
+    if(!changes.has(id))changes.set(id,{edges:new Set()});
+    const change=changes.get(id);
+    Object.assign(change,patch);
+    if(edgeId)change.edges.add(edgeId);
+  }
   const resource=()=>find(project.resources||[],a.resourceId,'资料');
   const graphical=()=>{const value=doc();if(value.mode!=='graph')invalid('当前文档为源码模式，请先转换为图形');return value;};
   const homeEdit=edit=>{
@@ -313,6 +412,7 @@ function planAction(project,action,args,context,batched=false) {
           result.steps.push({action:step.action,result:planned.result});
         }catch(error){error.message=`第 ${index+1} 步 (${step.action})：${error.message}`;throw error;}
       }
+      finishGeneratedGraphs(project,draft,ops,result,context.graphChanges);
       draft.finish();
       break;
     }
@@ -466,7 +566,9 @@ function planAction(project,action,args,context,batched=false) {
     case 'document.create':{
       if(a.graph!==undefined&&a.source!==undefined)invalid('graph 与 source 只能提供一个');
       const value={id:a.id??makeId('doc'),name:a.name,mode:'graph',source:'',graph:a.graph??createTemplate(a.template??'blank')};
-      if(a.source!==undefined){const parsed=parseMermaid(a.source);value.source=a.source;value.mode=parsed.unsupported?'text':'graph';value.graph=parsed.graph??emptyGraph();result.warnings=parsed.warnings;}
+      if(a.source!==undefined){const parsed=parseMermaid(a.source);value.source=a.source;value.mode=parsed.unsupported?'text':'graph';value.graph=parsed.graph??emptyGraph();result.warnings=parsed.warnings;
+        if(parsed.graph&&!parsed.hasLayout&&a.preserveLayout!==true)graphChange(value.id,{full:true,allRoutes:true});
+      }else if(a.graph&&a.preserveLayout!==true)graphChange(value.id,{full:true,allRoutes:true});
       ops.push({kind:'doc:add',document:value});result.documentId=value.id;break;
     }
     case 'document.update':ops.push({kind:'doc:update',docId:doc().id,patch:{name:a.name}});break;
@@ -475,30 +577,42 @@ function planAction(project,action,args,context,batched=false) {
       const original=doc(),value={...structuredClone(original),markdownFile:undefined,id:a.id??makeId('doc'),name:a.name??`${original.name.slice(0,115)} 副本`};
       ops.push({kind:'doc:add',document:value});result.documentId=value.id;break;
     }
-    case 'graph.replace':replaceGraph(a.graph);break;
+    case 'graph.replace':
+      replaceGraph(a.graph);context.graphChanges?.delete(a.documentId);
+      if(a.preserveLayout!==true)graphChange(a.documentId,{full:true,allRoutes:true});
+      break;
     case 'graph.source.apply':{
       const current=doc(),parsed=parseMermaid(a.source);result.warnings=parsed.warnings;
+      context.graphChanges?.delete(current.id);
       if(parsed.unsupported)ops.push({kind:'doc:update',docId:current.id,patch:{mode:'text',source:a.source}});
-      else replaceGraph(a.preserveLayout!==false&&!parsed.hasLayout?preserveManualLayout(parsed.graph,current.graph):parsed.graph,a.source);
+      else {
+        const preserve=a.preserveLayout!==false&&!parsed.hasLayout;
+        replaceGraph(preserve?preserveManualLayout(parsed.graph,current.graph):parsed.graph,a.source);
+        if(!parsed.hasLayout||a.preserveLayout===false)
+          graphChange(current.id,{full:a.preserveLayout===false||preserve&&!current.graph.nodes.length,
+            source:true,allRoutes:!preserve,newNodes:preserve});
+      }
       result.mode=parsed.unsupported?'text':'graph';break;
     }
     case 'graph.layout':{
       const value=graphical(),next=autoLayout(value.graph,a.mode);
-      ops.push({kind:'nodes:move',docId:value.id,positions:next.nodes.map(({id,x,y})=>({id,x,y}))});break;
+      ops.push({kind:'nodes:move',docId:value.id,positions:next.nodes.map(({id,x,y})=>({id,x,y}))});
+      graphChange(value.id,{layout:true,positions:true,allRoutes:true});break;
     }
     case 'graph.direction':ops.push({kind:'graph:direction',docId:graphical().id,direction:a.direction});break;
-    case 'graph.template':replaceGraph(createTemplate(a.template));break;
+    case 'graph.template':replaceGraph(createTemplate(a.template));context.graphChanges?.delete(a.documentId);break;
     case 'node.create':{
       const value=createNode(a.label??'新节点',a.x??0,a.y??0,{autoSize:a.width===undefined&&a.height===undefined,...without(a,['documentId'])});
-      ops.push({kind:'node:add',docId:graphical().id,node:value});result.nodeId=value.id;break;
+      ops.push({kind:'node:add',docId:graphical().id,node:value});graphChange(a.documentId,{newNodes:true});result.nodeId=value.id;break;
     }
     case 'node.update':case 'node.remove':{
       const value=graphical(),node=find(value.graph.nodes,a.nodeId,'节点');
-      ops.push({kind:action==='node.update'?'node:update':'node:remove',docId:value.id,id:a.nodeId,...(a.patch?{patch:nodeEditPatch(node,a.patch)}:{})});break;
+      ops.push({kind:action==='node.update'?'node:update':'node:remove',docId:value.id,id:a.nodeId,...(a.patch?{patch:nodeEditPatch(node,a.patch)}:{})});
+      if(a.patch)graphChange(value.id,{positions:true});break;
     }
     case 'nodes.move':{
       const value=graphical();for(const position of a.positions)find(value.graph.nodes,position.id,'节点');
-      ops.push({kind:'nodes:move',docId:value.id,positions:a.positions});break;
+      ops.push({kind:'nodes:move',docId:value.id,positions:a.positions});graphChange(value.id,{positions:true});break;
     }
     case 'nodes.duplicate':case 'nodes.connectAll':case 'nodes.group':case 'nodes.ungroup':{
       const value=graphical(),ids=[...new Set(a.nodeIds)];
@@ -541,13 +655,15 @@ function planAction(project,action,args,context,batched=false) {
       break;
     }
     case 'edge.create':{
-      const value={id:makeId('edge'),label:'',direction:'forward',style:'solid',sourcePort:'right',targetPort:'left',...without(a,['documentId'])};
-      ops.push({kind:'edge:add',docId:graphical().id,edge:value});result.edgeId=value.id;break;
+      const port=context.graphChanges?'auto':undefined;
+      const value={id:makeId('edge'),label:'',direction:'forward',style:'solid',sourcePort:port??'right',targetPort:port??'left',...without(a,['documentId'])};
+      ops.push({kind:'edge:add',docId:graphical().id,edge:value});graphChange(a.documentId,{},value.id);result.edgeId=value.id;break;
     }
     case 'edge.update':case 'edge.remove':case 'edge.reverse':{
       const value=graphical(),edge=find(value.graph.edges,a.edgeId,'连线');
       const patch=action==='edge.reverse'?{source:edge.target,target:edge.source,sourcePort:edge.targetPort??'auto',targetPort:edge.sourcePort??'auto',...(edge.waypoints?.length?{waypoints:edge.waypoints.slice().reverse()}:{}),...(edge.curveControls?{curveControls:edge.curveControls.slice().reverse()}:{})}:a.patch;
-      ops.push({kind:action==='edge.remove'?'edge:remove':'edge:update',docId:value.id,id:edge.id,...(patch?{patch}:{})});break;
+      ops.push({kind:action==='edge.remove'?'edge:remove':'edge:update',docId:value.id,id:edge.id,...(patch?{patch}:{})});
+      if(patch&&editsEdgeRoute(patch))graphChange(value.id,{},edge.id);break;
     }
     case 'group.create':{
       const value={id:makeId('group'),label:'分组',color:'slate',...without(a,['documentId'])};
@@ -566,7 +682,7 @@ function planAction(project,action,args,context,batched=false) {
       if(a.asResource){
         if(a.replaceTitle||a.includeHome)invalid('作为资料导入时请勿替换标题或首页');
         if(a.afterId&&!a.targetPageId)invalid('指定 afterId 时需要 targetPageId');
-        const plan=planMarkdownResources(a.files??[{name:a.filename??'文档.md',text:a.source}],project,{targetPageId:a.targetPageId,afterId:a.afterId});
+        const plan=planMarkdownResources(a.files??[{name:a.filename??'文档.md',text:a.source}],project,{targetPageId:a.targetPageId,afterId:a.afterId,layoutGeneratedGraphs:context.layoutGeneratedGraphs});
         if(!plan.references)invalid('络简快照请使用普通导入');
         if(plan.conflicts.length&&!a.confirmSameName)invalid('存在同名不同内容或已归档的资料，请确认是否另建。','EXISTING_TARGET');
         ops.push(...plan.ops);
@@ -580,8 +696,8 @@ function planAction(project,action,args,context,batched=false) {
       }
       if(a.afterId||a.files&&a.targetPageId)invalid('批量插入页面引用或指定位置时需要 asResource:true');
       if(a.targetPageId&&a.includeHome)invalid('向已有页面导入时不能替换首页');
-      const imported=a.files ? importMarkdownGroup(a.files,project)
-        : importMarkdown(a.source,a.filename??'导入页面.md',project,{targetPageId:a.targetPageId,replaceTitle:a.replaceTitle});
+      const imported=a.files ? importMarkdownGroup(a.files,project,{layoutGeneratedGraphs:context.layoutGeneratedGraphs})
+        : importMarkdown(a.source,a.filename??'导入页面.md',project,{targetPageId:a.targetPageId,replaceTitle:a.replaceTitle,layoutGeneratedGraphs:context.layoutGeneratedGraphs});
       if(a.includeHome&&!imported.homeOperation)invalid('没有唯一可导入的首页布局');
       ops.push(...imported.ops);
       if(a.includeHome)ops.push(imported.homeOperation);

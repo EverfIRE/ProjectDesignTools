@@ -130,6 +130,17 @@ test('rollback keeps compressed archives out of an incompatible service',async t
   assert.deepEqual(calls,['Stop','Start']);
 });
 
+test('rollback protects projects with AI write limits until they are removed',async t=>{
+  const {make,bundle,runtime,calls}=await fixture(t);
+  const installed=make();
+  await installed.install(await bundle('1.28.22'));
+  runtime.needsAiWriteLimits=true;
+  await assert.rejects(installed.rollback(),/不支持 AI 标签与正文限制/);
+  assert.deepEqual(calls,['Stop','Start']);
+  runtime.needsAiWriteLimits=false;
+  assert.equal(await installed.rollback(),'1.25.0');
+});
+
 test('manual rollback refuses incompatible WPS grants before stopping the current service',async t=>{
   const {make,bundle,runtime,calls}=await fixture(t);
   const installed=make();

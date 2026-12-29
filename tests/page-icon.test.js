@@ -155,6 +155,7 @@ function formScope(page){
  c.fields={title:page?.title||'新页面',parentId:page?.parentId||'',summary:page?.summary||'',cover:page?.cover||'sage',tags:page?.tags?.join('，')||''};
  c.form={isConnected:true,closest:()=>c.dialog,querySelector:selector=>({'[data-page-icon-input]':input.input,'[type=submit]':button,'.form-error':error}[selector])};
  c.control=input;c.errors=[];c.operations=[];c.error=error;
+ c.scope.pageTagEditor=page=>()=>[...page.tags];
  Object.assign(c.scope,{renderPageIconInput,readPageIconInput,bindPageIconInput:(el,options)=>bindPageIconInput(el,{...options,normalize:async()=>image}),captureField,updateDraft,fieldDraftSubmission,settleDrafts,
  FormData:class{get(name){return c.fields[name];}},$:()=>c.form,modal:(_title,_desc,html)=>{c.html=html;},closeModal:()=>{c.dialog.open=false;},toast:message=>c.errors.push(message),icon:()=>'',esc:value=>String(value??''),getBreadcrumbs:()=>[],PAGE_TEMPLATES:[],listChildren:()=>[],templateBlocks:()=>[],createPage,
  collectProjectResources:()=>[],flushDrafts(){},applyOperations:(project,operations)=>applyOperations(project,JSON.parse(JSON.stringify(operations))),persistDrafts(){},render(){},renderStatus(){},navigatePage(){},commit:ops=>{c.operations.push(...ops);return true;},commitAutomation:async({ops})=>{c.operations.push(...ops);return {status:'saved'};}});

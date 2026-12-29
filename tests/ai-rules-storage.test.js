@@ -14,7 +14,8 @@ import {prepareLocalBackup,readProjectBackup} from '../public/project-transfer.j
 import {createPortableZip,openPortableZip} from '../public/core/portable-archive.js';
 import {fixtureLink} from './helpers/filesystem.js';
 
-const rules=normalizeAiRules({version:1,instructions:'按模块组织，先写结论。',requiredPaths:['设计/交付'],intervalMinutes:1440,duplicateCheck:'block',duplicateTerms:[['角色绑定','骨骼绑定']]});
+const rules=normalizeAiRules({version:1,instructions:'按模块组织，先写结论。',requiredPaths:['设计/交付'],intervalMinutes:1440,
+  duplicateCheck:'block',duplicateTerms:[['角色绑定','骨骼绑定']],writeLimits:{maxTags:3,tagMode:'existing',blockedTerms:['暂未填写'],requirePaths:true}});
 const makeProject=()=>validateProject({...createLocalProject(),id:'P_RULES',aiRules:rules});
 async function directory(t){
   const root=await mkdtemp(path.join(await realpath(tmpdir()),'luojian-rules-data-'));

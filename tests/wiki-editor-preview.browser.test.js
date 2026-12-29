@@ -114,7 +114,20 @@ live('library media and inline resource detail support safe right-click deletion
  const media='[data-resource-open="media:page:preview_page:delete_media_image:0"]';
  const graph='[data-resource-open="page:preview_page:delete_inline_diagram"]';
  const rightClick=async (selector,expectedActions=[])=>{
-  const point=await b.evaluate(`(()=>{const target=document.querySelector(${JSON.stringify(selector)});target.scrollIntoView({block:'nearest'});const r=target.getBoundingClientRect();return {x:r.x+Math.min(8,r.width/2),y:r.y+Math.min(8,r.height/2)};})()`);
+  // Mermaid temporarily adds its measurement SVG to the document. Wait for
+  // that scrollbar to disappear, as a viewport resize dismisses the menu.
+  const point=await b.evaluate(`(async()=>{
+   const target=()=>document.querySelector(${JSON.stringify(selector)});
+   const end=Date.now()+5000;
+   while(document.querySelector('pre.wiki-mermaid.rendering,body > [id^="dlw_diagram_"]')){
+    if(Date.now()>end)throw Error('Diagram layout is still pending');
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+   }
+   target().scrollIntoView({block:'center',behavior:'instant'});
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   const r=target().getBoundingClientRect();
+   return {x:r.x+Math.min(12,r.width/2),y:r.y+r.height/2};
+  })()`);
   for(const type of ['mousePressed','mouseReleased'])await b.send('Input.dispatchMouseEvent',{type,button:'right',clickCount:1,...point});
   const required=['delete-resource',...expectedActions];
   await b.evaluate(`new Promise((resolve,reject)=>{const end=Date.now()+5000;function check(){
@@ -2391,5 +2404,128 @@ live('local article bylines stay outside the draft, keyboard shortcuts and saved
  assert.deepEqual(page.paragraphAuthors['block:preview_markdown:content'],['测试','测试']);
  await b.click('.author-toggle');
  assert.equal(await b.evaluate('document.querySelectorAll("[data-paragraph-author]").length'),0);
+ assert.deepEqual(b.errors,[]);
+});
+
+live('long documents keep connected previews, outline and controls when toggling modes',async t=>{
+ const b=await browser(t);
+ const pageId='long_mode_page';
+ const content='**正文和公式**。内联 $x^2+2x+1$。\n\n$$\\frac{1}{1+x}$$\n\n|部件|状态|\n|-|-|\n|预览|可查看|';
+ const blocks=Array.from({length:48},(_,i)=>[
+  {type:'heading',id:'head_'+i,level:2,content:'小节 '+i},
+  {type:'markdown',id:'text_'+i,content},
+  {type:'diagram',id:'graph_'+i,docId:'preview_graph',caption:'流程图 '+i},
+ ]).flat();
+ blocks.unshift({type:'spreadsheet',id:'long_sheet',workbook:createWorkbook()},
+  {type:'image',id:'long_image',url:'/assets/knowledge-overview.png',caption:'图片说明'});
+ await b.mutate('page.create',{id:pageId,title:'组件较多的文档',blocks});
+ await b.call('ui.navigate',{route:'page',pageId});
+ const selectors=['[data-block="long_sheet"] [data-spreadsheet-view]','[data-block="long_image"] img',
+  '[data-block="text_0"] .katex','[data-block="graph_0"] .embedded-graph svg',
+  '[data-block="text_47"] table','[data-block="graph_47"] .embedded-graph svg'];
+ await b.evaluate(`{
+  window.originalPreviews=${JSON.stringify(selectors)}.map(selector=>document.querySelector(selector));
+  if(originalPreviews.some(el=>!el))throw Error('A test preview did not mount: '+originalPreviews.map(el=>!!el));
+  window.originalGrid=document.querySelector('#block-grid');
+  document.querySelector('[data-block="head_18"]').scrollIntoView({block:'start',behavior:'instant'});
+  window.scrollAnchor=document.querySelector('[data-block="head_18"]');
+  window.scrollAnchorTop=scrollAnchor.getBoundingClientRect().top;
+
+ }`);
+ const measure=async mode=>b.evaluate(`(async()=>{
+  const start=performance.now();
+  await window.WenShu.call('ui.mode.set',{mode:${JSON.stringify(mode)}});
+  document.querySelector('#block-grid').getBoundingClientRect();
+  return {elapsed:performance.now()-start,live:originalPreviews.every(node=>node.isConnected),
+    sameGrid:originalGrid===document.querySelector('#block-grid'), drift:Math.abs(scrollAnchor.getBoundingClientRect().top-scrollAnchorTop)};
+ })()`);
+ const times=[];
+ for(let i=0;i<3;i++){
+  const edit=await measure('edit');times.push(edit.elapsed);
+  assert.equal(edit.live&&edit.sameGrid,true);
+  assert.ok(edit.drift<=2,JSON.stringify(edit));
+  assert.ok(await b.evaluate('!!document.querySelector("[data-block=graph_0] [data-graph-link]")'));
+  assert.ok(await b.evaluate('!!document.querySelector("[data-block=text_47] .component-resize-handles")'));
+  assert.equal(await b.evaluate('document.querySelector("[data-block=long_image] figcaption").tabIndex'),0);
+  const read=await measure('read');times.push(read.elapsed);
+  assert.equal(read.live&&read.sameGrid,true);
+  assert.ok(read.drift<=2,JSON.stringify(read));
+  assert.equal(await b.evaluate('document.querySelectorAll(".toc-list [data-scroll-heading]").length'),48);
+  assert.equal(await b.evaluate('!!document.querySelector("[data-block=graph_0] [data-graph-link]")'),false);
+ }
+ t.diagnostic(`146 组件，模式切换和布局耗时 ${Math.min(...times).toFixed(1)}–${Math.max(...times).toFixed(1)} ms`);
+ await b.evaluate('document.querySelector("[data-block=graph_0] [data-expand-diagram]").click()');
+ assert.ok(await b.evaluate('!!document.querySelector(".diagram-viewer[open] svg")'));
+ assert.deepEqual(b.errors,[]);
+});
+
+live('search and page settings share compact, searchable tags and keep query and authored spellings',async t=>{
+ const b=await browser(t);
+ const pageId='tag_doc';
+ const pages=Array.from({length:12},(_,index)=>({action:'page.create',args:{
+  id:index?'tag_doc_'+index:pageId,title:index?'渲染验证记录 '+index:'角色动画调试',summary:'多组标签下的可见页面 '+index,
+  tags:['渲染',index?'GPU':'ＧＰＵ',index?'美术规范':'动画混合',
+   ...Array.from({length:8},(_,i)=>'独立标签-'+(index*8+i))],
+ }}));
+ await b.mutate('project.batch',{steps:[...pages,{action:'page.create',args:{id:'no_tags',title:'未标记样例',tags:[]}}]});
+ await b.call('ui.search.set',{query:'',tag:''});
+ assert.deepEqual((await b.call('tag.list',{query:'标签-95'})).items,[{name:'独立标签-95',count:1}]);
+ const count=selector=>b.evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+ const tap=selector=>b.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+ const fill=(selector,text)=>b.evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});input.value=${JSON.stringify(text)};input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+ const modal='.tag-browser';
+ const snap=async name=>{
+  if(!process.env.LUOJIAN_TAG_SHOTS)return;
+  const {writeFile}=await import('node:fs/promises');
+  const shot=await b.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+  await writeFile(path.join(tmpdir(),'luojian-tags-'+name+'.png'),Buffer.from(shot.data,'base64'));
+ };
+ assert.ok(await count('#search-tags .tag')<=5);
+ assert.ok(await b.evaluate("Number(document.querySelector('#search-tags .browse-tags .tag-count').textContent)>=100"));
+ assert.equal(await b.evaluate("document.querySelector('#search-tags .tag-filter-bar').offsetHeight<=40"),true);
+ await snap('search');
+ await fill('#page-search-input','渲染验证');
+ await tap('[data-browse-tags]');
+ assert.equal(await count('.tag-options .tag'),60);
+ await snap('browser');
+ await tap('.tag-options [data-more]');
+ assert.ok(await count('.tag-options .tag')>=100);
+ await fill(modal+' input','标签-95');
+ assert.equal(await count('.tag-options .tag'),1);
+ await tap('.tag-options .tag');
+ assert.equal(await b.evaluate("document.querySelector('#page-search-input').value"),'渲染验证');
+ assert.equal(await count('#search-results .search-result'),1);
+ assert.equal(await b.evaluate("document.querySelector('#search-tags .tag-current .tag-name').textContent"),'独立标签-95');
+ await tap('[data-action=clear-search]');
+ assert.equal(await count('#search-results .search-result'),1);
+ await tap('.tag-current');
+ assert.ok(await count('#search-results .search-result')>12);
+ await b.viewport(390,810);
+ await tap('[data-browse-tags]');
+ await snap('mobile');
+ assert.equal(await b.evaluate("document.querySelector('.tag-browser').scrollWidth<=document.querySelector('.tag-browser').clientWidth+1"),true);
+ await tap('[data-untagged]');
+ assert.equal(await count('#search-results [data-open-page=no_tags]'),1);
+ assert.equal(await count('#search-results [data-open-page=tag_doc]'),0);
+ await b.call('ui.search.set',{query:'',tag:'gpu'});
+ assert.equal(await count('#search-results .search-result'),12);
+ await b.call('ui.navigate',{route:'page',pageId});
+ assert.equal(await b.evaluate("[...document.querySelectorAll('.article-tags .tag')].filter(t=>t.offsetWidth).length"),3);
+ await tap('[data-more-tags]');
+ assert.equal(await b.evaluate("[...document.querySelectorAll('.article-tags .tag')].filter(t=>t.offsetWidth).length"),11);
+ await b.viewport(1340);
+ await b.call('ui.mode.set',{mode:'edit'});
+ await tap('[data-action=page-settings]');
+ await tap('[data-remove-tag="10"]');
+ await fill('#edit-page-tag','美术');
+ await snap('settings');
+ await tap('[data-add-tag="美术规范"]');
+ await fill('#edit-page-tag','gpu，图形管线');
+ await tap('#page-settings-form button[type=submit]');
+ await b.saved();
+ const saved=await b.call('page.get',{pageId});
+ assert.equal(saved.tags.length,12);
+ assert.ok(saved.tags.includes('ＧＰＵ')&&!saved.tags.includes('gpu'));
+ assert.deepEqual(saved.tags.slice(-2),['美术规范','图形管线']);
  assert.deepEqual(b.errors,[]);
 });

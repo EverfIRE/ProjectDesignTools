@@ -45,6 +45,7 @@ const SCRIPT_PATHS = new Set([
   '/local-media.js', '/ai-render.js', '/wiki-content.js','/pdf-block.js','/pdf-reader.js', '/inline-video.js', '/board/board-video-player.js', '/model-view.js', '/vendor/three/model.js', '/mermaid-theme.js', '/wiki-render.js', '/core/wiki-markdown.js', '/core/external-markdown.js', '/core/markdown-transfer.js', '/wiki-inline-text.js', '/wiki-inline-caption.js', '/wiki-ui.js', '/wiki-copy.js', '/clipboard.js','/extension-resource-ui.js',
   '/wiki-editor.js', '/block-source-picker.js', '/wiki-editor-preview.js', '/wiki-smart-text.js', '/wiki-home.js', '/wiki-frame.js', '/core/app-version.js', '/wiki-drafts.js', '/wiki-home-drafts.js', '/drafts.js',
   '/component-palette.js', '/core/block-placement.js', '/resource-drag.js',
+  '/wiki-tags.js','/core/page-tags.js',
   '/core/resource-index.js', '/core/embedded-media.js', '/core/media-markdown.js',
   '/context-menu.js', '/resource-actions.js', '/project-navigation.js', '/typed-page-editor.js', '/core/typed-pages.js', '/home-placement.js', '/component-resize.js', '/core/component-size.js',
   '/smart-document-presence.js','/resource-presence.js','/core/smart-document-merge.js','/spreadsheet-merge.js','/spreadsheet-peers.js',
@@ -60,7 +61,7 @@ const SCRIPT_PATHS = new Set([
 ]);
 const STYLE_PATHS = new Set([
   '/vendor/markdown/katex.min.css',
-  '/pdf-block.css','/pdf-reader.css',
+  '/pdf-block.css','/pdf-reader.css','/wiki-tags.css',
   '/smart-document-grid-edge.css','/smart-document-choice-cells.css','/smart-document-field-settings.css','/smart-document-notifications.css','/smart-document-contact-picker.css',
   '/smart-document-time-picker.css','/smart-document-record-link-picker.css','/smart-document-rating.css','/smart-document-progress.css','/smart-document-formula-editor.css',
   '/smart-document-record-link-list-settings.css',

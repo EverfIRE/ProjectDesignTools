@@ -24,6 +24,7 @@ import {renderExtensionResource} from './extension-resource-ui.js';
 
 const extensionType={type:'extension',name:'扩展资料',icon:'code'};
 export const typeInfo=type=>type==='extension'?extensionType:BLOCK_TYPES.find(t=>t.type===type)||BLOCK_TYPES[0];
+export const diagramEditLink=id=>`<a href="/graph.html?doc=${encodeURIComponent(id)}" data-graph-link="${esc(id)}">编辑图表 ${icon('external',11)}</a>`;
 let svgSequence=0;
 const graphCache=new Map();
 export function graphSVG(graph){
@@ -65,7 +66,7 @@ export function renderBlock(block,project,{editable=false,prefix='page',editCapt
     :`<div class="media-placeholder">${icon(block.type,28)}<strong>${editable?'添加'+(image?'图片或 GIF':'视频'):'尚未添加媒体'}</strong>${editable?`<button class="button outline small" data-media-block="${esc(block.id)}">上传或选择媒体</button>`:''}</div>`;
    break;
   }
-  case 'diagram':{const doc=project.documents.find(d=>d.id===block.docId);const source=block.content||doc?.source;html=`<div class="diagram-card" ${doc?`data-diagram-doc="${esc(doc.id)}" title="${editCaption?'双击画布或标题栏打开关系图':'双击画布、标题栏或说明区打开关系图'}"`:''}><div class="diagram-header">${icon('nodes',15)}<strong>${esc(doc?.name||'Mermaid 图表')}</strong><span class="diagram-actions"><button data-expand-diagram="${esc(block.id)}">放大查看</button>${doc&&editable?`<a href="/graph.html?doc=${encodeURIComponent(doc.id)}" data-graph-link="${esc(doc.id)}">编辑图表 ${icon('external',11)}</a>`:''}</span></div>${doc?.mode==='graph'?`<div class="embedded-graph">${graphSVG(doc.graph)}</div>`:source?`<pre class="wiki-mermaid"><code>${esc(source)}</code></pre>`:`<div class="media-placeholder">${icon('nodes',26)}<span>请选择项目中的图表</span>${editable?`<button class="button outline small" data-diagram-block="${esc(block.id)}">选择图表</button>`:''}</div>`}${block.caption?`<div class="media-figure">${caption}</div>`:''}</div>`;break;}
+  case 'diagram':{const doc=project.documents.find(d=>d.id===block.docId);const source=block.content||doc?.source;html=`<div class="diagram-card" ${doc?`data-diagram-doc="${esc(doc.id)}" title="${editCaption?'双击画布或标题栏打开关系图':'双击画布、标题栏或说明区打开关系图'}"`:''}><div class="diagram-header">${icon('nodes',15)}<strong>${esc(doc?.name||'Mermaid 图表')}</strong><span class="diagram-actions"><button data-expand-diagram="${esc(block.id)}">放大查看</button>${doc&&editable?diagramEditLink(doc.id):''}</span></div>${doc?.mode==='graph'?`<div class="embedded-graph">${graphSVG(doc.graph)}</div>`:source?`<pre class="wiki-mermaid"><code>${esc(source)}</code></pre>`:`<div class="media-placeholder">${icon('nodes',26)}<span>请选择项目中的图表</span>${editable?`<button class="button outline small" data-diagram-block="${esc(block.id)}">选择图表</button>`:''}</div>`}${block.caption?`<div class="media-figure">${caption}</div>`:''}</div>`;break;}
   case 'spreadsheet':html=renderSpreadsheet(block.workbook,{editable,blockId:block.id,viewId:block.viewId});break;
   case 'smartTable':html=renderSmartDocument(setSmartRelationSources(block.smartTable,id=>resolveProjectSmartRelationSource(project,id)),{editable,blockId:block.id,viewId:block.viewId,pageLinks});break;
   case 'webgl':html=renderWebGL(block,{editable});break;
