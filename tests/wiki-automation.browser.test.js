@@ -49,6 +49,103 @@ async function browser(t, route = '/', options = {}) {
   return { ...await tab(route), tab };
 }
 
+live('fixed-height plots keep the canvas visible with eight long formulas and twelve parameters', async t => {
+  const { call, evaluate, send } = await browser(t);
+  const { revision } = await call('project.get');
+  const { defaultPlot } = await import('../public/core/plot.js');
+  const plot = { ...defaultPlot(), title: '植被风场 LOD 淡出与远景风交接权重', xMin: 0, xMax: 220 };
+  plot.parameters = Array.from({ length: 12 }, (_, i) => ({ name: 'p'+i, min: 1, max: 220, step: 1, value: 20 + i*16 }));
+  const colors = ['#389766','#317fbb','#d7852f','#8550be','#138681','#bc5563','#86723f','#60708c'];
+  plot.expressions = colors.map((color,i) => {
+    const u = 'min(1, max(0, (x - p'+i+') / max(0.5, p'+(i+1)+' - p'+i+')))';
+    return { id: 'weight_'+i, label: '淡出权重 '+(i+1)+'（'+(20+i*16)+'–'+(36+i*16)+' m）',
+      expression: '1 - 3 * '+u+'^2 + 2 * '+u+'^3', color, visible: true };
+  });
+  const pageId = 'plot_page';
+  await call('page.create', { id: pageId, title: '风场曲线',
+    blocks: [{ id: 'weights', type: 'plot', span: 12, height: 380, plot }] }, { expectedRevision: revision });
+  await call('ui.navigate', { route: 'page', pageId });
+  const measure = () => evaluate(`(async()=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const root=document.querySelector('[data-block="weights"] .formula-plot');
+    const canvas=root.querySelector('[data-plot-canvas]'), svg=canvas.querySelector('svg');
+    const panel=root.querySelector('[data-plot-legend]:not([hidden]),[data-plot-controls]:not([hidden]),[data-plot-debug]:not([hidden]) .formula-plot__form');
+    const rect=root.querySelector('.formula-plot__divider').getBoundingClientRect();
+    return {height:canvas.clientHeight,width:canvas.clientWidth,chart:svg.viewBox.baseVal.width,
+      scroll:panel.scrollHeight>panel.clientHeight,overflow:root.scrollWidth>root.clientWidth,
+      curves:new Set([...root.querySelectorAll('.formula-plot__curve')].map(line=>line.getAttribute('stroke'))).size,x:rect.x+rect.width/2,y:rect.y+rect.height/2};
+  })()`);
+  const click = name => evaluate(`document.querySelector('[data-block="weights"] [data-plot-action="${name}"]').click()`);
+  const start = await measure();
+  assert.ok(start.height >= 270 && start.width > 300 && start.scroll && !start.overflow, JSON.stringify(start));
+  assert.equal(start.curves, 8);
+  if (process.env.WENSHU_PLOT_SCREENSHOT_DIR) {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    await mkdir(process.env.WENSHU_PLOT_SCREENSHOT_DIR, { recursive: true });
+    const clip = await evaluate(`(()=>{const {x,y,width,height}=document.querySelector('[data-block="weights"] .formula-plot').getBoundingClientRect();return {x,y,width,height,scale:1}})()`);
+    const shot = await send('Page.captureScreenshot', { format: 'png', clip });
+    await writeFile(path.join(process.env.WENSHU_PLOT_SCREENSHOT_DIR, 'plot-many.png'), Buffer.from(shot.data,'base64'));
+  }
+  await click('parameters');
+  const params = await measure();
+  assert.equal(params.height, start.height);
+  assert.ok(params.scroll);
+  await click('debug');
+  const debug = await measure();
+  assert.ok(debug.scroll && debug.height === start.height);
+  await click('formulas');
+  assert.equal(await evaluate(`(()=>{
+    document.querySelectorAll('[data-plot-action=locate]')[7].click();
+    const input=document.activeElement,panel=input.closest('.formula-plot__form')?.getBoundingClientRect(),rect=input.getBoundingClientRect();
+    return input.closest('[data-id]')?.dataset.id==='weight_7'&&rect.top>=panel.top&&rect.bottom<=panel.bottom;
+  })()`),true);
+  await click('formulas');
+  await evaluate(`document.querySelector('[data-plot-legend] summary').click()`);
+  const { x, y, height } = await measure();
+  assert.equal(height,start.height);
+  assert.equal(await evaluate(`document.querySelector('[data-plot-legend] details').open`), true);
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x, y });
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', button:'left', buttons: 1, x: x+45, y });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', x: x+45, y });
+  const resized = await measure();
+
+  assert.ok(resized.width < start.width && Math.abs(resized.chart-resized.width) < 2, JSON.stringify(resized));
+  await click('panel');
+  const full = await measure();
+  assert.ok(full.width > start.width && Math.abs(full.chart-full.width) < 2);
+  await click('panel');
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  const phone = await measure();
+  assert.ok(phone.height >= 240 && !phone.overflow && phone.width >= 260, JSON.stringify(phone));
+  assert.equal((await call('project.get')).revision, revision+1);
+});
+
+live('Markdown math renders locally, scrolls wide equations and leaves source editable', async t => {
+  const { call, evaluate, errors } = await browser(t);
+  const { revision } = await call('project.get');
+  const content = ['长度 $\\sqrt{x^2+y^2}$', '$$', 'a+'.repeat(80) + 'b', '$$',
+    '~~~asciimath', '1/(1+x)', '~~~'].join('\n');
+  const pageId = 'math_page';
+  await call('page.create', { id: pageId, title: '数学公式',
+    blocks: [{ id: 'equations', type: 'markdown', content }] }, { expectedRevision: revision });
+  await call('ui.navigate', { route: 'page', pageId });
+  const result = await evaluate('(' + (async () => {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const math = document.querySelector('.markdown-body .wiki-math');
+    await document.fonts.ready;
+    return {
+      count: document.querySelectorAll('.markdown-body .katex').length,
+      fraction: !!document.querySelector('.markdown-body mfrac'),
+      loaded: [...document.fonts].some(font => font.family === 'KaTeX_Main' && font.status === 'loaded'),
+      scroll: math.scrollWidth > math.clientWidth && getComputedStyle(math).overflowX === 'auto',
+      fits: document.documentElement.scrollWidth <= window.innerWidth,
+    };
+  }).toString() + ')()');
+  assert.deepEqual(result, { count: 3, fraction: true, loaded: true, scroll: true, fits: true });
+  assert.equal((await call('page.get', { pageId })).blocks[0].content, content);
+  assert.deepEqual(errors, []);
+});
+
 live('wiki tabs recover independent field drafts and a save clears only its own draft', async t => {
   const first = await browser(t);
   const project = await first.call('project.get');

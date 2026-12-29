@@ -5,7 +5,7 @@
 .resource-page h1{margin:6px 0 0;font-size:27px;line-height:1.4;overflow-wrap:anywhere}
 .resource-page__actions{display:flex;flex-wrap:wrap;gap:8px;min-width:0;justify-content:flex-end}
 .resource-page__content{min-width:0}.resource-page__content .ws-reader-grid{max-height:none;height:max(360px,calc(100dvh - 295px))}
-.resource-page__content .formula-plot__canvas{min-height:420px}.resource-page__content .webgl-frame{min-height:440px}
+.resource-page__content .formula-plot__workspace{min-height:420px}.resource-page__content .webgl-frame{min-height:440px}
 .resource-page__locations{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:24px;padding-top:18px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
 .resource-page__locations strong{font-weight:500;margin-right:5px}.resource-page__locations button{padding:5px 9px;background:var(--paper,#fff);border:1px solid var(--line);border-radius:5px;text-align:left}
 .resource-page--missing p{font-size:13px;line-height:1.8;color:var(--muted);margin:18px 0}

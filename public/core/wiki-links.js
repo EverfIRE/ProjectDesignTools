@@ -1,4 +1,5 @@
 import { Marked } from '../vendor/markdown/marked.esm.js';
+import { mathSyntax } from './markdown-math.js';
 import { createBoundedCache } from './bounded-cache.js';
 
 const ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
@@ -90,7 +91,7 @@ export function createWikiLinkExtractor(pages) {
 
 function parseWikiLinks(source, context) {
   const pageIds = new Set();
-  const markdown = new Marked({gfm:true,breaks:false,async:false,extensions:[wikiPageSyntax]});
+  const markdown = new Marked({gfm:true,breaks:false,async:false,extensions:[wikiPageSyntax, ...mathSyntax]});
   function walk(tokens) {
     for (const token of tokens ?? []) {
       if (token.type === 'link' || token.type === 'image') continue;

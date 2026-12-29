@@ -39,7 +39,7 @@ const SCRIPT_PATHS = new Set([
   '/core/smart-document-formula-format.js','/core/smart-document-formula-error.js','/core/smart-document-formula-conditional.js','/core/smart-document-formula-text.js','/core/smart-document-workdays.js',
   '/core/smart-document-temporal.js','/core/smart-document-bidirectional-link.js','/core/smart-document-rich-text.js','/smart-document-rich-text-controls.js','/smart-document-rich-text-editor.js','/smart-document-rich-text-find.js',
   '/smart-document-rich-text-mentions.js','/smart-document-rich-text-autosave.js','/smart-document-print-text-controls.js',
-  '/vendor/univer/formula-preview.js',
+  '/vendor/univer/formula-preview.js','/core/formula-input.js','/formula-editor.js',
   '/page-icon.js', '/core/page-icon.js', '/core/spreadsheet-native.js', '/core/spreadsheet-address.js',
   '/model-space.js', '/core/board-edit.js', '/core/pen-types.js', '/pen-tools.js', '/member-avatars.js',
   '/local-media.js', '/ai-render.js', '/wiki-content.js','/pdf-block.js','/pdf-reader.js', '/inline-video.js', '/board/board-video-player.js', '/model-view.js', '/vendor/three/model.js', '/mermaid-theme.js', '/wiki-render.js', '/core/wiki-markdown.js', '/core/external-markdown.js', '/core/markdown-transfer.js', '/wiki-inline-text.js', '/wiki-inline-caption.js', '/wiki-ui.js', '/wiki-copy.js', '/clipboard.js','/extension-resource-ui.js',
@@ -54,11 +54,12 @@ const SCRIPT_PATHS = new Set([
   '/spreadsheet-preview-controller.js','/spreadsheet-formula-preview.js','/core/spreadsheet-formula-preview.js','/core/spreadsheet-adapter.js',
   '/spreadsheet-data-view.js','/spreadsheet-floating.js','/smart-table-editor.js','/core/smart-table.js','/core/spreadsheet-views.js','/core/spreadsheet-chart-options.js','/core/spreadsheet-view-data.js','/core/smart-table-schema.js',
   '/spreadsheet-view.js','/spreadsheet-colors.js','/core/theme.js','/smart-document-workbook-find.js','/spreadsheet-io.js','/spreadsheet-worker.js','/core/spreadsheet.js','/core/rich-operations.js','/core/spreadsheet-edit.js','/core/spreadsheet-formula.js','/core/spreadsheet-archive.js',
-  '/core/spreadsheet-io.js','/core/local-media.js','/core/wiki-render.js','/core/wiki-import.js','/core/resource-import.js','/core/mindmap-import.js','/core/mindmap-operations.js',
+  '/core/spreadsheet-io.js','/core/local-media.js','/core/wiki-render.js','/core/markdown-math.js','/core/wiki-import.js','/core/resource-import.js','/core/mindmap-import.js','/core/mindmap-operations.js',
   '/core/project-navigation.js','/core/project-access-modes.js','/core/project-automation.js','/core/smart-table-automation.js','/core/automation-actions.js','/core/template-blocks.js','/core/home-edit.js','/core/block-types.js','/core/webgl-galaxy-example.js',
   '/core/smart-document-editor-state.js','/core/smart-document-attachment-watermark.js','/core/smart-document-field-templates.js',
 ]);
 const STYLE_PATHS = new Set([
+  '/vendor/markdown/katex.min.css',
   '/pdf-block.css','/pdf-reader.css',
   '/smart-document-grid-edge.css','/smart-document-choice-cells.css','/smart-document-field-settings.css','/smart-document-notifications.css','/smart-document-contact-picker.css',
   '/smart-document-time-picker.css','/smart-document-record-link-picker.css','/smart-document-rating.css','/smart-document-progress.css','/smart-document-formula-editor.css',
@@ -245,6 +246,7 @@ export function createRenderNetworkPolicy({ origin, project, mainFrameId }) {
     if (resourceType === 'Script') return SCRIPT_PATHS.has(url.pathname) ||
       /^\/vendor\/(markdown|mermaid|echarts)\/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.m?js$/.test(url.pathname) ? { allowed: true } : deny('script');
     if (resourceType === 'Stylesheet') return STYLE_PATHS.has(url.pathname) ? { allowed: true } : deny('style');
+    if (resourceType === 'Font' && /^\/vendor\/markdown\/fonts\/KaTeX_[\w-]+\.(?:woff2?|ttf)$/.test(url.pathname)) return { allowed: true };
     if (['Image', 'Media'].includes(resourceType) && url.pathname.startsWith(assetPrefix)) {
       return assets.has(url.pathname.slice(assetPrefix.length)) ? { allowed: true } : deny('asset');
     }

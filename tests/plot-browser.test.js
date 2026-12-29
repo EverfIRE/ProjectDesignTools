@@ -13,7 +13,7 @@ const executable=process.env.WENSHU_TEST_BROWSER_PATH;
 const fixture=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/wiki.css"><link rel="stylesheet" href="/plot.css"><link rel="stylesheet" href="/theme.css"><style>body{overflow:auto;background:#f7f8f4}main{max-width:1120px;margin:36px auto;padding:0 20px}h1{font-size:26px;margin:0 0 12px}main>p{color:#758379;margin:0 0 22px;line-height:1.7}#peer{display:none}.test-toolbar{margin:0 0 12px}.test-toolbar svg{width:16px;height:16px}</style><main><h1>函数与参数</h1><p>调整振幅，观察正弦曲线的变化。打开调试可修改公式与坐标范围。</p><div class="test-toolbar"><button aria-label="编辑区块"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L5 8 11 2 14 5 8 11Z" fill="none" stroke="currentColor"/></svg></button></div><div id="reader" class="wiki-block">${renderPlot(defaultPlot())}</div><div id="peer">${renderPlot(defaultPlot())}</div></main><script type="module">import {mountPlot} from '/plot-view.js';import {openPlotEditor} from '/plot-editor.js';window.persisted=[];window.failSave=true;const persist=async plot=>{if(window.failSave)throw Error('连接中断');window.persisted.push(structuredClone(plot));};window.reader=mountPlot(document.querySelector('#reader'),{editable:false,onSave:persist});window.peer=mountPlot(document.querySelector('#peer'),{editable:false});window.openEditor=()=>window.editor=openPlotEditor({plot:window.reader.getDefaultPlot(),editable:true,onSave:persist});window.ready=true;</script></html>`;
 
 async function host(){
-  const allowed=new Set(['theme-runtime.js','theme.css','core/theme.js','core/escape-html.js','fonts.css','assets/fonts/NotoSansSC.ttf','assets/fonts/NotoColorEmoji.ttf','styles.css','wiki.css','plot.css','plot-view.js','plot-editor.js','draft-undo.js','core/plot.js','core/formula.js','core/plot-session.js']);
+  const allowed=new Set(['theme-runtime.js','theme.css','core/theme.js','core/escape-html.js','fonts.css','assets/fonts/NotoSansSC.ttf','assets/fonts/NotoColorEmoji.ttf','styles.css','wiki.css','plot.css','plot-view.js','plot-editor.js','draft-undo.js','core/plot.js','core/formula.js','core/formula-input.js','core/plot-session.js']);
   const server=http.createServer(async(req,res)=>{
     try{
       const pathname=new URL(req.url,'http://127.0.0.1').pathname.slice(1);
@@ -59,6 +59,55 @@ test('plot browser: responsive charts, isolated reader drafts, explicit saves an
   assert.ok(Math.abs(resetSize.chart-resetSize.canvas)<2,'reset charts must keep responding to viewport changes');
   await evaluate('openEditor()');
   const original=await evaluate('editor.getPlot()');
+  await evaluate(`window.field=selector=>editor.dialog.querySelector(selector);
+    window.edit=(selector,text,composing=false)=>{
+      const input=field(selector);input.focus();input.value=text;
+      input.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:composing}));
+    };
+    window.formula='[data-curve-field=expression]';
+    window.pathData=()=>field('.formula-plot__curve').getAttribute('d');
+    window.initialPath=pathData();
+    edit(formula,'cos(x)',true);`);
+  const settled=()=>evaluate('new Promise(resolve=>setTimeout(resolve,230))');
+  await settled();
+  assert.equal(await evaluate('pathData()===initialPath'),true);
+  await evaluate("field(formula).dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))");
+  await settled();
+  assert.equal(await evaluate('pathData()!==initialPath&&field(formula)===document.activeElement'),true);
+  await evaluate(`window.travel=redo=>{
+    const canvas=field('[data-plot-canvas]');canvas.focus();
+    canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,shiftKey:redo,bubbles:true,cancelable:true}));
+  };travel(false)`);
+  assert.equal(await evaluate('pathData()===initialPath'),true);
+  await evaluate('travel(true)');
+  assert.equal(await evaluate('field(formula).value'),'cos(x)');
+  await evaluate("window.goodPath=pathData();edit(formula,'sin(')");
+  await settled();
+  assert.equal(await evaluate('pathData()===goodPath&&field(formula).getAttribute("aria-invalid")==="true"'),true);
+  assert.match(await evaluate('editor.save().then(()=>"unexpected",error=>error.message)'),/缺少|括号/);
+  await evaluate(`const clip=new DataTransfer();clip.setData('text/plain',${JSON.stringify('$$y=\\frac{ax^2}{2}+bx+c$$')});
+    field(formula).select();field(formula).dispatchEvent(new ClipboardEvent('paste',{clipboardData:clip,bubbles:true,cancelable:true}));`);
+  await settled();
+  assert.doesNotMatch(await evaluate('field(formula).value'),/frac/);
+  assert.equal(await evaluate('field("[data-plot-action=suggest]").textContent'),'添加滑块 b、c');
+  await evaluate('field("[data-plot-action=suggest]").click()');
+  assert.deepEqual(await evaluate('editor.getPlot().parameters.map(p=>p.name)'),['a','b','c']);
+  assert.equal(await evaluate('editor.getPlot().parameters[0].max'),3);
+  assert.equal(await evaluate('pathData()!==goodPath'),true);
+  await evaluate('window.lastPath=pathData();edit("[data-curve-field=label]","二次函数");edit("[data-draft-slider]","2")');
+  await settled();
+  assert.equal(await evaluate('pathData()!==lastPath&&field("[data-plot-slider=a]").value==="2"'),true);
+  assert.equal(await evaluate('persisted.length'),0);
+  assert.deepEqual(await evaluate('editor.getDefaultPlot()'),original);
+  await screenshot('plot-live');
+  await viewport(390);
+  assert.equal(await evaluate('editor.dialog.scrollWidth<=editor.dialog.clientWidth&&field("[data-plot-canvas]").clientHeight>=240'),true);
+  await screenshot('plot-mobile');
+  await viewport(1440);
+  await evaluate("edit(formula,'x+');editor.reset()");
+  await settled();
+  assert.equal(await evaluate('field("[data-plot-message]").textContent'),'已恢复默认配置。');
+  assert.deepEqual(await evaluate('editor.getPlot()'),original);
   const colors=await evaluate(`(async()=>{
     const {applyTheme}=await import('/theme-runtime.js'),{THEME_PRESETS}=await import('/core/theme.js');
     const theme=structuredClone(THEME_PRESETS.find(t=>t.theme.colorScheme==='dark').theme);
@@ -79,8 +128,8 @@ test('plot browser: responsive charts, isolated reader drafts, explicit saves an
   assert.equal(failed.draft,'a * cos(x)');assert.equal(failed.base,'a * sin(x)');assert.match(failed.message,/草稿已保留/);assert.equal(failed.disabled,false);assert.equal(failed.persisted,0);
   for(const width of [1440,760]){
     await viewport(width);
-    const editorGeometry=await evaluate(`(()=>{const dialog=editor.dialog,chart=dialog.querySelector('.formula-plot__svg'),fields=[...dialog.querySelectorAll('[data-curve-field],[data-parameter-field],[data-plot-field]')];return {height:chart.getBoundingClientRect().height,width:dialog.getBoundingClientRect().width,overflow:dialog.scrollWidth>dialog.clientWidth,fieldsVisible:fields.every(field=>{const rect=field.getBoundingClientRect();return rect.width>=(field.type==='checkbox'?12:24)&&rect.left>=dialog.getBoundingClientRect().left&&rect.right<=dialog.getBoundingClientRect().right;})};})()`);
-    assert.equal(editorGeometry.height,360);assert.ok(editorGeometry.width<=width);assert.equal(editorGeometry.overflow,false);assert.equal(editorGeometry.fieldsVisible,true);
+    const editorGeometry=await evaluate(`(()=>{const dialog=editor.dialog;for(const settings of dialog.querySelectorAll('.formula-plot__settings,.formula-plot__parameter-row details'))settings.open=true;const chart=dialog.querySelector('.formula-plot__svg'),fields=[...dialog.querySelectorAll('[data-curve-field],[data-parameter-field],[data-plot-field]')];return {height:chart.getBoundingClientRect().height,width:dialog.getBoundingClientRect().width,overflow:dialog.scrollWidth>dialog.clientWidth,fieldsVisible:fields.every(field=>{const rect=field.getBoundingClientRect();return rect.width>=(field.type==='checkbox'?12:24)&&rect.left>=dialog.getBoundingClientRect().left&&rect.right<=dialog.getBoundingClientRect().right;})};})()`);
+    assert.equal(editorGeometry.height,720);assert.ok(editorGeometry.width<=width);assert.equal(editorGeometry.overflow,false);assert.equal(editorGeometry.fieldsVisible,true);
     await screenshot(`plot-editor-${width}`);
   }
   await evaluate('window.failSave=false;editor.save()');

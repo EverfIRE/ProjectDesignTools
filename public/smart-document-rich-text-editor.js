@@ -217,7 +217,8 @@ function markdownPasteMarkup(document, source) {
   const template = document.createElement('template');
   // The wiki renderer escapes raw Markdown HTML. Extract and validate the resulting nodes
   // against the narrower rich-text model before inserting anything into the editor.
-  template.innerHTML = renderMarkdown(source).html;
+  // The table editor stores text, not the visual and accessible copies of a formula.
+  template.innerHTML = renderMarkdown(source, { literalMath: true }).html;
   const { content } = template;
   if (!content.querySelector(`${headings},strong,em,del,blockquote,pre,code,ul,ol,table,hr,a,img`)) return '';
   for (const link of content.querySelectorAll('a')) {

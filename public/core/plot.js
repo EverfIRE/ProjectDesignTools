@@ -1,4 +1,4 @@
-import {compileExpression, isParameterName, FORMULA_LIMITS} from './formula.js';
+import {compileExpression, isParameterName, FORMULA_LIMITS, separateCoefficient} from './formula.js';
 
 export const PLOT_LIMITS = Object.freeze({curves:8,parameters:12,expressionLength:512,titleLength:120,labelLength:64,samplesMin:32,samplesMax:1600,heightMin:240,heightMax:720,coordinate:1e9,outputPoints:52000});
 const parameterSchema={type:'object',additionalProperties:false,required:['name','min','max','step','value'],properties:{name:{type:'string',pattern:'^[A-Za-z][A-Za-z0-9_]{0,31}$'},min:{type:'number',minimum:-1e9,maximum:1e9},max:{type:'number',minimum:-1e9,maximum:1e9},step:{type:'number',exclusiveMinimum:0,maximum:2e9},value:{type:'number',minimum:-1e9,maximum:1e9}}};
@@ -139,7 +139,8 @@ export function evaluatePlot(input){
     const curve={id:expression.id,label:expression.label,color:expression.color,visible:expression.visible,segments:[],validSamples:0,invalidSamples:0,error:null};
     if(!expression.visible)return {curve};
     let compiled;
-    try{compiled=compileExpression(expression.expression.replace(/^\s*y\s*=\s*/,'').replace(/π/g,'pi'),{variables,implicitMultiplication:true});}catch(error){curve.error=errorData(error);errors.push({...curve.error,id:curve.id,label:curve.label});return {curve};}
+    const source=expression.expression.replace(/^\s*(?:y|f\s*\(\s*x\s*\))\s*=\s*/,'').replace(/π/g,' pi ');
+    try{compiled=compileExpression(separateCoefficient(source,plot.parameters),{variables,implicitMultiplication:true});}catch(error){curve.error=errorData(error);errors.push({...curve.error,id:curve.id,label:curve.label});return {curve};}
     const sample=x=>{scope.x=x;try{return {x,y:compiled.evaluate(scope)};}catch(error){return {x,y:null};}};
     const samples=Array.from({length:plot.samples},(_,i)=>{
       const x=i===plot.samples-1?plot.xMax:plot.xMin+(plot.xMax-plot.xMin)*i/(plot.samples-1),point=sample(x);

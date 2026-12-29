@@ -505,7 +505,7 @@ function reloadPageDraftsAfterCache(){
 document.addEventListener('model-review-close',()=>queueMicrotask(()=>{
  if(state.needsRender&&!rendering&&!textFocus())render({force:true});
 }));
-function textFocus(){return !!document.querySelector('#rename-resource-form,.model-review[open]')||!!document.activeElement?.matches('[data-block-field],[data-page-field],[data-block-prop],#home-root input,#home-root textarea,#home-root select,#home-root [contenteditable=true],#home-root [contenteditable=plaintext-only],[data-inline-tools] *');}
+function textFocus(){return !!document.querySelector('#rename-resource-form,.model-review[open],.equation-editor[open]')||!!document.activeElement?.matches('[data-block-field],[data-page-field],[data-block-prop],#home-root input,#home-root textarea,#home-root select,#home-root [contenteditable=true],#home-root [contenteditable=plaintext-only],[data-inline-tools] *');}
 let previousPage,memberKey;
 const articlePeers=articlePresence({previewRange,session,currentPage,state,board:()=>typedPageController});
 // Long Markdown already has an editable rendering. Rebuild its hidden
@@ -1255,12 +1255,14 @@ function beginInlineBlockEdit(id,point,edge='end'){
    tools=document.createElement('div');
    tools.innerHTML=renderTextTools();
    document.querySelector('[data-inspector-block] h3')?.after(tools);
-   cleanup=mountInlineText(input,{tools});
+   cleanup=mountInlineText(input,{tools,insertPlot(plot){
+    if(page.id!==currentPage()?.id||!insertPageBlock('plot',id,'',plot))toast('公式已保留，函数图插入失败，请检查编辑权限和页面状态。');
+   }});
    input.addEventListener('input',()=>revealArticleCaret(input));
    input.addEventListener('compositionend',()=>revealArticleCaret(input));
    if(toggle){
     quick=document.createElement('div');quick.className='article-quick-tools';
-    quick.innerHTML='<button type="button" data-quick-format="bold" aria-label="加粗"><strong>B</strong></button><button type="button" data-quick-format="ul">列表</button><button type="button" data-quick-add>＋正文</button>';
+    quick.innerHTML='<button type="button" data-quick-format="bold" aria-label="加粗"><strong>B</strong></button><button type="button" data-quick-format="ul">列表</button><button type="button" data-quick-format="math" title="数学公式">∑ 公式</button><button type="button" data-quick-add>＋正文</button>';
     quick.addEventListener('pointerdown',event=>event.preventDefault());
     quick.addEventListener('click',event=>{
      const button=event.target.closest('button');
@@ -1274,6 +1276,7 @@ function beginInlineBlockEdit(id,point,edge='end'){
   captureRenderedFields(editor);
   function close(event){
    const next=event.relatedTarget;
+   if(editor.querySelector('dialog[open]'))return;
    if(editor.contains(next)||tools?.contains(next)||quick?.contains(next)||next===toggle||input.wikiComposing)return;
    toggle?.removeEventListener('focusout',close);
    cleanup?.();tools?.remove();quick?.remove();
@@ -1292,6 +1295,8 @@ function beginInlineBlockEdit(id,point,edge='end'){
  input.focus({preventScroll:true});
  const at=caret??(edge==='start'?0:input.value.length);
  input.setSelectionRange(edge==='select'?0:at,at);
+ const equation=point?.target?.closest?.('[data-md-equation]');
+ if(equation)input.dispatchEvent(new CustomEvent('edit-equation',{detail:Number(equation.dataset.mdEquation)}));
 }
 function moveBetweenTextBlocks(event,id,key){
  const input=event.target;
@@ -1645,16 +1650,16 @@ document.addEventListener('paste',event=>{
  const after=currentPage().blocks.find(block=>block.id===state.selectedBlockId);
  insertPageBlock('video',after?.id,source.url);
 });
-function insertPageBlock(type,afterId=null,videoUrl=''){
+function insertPageBlock(type,afterId=null,videoUrl='',plot=null){
  const page=currentPage();
  if(!pageEditorReady()||afterId&&!page.blocks.some(block=>block.id===afterId))return false;
  flushDrafts();
- const block=paletteBlock(type,page.id);
+ const block=plot?createBlock('plot',{plot}):paletteBlock(type,page.id);
  if(videoUrl)block.url=videoUrl;
  if(!commit([{kind:'block:add',pageId:page.id,block,...(afterId?{afterId}:{})}]))return false;
  state.selectedBlockId=block.id;closeModal();render({force:true});sendPresence();
  $(`[data-block="${block.id}"]`)?.scrollIntoView({block:'nearest'});
- if(videoUrl)return true;
+ if(videoUrl||plot)return true;
  if(['image','video','pdf','model'].includes(type))mediaModal(page.id,block.id);
  else if(RESOURCE_BLOCK_TYPES.includes(type))setEditorPanelExpanded($('#main-content'),true);
  else beginInlineBlockEdit(block.id,null,'select');

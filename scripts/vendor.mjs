@@ -221,6 +221,7 @@ async function writeEchartsNotice(manifest, licenses, staging) {
 async function validateImports(runtimeFiles, staging) {
   const present = new Set(runtimeFiles.map(file => resolve(file)));
   for (const file of runtimeFiles) {
+    if (!/\.m?js$/.test(file)) continue;
     const source = await readFile(file, 'utf8');
     // Both static imports/re-exports and lazy diagram imports in Mermaid's ESM build.
     const imports = /\b(?:from\s*|import\s*(?:\(\s*)?)(["'])(\.{1,2}\/[^"'\r\n]+)\1/g;
@@ -231,6 +232,31 @@ async function validateImports(runtimeFiles, staging) {
       }
     }
   }
+}
+
+async function vendorMath(staging, runtimeFiles) {
+  const dir = join(staging, 'markdown');
+  const dist = join(root, 'node_modules', 'katex', 'dist');
+  const entry = join(dir, 'math.js');
+  const css = join(dir, 'katex.min.css');
+  await build({
+    stdin: { contents: "export {renderToString} from 'katex'; export {AsciiMath} from 'asciimath-parser';", resolveDir: root },
+    outfile: entry, format: 'esm', bundle: true, minify: true, legalComments: 'inline', target: 'es2022',
+  });
+  await copyFile(join(dist, 'katex.min.css'), css);
+  runtimeFiles.push(entry, css);
+  await mkdir(join(dir, 'fonts'));
+  const styles = await readFile(css, 'utf8');
+  const fonts = new Set([...styles.matchAll(/url\((fonts\/KaTeX_[\w-]+\.(?:woff2?|ttf))\)/g)].map(m => m[1]));
+  if (!fonts.size) throw Error('KaTeX 字体清单为空');
+  for (const file of fonts) {
+    await copyFile(join(dist, file), join(dir, file));
+    runtimeFiles.push(join(dir, file));
+  }
+  return {
+    katex: (await json(join(root, 'node_modules/katex/package.json'))).version,
+    asciimath: (await json(join(root, 'node_modules/asciimath-parser/package.json'))).version,
+  };
 }
 
 async function main() {
@@ -258,6 +284,7 @@ async function main() {
     await copyFile(join(markedRoot, 'lib', 'marked.esm.js'), markdownEntry);
     await copyFile(join(markedRoot, 'LICENSE'), join(staging, 'markdown', 'LICENSE'));
     runtimeFiles.push(markdownEntry);
+    const math = await vendorMath(staging, runtimeFiles);
     const spreadsheet = await vendorSpreadsheet(staging);
     runtimeFiles.push(...spreadsheet.runtimeFiles);
     const univer = await vendorUniver(staging);
@@ -328,7 +355,7 @@ async function main() {
     runtimeFiles.push(...ofd.runtimeFiles);
     await copyFile(join(mermaidRoot, 'LICENSE'), join(staging, 'mermaid', 'LICENSE'));
     await mkdir(join(staging, 'licenses'), { recursive: true });
-    const licensePackages = await collectLicensePackages([...univer.packages, ...echarts.packages, 'three', '@rodeo.build/maya', ofdPackage]);
+    const licensePackages = await collectLicensePackages([...univer.packages, ...echarts.packages, 'three', '@rodeo.build/maya', ofdPackage, 'katex', 'asciimath-parser']);
     const licenses = await copyLicenseFiles(licensePackages, staging);
     licenses.push(spreadsheet.license, ...zxing.licenses, pdfjs.license);
     await writeFile(join(staging,'licenses','packages.json'),JSON.stringify(licenses,null,2)+'\n');
@@ -354,6 +381,7 @@ async function main() {
       format: 1,
       mermaid: { version: mermaid.version, entry: `mermaid/${entry}` },
       marked: { version: marked.version, entry: 'markdown/marked.esm.js' },
+      math,
       ws: { version: ws.version },
       sheetjs: spreadsheet.manifest,
       univer: univer.manifest,

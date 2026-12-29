@@ -138,6 +138,8 @@ async function serviceStatus(directory,diagnostic,controller){
   const settings={dataDir:current.DataDir,host:current.Host,port:current.Port,maxClients:current.MaxClients,projectClients:current.ProjectClients,
     ...accessSettings(current.WorkspaceEntry||name),standardPorts:name.standardPorts!==false,httpAddress:name.httpAddress||'',
     serviceHash:digest(service),lanHash:lan?digest(lan):''};
+  // A saved alias may still be editable in the manager, but is not an active endpoint.
+  if(diagnostic&&settings.accessMode!=='domain')delete settings.domain;
   return {runtime,state:runtime?'running':state,settings,dataDir:current.DataDir,logs,...addresses};
 }
 export function validateSettings(input,adminPort,previous) {

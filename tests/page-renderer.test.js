@@ -62,6 +62,8 @@ test('network policy permits only renderer dependencies and referenced assets of
     ['/vendor/mermaid/chunks/mermaid.esm.min/chunk-ABC.mjs', 'Script'],
     ['/vendor/echarts/echarts.js', 'Script'], ['/vendor/univer/formula-preview.js', 'Script'],
     ['/assets/fonts/NotoSansSC.ttf', 'Font'],
+    ['/core/markdown-math.js', 'Script'], ['/vendor/markdown/math.js', 'Script'],
+    ['/vendor/markdown/katex.min.css', 'Stylesheet'], ['/vendor/markdown/fonts/KaTeX_Main-Regular.woff2', 'Font'],
     [`/api/projects/${project.id}/assets/${asset}`, 'Image'], ['/assets/knowledge-overview.png', 'Image'],
   ]) assert.equal(check(url, type).allowed, true, url);
   for (const [url, type] of [
@@ -71,6 +73,7 @@ test('network policy permits only renderer dependencies and referenced assets of
     [`/api/projects/${project.id}/assets/${otherAsset}`, 'Image'], [`/api/projects/${project.id}/assets/${asset}?query=1`, 'Image'],
     ['/app.js', 'Script'], ['/wiki.js', 'Script'], ['/ai-render.html', 'Image'], ['/index.html', 'Document'],
     ['/vendor/markdown/marked.esm.js', 'Fetch'], ['/assets/../../server/app.js', 'Script'],
+    ['/vendor/markdown/fonts/other.ttf', 'Font'], ['/vendor/markdown/katex.min.css', 'Script'],
     ['/assets/%2e%2e%2fsecret.png', 'Image'], ['http://token@127.0.0.1:3000/ai-render.html', 'Document'],
   ]) assert.equal(check(url, type).allowed, false, url);
   assert.equal(check('/ai-render.html', 'Document', { frameId: 'child' }).allowed, false);

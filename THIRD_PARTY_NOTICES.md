@@ -10,6 +10,8 @@ LinkWeave 自有源码使用根目录 [LICENSE](LICENSE) 中的 MIT 许可证。
 | Three.js | 0.183.2 | FBX / OBJ 解析、WebGL 预览、相机控制。构建时保留 FBX 坐标轴与单位信息，并将内嵌贴图 URL 交给组件管理 | MIT，[许可证](public/vendor/licenses/three@0.183.2/LICENSE)，[上游仓库](https://github.com/mrdoob/three.js) |
 | Mermaid | 11.17.2 | 本地 Mermaid 标准预览；发行包中为独立 ESM 构建与动态加载分块 | MIT；[原始许可证](public/vendor/mermaid/LICENSE)；[上游仓库](https://github.com/mermaid-js/mermaid) |
 | Marked | 18.1.3 | 本地 GFM Markdown 解析，配合 LinkWeave 自有安全渲染规则 | MIT；[原始许可证](public/vendor/markdown/LICENSE)；[上游仓库](https://github.com/markedjs/marked) |
+| KaTeX | 0.16.47 | Markdown 数学公式排版、样式与字体 | MIT；[原始许可证](public/vendor/licenses/katex@0.16.47/LICENSE)；[上游仓库](https://github.com/KaTeX/KaTeX) |
+| asciimath-parser | 0.6.11 | 将 AsciiMath 转换为 TeX，随 KaTeX 合并到 `markdown/math.js` | MIT；[原始许可证](public/vendor/licenses/asciimath-parser@0.6.11/LICENSE)；[上游仓库](https://github.com/widcardw/asciimath-parser) |
 | ws | 8.22.1 | Node.js 服务端 WebSocket 通信 | MIT；[原始许可证](node_modules/ws/LICENSE)；[上游仓库](https://github.com/websockets/ws) |
 | SheetJS CE | 0.20.3 | Excel / WPS 表格文件导入与 XLSX / CSV 导出；离线 ESM 与代码页 | Apache-2.0；[原始许可证](public/vendor/spreadsheet/LICENSE)；[上游发布](https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz)；[来源和 SHA-256](third-party/sheetjs-0.20.3/manifest.json) |
 | Univer OSS | 1.3.1 | 离线高级表格编辑、公式、格式、筛选、排序、查找替换、数据验证、条件格式、原生 Table、预览公式 Worker 与 Facade API；仅使用开源插件 | Apache-2.0；[组件与许可清单](public/vendor/univer/MANIFEST.json)；[许可原文集合](public/vendor/licenses/packages.json)；[上游仓库](https://github.com/dream-num/univer) |

@@ -20,8 +20,17 @@ async function protect(data){
   await mkdir(folder,{mode:0o700}).catch(e=>{if(e.code!=='EEXIST')throw e;});
   if(!(await lstat(folder)).isDirectory())throw Error();
   if(process.platform==='win32'){
-    await promisify(execFile)(join(process.env.SystemRoot,'System32','icacls.exe'),[folder,'/inheritance:r','/grant:r',
-      '*S-1-5-32-544:(OI)(CI)F','*S-1-5-18:(OI)(CI)F','NT SERVICE\\LuojianWorkspace:(OI)(CI)F'],{windowsHide:true,timeout:10000});
+    // Standalone installations have no virtual service account. Grant only the
+    // running identity, SYSTEM and Administrators, never an inherited Users group.
+    const system=join(process.env.SystemRoot,'System32');
+    const options={windowsHide:true,timeout:10000};
+    const run=promisify(execFile);
+    const {stdout}=await run(join(system,'whoami.exe'),['/user','/fo','csv','/nh'],options);
+    const sid=/"(S-1-\d+(?:-\d+)+)"\s*$/i.exec(stdout)?.[1];
+    if(!sid)throw Error('无法确认当前 Windows 账户');
+    const identities=new Set(['S-1-5-32-544','S-1-5-18',sid]);
+    await run(join(system,'icacls.exe'),[folder,'/inheritance:r','/grant:r',
+      ...Array.from(identities,id=>'*'+id+':(OI)(CI)F')],options);
   }
 }
 async function readSaved(data){

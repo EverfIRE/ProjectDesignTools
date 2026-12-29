@@ -212,6 +212,8 @@ async function validateRelease() {
      'scripts/export-lan-client.mjs','scripts/device-launcher.mjs', 'examples/lan.config.json', 'docs/LAN_DOMAIN.md',
     'server/index.js', 'server/backup.js', 'server/project-imports.js', 'server/zip-reader.js', 'public/project-import.js', 'public/wiki-project-import.js', 'public/core/bounded-cache.js', 'scripts/restore-backup.mjs', 'public/index.html', 'public/graph.html', 'public/wiki.js', 'public/wiki-preview.js', 'public/wiki-home.js', 'public/wiki-home.css', 'public/wiki-home-drafts.js', 'public/wiki-copy.js', 'public/core/home.js', 'public/wiki-access.js', 'public/wiki-render.js', 'public/wiki-import.js', 'public/wiki.css', 'public/core/wiki.js', 'public/app.js', 'public/core/graph.js',
     'public/vendor/markdown/marked.esm.js', 'public/vendor/markdown/LICENSE',
+    'public/core/markdown-math.js','public/vendor/markdown/math.js','public/vendor/markdown/katex.min.css',
+    'public/core/formula-input.js','public/formula-editor.js',
     'docs/PARAGRAPH_AUTHORS.md','public/core/document-authors.js','public/core/paragraph-authors.js','public/author-panel.js','public/author-panel.css',
     'public/wiki-authors.js','public/canvas-author-view.js','public/table-dialog-authors.js','public/table-author-targets.js',
     'public/core/document-archive.js','public/core/archive-codec.js','scripts/vendor-archive.mjs',
@@ -241,6 +243,14 @@ async function validateRelease() {
   if (vendor.ws?.version !== ws.version || !Array.isArray(vendor.files) || vendor.files.length < 2) {
     throw new Error('vendor 清单不完整或过期；请执行 npm run vendor。');
   }
+  if (vendor.math?.katex !== metadata.dependencies.katex || vendor.math?.asciimath !== metadata.dependencies['asciimath-parser']) {
+    throw new Error('Markdown 数学公式依赖版本不一致，请执行 npm run vendor');
+  }
+  const mathCss = await readFile(join(root, 'public/vendor/markdown/katex.min.css'), 'utf8');
+  const fonts = [...mathCss.matchAll(/url\(([^)]+)\)/g)].map(m => 'markdown/' + m[1]);
+  if (!fonts.length || !['markdown/math.js', 'markdown/katex.min.css', ...fonts].every(path => vendor.files.some(file => file.path === path))) {
+    throw new Error('Markdown 数学公式缺少脚本、样式或字体校验记录');
+  }
   if(vendor.sheetjs?.version!=='0.20.3')throw new Error('SheetJS vendor 清单缺失或版本不一致');
   if(vendor.univer?.version!=='1.3.1'||vendor.univer?.license!=='Apache-2.0'||metadata.dependencies?.['@univerjs/presets']!==vendor.univer.version)throw new Error('Univer 开源编辑器清单缺失或版本不一致');
   if(!Array.isArray(vendor.univer.plugins)||vendor.univer.plugins.length<7||vendor.univer.plugins.some(name=>metadata.dependencies?.[name]!==vendor.univer.version))throw new Error('Univer 插件版本未锁定或未完整打包');
@@ -258,7 +268,7 @@ async function validateRelease() {
   if(vendor.ofd?.version!=='0.3.1'||vendor.ofd?.license!=='MIT'||metadata.dependencies?.['@ofdrw/ofdrw-viewer-engine']!==vendor.ofd.version)throw new Error('OFD 阅读器清单缺失或版本不一致');
   for(const asset of ['ofd/engine.mjs','ofd/LICENSE'])if(!vendor.files.some(file=>file.path===asset))throw new Error('OFD 阅读器文件缺少运行校验记录');
   for (const file of vendor.files) {
-    if (!/^(?:(?:mermaid|markdown|spreadsheet)\/[A-Za-z0-9_./-]+\.(?:mjs|js)|(?:univer|echarts|zxing|three)\/[A-Za-z0-9_./-]+\.(?:js|css|txt|json)|pdfjs\/(?:[A-Za-z0-9_./-]+\.(?:mjs|js|bcmap|pfb|ttf)|(?:[A-Za-z0-9_-]+\/)?LICENSE(?:_[A-Z0-9_]+)?)|ofd\/(?:engine\.mjs|LICENSE))$/.test(file.path) || file.path.split('/').includes('..')) {
+    if (!/^(?:markdown\/(?:katex\.min\.css|fonts\/KaTeX_[\w-]+\.(?:woff2?|ttf))|(?:mermaid|markdown|spreadsheet)\/[A-Za-z0-9_./-]+\.(?:mjs|js)|(?:univer|echarts|zxing|three)\/[A-Za-z0-9_./-]+\.(?:js|css|txt|json)|pdfjs\/(?:[A-Za-z0-9_./-]+\.(?:mjs|js|bcmap|pfb|ttf)|(?:[A-Za-z0-9_-]+\/)?LICENSE(?:_[A-Z0-9_]+)?)|ofd\/(?:engine\.mjs|LICENSE))$/.test(file.path) || file.path.split('/').includes('..')) {
       throw new Error('vendor 清单包含无效路径。');
     }
     if (await hash(join(root, 'public/vendor', file.path)) !== file.sha256) {

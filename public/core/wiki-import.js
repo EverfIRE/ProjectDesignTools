@@ -3,6 +3,7 @@ import { isTransfer, readTransfers, transferProjectId } from './markdown-transfe
 import { importExternalMarkdown } from './external-markdown.js';
 import { createWorkbook, cellAddress, normalizeWorkbook, SPREADSHEET_LIMITS } from './spreadsheet.js';
 import { Marked } from '../vendor/markdown/marked.esm.js';
+import { mathSyntax } from './markdown-math.js';
 import { createPage, createBlock } from './wiki.js';
 import { emptyGraph, makeId, parseMermaid, extractMermaidBlocks } from './graph.js';
 import { applyOperations, validateProject, LIMITS } from './operations.js';
@@ -20,7 +21,7 @@ const PAGE_KEYS = new Set(['id', 'markdownFile', 'kind', 'resourceId', 'docId', 
 const BLOCK_KEYS = new Set(['id', 'type', 'span', 'height', 'caption', 'url', 'assetId', 'alt', 'docId', 'pageId', 'tone', 'language', 'level', 'workbook', 'smartTable', 'plot', 'unconfigured']);
 const EXTENSION_BLOCK_KEYS = new Set([...BLOCK_KEYS, 'resourceId']);
 const normalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
-const plainParser = new Marked({ gfm: true, async: false });
+const plainParser = new Marked({ gfm: true, async: false, extensions: mathSyntax });
 const warningList = () => { const values = new Set(); return { add: value => values.add(value), values: () => [...values] }; };
 
 const markdownPageTypes = '.md,.markdown';
@@ -122,7 +123,7 @@ function references(sourcePages, pageMap, docMap, current, fresh, warnings, reso
   };
 }
 
-const referenceParser = new Marked({ gfm: true, async: false, extensions: [{
+const referenceParser = new Marked({ gfm: true, async: false, extensions: [...mathSyntax, {
   name: 'wikiReference', level: 'inline', start: source => source.indexOf('[['),
   tokenizer(source) {
     const match = /^\[\[([^\[\]\r\n]+)\]\]/.exec(source);
@@ -373,7 +374,7 @@ function metadataLines(source, tokens) {
     }
   }
   for (const entry of tokens) {
-    if (entry.token.type === 'code') literal.push([entry.start, entry.end]);
+    if (entry.token.type === 'code' || entry.token.type === 'displayMath') literal.push([entry.start, entry.end]);
     else if (entry.token.raw.includes('`')) visit(entry.token, Array.from({ length: entry.token.raw.length }, (_, index) => entry.start + index));
   }
   const result = [];

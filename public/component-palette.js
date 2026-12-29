@@ -168,15 +168,23 @@ export function mountComponentPalette({root,getPage,getProject,getContext,isEdit
    else if(event.clientY>bounds.bottom-38)scroller.scrollTop+=18;
   }
   const hit=doc.elementFromPoint(event.clientX,event.clientY);
+  press.preview=null;
   if(!hit||!grid.contains(hit)){hideIndicator();return;}
   const block=current.page.blocks.find(block=>block.id===press.data.blockId);
-  showIndicator(placementAt(current.page,press.data,{target:hit,clientX:event.clientX,clientY:event.clientY}),block?.type);
+  const plan=placementAt(current.page,press.data,{target:hit,clientX:event.clientX,clientY:event.clientY});
+  showIndicator(plan,block?.type);
+  if(indicator)press.preview={plan,x:event.clientX,y:event.clientY};
  };
  const pointerup=event=>{
   if(!press||event.pointerId!==press.pointerId)return;
-  const current=context(),hit=doc.elementFromPoint(event.clientX,event.clientY),{data,dragging,signature}=press;
-  const plan=dragging&&current&&pagePlacementSignature(current.page)===signature&&hit&&grid.contains(hit)
-   ?placementAt(current.page,data,{target:hit,clientX:event.clientX,clientY:event.clientY}):null;
+  const current=context(),hit=doc.elementFromPoint(event.clientX,event.clientY),{data,dragging,signature,preview}=press;
+  let plan=null;
+  if(dragging&&current&&pagePlacementSignature(current.page)===signature&&hit){
+   // Reflow can move the grid boundary under a stationary pointer while the
+   // insertion mark remains visible. Honor the displayed plan in this case.
+   if(preview&&indicator&&preview.x===event.clientX&&preview.y===event.clientY&&grid.parentElement?.contains(hit))plan=preview.plan;
+   else if(grid.contains(hit))plan=placementAt(current.page,data,{target:hit,clientX:event.clientX,clientY:event.clientY});
+  }
   clearPress();
   if(dragging){event.preventDefault();insert(data,plan);}
  };

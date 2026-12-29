@@ -118,7 +118,12 @@ test('service startup loads the protected monitor file and sends details over lo
   await writeFile(path.join(dir,'monitor.key'),monitorKey+'\r\n');
   const env={...process.env};
   for(const name of Object.keys(env))if(/^(WENSHU_|PROGRAMFILES$)/i.test(name))delete env[name];
-  const child=spawn(process.execPath,[fileURLToPath(new URL('../server/index.js',import.meta.url)),
+  // Windows can restore ProgramFiles while spawning the child. Set the fixture
+  // path inside that process before loading the real service entry point.
+  const preload=process.platform==='win32'
+    ? ['--import','data:text/javascript,'+encodeURIComponent('process.env.ProgramFiles='+JSON.stringify(root))]
+    : [];
+  const child=spawn(process.execPath,[...preload,fileURLToPath(new URL('../server/index.js',import.meta.url)),
     '--service','--host=127.0.0.1','--port=0','--data-dir',dataDir,'--no-lan','--no-material-plugin'],{env:{...env,ProgramFiles:root,WENSHU_PUBLIC_URL:'https://legacy.example.com'}});
   const exited=once(child,'exit');
   t.after(async()=>{

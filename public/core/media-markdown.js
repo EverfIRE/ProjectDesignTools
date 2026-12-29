@@ -1,6 +1,7 @@
 import { Marked } from '../vendor/markdown/marked.esm.js';
+import { mathSyntax } from './markdown-math.js';
 
-const parser = new Marked({ gfm: true, async: false });
+const parser = new Marked({ gfm: true, async: false, extensions: mathSyntax });
 const unsafeLocation = () => new Error('无法安全定位 Markdown 媒体引用，备份未生成；请检查该链接语法');
 const unsafeImageLocation = () => new Error('无法安全定位 Markdown 图片，请检查图片语法后重试');
 const literalTokens = new Set(['code', 'codespan', 'html', 'escape']);

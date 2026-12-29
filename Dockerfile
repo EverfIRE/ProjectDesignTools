@@ -16,6 +16,9 @@ COPY --chown=node:node LICENSE THIRD_PARTY_NOTICES.md README.md ./
 
 RUN test -f public/vendor/mermaid/mermaid.esm.min.mjs \
     && test -f public/vendor/markdown/marked.esm.js \
+    && test -f public/vendor/markdown/math.js \
+    && test -f public/vendor/markdown/katex.min.css \
+    && test -f public/vendor/markdown/fonts/KaTeX_Main-Regular.woff2 \
     && node --input-type=module -e "await import('ws')" \
     && mkdir -p /app/data \
     && chown node:node /app/data

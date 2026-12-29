@@ -9,7 +9,7 @@
 [data-component-size]:not([data-component-height="auto"]) .diagram-card>:is(.embedded-graph,.mermaid-output){height:0;min-height:0;flex:1 0 0;overflow:auto;display:flex;align-items:center;justify-content:center}
 [data-component-size]:not([data-component-height="auto"]) .diagram-card>:is(.embedded-graph,.mermaid-output)>svg{width:100%;height:100%;max-height:none;object-fit:contain}
 [data-component-size]:not([data-component-height="auto"]) .ws-reader-grid{height:0;max-height:none;min-height:32px;flex:1 0 32px}
-[data-component-size]:not([data-component-height="auto"]) .formula-plot__canvas{height:0!important;min-height:32px;flex:1 0 32px}
+[data-component-size]:not([data-component-height="auto"]) .formula-plot__workspace{flex:1 1 0;min-height:240px}
 [data-component-size]:not([data-component-height="auto"]) .formula-plot__canvas>svg{height:100%;width:100%;display:block}
 [data-component-size]:not([data-component-height="auto"]) .webgl-stage{height:0;min-height:32px;flex:1 0 32px}
 [data-component-size]:not([data-component-height="auto"]) .webgl-stage:fullscreen{height:100dvh;min-height:100dvh}
@@ -20,7 +20,8 @@
 .home-module[data-component-size]:not([data-component-height="auto"])>.home-module-preview>.home-module-body>.home-content-block{height:100%;min-height:0;box-sizing:border-box}
 .home-module[data-component-size]:not([data-component-height="auto"])>.home-module-preview>.home-module-body>.home-content-block>:is(.media-figure,.diagram-card,.ws-view,.formula-plot,.webgl-view){display:flex;flex-direction:column;height:100%;min-height:0;box-sizing:border-box}
 /* Tiny requested heights scroll the whole visual rather than clipping its controls. */
-[data-component-size]:not([data-component-height="auto"]) :is(.diagram-card,.ws-view,.formula-plot,.webgl-view){overflow:visible}
+[data-component-size]:not([data-component-height="auto"]) :is(.diagram-card,.ws-view,.webgl-view){overflow:visible}
+[data-component-size]:not([data-component-height="auto"]) .formula-plot{overflow:visible}
 .component-resize-handles{position:absolute;inset:0;pointer-events:none;z-index:4;border-radius:inherit}
 .component-resize-handle{position:absolute;display:block;margin:0;padding:0;border:0;border-radius:4px;background:transparent;opacity:0;pointer-events:none;touch-action:none;user-select:none;-webkit-user-select:none;transition:opacity .12s;box-shadow:none}
 .component-resize-handle::after{content:"";position:absolute;background:var(--accent,#28745b);border:1px solid var(--panel,#fff);border-radius:3px;box-shadow:0 0 0 1px color-mix(in srgb,var(--accent,#28745b) 55%,transparent)}

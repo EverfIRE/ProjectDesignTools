@@ -1,11 +1,13 @@
 import { Marked } from './vendor/markdown/marked.esm.js';
 import { wikiPageSyntax } from './core/wiki-links.js';
+import { mathSyntax } from './core/markdown-math.js';
+import { openFormulaEditor } from './formula-editor.js';
 import { esc } from './core/escape-html.js';
 import { safeUrl } from './core/wiki-url.js';
 import { continueText, indentText } from './wiki-smart-text.js';
 import { icon } from './icons.js';
 
-const parser=new Marked({gfm:true,extensions:[wikiPageSyntax]});
+const parser=new Marked({gfm:true,extensions:[wikiPageSyntax, ...mathSyntax]});
 const marks={strong:'strong',em:'em',del:'s',codespan:'code',link:'u',wikiPage:'u'};
 const prefix=/^( {0,3}#{1,6}\s+|[ \t]*(?:>\s?|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?))/;
 
@@ -74,14 +76,20 @@ export function projectMarkdown(value,source=false){
  }
  if(source)emit(0,value.length,true);
  else{
-  let offset=0,fence='';
+  let offset=0,fence='',mathEnd='';
   const lines=value.split('\n');
   for(let index=0;index<lines.length;index++){
    const line=lines[index];
    if(offset)emit(offset-1,offset);
    const header=!fence&&columns(line),delimiter=header&&columns(lines[index+1]);
    const marker=/^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-   if(marker||fence){
+   const delimiterText=line.trim();
+   if(mathEnd||(!fence&&(delimiterText==='$$'||delimiterText==='\\['))){
+    // Preserve literal underscores, list markers and alignment characters in multiline TeX.
+    html.push('<span class="md-verbatim">');emit(offset,offset+line.length);html.push('</span>');
+    if(!mathEnd)mathEnd=delimiterText==='$$'?'$$':'\\]';
+    else if(delimiterText===mathEnd)mathEnd='';
+   }else if(marker||fence){
     html.push('<span class="md-verbatim">');emit(offset,offset+line.length);html.push('</span>');
     if(!fence)fence=marker;
     else if(marker?.startsWith(fence)&&line.trim()===marker)fence='';
@@ -181,6 +189,7 @@ export function renderTextTools(){
  return `<div class="md-format-tools" role="group" aria-label="文字格式">
   <div class="md-modes"><button type="button" data-md-mode="visual" aria-pressed="true">可视编辑</button><button type="button" data-md-mode="source" aria-pressed="false">Markdown</button></div>
   <div class="md-styles" role="group" aria-label="字符样式">${styles.map(row=>button(...row)).join('')}</div>
+  <button type="button" data-format="math" title="Alt + =" aria-keyshortcuts="Alt+=">∑　数学公式</button>
   <div class="md-buttons" role="group" aria-label="段落与插入">${actions.map(([key,title,label,glyph])=>button(key,title,icon(glyph||key,16)+label)).join('')}</div>
   <div class="md-link" hidden><input type="url" placeholder="https://" aria-label="链接地址" maxlength="4096"><button type="button" data-md-apply>应用链接</button></div>
   <label><input type="checkbox" data-smart-text-toggle checked> 智能分段</label>
@@ -229,7 +238,7 @@ function position(field,node,index){
  range.selectNodeContents(field);range.setEnd(node,index);
  return range.toString().length;
 }
-export function mountInlineText(field,{tools,markdown=true}={}){
+export function mountInlineText(field,{tools,markdown=true,insertPlot}={}){
  const abort=new AbortController(),{signal}=abort;
  const listen=(node,type,fn)=>node?.addEventListener(type,fn,{signal});
  const link=tools?.querySelector('.md-link'),address=link?.querySelector('input');
@@ -415,6 +424,9 @@ export function mountInlineText(field,{tools,markdown=true}={}){
  });
  listen(field,'drop',e=>e.preventDefault());
  listen(field,'keydown',e=>{
+  if(markdown&&!e.isComposing&&!composing&&e.altKey&&!e.ctrlKey&&!e.metaKey&&e.code==='Equal'){
+   e.preventDefault();e.stopPropagation();editEquation();return;
+  }
   if(composing||e.isComposing||e.defaultPrevented||e.altKey)return;
   const mod=e.ctrlKey||e.metaKey,key=e.key.toLowerCase();
   read();
@@ -439,6 +451,11 @@ export function mountInlineText(field,{tools,markdown=true}={}){
   const a=from,b=to;
   field.focus({preventScroll:true});select(a,b);
  }
+ function editEquation(index){
+  if(composing||field.parentElement.querySelector('dialog[open]'))return;
+  openFormulaEditor(field,{...read(),index,insertPlot,apply,focus});
+ }
+ listen(field,'edit-equation',e=>editEquation(e.detail));
  function closeLink(){link.hidden=true;address.value='';address.setCustomValidity('');focus();}
  function addLink(){
   const url=safeUrl(address.value);
@@ -456,6 +473,7 @@ export function mountInlineText(field,{tools,markdown=true}={}){
   if(!button||composing)return;
   e.preventDefault();e.stopPropagation();
   const {format:kind,mdMode,textIndent}=button.dataset;
+  if(kind==='math'){editEquation();return;}
   if(button.hasAttribute('data-md-apply')){addLink();return;}
   read();
   if(kind==='link'){link.hidden=false;address.focus();return;}

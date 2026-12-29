@@ -339,6 +339,112 @@ live('material GPU pixels distinguish sRGB conversion, tangent-space orientation
  assert.deepEqual(b.errors,[]);
 });
 
+live('equation dialog converts a selection, edits the right formula and inserts an adjustable plot', async t => {
+  const b=await browser(t);
+  const selector='[data-block="preview_markdown"] .markdown-body';
+  const read=async()=> (await b.call('page.get',{pageId:'preview_page'})).blocks;
+  await b.call('ui.mode.set',{mode:'edit'});
+  await b.doubleClick(selector);
+  await b.evaluate('document.activeElement.select()');
+  await b.send('Input.insertText',{text:'长度 $x$，曲线 $x$。'});
+  await b.evaluate('document.activeElement.blur()');
+  await b.saved();
+  await b.click(selector+' [data-md-equation="1"] .katex-html');
+  const root='.equation-editor';
+  const get=selector=>b.evaluate('document.querySelector('+JSON.stringify(root+' '+selector)+')?.value');
+  assert.equal(await get('textarea'),'x');
+  await b.evaluate('document.querySelector(".equation-editor textarea").select()');
+  await b.send('Input.insertText',{text:'y = a \\sin(x) + b'});
+  await b.evaluate('new Promise(resolve=>setTimeout(resolve,170))');
+  await b.click(root+' input[type=checkbox]');
+  assert.ok(await b.evaluate('!!document.querySelector(".equation-editor .formula-plot__curve")'));
+  if(process.env.WENSHU_PLOT_SCREENSHOT_DIR){
+    const {writeFile,mkdir}=await import('node:fs/promises');
+    await mkdir(process.env.WENSHU_PLOT_SCREENSHOT_DIR,{recursive:true});
+    const clip=await b.evaluate('(()=>{const {x,y,width,height}=document.querySelector(".equation-editor").getBoundingClientRect();return{x,y,width,height,scale:1}})()');
+    const shot=await b.send('Page.captureScreenshot',{format:'png',clip});
+    await writeFile(path.join(process.env.WENSHU_PLOT_SCREENSHOT_DIR,'equation.png'),Buffer.from(shot.data,'base64'));
+  }
+  await b.click(root+' [data-accept]');
+  await b.saved();
+  const blocks=await read();
+  assert.equal(blocks[1].content,'长度 $x$，曲线 $y = a \\sin(x) + b$。');
+  assert.equal(blocks[2].type,'plot');
+  assert.deepEqual(blocks[2].plot.parameters.map(p=>p.name),['a','b']);
+  await b.editBlock('preview_markdown');
+  await b.evaluate('document.activeElement.select();document.querySelector("[data-format=math]").click()');
+  await b.evaluate(`(()=>{const input=document.querySelector('.equation-editor textarea');input.select();const clip=new DataTransfer();clip.setData('text/plain','~~~asciimath\\nsqrt(x^2+1)\\n~~~');input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:clip,cancelable:true}));})()`);
+  assert.equal(await get('select'),'ascii');
+  await b.click(root+' [data-convert]');
+  assert.match(await get('textarea'),/\\sqrt/);
+  assert.equal(await b.evaluate('document.querySelector(".eq-graph").hidden'),false);
+  await b.click(root+' [data-cancel]');
+  await b.evaluate('document.activeElement.blur()');
+  await b.saved();
+  assert.equal((await read())[1].content,blocks[1].content);
+  await b.editBlock('preview_markdown');
+  await b.evaluate('document.activeElement.select()');
+  await b.send('Input.insertText',{text:'第x2段'});
+  await b.evaluate('document.activeElement.setSelectionRange(1,2)');
+  await b.send('Input.dispatchKeyEvent',{type:'keyDown',key:'=',code:'Equal',modifiers:1,windowsVirtualKeyCode:187});
+  await b.saved();
+  assert.equal(await get('textarea'),'x');
+  await b.click(root+' [data-accept]');
+  await b.evaluate('document.activeElement.blur()');
+  await b.saved();
+  assert.equal((await read())[1].content,'第\\(x\\)2段');
+  assert.equal(await b.evaluate('document.querySelectorAll(".markdown-body [data-md-equation]").length'),1);
+  assert.deepEqual(b.errors,[]);
+});
+
+live('editing a Markdown formula saves the source and renders it when focus leaves', async t => {
+  const b = await browser(t);
+  const selector = '[data-block="preview_markdown"] .markdown-body';
+  // The first 40px should hit the prose. A click on the rendered radical opens
+  // its own dialog, covered separately above.
+  const text = '向量的长度为 $\\sqrt{x_1^2+x_2^2}$';
+  await b.call('ui.mode.set', { mode: 'edit' });
+  await b.doubleClick(selector);
+  await b.evaluate('document.activeElement.select()');
+  await b.send('Input.insertText', { text });
+  await b.evaluate('document.activeElement.blur()');
+  await b.saved();
+  assert.equal((await b.call('page.get', { pageId: 'preview_page' })).blocks[1].content, text);
+  assert.equal(await b.evaluate(`!!document.querySelector('${selector} .katex msqrt')`), true);
+  await b.doubleClick(selector);
+  assert.equal(await b.evaluate('document.activeElement.textContent'), text);
+  assert.equal(await b.evaluate('document.activeElement.matches("[contenteditable=true]")'),true);
+  await b.evaluate('document.activeElement.blur()');
+  await b.saved();
+  await b.viewport(390,810);
+  await b.call('ui.editor.panel.set',{expanded:false});
+  await b.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:380,y:10});
+  await b.evaluate(`document.querySelector('${selector} .katex-html').scrollIntoView({block:'center',behavior:'instant'});Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{})))`);
+  const touch=await b.evaluate(`(()=>{const el=document.querySelector('${selector} .katex-html'),r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {at:!!hit?.closest('[data-md-equation]'),rect:r.toJSON(),hit:hit?.outerHTML.slice(0,140)};})()`);
+  assert.ok(touch.at,JSON.stringify(touch));
+  await b.click(selector+' .katex-html');
+  const root='.equation-editor';
+  assert.equal(await b.evaluate('document.querySelector(".equation-editor textarea").value'),'\\sqrt{x_1^2+x_2^2}');
+  assert.equal(await b.evaluate('(()=>{const dialog=document.querySelector(".equation-editor");return dialog.scrollWidth<=dialog.clientWidth&&dialog.getBoundingClientRect().width<=innerWidth})()'),true);
+  await b.evaluate('document.activeElement.select()');
+  await b.send('Input.insertText',{text:'\\frac{'});
+  await b.evaluate('new Promise(resolve=>setTimeout(resolve,180))');
+  assert.equal(await b.evaluate('document.querySelector(".equation-editor [data-accept]").disabled'),true);
+  await b.evaluate('document.activeElement.select()');
+  await b.send('Input.insertText',{text:'\\frac{x}{2}'});
+  await b.click(root+' [data-equation-mode=block]');
+  assert.equal(await b.evaluate('document.querySelector(".equation-editor textarea")?.value'),'\\frac{x}{2}');
+  assert.equal(await b.evaluate('document.querySelector(".equation-editor [data-equation-mode=block]")?.getAttribute("aria-pressed")'),'true');
+  await b.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',modifiers:2,windowsVirtualKeyCode:13});
+  assert.equal(await b.evaluate('!!document.querySelector(".equation-editor")'),false);
+  assert.equal(await b.evaluate('document.activeElement.value??document.activeElement.tagName'),'向量的长度为 \n\n$$\n\\frac{x}{2}\n$$');
+  await b.evaluate('document.activeElement.blur()');
+  await b.saved();
+  assert.equal((await b.call('page.get',{pageId:'preview_page'})).blocks[1].content,'向量的长度为 \n\n$$\n\\frac{x}{2}\n$$');
+  assert.equal(await b.evaluate('!!document.querySelector(".markdown-body .katex-display mfrac")'),true);
+  assert.deepEqual(b.errors,[]);
+});
+
 live('page body double-click edits text and a held mouse moves the whole component', async t=>{
  const b=await browser(t);
  await b.call('ui.mode.set',{mode:'edit'});
@@ -360,6 +466,7 @@ live('page body double-click edits text and a held mouse moves the whole compone
  await b.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,...from});
  await b.send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,...to});
  assert.equal(await b.evaluate(`document.querySelector('.is-placement-source')?.dataset.block`),'preview_markdown');
+ assert.equal(await b.evaluate(`document.querySelector('.component-drop-indicator')?.dataset.kind`),'line');
  await b.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,...to});
  await b.evaluate(`new Promise((resolve,reject)=>{const start=Date.now();async function check(){if((await WenShu.call('page.get',{pageId:'preview_page'})).blocks[0].id==='preview_markdown')resolve();else if(Date.now()-start>5000)reject(Error('Block move did not save'));else setTimeout(check,25);}check();})`);
  assert.deepEqual(b.errors,[]);

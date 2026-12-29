@@ -21,6 +21,13 @@ const fail=(code,message,position)=>{throw new FormulaError(code,message,positio
 export function isParameterName(name) {
   return typeof name==='string' && /^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(name) && name!=='x' && !BAD_NAMES.has(name) && !CONSTANTS.has(name) && !FUNCTIONS.has(name);
 }
+// "ax" means a times x in an ordinary function, unless ax is a named parameter.
+// Keep longer identifiers, including "max", intact.
+export function separateCoefficient(source, parameters=[]) {
+  const names=new Set(parameters.map(p=>p.name));
+  return source.replace(/[a-zA-Z]\w*/g,name=>
+    /^[a-zA-Z]x$/.test(name)&&!names.has(name)?name[0]+'*x':name);
+}
 function finite(value,message='计算结果超出有限数值范围') {
   if(typeof value!=='number'||!Number.isFinite(value)||Math.abs(value)>FORMULA_LIMITS.magnitude) fail('DOMAIN_ERROR',message);
   return value;

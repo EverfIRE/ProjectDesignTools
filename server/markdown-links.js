@@ -1,7 +1,8 @@
 import { Marked } from '../public/vendor/markdown/marked.esm.js';
+import { mathSyntax } from '../public/core/markdown-math.js';
 import { BackupError } from './backup-files.js';
 
-const parser = new Marked({ gfm: true, async: false });
+const parser = new Marked({ gfm: true, async: false, extensions: mathSyntax });
 const unsafeLocation = () => new BackupError(409, 'BACKUP_REFERENCE_INVALID', '无法安全定位 Markdown 媒体引用，备份未生成；请检查该链接语法');
 
 function childrenOf(token) {

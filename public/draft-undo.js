@@ -16,7 +16,8 @@ export function createDraftUndo() {
     if(!source.length)return undefined;
     dest.push(current);current=source.pop();lastKey='';return current;
   }
-  return {reset,record,step,separate:()=>{lastKey='';}};
+  // Resolving a delayed preview changes the representation of the same edit.
+  return {reset,record,step,replaceCurrent:value=>{current=value;},separate:()=>{lastKey='';}};
 }
 
 export function undoShortcut(event) {
