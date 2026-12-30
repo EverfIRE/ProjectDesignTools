@@ -37,7 +37,7 @@ async function setup(t, { resources, timeouts = limits } = {}) {
   return { app, directory, origin, project, token, post, base };
 }
 
-async function sendSlow(origin, route, body, headers, { stall = false, afterThirdChunk } = {}) {
+async function sendSlow(origin, route, body, headers, { stall = false, afterThirdChunk, intervalMs = 65 } = {}) {
   let request;
   const result = new Promise((resolve, reject) => {
     request = http.request(origin + route, { method:'POST', agent:false, headers:{ ...headers, 'Content-Length':body.length } }, response => {
@@ -59,7 +59,7 @@ async function sendSlow(origin, route, body, headers, { stall = false, afterThir
       request.write(chunk);
       if (stall) return;
       if (index === 2) await afterThirdChunk?.();
-      if (index + 1 < count) await delay(65);
+      if (index + 1 < count) await delay(intervalMs);
     }
     if (!request.destroyed) request.end();
   };
@@ -86,8 +86,12 @@ async function openForm(f) {
 test('a regular JSON request retains a short receive deadline', async t => {
   const f = await setup(t);
   const body = Buffer.from(JSON.stringify({ name:'普通请求', password }));
-  const result = await sendSlow(f.origin, '/api/projects', body, { 'Content-Type':'application/json' });
+  // Keep the upload in progress without racing a write at 195 ms
+  // against the 200 ms socket close on Windows. Still require an HTTP 408.
+  const result = await sendSlow(f.origin, '/api/projects', body, { 'Content-Type':'application/json' },
+    { intervalMs:Math.floor(limits.ordinaryMs * 0.65) });
   assert.equal(result.status, 408);
+  assert.equal(JSON.parse(result.data).code, 'REQUEST_BODY_TIMEOUT');
 });
 
 test('large uploads accept a progressing body beyond the ordinary deadline and reclaim a stalled upload', async t => {

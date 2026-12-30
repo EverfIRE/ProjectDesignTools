@@ -6,8 +6,9 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdir,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 
 const win=process.platform==='win32';
-async function scratch(t) {
+async function scratch(t,cleanup) {
   const base=await mkdtemp(path.join(os.tmpdir(),'luojian service-'));
+  if(cleanup)t.after(()=>cleanup(base));
   t.after(()=>rm(base,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
   return base;
 }
@@ -124,7 +125,9 @@ test('Windows service rotates a restricted monitor key before launch and upgrade
 
 test('protected monitor key has four authorized principals and rotates without inheriting old ACLs',{skip:!win},async t=>{
   if(ps("if(Get-Service -Name LuojianWorkspace -ErrorAction SilentlyContinue){'installed'}")!=='installed')return t.skip('service SID unavailable');
-  const base=await scratch(t);
+  // Delete through the disposable parent directory's DELETE_CHILD right.
+  // Node's recursive rm also requests write access to the protected file.
+  const base=await scratch(t,dir=>ps(String.raw`[IO.File]::Delete((Join-Path $env:LJ_HOST 'monitor.key'))`,{LJ_HOST:dir}));
   await writeFile(path.join(base,'monitor.key'),'old');
   const result=ps(String.raw`
     $sid=[Security.Principal.NTAccount]::new('NT SERVICE\LuojianWorkspace').Translate([Security.Principal.SecurityIdentifier])

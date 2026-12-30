@@ -25,7 +25,9 @@ test('console WPS requests require credentials and explicit origin, serialize ch
     version:'',redirectUri:'https://intranet.example/api/auth/wps/callback'};
   let resolve,reads=0,writes=0;
   const blocked=new Promise(done=>{resolve=done;});
-  const admin=await createAdmin({port:0,key,readWps:async()=>{reads++;return state;},
+  // Resolve the callback against this fixture, independent of any installed service.
+  const status=async()=>({runtime:{access:{origin:'https://intranet.example'}}});
+  const admin=await createAdmin({port:0,key,status,readWps:async()=>{reads++;return state;},
     saveWps:async input=>{writes++;await blocked;throw Error(input.appSecret);}});
   const call=api(t,admin,key);
   assert.equal((await call('/identity')).data.protocol,10);
@@ -39,6 +41,7 @@ test('console WPS requests require credentials and explicit origin, serialize ch
     assert.equal(result.status,400);
     assert.doesNotMatch(JSON.stringify(result),/synthetic-secret/);
   }
+  assert.equal((await call('/wps',{...payload,redirectUri:'https://other.example/api/auth/wps/callback'})).status,400);
   assert.equal(writes,0);
   const first=call('/wps',payload);
   for(let i=0;!writes&&i<50;i++)await new Promise(done=>setTimeout(done,5));
