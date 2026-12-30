@@ -3,7 +3,7 @@ import {archiveDirectory,listArchives,ARCHIVE_QUERY_SCHEMA} from './core/documen
 import {checkBrowserAiWrite} from './project-ai-write.js';
 import {editingGuide} from './core/editing-guide.js';
 import {smartProjectActorContact,smartProjectViewerContactId} from './smart-document-contact-actor.js';
-import {compileAction,getActionCatalog,querySmartTable,SMART_TABLE_QUERY_SCHEMA} from './automation-actions.js';
+import {compileAction,getActionCatalog,querySmartTable,SMART_TABLE_QUERY_SCHEMA,queryBoard,BOARD_QUERY_SCHEMA} from './automation-actions.js';
 import {commitAutomation} from './automation-session.js';
 import {applyOperations,LIMITS} from './core/operations.js';
 import {searchPages} from './core/wiki.js';
@@ -29,6 +29,7 @@ const localActions={
  'archive.list':['查询归档目录',ARCHIVE_QUERY_SCHEMA],
  'tag.list':['查询可见页面的标签和使用次数',TAG_QUERY_SCHEMA],
  'smartTable.query':['按视图分页查询智能表格',SMART_TABLE_QUERY_SCHEMA],
+ 'board.query':['按对象、分组、标签或连接关系读取视觉白板',BOARD_QUERY_SCHEMA],
  'page.get':['读取页面',object({pageId:id})],
  'page.search':['搜索页面',object({query:{type:'string'},tag:{type:'string'},untagged:{type:'boolean'}},['query'])],
  'operations.apply':['提交原子操作批次',object({ops:{type:'array',minItems:1,maxItems:LIMITS.operations,items:{type:'object'},description:'Native operations; see /api/v1/schema.json#/$defs/Operation'}},['ops'])],
@@ -131,6 +132,7 @@ export function createWikiAutomation(adapter){
   validate(args,localActions[action][1]);
   check(options.dryRun!==true,'UNSUPPORTED_OPTION','dryRun 仅用于项目内容命令和 operations.apply');
   ready();
+  if(action==='board.query')return queryBoard(session.project,args);
   if(action==='smartTable.query')return querySmartTable(session.project,args,{viewerContactId:smartProjectViewerContactId(session)});
   if(action==='version.status')return readVersionStatus(session);
   if(action==='archive.list')return listArchives(session.project,args);

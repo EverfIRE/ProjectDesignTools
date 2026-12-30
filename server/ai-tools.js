@@ -1,7 +1,7 @@
 import {ARCHIVE_QUERY_SCHEMA,listArchives} from '../public/core/document-archive.js';
 import {createReleaseStatus} from './release-status.js';
 import {editingGuide} from '../public/core/editing-guide.js';
-import { compileAction, querySmartTable, SMART_TABLE_QUERY_SCHEMA } from './automation-actions.js';
+import { compileAction, querySmartTable, SMART_TABLE_QUERY_SCHEMA, queryBoard, BOARD_QUERY_SCHEMA } from './automation-actions.js';
 import { aiActions, contentTypes, isObject, objectSchema as object, validateAiAction } from './ai-action-policy.js';
 import { parseProjectLink } from '../public/core/project-link.js';
 import { projectShareURL } from '../public/core/project-navigation.js';
@@ -41,6 +41,7 @@ const tools = [
   { name:'extension_types', description:'分页列出已启用的扩展资料。提供插件 ID、资料类型和数据版本可读取对应内容契约与初始值',
     inputSchema:object({offset:revision,pluginId:extensionId,resourceType:extensionId,dataVersion:{type:'integer',minimum:1,maximum:65535}}) },
   { name:'query_smart_table', description:'读取当前项目内智能表格的视图和记录', inputSchema:tableQuery },
+  { name:'query_board', description:'用 pageId 或 resourceId 读取视觉白板。可按对象 ID、分组、标签、类型、文字和连线关系组合筛选。先用 kinds=["frame"] 或 format=tags 发现分组和标签，再按 nextOffset 与 expectedRevision 分页。', inputSchema:BOARD_QUERY_SCHEMA },
   { name:'action_catalog', description:'列出可用内容操作，可指定 action 获取完整参数定义', inputSchema:object({ action:{ enum:[...aiActions.keys()] },
     detail:{ enum:['compact','full'] } }) },
   { name:'preview_changes', description:'预演并冻结改动。逐条对照 editingGuide.aiRules 和 review 核对本批内容，有偏差先改稿再预演。', inputSchema:object(actionInput, ['expectedRevision','action','args']) },
@@ -367,6 +368,10 @@ export function createAiTools({ releaseStatus=createReleaseStatus(),origin, muta
         }
         break;
       }
+      case 'query_board':
+        check(input,Object.keys(BOARD_QUERY_SCHEMA.properties));
+        result = queryBoard(project,input);
+        break;
       case 'query_smart_table':
         check(input, Object.keys(SMART_TABLE_QUERY_SCHEMA.properties));
         if (input.limit > 30) fail(400, 'AI_INVALID_INPUT', '每次最多读取 30 条记录');

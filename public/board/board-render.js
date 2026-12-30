@@ -234,7 +234,7 @@ export function handles({x, y, w, h}) {
 }
 
 export function drawBoard(ctx, elements, zoom, {
-  palette = original, selected, hover, source, sourcePort, pointer, draft, marquee, looseEnd, connecting, canResize, erasing, guides, paintMedia, paintVideo, index, foregroundOnly,
+  palette = original, selected, hover, source, sourcePort, pointer, draft, marquee, looseEnd, connecting, canResize, groupBox, erasing, guides, paintMedia, paintVideo, index, foregroundOnly,
 } = {}) {
   ctx.save();
   const {accent} = palette;
@@ -294,7 +294,7 @@ export function drawBoard(ctx, elements, zoom, {
   if (selected) {
     // Avoid covering a dense overview with thousands of overlapping outlines.
     const grouped = selected.size > 128;
-    if (grouped) {
+    if (grouped && !(groupBox && canResize)) {
       const box = boundsOf(Array.from(selected, id => index.get(id)),index);
       if (box) {
         const pad = 3 / zoom;
@@ -320,15 +320,28 @@ export function drawBoard(ctx, elements, zoom, {
       }
       const box = boundsOf([item]);
       const active = selected.has(id) || source === id;
-      const pad = 3 / zoom;
-      ctx.lineWidth = (active ? 2 : 1.5) / zoom;
+      const inGroup = groupBox && canResize && selected.has(id);
+      const pad = inGroup ? 0 : 3 / zoom;
+      ctx.lineWidth = (inGroup ? 1 : active ? 2 : 1.5) / zoom;
       rect(ctx, {x: box.x - pad, y: box.y - pad, w: box.w + pad * 2, h: box.h + pad * 2},
-        6 / zoom, null, erasing ? palette.danger : active ? accent : palette.hover);
+        6 / zoom, null, erasing ? palette.danger : active && !inGroup ? accent : palette.hover);
       if (canResize && selected.size === 1 && selected.has(id) && item.kind !== 'stroke') {
         const side = 10 / zoom;
         for (const {x, y} of handles(box)) rect(ctx, {x: x - side / 2, y: y - side / 2, w: side, h: side}, 2 / zoom, palette.surface, accent);
       }
     }
+  }
+  if (groupBox && canResize) {
+    ctx.save();
+    ctx.lineWidth = 1.5 / zoom;
+    ctx.setLineDash([5 / zoom, 3 / zoom]);
+    rect(ctx,groupBox,0,null,accent);
+    ctx.setLineDash([]);
+    const r = 5.5 / zoom;
+    for (const {x,y} of handles(groupBox)) {
+      rect(ctx,{x:x-r,y:y-r,w:2*r,h:2*r},2/zoom,palette.surface,accent);
+    }
+    ctx.restore();
   }
   if (draft || marquee) {
     ctx.setLineDash([5 / zoom, 4 / zoom]); ctx.lineWidth = 1.5 / zoom;

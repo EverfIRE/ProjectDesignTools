@@ -12,8 +12,10 @@ import {commitAutomation} from '../automation-session.js';
 import {fileName, toast} from '../wiki-ui.js';
 import {beginEdgeRoute, edgeRoutePatch, nearestPort} from '../edge-geometry.js';
 import {boundsOf, boxOf, marqueeIntersects, boardNode, pinAt, canConnect, connectionGeometry, connectionHandles, connectionPoints, hitTest, removeElements} from './board-geometry.js';
-import {assignFrames, duplicateElements, moveElements, snapMove} from './board-selection.js';
+import {assignFrames, beginScale, duplicateElements, moveElements, scaleElements, scaleGroup, snapMove} from './board-selection.js';
 import {createBoardScene} from './board-scene.js';
+import {createInkProcessor,sampleInk} from './board-ink.js';
+import {bindBoardTags} from './board-tags.js';
 import {createBoardViewer, playable} from './board-viewer.js';
 import {importBoardFiles} from './board-import.js';
 import {boardPalette, boardPNG, drawBoard, handles, INKS, boardTextInk} from './board-render.js';
@@ -94,6 +96,13 @@ export function mountBoardPage(container, {
   const hasFocusMode = () => host.classList.contains('board-focused');
   const find = id => board.elements.find(el => el.id === id);
   const single = () => selected.size === 1 ? find(selected.values().next().value) : null;
+  let cachedGroup;
+  function groupSelection() {
+    if (selected.size < 2) return null;
+    if (cachedGroup?.board !== board || cachedGroup.selected !== selected)
+      cachedGroup = {board,selected,group:scaleGroup(board.elements,selected)};
+    return cachedGroup.group;
+  }
   const access = () => !importing && writable && session.writable && sameSession();
   const draftChanged = () => !!editing && editing.input.value !== (editing.item[editing.field] ?? '');
   let indexedElements, index;
@@ -203,6 +212,21 @@ export function mountBoardPage(container, {
     if (selected.size) change(removeElements(board.elements, selected), new Set());
   }
   const penSelect = get('[data-board-pen]');
+  const tags = bindBoardTags(get('.board-tags'),action('tags'),{
+    state:()=>({board,selected}),canEdit:()=>access() && !drag && !editing && tool === 'select',
+    change,close:()=>{ closePopup(); focusCanvas(); },onError:message=>toast(message,'error'),
+  });
+  const smoothing = get('[data-board-smoothing]');
+  const inkProcessor = createInkProcessor(()=>drag,mark);
+  const preference = 'wenshu.board.ink.smoothing';
+  try {
+    const mode = localStorage.getItem(preference);
+    if (['raw','natural','soft'].includes(mode)) smoothing.value = mode;
+  } catch { /* Session-only preference when storage is disabled. */ }
+  smoothing.onchange = () => {
+    try { localStorage.setItem(preference,smoothing.value); } catch { /* Keep the current setting. */ }
+    focusCanvas();
+  };
   penSelect.onchange = () => {
     if (!access() || drag || !pens[penSelect.value]) return;
     if (tool==='stroke' && ink===INKS[0] && penSelect.value==='highlighter') ink=INKS.at(-1);
@@ -345,13 +369,15 @@ export function mountBoardPage(container, {
     stage.style.backgroundSize = spacing + 'px ' + spacing + 'px';
     stage.style.backgroundPosition = (x % spacing - spacing / 2) + 'px ' + (y % spacing - spacing / 2) + 'px';
     ctx.translate(x, y); ctx.scale(zoom, zoom);
+    if (drag?.mode === 'stroke') inkProcessor.update(drag);
     const local=drag?.preview || importing?.preview || board.elements;
-    const visible=session.isShared?peers.project(local,drag?.preview?selected:null):local;
+    const visible=session.isShared?peers.project(local,drag?.preview?(drag.scale?.ids ?? selected):null):local;
     const frame = scene.prepare(visible, camera, width, height, dpr, palette);
     projection=visible!==local?{local,visible,index:frame.index}:null;
     if(drag?.mode==='eraser')drag.targets=null;
     drawBoard(ctx, frame.elements, zoom, {palette, guides: drag?.guides, index: frame.index, paintMedia: frame.paintMedia, paintVideo:viewer.preview,
       selected, hover, source, sourcePort, pointer, draft: drag?.draft,
+      groupBox: !drag || drag.mode === 'scale' ? drag?.scaled?.box ?? groupSelection()?.box : null,
       connecting: tool === 'edge' || drag?.mode === 'reconnect',
       looseEnd: drag?.mode === 'reconnect' && !drag.patch ? drag.pathPoints : null,
       marquee: drag?.marquee, canResize: access() && tool === 'select' && !editing, erasing: tool === 'eraser'});
@@ -386,12 +412,14 @@ export function mountBoardPage(container, {
       action(id).classList.toggle('active', tool === id);
       action(id).setAttribute('aria-pressed', tool === id);
     }
-    const tip = tool === 'edge' ? (source ? '选择连接终点' : '选择便签、媒体或分组框作为起点')
+    const tip = drag?.scaled ? '等比缩放 ' + Math.round(drag.scaled.factor*100) + '%' + (drag.scaled.limited ? ' · 已到尺寸或坐标限制' : '')
+      : tool === 'edge' ? (source ? '选择连接终点' : '选择便签、媒体或分组框作为起点')
       : tool === 'eraser' ? '拖动擦除笔画和连线' : tool === 'frame' ? '拖动绘制分组框' : '';
-    hint.hidden = !tip || !!drag;
+    hint.hidden = !tip || (!!drag && !drag.scaled);
     if (hint.textContent !== tip) hint.textContent = tip;
     const selection = tool === 'select' && selected.size > 0;
     context.hidden = !canWrite || !!drag || (!selection && !['note', 'stroke'].includes(tool));
+    if (popup === 'tags' && (context.hidden || !selection || editing)) closePopup();
     if (context.hidden) return;
     const items = selection ? [...selected].map(id=>byId().get(id)).filter(Boolean) : [];
     const all = kind => selection ? items.every(item => item.kind === kind) : tool === kind;
@@ -399,6 +427,7 @@ export function mountBoardPage(container, {
     get('.board-note-colors').hidden = !note || items.some(item=>item.plain);
     formatting.update(items.filter(hasText));
     get('.board-ink-colors').hidden = get('.board-widths').hidden = !stroke;
+    smoothing.hidden = tool !== 'stroke';
     get('.board-selection-actions').hidden = !selection || !!editing;
     const target = single();
     const edge = target?.kind === 'edge';
@@ -437,7 +466,7 @@ export function mountBoardPage(container, {
     }
     const cw = context.offsetWidth, ch = context.offsetHeight;
     let left = (width - cw) / 2, top = get('.board-tools').offsetTop + get('.board-tools').offsetHeight + 10;
-    const box = boundsOf(edge ? [...items,byId().get(target.from),byId().get(target.to)] : items, byId());
+    const box = groupSelection()?.box ?? boundsOf(edge ? [...items,byId().get(target.from),byId().get(target.to)] : items, byId());
     if (box && width > 650) {
       const pos = screen(box), bottom = pos.y + box.h * camera.zoom;
       left = pos.x + box.w * camera.zoom / 2 - cw / 2;
@@ -446,6 +475,7 @@ export function mountBoardPage(container, {
     }
     context.style.left = clamp(left, 6, width - cw - 6) + 'px';
     context.style.top = clamp(top, 6, height - ch - 6) + 'px';
+    if (selection && !editing) tags.update(items,view,context);
   }
 
   // Text editing shares the canvas origin. At very low zoom the editor stays readable.
@@ -562,6 +592,10 @@ export function mountBoardPage(container, {
     return item&&byId().get(item.id);
   }
   function handleAt(point) {
+    if (tool === 'select' && access() && selected.size > 1) {
+      const group = groupSelection();
+      return group && handles(group.box).find(h=>distance(h,point)*camera.zoom < 10);
+    }
     const item = single();
     if (tool === 'select' && access() && item?.kind === 'edge') {
       const path = connectionGeometry(item,byId());
@@ -627,6 +661,9 @@ export function mountBoardPage(container, {
       else if (handle?.segment != null) {
         const edge = single(), path = connectionGeometry(edge,byId());
         drag = {...gesture, mode:'route', item:edge, path, ...beginEdgeRoute(edge,path,handle.segment)};
+      } else if (handle && selected.size > 1) {
+        drag = {...gesture, mode:'scale', scale:beginScale(board.elements,groupSelection(),handle.corner)};
+        canvas.style.cursor = handle.corner + '-resize';
       } else if (handle) drag = {...gesture, mode: 'resize', item: single(), corner: handle.corner};
       else if (item) {
         if (additive) {
@@ -646,8 +683,10 @@ export function mountBoardPage(container, {
         pointer = start; hover = target.id;
       } else source = '';
     } else if (tool === 'stroke') {
-      const stroke = {id: newId(), kind: 'stroke', points: [[coord(start.x), coord(start.y), e.pressure || .5]], color: ink, pen:penType, width: penWidth};
-      drag = {...gesture, mode: 'stroke', stroke, preview: [...board.elements, stroke]};
+      const samples = [[clamp(start.x,-LIMITS.coordinate,LIMITS.coordinate),clamp(start.y,-LIMITS.coordinate,LIMITS.coordinate),e.pressure || .5]];
+      const stroke = {id: newId(), kind:'stroke', points:samples, color:ink, pen:penType, width:penWidth};
+      const options = {mode:smoothing.value,zoom:camera.zoom,pen:penType,width:penWidth};
+      drag = {...gesture, mode:'stroke', stroke, samples, options, preview:[...board.elements,stroke]};
     } else if (tool === 'eraser') {
       drag = {...gesture, mode: 'eraser', erased:new Set(), preview: board.elements};
       erase(start);
@@ -710,6 +749,10 @@ export function mountBoardPage(container, {
       const result = align ? snapMove(drag.item, board.elements, dx, dy, camera.zoom) : {dx, dy};
       drag.delta={dx:result.dx,dy:result.dy};drag.guides = result.guides;
       drag.preview = moveElements(board.elements, selected, result.dx, result.dy);
+    } else if (mode === 'scale') {
+      drag.delta = {dx:point.x-start.x,dy:point.y-start.y};
+      drag.scaled = scaleElements(board.elements,drag.scale,drag.delta.dx,drag.delta.dy);
+      drag.preview = drag.scaled.elements;
     } else if (mode === 'resize') {
       const item = resizeBox(drag.item, drag.corner, dx, dy);
       drag.bounds={x:item.x,y:item.y,w:item.w,h:item.h};
@@ -728,16 +771,11 @@ export function mountBoardPage(container, {
       drag.p = p;
     }
     else if (mode === 'stroke') {
-      const points = drag.stroke.points, last = points.at(-1);
-      const x = clamp(point.x, -LIMITS.coordinate, LIMITS.coordinate);
-      const y = clamp(point.y, -LIMITS.coordinate, LIMITS.coordinate);
-      if (Math.hypot(x - last[0], y - last[1]) * camera.zoom > .5) {
-        if (points.length >= LIMITS.strokePoints) {
-          // Thin a long stroke rather than dropping its beginning.
-          drag.stroke.points = points.filter((_, i) => i % 2 === 0);
-        }
-        drag.stroke.points.push([x, y, e.pressure || last[2]]);
+      for (const sample of e.getCoalescedEvents?.() ?? []) {
+        sampleInk(drag,point.x+(sample.clientX-e.clientX)/camera.zoom,
+          point.y+(sample.clientY-e.clientY)/camera.zoom,sample.pressure,false);
       }
+      sampleInk(drag,point.x,point.y,e.pressure,e.type==='pointerup');
     }
     mark();
   }
@@ -754,8 +792,12 @@ export function mountBoardPage(container, {
       if (gesture.patch) updateEdge(item,gesture.patch);
       if (mode === 'note') addNote(world(localPoint(e)));
       if (mode === 'text') addNote(world(localPoint(e)),true,true);
-      if (mode === 'stroke') change(assignFrames(preview, new Set([stroke.id])));
+      if (mode === 'stroke') {
+        inkProcessor.update(gesture,true);
+        change(assignFrames(preview, new Set([stroke.id])));
+      }
       if (mode === 'eraser') change(preview);
+      if (mode === 'scale' && preview) change(preview);
       if ((mode === 'resize' || mode === 'move') && preview && preview !== board.elements) {
         const ids = mode === 'resize' && item?.kind === 'frame' ? frameContents(preview, item.id) : selected;
         change(assignFrames(preview, ids));
@@ -816,7 +858,9 @@ export function mountBoardPage(container, {
     popup = popup === key ? '' : key;
     get('.board-export').hidden = popup !== 'export';
     get('.board-shortcuts').hidden = popup !== 'help';
-    for (const name of ['export', 'help']) action(name).setAttribute('aria-expanded', name === popup);
+    tags.toggle(popup === 'tags');
+    for (const name of ['export', 'help','tags']) action(name).setAttribute('aria-expanded', name === popup);
+    mark();
   }
   function closePopup() { if (popup) showPopup(''); }
   function focusMode(enable) {
@@ -847,7 +891,7 @@ export function mountBoardPage(container, {
   }
   function run(key, button) {
     if (drag && key !== 'cancel-import') return;
-    if (key === 'help' || key === 'export') { showPopup(key); return; }
+    if (key === 'help' || key === 'export' || (key === 'tags' && access())) { showPopup(key); return; }
     closePopup();
     if (key === 'grid') { grid = !grid; mark(); }
     if (key === 'focus') focusMode(!hasFocusMode());
@@ -899,7 +943,7 @@ export function mountBoardPage(container, {
     mark();
   }, {signal});
   document.addEventListener('pointerdown', e => {
-    if (popup && !view.contains(e.target)) closePopup();
+    if (popup && (!view.contains(e.target) || (popup === 'tags' && !e.target.closest('.board-tags,[data-board="tags"]')))) closePopup();
   }, {signal});
   const importPanel = get('.board-import');
   async function addFiles(files, point = world(center())) {
@@ -996,13 +1040,13 @@ export function mountBoardPage(container, {
   document.addEventListener('visibilitychange', () => { if (document.hidden) viewer.close(); }, {signal});
   function keyDown(e) {
     if (e.key === 'Escape' && viewer.playing()) { viewer.close(); focusCanvas(); e.preventDefault(); return; }
-    if (e.target.matches?.('video,input,textarea,select') || e.target.closest?.('.author-toggle,.author-panel') || e.isComposing || e.defaultPrevented || e.altKey || editing || document.querySelector('dialog[open]')) return;
+    if (e.target.matches?.('video,input,textarea,select') || e.target.closest?.('.author-toggle,.author-panel,.board-tags') || e.isComposing || e.defaultPrevented || e.altKey || editing || document.querySelector('dialog[open]')) return;
     if (e.target !== document.body && !view.contains(e.target)) return;
     const key = e.key.toLowerCase(), command = e.metaKey || e.ctrlKey;
     const selectedTool = TOOLS.find(([, , shortcut]) => shortcut.toLowerCase() === key);
     if (key === 'escape') {
       if (popup) closePopup();
-      else if (drag?.mode === 'marquee') { cancelDrag(); refresh(); }
+      else if (drag?.mode === 'marquee' || drag?.mode === 'scale') { cancelDrag(); refresh(); }
       else if (drag || source || tool !== 'select' || selected.size) {
         cancelDrag(); selected = new Set(); setTool('select'); refresh();
       } else if (hasFocusMode()) focusMode(false);
@@ -1065,6 +1109,16 @@ export function mountBoardPage(container, {
       } else {
         drag.item = latest;
         if (drag.preview) drag.preview = updated.elements.map(el => el === latest ? {...el,...drag.patch} : el);
+      }
+    } else if (drag?.mode === 'scale') {
+      const group = scaleGroup(updated.elements,selected);
+      const previous = byId();
+      if (!group || group.ids.size !== drag.scale.ids.size ||
+          [...group.ids].some(id=>!drag.scale.ids.has(id) || !sameBoardValue(previous.get(id),items.get(id)))) {
+        cancelDrag();toast('选区内容已更新，请重新缩放。');
+      } else if (drag.delta) {
+        drag.scaled = scaleElements(updated.elements,drag.scale,drag.delta.dx,drag.delta.dy);
+        drag.preview = drag.scaled.elements;
       }
     } else if(drag?.mode==='stroke'){
       drag.preview=[...updated.elements,drag.stroke];
@@ -1158,6 +1212,7 @@ export function mountBoardPage(container, {
     destroy() {
       if (disposed) return;
       disposed = true;
+      inkProcessor.destroy();
       authors.destroy();
       peers.destroy();bindings.abort(); observer.disconnect(); cancelAnimationFrame(raf);
       importing?.controller.abort(); viewer.destroy(); scene.destroy();

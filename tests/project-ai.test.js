@@ -106,6 +106,7 @@ test('HTTPS project OAuth, protocol isolation, frozen preview, durable receipt a
     assert.match(initialized.instructions,/editingGuide.aiRules.*优先/);
     const tools = await mcp(mcpToken, 'tools/list', {});
     assert.ok(tools.body.result.tools.some(tool => tool.name === 'project_context'));
+    assert.ok(tools.body.result.tools.find(tool => tool.name === 'query_board').inputSchema.properties.connectedTo);
     assert.ok(tools.body.result.tools.every(tool => tool.name !== 'apply_changes'));
     const insufficient = await mcp(mcpToken, 'tools/call', { name:'apply_changes', arguments:{} });
     assert.equal(insufficient.status, 403);
@@ -950,7 +951,8 @@ test('AI board plans freeze element edits, read back the canonical board, and re
   t.after(()=>rm(directory,{recursive:true,force:true}));
   const {app,call} = await start(directory);
   t.after(()=>app.close());
-  const {project} = (await call('/api/projects',{body:{name:'协作白板',accessMode:'open'}})).body;
+  const owner = (await call('/api/projects',{body:{name:'协作白板',accessMode:'open',nickname:'维护者'}})).body;
+  const {project} = owner;
   const {access_token:bearer} = (await requestGrant(call,origin+'/?project='+project.id,'project:edit')).body;
   const api = (method,args) => call('/api/ai/v1',{bearer,body:{method,arguments:args}});
   const catalog = (await api('action_catalog',{action:'board.edit'})).body.actions[0];
@@ -967,7 +969,7 @@ test('AI board plans freeze element edits, read back the canonical board, and re
   const applied = await api('apply_changes',{planId:preview.body.planId,requestId:'board_add'});
   assert.equal(applied.status,200,JSON.stringify(applied.body));
   assert.equal((await api('read_page',{pageId:'draft'})).body.page.resourceId,resourceId);
-  const patch = {label:'流程说明',lineType:'polyline',waypoints:[{x:20,y:10}],style:'thick',stroke:'#123456'};
+  const patch = {label:'流程说明',lineType:'polyline',waypoints:[{x:20,y:10}],style:'thick',stroke:'#123456',tags:['步骤']};
   const edit = {expectedRevision:1,action:'board.edit',args:{resourceId,operations:[{type:'element:update',elementId:'link',patch}]}};
   const denied = await api('preview_changes',{...edit,args:{resourceId,operations:[{type:'element:remove',elementId:'right'}]}});
   assert.equal(denied.body.code,'AI_ACTION_FORBIDDEN');
@@ -982,6 +984,34 @@ test('AI board plans freeze element edits, read back the canonical board, and re
   const read = JSON.parse((await api('read_resource',{resourceId})).body.json);
   assert.equal(read.updatedBy,'Editor（AI）');
   assert.deepEqual(read.board.elements,[elements[0],elements[1],{...elements[2],...patch}]);
+  const query = await api('query_board',{pageId:'draft',connectedTo:'left',direction:'out',tags:['步骤']});
+  assert.equal(query.status,200,JSON.stringify(query.body));
+  assert.deepEqual(query.body.elements,[read.board.elements[2]]);
+  assert.deepEqual(query.body.distances,{link:1});
+  const {access_token:reader} = (await requestGrant(call,origin+'/?project='+project.id,'project:read')).body;
+  const view = args=>call('/api/ai/v1',{bearer:reader,body:{method:'query_board',arguments:args}});
+  assert.deepEqual((await view({resourceId,format:'tags'})).body.tags,[{tag:'步骤',count:1}]);
+  assert.equal((await view({resourceId,expectedRevision:1})).status,409);
+  assert.equal((await view({resourceId,depth:0})).status,400);
+  assert.equal((await view({pageId:'draft',elementId:'left'})).body.revision,2);
+  const remote = (await requestGrant(call,origin+'/?project='+project.id,'project:read',{resource:origin+'/mcp'})).body.access_token;
+  const rpc = await call('/mcp',{bearer:remote,headers:{Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+    body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'query_board',arguments:{resourceId,connectedTo:'right',direction:'in'}}}});
+  assert.deepEqual(rpc.body.result.structuredContent.distances,{right:0,left:1,link:1});
+  assert.deepEqual((await api('list_tags',{query:'步骤'})).body.items,[]);
+
+  const {saveRulesFromWorkspace}=await import('./helpers/ai-rules-fixture.js');
+  const revision=await saveRulesFromWorkspace(app,owner,{version:1,instructions:'先核对白板标记再修改。'});
+  assert.equal((await view({resourceId,elementId:'link',expectedRevision:revision})).body.elements[0].label,'流程说明');
+  const markDone={expectedRevision:revision,action:'board.edit',args:{resourceId,operations:[
+    {type:'element:update',elementId:'link',patch:{tags:['完成']}},
+  ]}};
+  assert.equal((await api('apply_changes',{...markDone,requestId:'board_unreviewed'})).body.code,'AI_PREVIEW_REQUIRED');
+  const reviewed=await api('preview_changes',markDone);
+  assert.equal(reviewed.status,200,JSON.stringify(reviewed.body));
+  assert.equal(reviewed.body.editingGuide.previewRequired,true);
+  assert.equal((await api('apply_changes',{planId:reviewed.body.planId,requestId:'board_reviewed'})).status,200);
+  assert.equal((await view({resourceId,tags:['完成']})).body.elements[0].id,'link');
 });
 
 test('editing advice checks hierarchy, section order and references without echoing authored instructions',()=>{

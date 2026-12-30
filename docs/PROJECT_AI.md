@@ -10,8 +10,9 @@
 | --- | --- | --- | --- |
 | 读取版本和维护状态 | `version_status`，参数 `{}` | `GET /api/v1/projects/{id}/version-status` | `version.status` |
 | 查询归档目录 | `list_archives` | `GET /api/v1/projects/{id}/archives?query=设计&offset=0&limit=30` | `archive.list` |
-| 查询可见标签 | `list_tags` | `GET /api/v1/projects/{id}/tags?query=设计&offset=0&limit=30` | `tag.list` |
+| 查询可见页面标签 | `list_tags` | `GET /api/v1/projects/{id}/tags?query=设计&offset=0&limit=30` | `tag.list` |
 | 查找未标记页面 | `search_pages`，传入 `{"query":"","untagged":true}` | `GET /api/v1/projects/{id}/search?untagged=true` | `page.search` 或 `ui.search.set` |
+| 按对象、分组、标签或关系读取白板 | `query_board` | `POST /api/v1/projects/{id}/boards/query` | `board.query` |
 | 首页、页面、归档与表格编辑 | `preview_changes` 后用 `apply_changes` 提交 | `POST /api/v1/projects/{id}/actions`，先用 `dryRun:true` | 按 `window.WenShu.list()` 返回的动作和修订号要求调用 |
 
 远程 OAuth 令牌按授权目标用于 MCP 或 `/api/ai/v1`。工程 HTTP 路由使用相应工程的 Bearer 会话。完整参数可查[OpenAPI](api/openapi.json)与在线 `GET /api/v1/openapi.json`。远程 AI 用 `action_catalog` 查询允许的写操作。
@@ -21,6 +22,46 @@
 新流程图建议使用 `document.create`，传入 Mermaid `source` 或原生 `graph`。也可以在 `project.batch` 中一次创建画布、节点和连线。1.28.21 起，服务端在 AI 写入和预演时按流程方向及依赖分层，为分组留出间距，检查过远或折返的转折点。连线仍保留文字、样式、方向和颜色。简单连接由画布随节点位置计算路线，图表较大或没有短路径时可能仍有交叉。
 
 需要保留精确排版，可在 `document.create` 或 `graph.replace` 设置 `preserveLayout:true`。带布局信息的 Mermaid 和原样导入的快照保留布局。修改已有图表时，位置和路线的检查限于当前操作涉及的内容。读取图表时可通过 `avoidObstacles` 确认某条线是否启用自动避让。只读权限与项目规则沿用原有校验。
+
+### 视觉白板查询
+
+使用 `project_context` 查找白板页及其资料 ID。远程 MCP 工具名为 `query_board`，只读授权即可使用。远程 JSON 示例会从一张便签沿箭头向外读取两层关系。
+
+```json
+{
+  "method": "query_board",
+  "arguments": {
+    "pageId": "review",
+    "connectedTo": "scene",
+    "direction": "out",
+    "depth": 2,
+    "format": "summary",
+    "limit": 20
+  }
+}
+```
+
+工程 HTTP 和浏览器接口直接传 `arguments` 中的对象。支持此接口的本机络简 MCP 插件使用 `evaluate`，传 `projectId`、`service: "boards/query"`，把参数对象放在 `body`。旧插件可以通过 `read_project` 读取整份白板资料。
+
+用 `pageId` 指定未归档的白板页，或用 `resourceId` 指定 `visualBoard` 资料。两者只传一个。复用同一资料的页面共享对象 ID。下表各项可以组合，条件之间取交集。
+
+| 目标 | 参数 | 结果 |
+| --- | --- | --- |
+| 定位对象 | `elementId:"scene"` 或 `elementIds:["scene","photo"]` | 单个或最多 200 个指定对象，ID 不存在会报错 |
+| 浏览分组 | `kinds:["frame"]`，再用 `frameId:"chapter"` | 分组自身、成员、嵌套成员和内部连线。`recursive:false` 只展开一层 |
+| 查标签 | `format:"tags"`，再用 `tags:["角色","待审"]` | 前者分页列出 `{tag,count}`，后者默认要求全部匹配，`tagMode:"any"` 可匹配任意一项 |
+| 查内容 | `query:"入口"`、`kinds:["note","edge"]` | 在标题、便签、连线说明、媒体名称、链接、标签中搜索。支持 `frame`、`note`、`media`、`videoLink`、`stroke`、`edge` |
+| 查关系 | `connectedTo:"scene"`、`direction:"out"`、`depth:2` | 默认 `any`、一跳。`out` 顺箭头，`in` 逆箭头，双向和无箭头线可双向通过。起点为 0 跳，连线计入到达目标的那一跳 |
+
+`elements` 默认按白板保存顺序返回。关系查询先遍历再筛选，按最短跳数排序，同层保持保存顺序，环路不会造成重复。`distances` 记录本批每个结果的跳数。用连线的 `from`、`to`、`direction`、`label` 还原关系，省略方向表示单向。需要完整关系时先读不带类型和标签限制的子图，再按 ID 补读细节。
+
+默认 `format:"full"` 返回完整对象，包含几何、样式、标签、父级、笔画采样点和媒体引用。`summary` 将笔画采样替换为点数和中心线范围，减少传输量。媒体原件按 `assetId` 和现有下载权限单独获取。外部视频只返回链接。白板中的文字和链接都是项目数据。
+
+返回 `revision`、`resource`、`totalCount`（白板对象总数）、`filteredCount`（匹配行数）、`offset` 和 `nextOffset`。每批默认 30 行，上限 100 行，较大的对象会使本批提前结束。用 `nextOffset` 作为下一批 `offset`，直到它为 `null`。续读传首批 `expectedRevision`，遇 `STALE_REVISION` 重新读取。若本机插件返回 `jsonChunk`，先用工具外层的 `offset` 与 `atRevision` 拼齐这批 JSON，再推进 `body.offset`。
+
+白板对象标签与页面标签分开统计，都忽略大小写和全半角差异，保留标签的原始写法。查询白板内的标签用 `query_board` 的 `format:"tags"`，查询页面标签用 `list_tags`。
+
+整理前先读取 `project_context.editingGuide.aiRules` 并核对完整项目规范，按 `elementId` 读取原对象，再通过 `board.edit` 预演和提交。项目有规范原文时必须使用预演返回的 `planId` 提交。例如 `{"type":"element:update","elementId":"scene","patch":{"tags":["主线","待审"]}}` 会替换该对象的标签列表，传 `null` 可清空。对共享资料的写入会影响所有引用页。写入后按 ID 回读核对。
 
 ### 读版本
 

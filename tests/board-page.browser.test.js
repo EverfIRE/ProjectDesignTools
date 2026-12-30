@@ -193,6 +193,66 @@ function boardDriver(b, pageId) {
   return {frame, rect, pointer, drag, click, tool, key, persisted};
 }
 
+test('board marquee scales around a fixed corner and shares tags with the browser query', {skip:!executable,timeout:60000},async t=>{
+  const b=await launch(t), page=await createBoardPage(b);
+  const {tool,click,drag,rect,key,persisted,pointer,frame}=boardDriver(b,page);
+  const view=await rect('.board-canvas');
+  const x=Math.round(view.x+view.width/2), y=Math.round(view.y+view.height/2);
+  for (const dx of [-170,170]) { await tool('note'); await drag({x:x+dx,y}); }
+  const initial=await persisted('els.length===2');
+  const select=()=>drag({x:x-300,y:y-110},{x:x+300,y:y+110});
+  await select();
+  const corner={x:x+280,y:y+79}, half={x,y};
+  await pointer('mousePressed',corner); await pointer('mouseMoved',half); await frame();
+  assert.match(await b.evaluate("document.querySelector('.board-hint').textContent"),/50%/);
+  await key('Escape'); await pointer('mouseReleased',half);
+  await select(); await drag(corner,half);
+  const scaled=await persisted('els[0]?.w===110');
+  assert.deepEqual([scaled[0].x,scaled[0].y,scaled[1].x-scaled[0].x,scaled[1].h],[initial[0].x,initial[0].y,170,79]);
+  await key('z',2); assert.deepEqual(await persisted('els[0].w===220'),initial);
+  await key('z',10); await persisted('els[0].w===110');
+  await tool('tags');
+  assert.equal(await b.evaluate("document.activeElement.matches('.board-tags input')"),true);
+  await b.send('Input.insertText',{text:'待审'});
+  await click('.board-tags button[type="submit"]');
+  await persisted("els.every(el=>el.tags?.includes('待审'))");
+  const result=await b.evaluate(`WenShu.call('board.query',{pageId:'${page}',tags:['待审']})`);
+  assert.equal(result.filteredCount,2);
+  await click('.board-tag-list button');
+  assert.deepEqual(await persisted('els.every(el=>!el.tags)'),scaled);
+});
+
+test('actual ink worker refines coalesced pen input and raw preference survives reload', {skip:!executable,timeout:60000},async t=>{
+  const b=await launch(t), page=await createBoardPage(b);
+  const {tool,frame,persisted}=boardDriver(b,page);
+  await tool('stroke');
+  const start=()=>b.evaluate(`(()=>{
+    const canvas=document.querySelector('.board-canvas'),r=canvas.getBoundingClientRect();
+    const pen=(type,dx,dy)=>new PointerEvent(type,{bubbles:true,pointerId:13,pointerType:'pen',button:0,
+      buttons:type==='pointerup'?0:1,clientX:r.left+r.width/2+dx,clientY:r.top+r.height/2+dy,pressure:.6});
+    canvas.dispatchEvent(pen('pointerdown',-80,0));
+    const move=pen('pointermove',80,0);
+    Object.defineProperty(move,'getCoalescedEvents',{value:()=>[pen('pointermove',-10,-50),pen('pointermove',20,-40)]});
+    canvas.dispatchEvent(move);
+    window.endStroke=()=>canvas.dispatchEvent(pen('pointerup',80,0));
+  })()`);
+  await b.evaluate(`window.inkReplies=0;window.Worker=class extends Worker {
+    constructor(...args){super(...args);if(String(args[0]).includes('board-ink-worker'))this.addEventListener('message',()=>window.inkReplies++);}
+  };true`);
+  await start();await b.wait('window.inkReplies>0');await frame();await b.evaluate('endStroke()');
+  const [ink]=await persisted('els.length===1');
+  assert.ok(ink.points.length>4 && Math.min(...ink.points.map(p=>p[1]))<ink.points[0][1]-40);
+  await b.evaluate(`(()=>{const p=document.querySelector('[data-board-smoothing]');p.value='raw';p.dispatchEvent(new Event('change'));})()`);
+  await b.reload();await b.wait("document.querySelector('.board-canvas')?.height>900");
+  await tool('stroke');
+  assert.equal(await b.evaluate("document.querySelector('[data-board-smoothing]').value"),'raw');
+  await start();await b.evaluate('endStroke()');
+  const [retained,raw]=await persisted('els.length===2');
+  assert.deepEqual(retained,ink);
+  assert.equal(raw.points.length,4);
+  assert.ok(raw.points.every(p=>Math.abs(p[2]-.6)<1e-4));
+});
+
 test('board ink persists visibly, can be selected and erased, and participates in undo/redo', {skip: !executable, timeout: 60000}, async t => {
   const b = await launch(t), page = await createBoardPage(b);
   const {tool, click, drag, key, rect, persisted} = boardDriver(b, page);
@@ -205,6 +265,8 @@ test('board ink persists visibly, can be selected and erased, and participates i
   const elements = await persisted('els.length===1 && els[0].kind==="stroke"');
   assert.equal(elements[0].width, 8);
   assert.equal(elements[0].color, '#3375d0');
+  assert.ok(elements[0].points.length>2 && elements[0].points.at(-1)[2]<.2);
+  assert.equal(await b.evaluate("document.querySelector('[data-board-smoothing]').value"),'natural');
   assert.deepEqual(await pixel(), [51, 117, 208, 255]);
   await key('v'); await drag({x, y}, {x, y: y + 50});
   await key('z', 2);
@@ -387,7 +449,10 @@ const recordWebM = async (solidAfterFirst=false) => {
     const chunks = [];
     recorder.ondataavailable = e => chunks.push(e.data);
     const stopped = new Promise(resolve => { recorder.onstop = resolve; });
-    await new Promise(resolve=>{recorder.onstart=resolve;recorder.start();track.requestFrame();ctx.fillRect(0,0,160,90);});
+    // Encoder startup can delay onstart past the timestamp under test. Keep
+    // submitting frames on the recording clock while the encoder warms up.
+    recorder.start();track.requestFrame();ctx.fillRect(0,0,160,90);
+    await new Promise(resolve=>setTimeout(resolve,95));
     for (let i = 0; i < 12; i++) {
       track.requestFrame();ctx.fillStyle = solidAfterFirst||i % 2 ? '#ff9922' : '#1b7562';
       ctx.fillRect(0, 0, 160, 90);
@@ -907,7 +972,12 @@ test('ordinary pages accept pasted and modal video links, save direct playback a
   await b.wait("window.testTimeReported");
   // The mocked player may report time before the shared URL edit is acknowledged.
   await b.wait("WenShu.state().pending===0&&WenShu.state().status==='synced'");
+  // Switching modes keeps the active player. A later page edit can remount it.
+  await b.evaluate('window.activeVideoFrame='+frame+';true');
   await b.evaluate("WenShu.call('ui.mode.set',{mode:'read'})");
+  assert.equal(await b.evaluate('window.activeVideoFrame==='+frame+'&&window.activeVideoFrame.isConnected'),true);
+  await b.evaluate("WenShu.call('page.update',{pageId:'clips',patch:{title:'视频复核'}},{expectedRevision:WenShu.state().revision})");
+  await b.wait("WenShu.state().pending===0&&WenShu.state().status==='synced'");
   await b.wait(button+'?.textContent.includes("0:37")');
   await b.evaluate(button+'.click()');
   await b.wait(frame+'?.src.includes("start=37")');

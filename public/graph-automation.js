@@ -3,12 +3,13 @@ import {archiveDirectory,listArchives,ARCHIVE_QUERY_SCHEMA} from './core/documen
 import {checkBrowserAiWrite} from './project-ai-write.js';
 import {editingGuide} from './core/editing-guide.js';
 import {smartProjectActorContact,smartProjectViewerContactId} from './smart-document-contact-actor.js';
-import { compileAction, getActionCatalog, querySmartTable, SMART_TABLE_QUERY_SCHEMA } from './automation-actions.js';
+import { compileAction, getActionCatalog, querySmartTable, SMART_TABLE_QUERY_SCHEMA, queryBoard, BOARD_QUERY_SCHEMA } from './automation-actions.js';
 import { commitAutomation } from './automation-session.js';
 import { applyOperations, LIMITS } from './core/operations.js';
 import { serializeMermaid, analyzeGraph } from './core/graph.js';
 
 const localActions={
+  'board.query':'按对象、分组、标签或连接关系读取视觉白板',
   'version.status':'检查版本与更新状态','archive.list':'查询归档目录',
   'smartTable.query':'按视图分页查询智能表格','project.get':'读取当前项目快照','graph.get':'读取当前图表','graph.analyze':'分析当前图表','graph.search':'查找节点',
   'operations.apply':'提交原子操作批次','ui.document.open':'切换图表','ui.selection.set':'设置节点/连线选择',
@@ -24,6 +25,7 @@ const objectSchema=(properties={},required=[])=>({type:'object',properties,requi
 const localSchemas={
   'archive.list':ARCHIVE_QUERY_SCHEMA,
   'smartTable.query':SMART_TABLE_QUERY_SCHEMA,
+  'board.query':BOARD_QUERY_SCHEMA,
   'graph.search':objectSchema({query:{type:'string'}},['query']),
   'operations.apply':objectSchema({ops:{type:'array',minItems:1,maxItems:LIMITS.operations,items:{type:'object'},description:'Native operations; see /api/v1/schema.json#/$defs/Operation'}},['ops']),
   'ui.document.open':objectSchema({documentId:idSchema},['documentId']),
@@ -100,6 +102,7 @@ export function createGraphAutomation(adapter){
         check(!Object.keys(adapter.getDrafts()).length,'DRAFTS_PRESENT','请先保存当前源码草稿');
         check(!session.pending.length&&!session.inflight&&session.status!=='local-unsaved','SYNC_PENDING','当前内容还有未保存修改');
         check(await adapter.switchLocalWorkspace(action.endsWith('demo')?'demo':'local')!==false,'SWITCH_BLOCKED','当前工作空间暂时不能切换');break;
+      case 'board.query':return queryBoard(session.project,args);
       case 'smartTable.query':return querySmartTable(session.project,args,{viewerContactId:smartProjectViewerContactId(session)});
       case 'version.status':return readVersionStatus(session);
       case 'archive.list':return listArchives(session.project,args);

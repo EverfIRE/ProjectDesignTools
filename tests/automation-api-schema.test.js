@@ -15,6 +15,11 @@ test('board pages and visual media share one contract across resource creation a
   assert.deepEqual(schemas.ResourcePatch.properties.board, board);
   assert.deepEqual(schemas.ResourceExpected.properties.board, board);
   assert.ok(board.properties.elements.items.oneOf.some(type => type.properties.kind.const === 'media'));
+  assert.ok(board.properties.elements.items.oneOf.every(type=>type.properties.tags.maxItems===12));
+  const query=getOpenAPI().paths[`${base}/boards/query`].post;
+  assert.equal(jsonBody(query).$ref,schemaRef('BoardQuery'));
+  assert.deepEqual(jsonResult(query).properties.elements.items.oneOf.map(item=>item.$ref || item.properties.kind.const),
+    [schemaRef('ResourcePatch/properties/board/properties/elements/items'),'stroke']);
 });
 
 test('OpenAPI publishes executable creation, join and import request/response contracts and import-token security', () => {

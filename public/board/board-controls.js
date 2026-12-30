@@ -10,6 +10,7 @@ export const TOOLS = [
 ];
 
 const paths = {
+  tag: 'M3 4h9l9 9-8 8-10-10ZM8 8h.1',
   text: 'M5 7V4h14v3M12 4v16m-4 0h8',
   media: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm-2 13 5-5 4 4 4-6 5 7M8 8h.1',
   play: 'M7 4 20 12 7 20Z',
@@ -60,6 +61,7 @@ const shortcuts = [
   ['加粗 / 斜体 / 下划线', 'Ctrl B / I / U'],
   ['临时平移', '空格 + 拖动'], ['关闭吸附', 'Alt + 拖动'], ['多选', 'Shift + 点击 / 框选'], ['编辑文字', '双击 / Enter'],
   ['查看原图或播放', '双击 / Enter'], ['粘贴图片或视频链接', 'Ctrl V'],
+  ['多选等比缩放', '拖动选区四角'],
   ['复制所选', 'Ctrl D'], ['移动 1 或 10 px', '方向键 / Shift + 方向键'], ['撤销 / 重做', 'Ctrl Z / Ctrl Shift Z'],
   ['分段调整 / 重连', '拖动方形手柄 / 端点'], ['保存', 'Ctrl S'], ['聚焦所选或全部 / 原始大小', '1 / 0'], ['取消操作', 'Esc'],
 ];
@@ -124,9 +126,20 @@ export function boardControls() {
     ${button('stop', '停止播放', 'stop')}
     <div class="board-palette board-note-colors">${swatches(NOTE_COLORS, '便签颜色', ['浅黄','杏橙','浅粉','淡紫','天蓝','薄荷绿'])}</div>
     <div class="board-palette board-ink-colors">${swatches(INKS, '画笔颜色', ['墨黑','深绿','蓝色','紫色','红色','橙色','亮黄'])}</div>
-    <div class="board-widths"><select aria-label="笔型" data-board-pen>${penOptions}</select>${divider}${[2, 4, 8].map(w => `<button type="button" data-board="width" data-width="${w}" title="${w} px" aria-label="笔宽 ${w} 像素"><i style="width:${w + 1}px;height:${w + 1}px"></i></button>`).join('')}</div>
-    <div class="board-selection-actions">${divider}${button('duplicate', '复制所选', 'copy', 'Ctrl D')}${button('delete', '删除所选元素', 'trash', 'Delete')}</div>
+    <div class="board-widths"><select aria-label="笔型" data-board-pen>${penOptions}</select>
+      <select aria-label="笔迹美化" title="笔迹美化" data-board-smoothing>
+        <option value="raw">原迹</option><option value="natural" selected>自然</option><option value="soft">柔和</option>
+      </select>${divider}${[2, 4, 8].map(w => `<button type="button" data-board="width" data-width="${w}" title="${w} px" aria-label="笔宽 ${w} 像素"><i style="width:${w + 1}px;height:${w + 1}px"></i></button>`).join('')}</div>
+    <div class="board-selection-actions">${divider}${button('tags','标签','tag','',true,'aria-expanded="false"')}${button('duplicate', '复制所选', 'copy', 'Ctrl D')}${button('delete', '删除所选元素', 'trash', 'Delete')}</div>
   </div>
+  <form class="board-dock board-tags" aria-label="所选对象的标签" data-keyboard-owner hidden>
+    <div class="board-tag-row">
+      <input type="text" aria-label="新标签" placeholder="添加标签" autocomplete="off" required>
+      <button type="submit" class="board-tool">添加</button>
+      ${button('close-tags','关闭标签','close')}
+    </div>
+    <div class="board-tag-list"></div>
+  </form>
   <div class="board-hint" role="status" hidden></div>`;
 }
 

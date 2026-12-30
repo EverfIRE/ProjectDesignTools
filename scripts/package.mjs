@@ -155,6 +155,7 @@ async function validateRelease() {
     'scripts/benchmark-live.mjs','scripts/benchmark-collaboration.mjs','server/collaboration-updates.js','public/core/collaboration-updates.js','public/core/board-video.js',
     'server/live-edits.js','server/live-journal.js','public/model-review.js','public/model-projection.js','public/core/model-notes.js',
     'public/model-space.js','public/model-ruler.js','public/board/board-text.js',
+    'public/core/board-query.js','public/board/board-tags.js','public/board/board-ink.js','public/board/board-ink-worker.js',
     'public/board/board-video-preview.js','public/board/board-video-player.js',
     'scripts/maya-entry.js','public/maya-worker.js','public/maya-preview.js','public/vendor/three/maya.js',
     'public/vendor/licenses/_rodeo.build_maya@0.1.1/LICENSE-MIT','public/vendor/licenses/_rodeo.build_maya@0.1.1/LICENSE-APACHE',

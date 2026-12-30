@@ -83,6 +83,15 @@
                           "type": "string",
                           "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                         },
+                        "tags": {
+                          "type": "array",
+                          "maxItems": 12,
+                          "items": {
+                            "type": "string",
+                            "maxLength": 32,
+                            "pattern": "\\S"
+                          }
+                        },
                         "x": {
                           "type": "number",
                           "minimum": -100000,
@@ -180,6 +189,15 @@
                         "id": {
                           "type": "string",
                           "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                        },
+                        "tags": {
+                          "type": "array",
+                          "maxItems": 12,
+                          "items": {
+                            "type": "string",
+                            "maxLength": 32,
+                            "pattern": "\\S"
+                          }
                         },
                         "x": {
                           "type": "number",
@@ -288,6 +306,15 @@
                           "type": "string",
                           "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                         },
+                        "tags": {
+                          "type": "array",
+                          "maxItems": 12,
+                          "items": {
+                            "type": "string",
+                            "maxLength": 32,
+                            "pattern": "\\S"
+                          }
+                        },
                         "x": {
                           "type": "number",
                           "minimum": -100000,
@@ -372,6 +399,15 @@
                           "type": "string",
                           "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                         },
+                        "tags": {
+                          "type": "array",
+                          "maxItems": 12,
+                          "items": {
+                            "type": "string",
+                            "maxLength": 32,
+                            "pattern": "\\S"
+                          }
+                        },
                         "kind": {
                           "const": "stroke"
                         },
@@ -425,6 +461,15 @@
                         "id": {
                           "type": "string",
                           "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                        },
+                        "tags": {
+                          "type": "array",
+                          "maxItems": 12,
+                          "items": {
+                            "type": "string",
+                            "maxLength": 32,
+                            "pattern": "\\S"
+                          }
                         },
                         "kind": {
                           "const": "edge"
@@ -664,6 +709,15 @@
                         "id": {
                           "type": "string",
                           "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                        },
+                        "tags": {
+                          "type": "array",
+                          "maxItems": 12,
+                          "items": {
+                            "type": "string",
+                            "maxLength": 32,
+                            "pattern": "\\S"
+                          }
                         },
                         "x": {
                           "type": "number",
@@ -42514,6 +42568,15 @@
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                             },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
+                            },
                             "x": {
                               "type": "number",
                               "minimum": -100000,
@@ -42611,6 +42674,15 @@
                             "id": {
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                            },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
                             },
                             "x": {
                               "type": "number",
@@ -42719,6 +42791,15 @@
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                             },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
+                            },
                             "x": {
                               "type": "number",
                               "minimum": -100000,
@@ -42803,6 +42884,15 @@
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                             },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
+                            },
                             "kind": {
                               "const": "stroke"
                             },
@@ -42856,6 +42946,15 @@
                             "id": {
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                            },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
                             },
                             "kind": {
                               "const": "edge"
@@ -43095,6 +43194,15 @@
                             "id": {
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                            },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
                             },
                             "x": {
                               "type": "number",
@@ -127153,7 +127261,7 @@
     {
       "name": "board.edit",
       "title": "批量编辑白板元素及连线",
-      "description": "指定 resourceId 或未归档白板 pageId。用 element:add 新增带 ID 的元素，element:update 修改指定属性，element:remove 删除元素及相连的线，删除分组保留成员。坐标为绝对位置。",
+      "description": "指定 resourceId 或未归档白板 pageId。用 element:add 新增带 ID 的元素，element:update 修改指定属性，element:remove 删除元素及相连的线，删除分组保留成员。坐标为绝对位置。各类对象均可用 tags 设置标签。",
       "scope": "project",
       "mutation": true,
       "requiresRevision": true,
@@ -127201,6 +127309,15 @@
                             "id": {
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                            },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
                             },
                             "x": {
                               "type": "number",
@@ -127299,6 +127416,15 @@
                             "id": {
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                            },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
                             },
                             "x": {
                               "type": "number",
@@ -127407,6 +127533,15 @@
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                             },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
+                            },
                             "x": {
                               "type": "number",
                               "minimum": -100000,
@@ -127491,6 +127626,15 @@
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                             },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
+                            },
                             "kind": {
                               "const": "stroke"
                             },
@@ -127544,6 +127688,15 @@
                             "id": {
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                            },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
                             },
                             "kind": {
                               "const": "edge"
@@ -127784,6 +127937,15 @@
                               "type": "string",
                               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                             },
+                            "tags": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
+                            },
                             "x": {
                               "type": "number",
                               "minimum": -100000,
@@ -127840,6 +128002,22 @@
                     "patch": {
                       "type": "object",
                       "properties": {
+                        "tags": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "pattern": "\\S"
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "x": {
                           "type": "number",
                           "minimum": -100000,
@@ -369136,6 +369314,15 @@
                       "type": "string",
                       "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                     },
+                    "tags": {
+                      "type": "array",
+                      "maxItems": 12,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "pattern": "\\S"
+                      }
+                    },
                     "x": {
                       "type": "number",
                       "minimum": -100000,
@@ -369233,6 +369420,15 @@
                     "id": {
                       "type": "string",
                       "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                    },
+                    "tags": {
+                      "type": "array",
+                      "maxItems": 12,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "pattern": "\\S"
+                      }
                     },
                     "x": {
                       "type": "number",
@@ -369341,6 +369537,15 @@
                       "type": "string",
                       "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                     },
+                    "tags": {
+                      "type": "array",
+                      "maxItems": 12,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "pattern": "\\S"
+                      }
+                    },
                     "x": {
                       "type": "number",
                       "minimum": -100000,
@@ -369425,6 +369630,15 @@
                       "type": "string",
                       "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                     },
+                    "tags": {
+                      "type": "array",
+                      "maxItems": 12,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "pattern": "\\S"
+                      }
+                    },
                     "kind": {
                       "const": "stroke"
                     },
@@ -369478,6 +369692,15 @@
                     "id": {
                       "type": "string",
                       "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                    },
+                    "tags": {
+                      "type": "array",
+                      "maxItems": 12,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "pattern": "\\S"
+                      }
                     },
                     "kind": {
                       "const": "edge"
@@ -369717,6 +369940,15 @@
                     "id": {
                       "type": "string",
                       "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                    },
+                    "tags": {
+                      "type": "array",
+                      "maxItems": 12,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "pattern": "\\S"
+                      }
                     },
                     "x": {
                       "type": "number",

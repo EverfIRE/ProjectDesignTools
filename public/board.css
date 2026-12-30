@@ -98,6 +98,15 @@
 .board-tool-danger{color:var(--w-danger,#ba4a42)}
 .board-tool-danger:hover:not(:disabled){color:var(--w-danger,#a32d24);background:var(--w-danger-soft,#ffefed)}
 .board-selection-count:not(:empty){padding:0 6px;font-size:12px}
+.board-tool[data-board=tags][aria-expanded=true]{background:var(--accent-soft);color:var(--accent)}
+.board-tags{z-index:4;width:min(300px,100% - 12px);max-height:calc(100% - 12px);padding:9px;flex-direction:column;align-items:stretch;gap:8px}
+.board-tag-row,.board-tag-list{display:flex;align-items:center;gap:5px}
+.board-tag-row input{min-width:0;flex:1;height:32px;padding:0 8px;color:var(--ink);background:var(--paper);border:1px solid var(--board-line);border-radius:7px;font-size:13px}
+.board-tag-row button[type=submit]{background:var(--accent);color:var(--w-primary-text,#fff)}
+.board-tag-list{overflow:auto;flex-wrap:wrap;max-height:156px}
+.board-tag-list:empty{display:none}
+.board-tag-list button{max-width:100%;overflow-wrap:anywhere;white-space:normal;height:auto;min-height:26px;padding:5px 8px;border-radius:7px;font-size:12px;line-height:1.4;color:var(--accent);background:var(--board-hover)}
+.board-tag-list button:hover{box-shadow:inset 0 0 0 1px var(--accent)}
 .board-starters{
   position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
   display:flex;align-items:center;justify-content:center;gap:18px
@@ -219,4 +228,5 @@ img.board-playing{pointer-events:none;background:transparent}
 
 .board-removed-text{position:absolute;z-index:6;left:50%;transform:translateX(-50%);bottom:84px;max-width:calc(100% - 32px);padding:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-radius:10px;background:var(--paper);border:1px solid var(--line);box-shadow:var(--board-shadow);color:var(--ink);font-size:13px}
 .board-removed-text textarea{min-width:90px;flex:1;max-height:100px;background:var(--paper);color:var(--ink);border:1px solid var(--line);resize:vertical}
-.board-widths [data-board-pen]{width:auto;height:28px;font-size:13px;padding:0 4px;background:var(--paper);color:inherit;border:1px solid var(--line);border-radius:5px}
+.board-widths select{width:auto;height:28px;font-size:13px;padding:0 4px;background:var(--paper);color:inherit;border:1px solid var(--line);border-radius:5px}
+.board-context:has(.board-widths:not([hidden])){flex-wrap:wrap;justify-content:center}

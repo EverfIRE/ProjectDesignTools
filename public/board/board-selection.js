@@ -1,5 +1,7 @@
 import {VISUAL_BOARD_LIMITS} from '../core/visual-board.js';
-import {boxOf} from './board-geometry.js';
+import {EDGE_BEND_LIMIT} from '../core/graph-appearance.js';
+import {boundsOf,boxOf} from './board-geometry.js';
+import {textValue} from './board-text.js';
 
 // Frames store absolute child positions. Walk explicit parent links once, even
 // when a frame and one of its children were both selected.
@@ -60,6 +62,86 @@ export function assignFrames(elements, idsSet) {
     return parent ? {...child, parentId: parent.id} : child;
   });
   return changed ? next : elements;
+}
+
+// Edges use offsets relative to their endpoints. Only transform the route if
+// both endpoints are transformed. A crossing edge keeps its external anchor.
+export function scaleGroup(elements,selection) {
+  if (selection.size < 2) return null;
+  const ids = movableIds(elements,selection);
+  if (ids.size < 2) return null;
+  const box = boundsOf(elements.filter(item=>ids.has(item.id)));
+  if (!box || box.w*box.w+box.h*box.h === 0) return null;
+  for (const item of elements) {
+    if (item.kind === 'edge' && ids.has(item.from) && ids.has(item.to)) ids.add(item.id);
+  }
+  return {box,ids};
+}
+
+const clamp = (n,min,max) => Math.min(max,Math.max(min,n));
+export function beginScale(elements,{box,ids},corner) {
+  const {coordinate,frameNoteSize,strokeWidth} = VISUAL_BOARD_LIMITS;
+  const vx = corner.includes('w') ? -box.w : box.w;
+  const vy = corner.includes('n') ? -box.h : box.h;
+  const x = box.x + (box.w-vx)/2, y = box.y + (box.h-vy)/2;
+  let min = .001, max = Infinity;
+  // Intersect all legal ranges once. Clamping objects separately breaks the
+  // shared transform, especially when the fixed corner is outside the canvas.
+  function constrain(value,anchor) {
+    const delta = value-anchor;
+    if (!delta) return;
+    const a = (-coordinate-anchor)/delta, b = (coordinate-anchor)/delta;
+    min = Math.max(min,Math.min(a,b));
+    max = Math.min(max,Math.max(a,b));
+  }
+  for (const item of elements) if (ids.has(item.id)) {
+    if (item.kind === 'edge') {
+      for (const p of [item.bend,...(item.waypoints ?? []),...(item.curveControls ?? [])]) {
+        if (p) max = Math.min(max,EDGE_BEND_LIMIT / Math.max(Math.abs(p.x),Math.abs(p.y)));
+      }
+    } else if (item.kind === 'stroke') {
+      max = Math.min(max,strokeWidth/item.width);
+      for (const [px,py] of item.points) { constrain(px,x); constrain(py,y); }
+    } else {
+      constrain(item.x,x); constrain(item.y,y);
+      min = Math.max(min,40/Math.min(item.w,item.h));
+      max = Math.min(max,frameNoteSize/Math.max(item.w,item.h));
+    }
+  }
+  return {box,ids,x,y,vx,vy,min:Math.min(min,1),max:Math.max(max,1)};
+}
+
+export function scaleElements(elements,{box,ids,x,y,vx,vy,min,max},dx,dy) {
+  const requested = 1 + (dx*vx + dy*vy)/(vx*vx + vy*vy);
+  const factor = clamp(requested,min,max);
+  const result = {factor,limited:factor!==requested,box,elements};
+  if (factor === 1) return result;
+  const {coordinate,frameNoteSize,strokeWidth,minFontSize,maxFontSize} = VISUAL_BOARD_LIMITS;
+  const pos = (v,anchor) => clamp(anchor+(v-anchor)*factor,-coordinate,coordinate);
+  const offset = v => clamp(v*factor,-EDGE_BEND_LIMIT,EDGE_BEND_LIMIT);
+  const control = p => ({x:offset(p.x),y:offset(p.y)});
+  result.box = {x:x+(box.x-x)*factor,y:y+(box.y-y)*factor,w:box.w*factor,h:box.h*factor};
+  result.elements = elements.map(item=>{
+    if (!ids.has(item.id)) return item;
+    if (item.kind === 'stroke') return {...item,width:Math.min(strokeWidth,item.width*factor),
+      points:item.points.map(([px,py,...pressure])=>[pos(px,x),pos(py,y),...pressure])};
+    const next = {...item};
+    if (item.kind === 'edge') {
+      if (item.bend) next.bend = control(item.bend);
+      if (item.waypoints) next.waypoints = item.waypoints.map(control);
+      if (item.curveControls) next.curveControls = item.curveControls.map(control);
+    } else {
+      next.x = pos(item.x,x); next.y = pos(item.y,y);
+      next.w = clamp(item.w*factor,40,frameNoteSize); next.h = clamp(item.h*factor,40,frameNoteSize);
+    }
+    if (item.kind === 'note' || item.kind === 'frame' || (item.kind === 'edge' && (item.label || item.fontSize))) {
+      const size = textValue(item,'fontSize');
+      const scaled = clamp(Math.round(size*factor),minFontSize,maxFontSize);
+      if (scaled !== size) next.fontSize = scaled;
+    }
+    return next;
+  });
+  return result;
 }
 
 export function duplicateElements(elements, idsSet, makeId, offset = 24) {

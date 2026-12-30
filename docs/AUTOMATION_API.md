@@ -244,6 +244,10 @@ const preview = await WenShu.call('project.batch', { steps }, { expectedRevision
 
 在图表浏览器中，`WenShu.call('ui.collection.setExpanded', {collectionId, expanded: true})` 控制当前视图，`WenShu.call('ui.router.follow', {nodeId})` 跳到另一端。这两项是界面操作，展开状态属于当前图表会话，项目中保存的是 Collection 的成员和 NameRouter 配对关系。
 
+### 查询视觉白板
+
+对 `POST /api/v1/projects/{projectId}/boards/query` 传入 `{"pageId":"review","frameId":"chapter","tags":["待审"],"limit":20}`，或在页面内调用 `WenShu.call('board.query', {pageId:"review",frameId:"chapter",tags:["待审"],limit:20})`。读者和编辑者都可查询有权访问的白板。支持 `elementId`、`elementIds`、`connectedTo`、`direction`、`depth` 和标签统计，完整用法见[视觉白板查询](PROJECT_AI.md#视觉白板查询)与 OpenAPI 的 `BoardQuery`。
+
 ## 5. 界面能力与调用入口
 
 所有参数以 `/api/v1/catalog` 中对应命令的 `parameters` 为准，未知参数会被拒绝。内容命令在 HTTP 与两种浏览器同页接口中共用实现。
@@ -265,7 +269,7 @@ const preview = await WenShu.call('project.batch', { steps }, { expectedRevision
 | 分组添加、调整、删除 | `group.create/update/remove` |
 | 批量编辑 | `project.batch`，按顺序预演和提交 1–64 个命令，不可嵌套 |
 | 独立资料增改、复制及移除 | `resource.create/update/duplicate/remove` |
-| 以页面或资料 ID 局部编辑白板 | `board.edit` |
+| 按对象、分组、标签和连线查询或局部编辑白板 | `POST /boards/query`、`board.edit` |
 | 电子表格及其视图、悬浮组件、工作簿内的区域智能表格 | `spreadsheet.edit` |
 | 独立智能表格、数据表、记录、视图和字段 | `smartTable.create/edit`，查询用 `POST /smart-tables/query` |
 | 路由与集合 | `graph.router.create`、`graph.collection.create/remove` |

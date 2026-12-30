@@ -353,6 +353,20 @@ export function buildOpenAPI(schema, version) {
   for(const kind of ['spreadsheets','plots'])add(`${base}/${kind}/evaluate`,'post','Evaluate temporary parameters or spreadsheet cells without persistence',{
     requestContent:{'application/json':{schema:{type:'object',properties:{pageId:id,blockId:id,resourceId:id,...(kind==='plots'?{plot:schemas.Block.properties.plot,parameters:{type:'object',additionalProperties:{type:'number'}}}:{workbook:schemas.Block.properties.workbook,sheetId:text,cells:{type:'array',maxItems:500,items:text}})},additionalProperties:false}}},responseSchema:{type:'object'}
   });
+  const boardPage=envelope({resource:object({id,name:text}),format:schemas.BoardQuery.properties.format,totalCount:integer,filteredCount:integer,
+    offset:integer,nextOffset:{anyOf:[integer,{type:'null'}]}});
+  const boardItem=ref('ResourcePatch/properties/board/properties/elements/items');
+  const coordinate={type:'number'};
+  const strokeSummary=object({id,kind:{const:'stroke'},pen:text,width:coordinate,color:text,parentId:id,
+    tags:schemas.BoardQuery.properties.tags,pointCount:integer,bounds:object({x:coordinate,y:coordinate,w:coordinate,h:coordinate})},
+    ['id','kind','width','color','pointCount','bounds']);
+  add(`${base}/boards/query`,'post','Read board objects by ID, frame, tags, text and connectivity, or list tag counts',{
+    requestContent:{'application/json':{schema:ref('BoardQuery')}},
+    responseSchema:{...boardPage,properties:{...boardPage.properties,
+      elements:{type:'array',items:{oneOf:[boardItem,strokeSummary]}},distances:{type:'object',additionalProperties:integer},
+      tags:{type:'array',items:object({tag:text,count:integer})},
+    },oneOf:[{required:['elements']},{required:['tags']}]},
+  });
   add(`${base}/smart-tables/query`,'post','Read smart-table fields and computed records from a saved view, with pagination',{
     requestContent:{'application/json':{schema:ref('SmartTableQuery')}},
     responseSchema:envelope({table:object({id:text,title:text}),view:object({id:text,title:text,type:text}),

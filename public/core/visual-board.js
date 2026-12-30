@@ -1,4 +1,5 @@
 import {PEN_TYPES} from './pen-types.js';
+import {tagKey} from './page-tags.js';
 import {parseBoardVideo, VIDEO_URL_LIMIT} from './board-video.js';
 import {EDGE_BEND_LIMIT, EDGE_WAYPOINT_LIMIT, EDGE_LINE_TYPES, GRAPH_FONTS, normalizeEdgeBend,
   normalizeEdgeWaypoints, normalizeCurveControls} from './graph-appearance.js';
@@ -13,11 +14,11 @@ import {EDGE_BEND_LIMIT, EDGE_WAYPOINT_LIMIT, EDGE_LINE_TYPES, GRAPH_FONTS, norm
  * - media：{id,kind:'media',x,y,w,h,assetId,mime,name,previewId?,previewIndex?,parentId?}
  * - stroke：{id,kind:'stroke',points:[[x,y,pressure],…],color,width,pen?,parentId?}
  * - edge：{id,kind:'edge',from:elementId,to:elementId,label?,style?,direction?,stroke?,sourcePort?,targetPort?,lineType?,bend?,waypoints?,curveControls?}
- * 公共字段：元素均有 id/kind；坐标为有限数字；parentId 若存在必须指向存在的 frame 且无环；
+ * 公共字段：元素均有 id/kind，可选 tags；坐标为有限数字；parentId 若存在必须指向存在的 frame 且无环；
  * x/y 为绝对坐标，v1 不做父子坐标联动。元素 ID 沿用 graph.js 的 makeId 约定（^[A-Za-z_][A-Za-z0-9_-]{0,63}$）。
  */
 export const VISUAL_BOARD_LIMITS = Object.freeze({
-  elements: 20000, strokePoints: 2048, noteText: 4000,
+  elements: 20000, strokePoints: 2048, noteText: 4000, tags: 12, tagLength: 32,
   minFontSize: 8, maxFontSize: 128,
   edgeLabel: 2048, frameTitle: 400, frameNoteSize: 10000, coordinate: 100000, strokeWidth: 100,
 });
@@ -76,7 +77,42 @@ const dimension = (value, label, path) => {
   return value;
 };
 
+export function boardTags(tags, path='tags') {
+  if (!Array.isArray(tags) || tags.length > VISUAL_BOARD_LIMITS.tags)
+    fail(`每个对象最多添加 ${VISUAL_BOARD_LIMITS.tags} 个标签`,path);
+  const result = new Map();
+  for (const tag of tags) {
+    const value = typeof tag === 'string' && tag.length <= VISUAL_BOARD_LIMITS.tagLength && tag.trim().normalize('NFC');
+    if (!value || value.length > VISUAL_BOARD_LIMITS.tagLength || /[\u0000-\u001f\u2028\u2029]/u.test(tag))
+      fail(`请输入 1 至 ${VISUAL_BOARD_LIMITS.tagLength} 个字符的单行标签`,path);
+    const key = tagKey(value);
+    if (!result.has(key)) result.set(key,value);
+  }
+  return [...result.values()];
+}
+
+// Use the same matching key as page tags, preserving the first spelling and
+// board order. Object tags never enter the project-wide page tag index.
+export function boardTagCounts(items) {
+  const counts = new Map();
+  for (const item of items) for (const tag of item.tags ?? []) {
+    const key = tagKey(tag);
+    if (!counts.has(key)) counts.set(key,{tag,count:0});
+    counts.get(key).count++;
+  }
+  return counts;
+}
+
 function element(value, index) {
+  const clean = elementData(value,index);
+  if (Object.hasOwn(value,'tags')) {
+    const tags = boardTags(value.tags,`board.elements[${index}].tags`);
+    if (tags.length) clean.tags = tags;
+  }
+  return clean;
+}
+
+function elementData(value, index) {
   const path = `board.elements[${index}]`;
   if (value === null || typeof value !== 'object' || Array.isArray(value)) fail('白板元素必须是普通对象', path);
   const kind = value.kind;
@@ -281,8 +317,10 @@ const edgeOffset = {type: 'number', minimum: -EDGE_BEND_LIMIT, maximum: EDGE_BEN
 const edgePoint = {type: 'object', required: ['x','y'], additionalProperties: false, properties: {x: edgeOffset, y: edgeOffset}};
 const elementId = {type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_-]{0,63}$'};
 const assetId = {type: 'string', pattern: ASSET_ID.source};
+export const BOARD_TAGS_SCHEMA = {type:'array',maxItems:VISUAL_BOARD_LIMITS.tags,
+  items:{type:'string',maxLength:VISUAL_BOARD_LIMITS.tagLength,pattern:'\\S'}};
 const boardElement = required => ({type: 'object', additionalProperties: false, required,
-  properties: {id: elementId, x: {type: 'number', minimum: -100000, maximum: 100000}, y: {type: 'number', minimum: -100000, maximum: 100000},
+  properties: {id: elementId, tags:BOARD_TAGS_SCHEMA, x: {type: 'number', minimum: -100000, maximum: 100000}, y: {type: 'number', minimum: -100000, maximum: 100000},
     w: {type: 'number', minimum: 40, maximum: 10000}, h: {type: 'number', minimum: 40, maximum: 10000}, parentId: elementId}});
 export const VISUAL_BOARD_SCHEMA = {type: 'object', additionalProperties: false, required: ['version', 'elements'],
   properties: {version: {type: 'integer', const: 1}, elements: {type: 'array', maxItems: 20000, items: {oneOf: [
@@ -295,11 +333,11 @@ export const VISUAL_BOARD_SCHEMA = {type: 'object', additionalProperties: false,
         mime: {type: 'string', enum: VISUAL_BOARD_MEDIA_MIMES}, name: {type: 'string', minLength: 1, maxLength: 255, pattern: '\\S'},
         previewId: assetId, previewIndex: {type: 'integer', minimum: 0, maximum: 63}}},
     {type: 'object', additionalProperties: false, required: ['id', 'kind', 'points', 'color', 'width'],
-      properties: {id: elementId, kind: {const: 'stroke'}, pen:{enum:PEN_TYPES}, points: {type: 'array', minItems: 1, maxItems: 2048,
+      properties: {id: elementId, tags:BOARD_TAGS_SCHEMA, kind: {const: 'stroke'}, pen:{enum:PEN_TYPES}, points: {type: 'array', minItems: 1, maxItems: 2048,
         items: {type: 'array', minItems: 2, maxItems: 3, items: {type: 'number', minimum: -100000, maximum: 100000}}},
         color: {type: 'string', pattern: COLOR.source}, width: {type: 'number', exclusiveMinimum: 0, maximum: 100}, parentId: elementId}},
     {type: 'object', additionalProperties: false, required: ['id', 'kind', 'from', 'to'],
-      properties: {id: elementId, kind: {const: 'edge'}, from: elementId, to: elementId,
+      properties: {id: elementId, tags:BOARD_TAGS_SCHEMA, kind: {const: 'edge'}, from: elementId, to: elementId,
         label: {type: 'string', maxLength: VISUAL_BOARD_LIMITS.edgeLabel}, stroke: {type: 'string', pattern: COLOR.source}, ...textFields,
         ...Object.fromEntries(Object.entries(edgeChoices).map(([key, values]) => [key, {type: 'string', enum: values}])),
         bend: {oneOf: [edgePoint, {type: 'null'}]},

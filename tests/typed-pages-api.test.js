@@ -137,6 +137,14 @@ test('board actions preview, save and retry one revision, edit through aliases a
  assert.equal(result.status,200,JSON.stringify(result.data));
  assert.equal(result.data.result.resourceId,newBoard.id);
  assert.equal(result.data.revision,2);
+ const query=body=>h.api('/boards/query',{token:h.reader.token,body});
+ const related=await query({pageId:'alias',connectedTo:'note',direction:'out',expectedRevision:2});
+ assert.equal(related.status,200,JSON.stringify(related.data));
+ assert.deepEqual(related.data.distances,{note:0,line:1,frame:1});
+ assert.deepEqual(related.data.elements.find(item=>item.id==='line'),{...boardLine,...patch});
+ assert.equal((await query({resourceId:newBoard.id,expectedRevision:1})).status,409);
+ assert.equal((await query({pageId:'alias',resourceId:newBoard.id})).status,400);
+ assert.equal((await query({pageId:'alias',elementId:'ink'})).data.elements[0].points.length,2);
  assert.equal((await run(edit)).data.deduplicated,true);
  assert.equal((await run({...edit,requestId:'stale_board'})).status,409);
  const {resource}=(await h.api('/resources/'+newBoard.id,{token:h.reader.token})).data;

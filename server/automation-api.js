@@ -7,7 +7,7 @@ import {smartAutomationContactId} from '../public/core/smart-document-contact-ac
 import {getProjectAutomationCatalog} from '../public/core/project-automation.js';
 import {createRichContentAPI} from './rich-content-api.js';
 /** Versioned automation transport. Project mutations are injected from the shared WS save queue. */
-import { getActionCatalog, getEntitySchemas, querySmartTable, SMART_TABLE_QUERY_SCHEMA } from './automation-actions.js';
+import { getActionCatalog, getEntitySchemas, querySmartTable, SMART_TABLE_QUERY_SCHEMA, queryBoard, BOARD_QUERY_SCHEMA } from './automation-actions.js';
 import { buildOpenAPI } from './openapi.js';
 import { parseMindmapRequest } from './mindmap-api.js';
 import { LIMITS } from '../public/core/operations.js';
@@ -89,6 +89,7 @@ export function getAutomationSchema() {
   const full = (schema, required) => ({ ...schema, required });
   entities.ResourceSource = {description: '以 resource 的内容校验仍未共享的活动源块，原子提升并关联；内容变化、删除、归档或已提升均拒绝。', oneOf: [object({pageId: ID, blockId: ID}), object({homeModuleId: ID, blockId: ID})]};
   entities.SmartTableQuery=SMART_TABLE_QUERY_SCHEMA;
+  entities.BoardQuery=BOARD_QUERY_SCHEMA;
   entities.ResourceExpected = object({...entities.ResourcePatch.properties, id: ID, type: {enum: [...RESOURCE_KINDS]}, createdAt: {type:'string',format:'date-time'}, updatedAt: {type:'string',format:'date-time'}, updatedBy: str(48)}, []);
   entities.ResourceExpected.allOf = [renderContentCondition(true)];
   entities.BlockPatch = patch(entities.Block);
@@ -230,6 +231,10 @@ export function createAutomationAPI({ releaseStatus=createReleaseStatus(),getRoo
     const guardedJSON = (...args) => { bearerSession(request, projectId); return json(...args); };
     const richContentAPI = createRichContentAPI({ bodyJSON, json: guardedJSON });
     if(await richContentAPI(request,response,url,project))return true;
+    if (suffix === '/boards/query') {
+      method(request,'POST');
+      guardedJSON(response,200,envelope(queryBoard(project,await bodyJSON(request))));return true;
+    }
     if (suffix === '/smart-tables/query') {
       method(request,'POST');
       const body=await bodyJSON(request);

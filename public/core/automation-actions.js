@@ -9,8 +9,9 @@ import {PLOT_SCHEMA,plotTemplate} from './plot.js';
 import {SMART_DOCUMENT_SCHEMA,applySmartDocumentOperations} from './smart-document.js';
 import {createResource, RESOURCE_SCHEMA, RESOURCE_PAYLOAD_FIELDS, RENDER_CONTENT_SCHEMA, renderContentCondition, resolveResourceBlock} from './resources.js';
 import {EXTENSION_RESOURCE_SCHEMA} from './extension-resource.js';
-import {VISUAL_BOARD_SCHEMA} from './visual-board.js';
+import {BOARD_TAGS_SCHEMA,VISUAL_BOARD_LIMITS,VISUAL_BOARD_SCHEMA} from './visual-board.js';
 import {BOARD_OPERATIONS_SCHEMA, checkBoardInput, planBoardAction} from './board-automation.js';
+import {readBoard} from './board-query.js';
 /** High-level automation actions compile to the very same immutable operations as the UI. */
 import { applyOperations, comparePageOrder, createOperationDraft, LIMITS } from './operations.js';
 import { trashDeletionPages } from './trash.js';
@@ -87,7 +88,7 @@ define('resource.remove','删除未被引用的资料',{resourceId:ID},['resourc
 define('resource.duplicate','复制为独立资料',{resourceId:ID,id:ID,name:text(120)},['resourceId']);
 define('page.create','创建页面',{id:ID,...pageProperties,markdownFile:object({name:text(256),sha256:text(64)},['name','sha256']),kind:enumeration('document','spreadsheet','smartTable','board'),resourceId:ID,parentId:nullableID,order:number(-1e9,1e9),template:enumeration('blank','guide','decision','howto'),blocks:array(blockSchema,250)},['title']);
 define('board.edit','批量编辑白板元素及连线',{resourceId:ID,pageId:ID,operations:BOARD_OPERATIONS_SCHEMA},['operations'],
-  '指定 resourceId 或未归档白板 pageId。用 element:add 新增带 ID 的元素，element:update 修改指定属性，element:remove 删除元素及相连的线，删除分组保留成员。坐标为绝对位置。');
+  '指定 resourceId 或未归档白板 pageId。用 element:add 新增带 ID 的元素，element:update 修改指定属性，element:remove 删除元素及相连的线，删除分组保留成员。坐标为绝对位置。各类对象均可用 tags 设置标签。');
 definitions.at(-1).parameters.oneOf=[{required:['resourceId']},{required:['pageId']}];
 define('page.update','修改页面属性',{pageId:ID,patch:object(pageProperties)},['pageId','patch']);
 define('page.move','移动页面层级与顺序',{pageId:ID,parentId:nullableID,beforeId:anchor},['pageId','parentId']);
@@ -211,6 +212,24 @@ define('smartTable.edit','批量编辑智能表格的数据表、字段、记录
   'table:activate 指定 tableId。record:pasteLinks 指定 tableId、fieldId 和 recordId 与 links，或逐行 records。workdayCalendar:update 设置 calendar，null 恢复默认。formulaDashboards:update 设置 formulaDashboards 中的名称与顺序。批次原子保存。');
 definitions.at(-1).parameters.description='使用 resourceId、pageId 或 pageId 加 blockId 选择一个表格来源。';
 definitions.at(-1).parameters.oneOf=[{required:['resourceId'],not:{anyOf:[{required:['pageId']},{required:['blockId']}]}},{required:['pageId'],not:{required:['resourceId']}}];
+const boardKinds=VISUAL_BOARD_SCHEMA.properties.elements.items.oneOf.map(item=>item.properties.kind.const);
+export const BOARD_QUERY_SCHEMA=object({
+  resourceId:ID,pageId:ID,elementId:ID,elementIds:{...array(ID,200),minItems:1,uniqueItems:true},
+  frameId:{...ID,description:'分组及其成员和内部连线，默认包含嵌套分组'},recursive:boolean,
+  kinds:{...array(enumeration(...boardKinds),boardKinds.length),minItems:1,uniqueItems:true},
+  tags:{...BOARD_TAGS_SCHEMA,minItems:1},tagMode:{enum:['all','any'],default:'all'},
+  query:{...text(200),description:'搜索标题、文字、连线说明、媒体名称、链接和标签'},
+  connectedTo:{...ID,description:'起点对象 ID，返回起点、所经连线和关联对象，按最短跳数排序'},
+  direction:{enum:['any','out','in'],default:'any'},depth:{...integer(1,VISUAL_BOARD_LIMITS.elements),default:1},
+  format:{enum:['full','summary','tags'],description:'full 完整对象，summary 略去笔画采样点，tags 分页统计匹配对象的标签'},
+  offset:integer(0,VISUAL_BOARD_LIMITS.elements*VISUAL_BOARD_LIMITS.tags),limit:integer(1,100),
+  expectedRevision:{...integer(0,Number.MAX_SAFE_INTEGER),description:'翻页时传首批 revision，防止混读版本'},
+});
+BOARD_QUERY_SCHEMA.oneOf=[{required:['resourceId']},{required:['pageId']}];
+export function queryBoard(project,args) {
+  assertSchema(args,BOARD_QUERY_SCHEMA);
+  return readBoard(project,args);
+}
 const smartQueryOptions={tableId:smartTableSchema.id,viewId:smartTableSchema.id,query:text(1000),offset:integer(0,5000),limit:integer(1,200),fieldIds:array(smartTableSchema.id,100)};
 export const SMART_TABLE_QUERY_SCHEMA=object({...smartTargets,...smartQueryOptions});
 SMART_TABLE_QUERY_SCHEMA.anyOf=smartTargetVariants(smartQueryOptions);

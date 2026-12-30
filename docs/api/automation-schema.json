@@ -41635,6 +41635,15 @@
                             "type": "string",
                             "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                           },
+                          "tags": {
+                            "type": "array",
+                            "maxItems": 12,
+                            "items": {
+                              "type": "string",
+                              "maxLength": 32,
+                              "pattern": "\\S"
+                            }
+                          },
                           "x": {
                             "type": "number",
                             "minimum": -100000,
@@ -41732,6 +41741,15 @@
                           "id": {
                             "type": "string",
                             "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "maxItems": 12,
+                            "items": {
+                              "type": "string",
+                              "maxLength": 32,
+                              "pattern": "\\S"
+                            }
                           },
                           "x": {
                             "type": "number",
@@ -41840,6 +41858,15 @@
                             "type": "string",
                             "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                           },
+                          "tags": {
+                            "type": "array",
+                            "maxItems": 12,
+                            "items": {
+                              "type": "string",
+                              "maxLength": 32,
+                              "pattern": "\\S"
+                            }
+                          },
                           "x": {
                             "type": "number",
                             "minimum": -100000,
@@ -41924,6 +41951,15 @@
                             "type": "string",
                             "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                           },
+                          "tags": {
+                            "type": "array",
+                            "maxItems": 12,
+                            "items": {
+                              "type": "string",
+                              "maxLength": 32,
+                              "pattern": "\\S"
+                            }
+                          },
                           "kind": {
                             "const": "stroke"
                           },
@@ -41977,6 +42013,15 @@
                           "id": {
                             "type": "string",
                             "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "maxItems": 12,
+                            "items": {
+                              "type": "string",
+                              "maxLength": 32,
+                              "pattern": "\\S"
+                            }
                           },
                           "kind": {
                             "const": "edge"
@@ -42216,6 +42261,15 @@
                           "id": {
                             "type": "string",
                             "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "maxItems": 12,
+                            "items": {
+                              "type": "string",
+                              "maxLength": 32,
+                              "pattern": "\\S"
+                            }
                           },
                           "x": {
                             "type": "number",
@@ -42702,6 +42756,15 @@
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                       },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
+                      },
                       "x": {
                         "type": "number",
                         "minimum": -100000,
@@ -42799,6 +42862,15 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
                       },
                       "x": {
                         "type": "number",
@@ -42907,6 +42979,15 @@
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                       },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
+                      },
                       "x": {
                         "type": "number",
                         "minimum": -100000,
@@ -42991,6 +43072,15 @@
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                       },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
+                      },
                       "kind": {
                         "const": "stroke"
                       },
@@ -43044,6 +43134,15 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
                       },
                       "kind": {
                         "const": "edge"
@@ -43283,6 +43382,15 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
                       },
                       "x": {
                         "type": "number",
@@ -170877,6 +170985,142 @@
         }
       ]
     },
+    "BoardQuery": {
+      "type": "object",
+      "properties": {
+        "resourceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+          "maxLength": 64
+        },
+        "pageId": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+          "maxLength": 64
+        },
+        "elementId": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+          "maxLength": 64
+        },
+        "elementIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "frameId": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+          "maxLength": 64,
+          "description": "分组及其成员和内部连线，默认包含嵌套分组"
+        },
+        "recursive": {
+          "type": "boolean"
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "frame",
+              "note",
+              "media",
+              "stroke",
+              "edge",
+              "videoLink"
+            ]
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "\\S"
+          },
+          "minItems": 1
+        },
+        "tagMode": {
+          "enum": [
+            "all",
+            "any"
+          ],
+          "default": "all"
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "搜索标题、文字、连线说明、媒体名称、链接和标签"
+        },
+        "connectedTo": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+          "maxLength": 64,
+          "description": "起点对象 ID，返回起点、所经连线和关联对象，按最短跳数排序"
+        },
+        "direction": {
+          "enum": [
+            "any",
+            "out",
+            "in"
+          ],
+          "default": "any"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000,
+          "default": 1
+        },
+        "format": {
+          "enum": [
+            "full",
+            "summary",
+            "tags"
+          ],
+          "description": "full 完整对象，summary 略去笔画采样点，tags 分页统计匹配对象的标签"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 240000
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "翻页时传首批 revision，防止混读版本"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "resourceId"
+          ]
+        },
+        {
+          "required": [
+            "pageId"
+          ]
+        }
+      ]
+    },
     "ResourceExpected": {
       "type": "object",
       "properties": {
@@ -170913,6 +171157,15 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
                       },
                       "x": {
                         "type": "number",
@@ -171011,6 +171264,15 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
                       },
                       "x": {
                         "type": "number",
@@ -171119,6 +171381,15 @@
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                       },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
+                      },
                       "x": {
                         "type": "number",
                         "minimum": -100000,
@@ -171203,6 +171474,15 @@
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                       },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
+                      },
                       "kind": {
                         "const": "stroke"
                       },
@@ -171256,6 +171536,15 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
                       },
                       "kind": {
                         "const": "edge"
@@ -171495,6 +171784,15 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
                       },
                       "x": {
                         "type": "number",
@@ -256772,6 +257070,15 @@
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                       },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
+                      },
                       "x": {
                         "type": "number",
                         "minimum": -100000,
@@ -256869,6 +257176,15 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
                       },
                       "x": {
                         "type": "number",
@@ -256977,6 +257293,15 @@
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                       },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
+                      },
                       "x": {
                         "type": "number",
                         "minimum": -100000,
@@ -257061,6 +257386,15 @@
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                       },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
+                      },
                       "kind": {
                         "const": "stroke"
                       },
@@ -257114,6 +257448,15 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
                       },
                       "kind": {
                         "const": "edge"
@@ -257353,6 +257696,15 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "\\S"
+                        }
                       },
                       "x": {
                         "type": "number",
@@ -258537,6 +258889,15 @@
                                 "type": "string",
                                 "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                               },
+                              "tags": {
+                                "type": "array",
+                                "maxItems": 12,
+                                "items": {
+                                  "type": "string",
+                                  "maxLength": 32,
+                                  "pattern": "\\S"
+                                }
+                              },
                               "x": {
                                 "type": "number",
                                 "minimum": -100000,
@@ -258634,6 +258995,15 @@
                               "id": {
                                 "type": "string",
                                 "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                              },
+                              "tags": {
+                                "type": "array",
+                                "maxItems": 12,
+                                "items": {
+                                  "type": "string",
+                                  "maxLength": 32,
+                                  "pattern": "\\S"
+                                }
                               },
                               "x": {
                                 "type": "number",
@@ -258742,6 +259112,15 @@
                                 "type": "string",
                                 "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                               },
+                              "tags": {
+                                "type": "array",
+                                "maxItems": 12,
+                                "items": {
+                                  "type": "string",
+                                  "maxLength": 32,
+                                  "pattern": "\\S"
+                                }
+                              },
                               "x": {
                                 "type": "number",
                                 "minimum": -100000,
@@ -258826,6 +259205,15 @@
                                 "type": "string",
                                 "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                               },
+                              "tags": {
+                                "type": "array",
+                                "maxItems": 12,
+                                "items": {
+                                  "type": "string",
+                                  "maxLength": 32,
+                                  "pattern": "\\S"
+                                }
+                              },
                               "kind": {
                                 "const": "stroke"
                               },
@@ -258879,6 +259267,15 @@
                               "id": {
                                 "type": "string",
                                 "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                              },
+                              "tags": {
+                                "type": "array",
+                                "maxItems": 12,
+                                "items": {
+                                  "type": "string",
+                                  "maxLength": 32,
+                                  "pattern": "\\S"
+                                }
                               },
                               "kind": {
                                 "const": "edge"
@@ -259118,6 +259515,15 @@
                               "id": {
                                 "type": "string",
                                 "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                              },
+                              "tags": {
+                                "type": "array",
+                                "maxItems": 12,
+                                "items": {
+                                  "type": "string",
+                                  "maxLength": 32,
+                                  "pattern": "\\S"
+                                }
                               },
                               "x": {
                                 "type": "number",
@@ -300990,6 +301396,15 @@
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                                   },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
+                                  },
                                   "x": {
                                     "type": "number",
                                     "minimum": -100000,
@@ -301087,6 +301502,15 @@
                                   "id": {
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                                  },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
                                   },
                                   "x": {
                                     "type": "number",
@@ -301195,6 +301619,15 @@
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                                   },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
+                                  },
                                   "x": {
                                     "type": "number",
                                     "minimum": -100000,
@@ -301279,6 +301712,15 @@
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                                   },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
+                                  },
                                   "kind": {
                                     "const": "stroke"
                                   },
@@ -301332,6 +301774,15 @@
                                   "id": {
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                                  },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
                                   },
                                   "kind": {
                                     "const": "edge"
@@ -301571,6 +302022,15 @@
                                   "id": {
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                                  },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
                                   },
                                   "x": {
                                     "type": "number",
@@ -385766,6 +386226,15 @@
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                                   },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
+                                  },
                                   "x": {
                                     "type": "number",
                                     "minimum": -100000,
@@ -385863,6 +386332,15 @@
                                   "id": {
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                                  },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
                                   },
                                   "x": {
                                     "type": "number",
@@ -385971,6 +386449,15 @@
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                                   },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
+                                  },
                                   "x": {
                                     "type": "number",
                                     "minimum": -100000,
@@ -386055,6 +386542,15 @@
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                                   },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
+                                  },
                                   "kind": {
                                     "const": "stroke"
                                   },
@@ -386108,6 +386604,15 @@
                                   "id": {
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                                  },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
                                   },
                                   "kind": {
                                     "const": "edge"
@@ -386348,6 +386853,15 @@
                                     "type": "string",
                                     "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
                                   },
+                                  "tags": {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
+                                  },
                                   "x": {
                                     "type": "number",
                                     "minimum": -100000,
@@ -386404,6 +386918,22 @@
                           "patch": {
                             "type": "object",
                             "properties": {
+                              "tags": {
+                                "anyOf": [
+                                  {
+                                    "type": "array",
+                                    "maxItems": 12,
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 32,
+                                      "pattern": "\\S"
+                                    }
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "x": {
                                 "type": "number",
                                 "minimum": -100000,

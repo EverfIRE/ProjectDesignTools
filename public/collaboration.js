@@ -1,6 +1,7 @@
 import {mergeSmartDocument} from './core/smart-document-merge.js';
 import {sameBoardValue} from './core/board-edit.js';
-import {BOARD_TEXT_FIELDS, removeElements} from './core/visual-board.js';
+import {BOARD_TEXT_FIELDS, boardTags, removeElements} from './core/visual-board.js';
+import {tagKey} from './core/page-tags.js';
 import {mergeSpreadsheetWorkbook} from './spreadsheet-merge.js';
 
 // The server serializes writes. Project the local edits onto the latest
@@ -176,6 +177,19 @@ function mergeItem(base,remote,local) {
   const result={...remote};
   for(const key of new Set([...Object.keys(local),...Object.keys(base)])){
     if(equal(local[key],base[key])) continue;
+    if (key === 'tags' && !equal(remote.tags,base.tags)) {
+      // Apply only local additions/removals, even when undoing the last tag.
+      const prior = (base.tags ?? []).map(tagKey), mine = local.tags ?? [];
+      const tags = new Map((remote.tags ?? []).map(tag=>[tagKey(tag),tag]));
+      for (const key of prior) if (!mine.some(tag=>tagKey(tag)===key)) tags.delete(key);
+      for (const tag of mine) {
+        const key = tagKey(tag);
+        if (!prior.includes(key) && !tags.has(key)) tags.set(key,tag);
+      }
+      if (tags.size) result.tags=boardTags([...tags.values()]);
+      else delete result.tags;
+      continue;
+    }
     if(base.kind === 'edge' && key === 'label'){
       const label=mergeText(base.label ?? '',remote.label ?? '',local.label ?? '');
       if(label || Object.hasOwn(local,key))result.label=label;

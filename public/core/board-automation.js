@@ -69,12 +69,17 @@ function updateElement(current, changes) {
   return next;
 }
 
-export function planBoardAction(project, {resourceId, pageId, operations}, batched) {
+export function resolveBoardResource(project, {resourceId, pageId}) {
   check(Boolean(resourceId) !== Boolean(pageId), '请指定白板资料 ID 或白板页面 ID，二选一');
   const page = pageId && project.pages.find(item => item.id === pageId);
   if (pageId) check(page?.kind === 'board' && !page.archived, '请指定未归档的白板页面');
   const resource = page ? resolveTypedPage(project,page).resource : project.resources?.find(item => item.id === resourceId);
   check(resource?.type === 'visualBoard', '白板资料不存在或类型不符');
+  return resource;
+}
+
+export function planBoardAction(project, {resourceId, pageId, operations}, batched) {
+  const resource = resolveBoardResource(project,{resourceId,pageId});
   const before = resource.board.elements;
   const original = new Map(before.map(item => [item.id,item]));
   const elements = new Map(original);
